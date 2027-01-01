@@ -4,7 +4,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { withTestOperationKey } from '../../../../shared/test/operationKey.js';
 import { pauseAfter, raceUnderPause, type Pause } from '../../../../shared/test/integration/orgRenameRaceHarness.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 import { resolveMemoryRef } from '../../lib/entityRef/memoryRef.js';
 
 const M = resolvers.Mutation as any;

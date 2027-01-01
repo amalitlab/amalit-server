@@ -16,7 +16,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { portalPersonFields } from '../../../test/portalPerson.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 const BLANK_REFS: Array<[string, string]> = [
   ['empty string', ''],

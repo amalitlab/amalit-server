@@ -336,10 +336,10 @@ describe('#2108 request-operation key versus ambient cache and mounted MCP', () 
   it.each([false, true])('uses supplied A with unrelated cache and same-memory B=%s without changing holders', async sameMemory => {
     const fixture = await anonymousWithHistory();
     const unrelated = await anonymousWithHistory();
-    sessionKeyCache.set('unrelated-holder', unrelated.memoryId, parseDataKey(wrongKey));
+    sessionKeyCache.set('unrelated-holder', unrelated.memoryId, parseDataKey(wrongKey), { memoryClass: 'private' });
     // Deliberately synthetic: production setters verify encrypted holdings. Retention of this
     // impossible warm plaintext holder is observed behavior, not a new custody contract.
-    if (sameMemory) sessionKeyCache.set('stale-holder', fixture.memoryId, parseDataKey(wrongKey));
+    if (sameMemory) sessionKeyCache.set('stale-holder', fixture.memoryId, parseDataKey(wrongKey), { memoryClass: 'private' });
     const result = await request(linkQuery, { memory: fixture.memoryId, user: 'cache-promotion' }, key);
     expect(result.body.errors).toBeUndefined();
     expect(result.body.data?.linkMemoryToUser.id).toBe(fixture.memoryId);
@@ -356,8 +356,8 @@ describe('#2108 request-operation key versus ambient cache and mounted MCP', () 
     const fixture = await anonymousWithHistory();
     const unrelated = await anonymousWithHistory();
     const before = await db.memory.findUniqueOrThrow({ where: { id: fixture.memoryId } });
-    sessionKeyCache.set('stale-holder', fixture.memoryId, parseDataKey(wrongKey));
-    sessionKeyCache.set('unrelated-holder', unrelated.memoryId, parseDataKey(wrongKey));
+    sessionKeyCache.set('stale-holder', fixture.memoryId, parseDataKey(wrongKey), { memoryClass: 'private' });
+    sessionKeyCache.set('unrelated-holder', unrelated.memoryId, parseDataKey(wrongKey), { memoryClass: 'private' });
     const result = await request(linkQuery, { memory: fixture.memoryId, user: 'plain-cache-promotion' });
     expect(result.body.errors).toBeUndefined();
     const after = await db.memory.findUniqueOrThrow({ where: { id: fixture.memoryId } });

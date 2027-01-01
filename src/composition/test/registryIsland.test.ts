@@ -8,9 +8,16 @@ import { FakeRegistry } from '@amalit/registry-client/fake';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { authNeeds } from '../../modules/auth/needs.js';
-import { provisionEmailUser } from '../../modules/auth/auth/userProvision.js';
+import { provisionEmailUser, resolveGithubUser } from '../../modules/auth/auth/userProvision.js';
+import { resolveGoogleUser } from '../../modules/auth/auth/google.js';
+import { ensureUserHandle } from '../../modules/auth/lib/userHandle.js';
+import { mintServiceUser } from '../../modules/auth/admin/mint-bootstrap-token.js';
+import { resolveAppleUser } from '../../modules/auth/auth/apple.js';
 import { getRegistryClient, setRegistryClientForTests } from '../../modules/fed/lib/registryClient.js';
 import { fillFedSlots } from '../../modules/fed/fill.js';
+import { assertMayStartSignIn } from '../../modules/auth/lib/registry/signInGate.js';
+import { fedJobs } from '../../modules/fed/jobs/fedJobs.js';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from '../server.js';
 import { createMemoryOnlyServer } from '../memoryOnly/server.js';
 
@@ -48,7 +55,74 @@ describe('#8921 the registry settings and a server', () => {
     await createServer();
     expect(authNeeds.use('registryMode')()).toBe('island');
     expect(getRegistryClient()).toBeNull();
-    await provisionEmailUser(db, 'island8921@example.test');
+    // amalit-server#8924: with the database's default handle dropped, a path that does not write its own handle cannot create a row.
+    const [def] = await db.$queryRawUnsafe<{ column_default: string }[]>(
+      "SELECT column_default FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'handle'",
+    );
+    await db.$executeRawUnsafe('ALTER TABLE users ALTER COLUMN handle DROP DEFAULT');
+    try {
+      await provisionEmailUser(db, 'island8921@example.test');
+      // amalit-server#8924: the four sign-up paths create their users, with a name and a principal, and call nobody.
+      await resolveGoogleUser({ sub: 'g8924i', email: 'g8924i@example.test', emailVerified: true, name: 'Ivy Island', picture: null, authTime: null });
+      await resolveAppleUser({ sub: 'a8924i', email: 'a8924i@example.test', emailVerified: true, isPrivateEmail: false } as never, 'Ian Island');
+      await resolveGithubUser(db, { id: 892499, login: 'island8924', name: 'Isla', avatar_url: 'https://example.test/a.png' });
+      const made = await db.user.findMany({ where: { OR: [{ googleId: 'g8924i' }, { appleId: 'a8924i' }, { githubId: 892499 }, { email: 'island8921@example.test' }] } });
+      expect(made).toHaveLength(4);
+      for (const u of made) {
+        expect(u.handle).toBeTruthy();
+        expect(u.principalId).toBeTruthy();
+        expect(u.identityId).toBeNull();
+      }
+      expect(await db.registryClaim.count()).toBe(0);
+      // amalit-server#8926: an organization is created and renamed, and a handle renamed, with no claim and no call; the renames
+      // release the old principal as a rename and `renameServer` is null.
+      const me = made[0]!;
+      const ctx = { workerCredential: null, db, userId: me.id, roles: ['READER'] } as never;
+      const M = (await import('./../api/graphql/schema/resolvers.js')).resolvers.Mutation as Record<string, (...a: unknown[]) => Promise<any>>;
+      const org = await M.createOrganization({}, { name: 'Island Org', urn: 'island8926' }, ctx);
+      await M.updateOrganization({}, { ref: org.id, urn: 'island8926b' }, ctx);
+      const oldHandle = me.handle;
+      await M.updateMyProfile({}, { handle: 'island8926h' }, ctx);
+      expect((await db.user.findUniqueOrThrow({ where: { id: me.id } })).handle).toBe('island8926h');
+      expect((await db.principal.findUniqueOrThrow({ where: { name: 'island8926' } })).releaseReason).toBe('rename');
+      expect((await db.principal.findUniqueOrThrow({ where: { name: oldHandle! } })).releaseReason).toBe('rename');
+      expect(await db.registryClaim.count()).toBe(0);
+      expect(await authNeeds.use('rootHolderServer')(db, me.principalId!)).toBeNull();
+      expect(outbound).toEqual([]);
+      // amalit-server#8925: the six remaining user mint sites, on an island (the existing tests of each stay green):
+      const noPrincipal = await db.user.create({ data: { handle: 'np8925i', identityProvider: 'EMAIL' } });
+      expect(await ensureUserHandle(db, noPrincipal.id)).toBe('np8925i');
+      const illegal = await db.user.create({ data: { handle: 'Not Legal!', name: 'Ilse', identityProvider: 'EMAIL' } });
+      expect(await ensureUserHandle(db, illegal.id)).not.toBe('Not Legal!');
+      expect((await mintServiceUser(db, { handle: 'svc8925i' })).user.handle).toBe('svc8925i');
+      expect(outbound).toEqual([]);
+    } finally {
+      if (def?.column_default) await db.$executeRawUnsafe(`ALTER TABLE users ALTER COLUMN handle SET DEFAULT ${def.column_default}`);
+    }
+  });
+
+  it('amalit-server#8929: the sign-in gate, the push route and the feed jobs make no outbound call on an island', async () => {
+    const app = await createServer();
+    const user = await db.user.create({ data: { email: 'island8929@example.test', handle: 'island8929', registrySuspendedAt: new Date() } });
+    // An island sets no flag; even a stray one blocks nobody and asks nobody.
+    await expect(assertMayStartSignIn(db, user.id)).resolves.toBeUndefined();
+    const http = createHttpServer(app);
+    await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = http.address() as { port: number };
+      const res = await realFetch(`http://127.0.0.1:${port}/fed/push`, { // the test's own call to its own listener, not an outbound one
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ changes: ['x'] }),
+      });
+      expect(res.status).toBe(404);
+    } finally {
+      http.closeAllConnections();
+      await new Promise<void>((resolve) => http.close(() => resolve()));
+    }
+    // The jobs the server would start outside a test: the three feed jobs are off for want of a registry.
+    vi.stubEnv('NODE_ENV', 'development');
+    for (const name of ['refreshDirectory', 'refreshPrefixLength', 'pullFeed']) {
+      expect(fedJobs.find((j) => j.name === name)?.disabledReason(), name).toBe('no registry is configured');
+    }
     expect(outbound).toEqual([]);
   });
 

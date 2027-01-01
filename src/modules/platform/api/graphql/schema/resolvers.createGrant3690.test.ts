@@ -24,6 +24,9 @@ import { dropTestActions, seedReadableNodes, seedWorld, type World } from '../..
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+// #9262: a test definition, read under production's stored-row rule (actionDefinitionLens9262.ts).
+const lens = vi.hoisted(() => new Map<string, unknown>());
+vi.mock('../../../lib/grants/actions.js', async (orig) => (await import('../../../test/actionDefinitionLens9262.js')).withDefinitionLens(await orig(), lens));
 
 let http: Server;
 let base: string;
@@ -416,14 +419,30 @@ describe('#3829: the post-wait judgments, each pinned where it alone catches the
     expect(await rowCount()).toBe(0);
   });
 
-  it('E: a parameter of a type the creator has no rule for is refused, even for an id-shaped value (fail closed)', async () => {
+  it('E: an action only the table holds is refused as unknown (#9262: the code list is the source of a definition)', async () => {
+    // #9262 (cor:acl:140:02): a row no code declares is an unknown action (it used to reach the type check). Nothing is written.
     const action = 'test.s1a.untyped3829';
     await db.$executeRawUnsafe(
       `INSERT INTO actions (name, source, parameters, enforcement, issuer_rule, summary_template, created_at, updated_at)
        VALUES ($1, 'PLATFORM', '[{"name":"note","type":"string"}]'::jsonb, 'RECORDED_ONLY', 'TEST_ONLY', 'test', now(), now())`, action);
     const r = await asWorker(selfInput({ action, values: { note: generateId() } }));
-    expect(code(r)).toBe('GRANT_VALUES_INVALID');
+    expect(code(r)).toBe('GRANT_ACTION_UNKNOWN');
     expect(await rowCount()).toBe(0);
+  });
+
+  it('E2: a defined action with a parameter of a type the creator has no rule for is refused (fail closed)', async () => {
+    // The type check itself, restored (BLIND P2-2 on #9298): the definition comes through the lens, under production's stored-row rule.
+    const action = 'test.s1a.untyped9262';
+    lens.set(action, { name: action, source: 'PLATFORM', parameters: [{ name: 'note', type: 'string', refusesWildcard: false }], tool: null,
+      enforcement: 'RECORDED_ONLY', issuerRule: 'TEST_ONLY', summaryTemplate: 'test' });
+    try {
+      await db.$executeRawUnsafe(
+        `INSERT INTO actions (name, source, parameters, enforcement, issuer_rule, summary_template, created_at, updated_at)
+         VALUES ($1, 'PLATFORM', '[{"name":"note","type":"string","refusesWildcard":false}]'::jsonb, 'RECORDED_ONLY', 'TEST_ONLY', 'test', now(), now())`, action);
+      const r = await asWorker(selfInput({ action, values: { note: generateId() } }));
+      expect(code(r)).toBe('GRANT_VALUES_INVALID');
+      expect(await rowCount()).toBe(0);
+    } finally { lens.clear(); }
   });
 });
 

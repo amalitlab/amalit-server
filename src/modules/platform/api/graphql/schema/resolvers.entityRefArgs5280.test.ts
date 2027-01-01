@@ -144,7 +144,7 @@ describe('2-4: the questions filters', () => {
   it('3b: a ref naming nothing and a ref the caller may not read give byte-identical answers (worker, App, user)', async () => {
     // The caller reads both foreign-asked questions: the unfiltered list holds them.
     expect(ids(await list({}))).toEqual(expect.arrayContaining([byForeignWorker, byForeignApp]));
-    const empty = JSON.stringify({ items: [], total: 0 });
+    const empty = JSON.stringify({ items: [], total: 0, assignedToOthers: 0 });
     const cases: Array<[string, string, string]> = [
       ['askedByWorkerRef', foreignWorker.urn, 'hrn:worker:elsewhere5280.example:other:nobody'],
       ['askedByWorkerRef', foreignWorker.id, generateId()],
@@ -177,7 +177,7 @@ describe('2-4: the questions filters', () => {
     // SEC10 F1: the arm is the key's OWN App only. The key reads the question a foreign App asked, but naming that App
     // answers exactly as a missing one.
     expect(all).toContain(byForeignApp);
-    const empty = JSON.stringify({ items: [], total: 0 });
+    const empty = JSON.stringify({ items: [], total: 0, assignedToOthers: 0 });
     expect(JSON.stringify(await Q.questions(null, { logRef: logId, askedByAppRef: foreignApp.id }, key))).toBe(empty);
     expect(JSON.stringify(await Q.questions(null, { logRef: logId, askedByAppRef: generateId() }, key))).toBe(empty);
   });
@@ -190,7 +190,7 @@ describe('2-4: the questions filters', () => {
     // A soft-deleted App is not-found on every read door (cor:api:140:03), so its id and URN match nothing: the stated change
     // from main's raw id compare (0.79.0 note).
     await db.app.update({ where: { id: app.id }, data: { deletedAt: new Date() } });
-    const empty = JSON.stringify({ items: [], total: 0 });
+    const empty = JSON.stringify({ items: [], total: 0, assignedToOthers: 0 });
     expect(JSON.stringify(await list({ askedByAppRef: app.id }))).toBe(empty);
     expect(JSON.stringify(await list({ askedByAppRef: `hrn:app:${app.urn}` }))).toBe(empty);
   });

@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 vi.mock('../../lib/emailClient.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/emailClient.js')>()),
   createToolConnection: vi.fn(),
-  deleteToolConnection: vi.fn(async () => {}),
+  deleteToolConnection: vi.fn(async () => false),
   subscribeToolFolder: vi.fn(async () => ({})),
 }));
 
@@ -17,6 +17,7 @@ import { signJwt } from '../../../auth/auth/index.js';
 import { holdInTransaction } from '../../../../shared/test/lockHold.js';
 import { deadline, waitBlocked, within } from '../../../../shared/test/lockObserver.js';
 import { createToolConnection, deleteToolConnection } from '../../lib/emailClient.js';
+import { chatToolTeardownIdle } from '../../lib/chatToolTeardown.js';
 
 const provider = 'gmail';
 const email = 'race2620@example.test';
@@ -79,7 +80,8 @@ function tool(id: string) {
 }
 async function remove() { return gql(`mutation { deleteExchangeConnection(id: "${connectionId}") }`); }
 const row = () => db.exchangeConnection.findUniqueOrThrow({ where: { id: connectionId } });
-const deletedIds = () => vi.mocked(deleteToolConnection).mock.calls.map((call) => call[1]);
+/** #6917: the tool delete is the recorded intent's first attempt, after the commit; wait for the attempts before reading the calls. */
+const deletedIds = async () => { await chatToolTeardownIdle(); return vi.mocked(deleteToolConnection).mock.calls.map((call) => call[1]); };
 
 describe('#2620 delete and reconnect serialization', () => {
   it('delete reads the connection after a reconnect commits', async () => {
@@ -97,7 +99,7 @@ describe('#2620 delete and reconnect serialization', () => {
     const result = await deleting; spy.mockRestore();
     expect(result.errors).toBeUndefined();
     expect((await row()).deletedAt).not.toBeNull();
-    expect(deletedIds()).toContain('new-tool');
+    expect(await deletedIds()).toContain('new-tool');
   }, 30_000);
 
   it('reconnect after delete does not tear down the new tool', async () => {
@@ -114,8 +116,8 @@ describe('#2620 delete and reconnect serialization', () => {
     } finally { gate.release(); }
     expect((await reconnecting).status).toBe(200); spy.mockRestore();
     expect((await row())).toMatchObject({ deletedAt: null, toolConnectionId: 'new-tool' });
-    expect(deletedIds()).not.toContain('new-tool');
-    expect(deletedIds()).toContain('old-tool');
+    expect(await deletedIds()).not.toContain('new-tool');
+    expect(await deletedIds()).toContain('old-tool');
   }, 30_000);
 
   it('a delayed reconnect tears down the intervening reconnect after a delete', async () => {
@@ -134,8 +136,8 @@ describe('#2620 delete and reconnect serialization', () => {
     } finally { gate.release(); }
     expect((await firstPending).status).toBe(200); spy.mockRestore();
     expect((await row())).toMatchObject({ deletedAt: null, toolConnectionId: 'first-tool' });
-    expect(deletedIds()).toContain('second-tool');
-    expect(deletedIds()).not.toContain('first-tool');
+    expect(await deletedIds()).toContain('second-tool');
+    expect(await deletedIds()).not.toContain('first-tool');
   }, 30_000);
 
   it('two reconnects leave only the last committed tool connection', async () => {
@@ -150,8 +152,8 @@ describe('#2620 delete and reconnect serialization', () => {
     try { await within(deadline(10_000), 'pre-transaction read', gate.reached); expect((await second()).status).toBe(200); } finally { gate.release(); }
     expect((await firstPending).status).toBe(200); spy.mockRestore();
     expect((await row())).toMatchObject({ deletedAt: null, toolConnectionId: 'first-tool' });
-    expect(deletedIds()).toContain('second-tool');
-    expect(deletedIds()).not.toContain('first-tool');
+    expect(await deletedIds()).toContain('second-tool');
+    expect(await deletedIds()).not.toContain('first-tool');
   }, 30_000);
 
   it('delete waits for a row lock and tears down the committed replacement', async () => {
@@ -164,7 +166,7 @@ describe('#2620 delete and reconnect serialization', () => {
     try { await waitBlocked(db, dl, { blockedBy: [hold.pid] }); } finally { hold.release(); }
     expect((await within(dl, 'delete after row wait', deleting)).errors).toBeUndefined();
     expect((await row()).deletedAt).not.toBeNull();
-    expect(deletedIds()).toEqual(['replacement-tool']);
+    expect(await deletedIds()).toEqual(['replacement-tool']);
   }, 30_000);
 
   it('reconnect waits for a row lock and tears down the committed replacement', async () => {
@@ -178,7 +180,7 @@ describe('#2620 delete and reconnect serialization', () => {
     try { await waitBlocked(db, dl, { blockedBy: [hold.pid] }); } finally { hold.release(); }
     expect((await within(dl, 'reconnect after row wait', reconnecting)).status).toBe(200);
     expect((await row())).toMatchObject({ deletedAt: null, toolConnectionId: 'new-tool' });
-    expect(deletedIds()).toEqual(['replacement-tool']);
+    expect(await deletedIds()).toEqual(['replacement-tool']);
   }, 30_000);
 
   it('reconnect locks a tombstone before reading its tool identity', async () => {
@@ -193,20 +195,20 @@ describe('#2620 delete and reconnect serialization', () => {
     try { await waitBlocked(db, dl, { blockedBy: [hold.pid] }); } finally { hold.release(); }
     expect((await within(dl, 'reconnect after tombstone row wait', reconnecting)).status).toBe(200);
     expect((await row())).toMatchObject({ deletedAt: null, toolConnectionId: 'new-tool' });
-    expect(deletedIds()).toEqual(['replacement-tool']);
+    expect(await deletedIds()).toEqual(['replacement-tool']);
   }, 30_000);
 
   it('ordinary reconnect tears down the old tool', async () => {
     const callback = await beginConnect(); tool('new-tool');
     expect((await callback()).status).toBe(200);
     expect((await row())).toMatchObject({ deletedAt: null, toolConnectionId: 'new-tool' });
-    expect(deletedIds()).toEqual(['old-tool']);
+    expect(await deletedIds()).toEqual(['old-tool']);
   });
   it('ordinary delete tears down once and a second delete is refused', async () => {
     expect((await remove()).errors).toBeUndefined();
     expect((await row()).deletedAt).not.toBeNull();
-    expect(deletedIds()).toEqual(['old-tool']);
+    expect(await deletedIds()).toEqual(['old-tool']);
     expect((await remove()).errors).toBeDefined();
-    expect(deletedIds()).toEqual(['old-tool']);
+    expect(await deletedIds()).toEqual(['old-tool']);
   });
 });

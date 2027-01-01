@@ -87,7 +87,7 @@ describe('mergeUsers audit actor registry', () => {
           OR (table_name = 'app_grants' AND column_name = 'granted_by')
           OR (table_name = 'app_key_scopes' AND column_name IN ('granted_by_user_id', 'revoked_by_user_id'))
           OR (table_name = 'agent_team_hosts' AND column_name IN ('created_by_user_id', 'removed_by_user_id'))
-          OR (table_name = 'channel_members' AND column_name IN ('added_by', 'removed_by'))
+          OR (table_name = 'channel_members' AND column_name IN ('added_by', 'removed_by', 'paused_by'))
           OR (table_name = 'agent_team_events' AND column_name IN ('actor_user_id', 'acknowledged_by_user_id'))
           OR (table_name = 'automation_adoption_events' AND column_name = 'actor_user_id')
           OR (table_name = 'app_automation_team_snapshot_grants' AND column_name = 'granted_by')

@@ -327,7 +327,7 @@ describe('#5398 controls (green on main, stay green)', () => {
     // the node resolves and its content field is the `enc:v1:` envelope; the issue's SESSION_EXPIRED / MEMORY_ENCRYPTED guess is not what runs)
     expect(uncached).toEqual(expect.stringMatching(/^enc:v1:/));
     expect(uncached).not.toContain('secret enc');
-    sessionKeyCache.set('s5398', enc.id, key);
+    sessionKeyCache.set('s5398', enc.id, key, { memoryClass: 'private' });
     expect((await Q.node({}, { ref: nodeUrn(enc) }, ctxOf(auth)))?.content).toBe('secret enc');
   }, 30_000);
 });

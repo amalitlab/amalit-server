@@ -609,7 +609,7 @@ describe('protection (S4)', () => {
           roles: ['ADMIN'],
           clientId: `user:${admin.id}`,
         }).callToolText('amalit_delete_node', {
-          urn: `hrn:node:${appMem.urn}:${messages.loc}`,
+          urn: `ama:node:${appMem.urn}:${messages.loc}`,
           recursive: true,
         });
     try {
@@ -784,7 +784,7 @@ describe('protection (S4)', () => {
     await M.deleteChannel({}, { ref: channel.id }, ctx(admin.id));
 
     const key = generateDataKey();
-    sessionKeyCache.set('reuse-session', privateMem.id, key);
+    sessionKeyCache.set('reuse-session', privateMem.id, key, { memoryClass: 'private' });
     const root = await db.node.findUniqueOrThrow({ where: { id: rootId } });
     const encrypted = encryptNodeFields(
       { abstract: root.abstract, content: root.content, data: root.data },
@@ -1232,7 +1232,7 @@ describe('addressing (#1171) — a Channel can be named after it is created', ()
     // The address is the chat root's node URN — composed by the server so no
     // client has to, and identical to what `createChannel(memoryRef, loc)` was
     // given. Asserted as a value, not a shape, because a client PASTES it.
-    expect(address).toBe(`hrn:node:${appMem.urn}:chats:team`);
+    expect(address).toBe(`ama:node:${appMem.urn}:chats:team`);
 
     // Round trip: the string a read emits is a string the refs accept.
     expect((await Q.channel({}, { ref: address }, ctx(admin.id)))?.id).toBe(channel.id);
@@ -1246,7 +1246,7 @@ describe('addressing (#1171) — a Channel can be named after it is created', ()
     // Copilot on PR #1172, measured: a LEGACY team space is stored as
     // `<app-urn>:<agent-slug>:shared` (still supported —
     // resolveAppTeamSpaceMemoryIds), so the flat v2 join emits
-    // `hrn:node:<org>:<app>:<agent>:shared:chats:team`, which the resolver
+    // `ama:node:<org>:<app>:<agent>:shared:chats:team`, which the resolver
     // splits as memory `<org>:<app>` + loc `<agent>:shared:chats:team` and
     // therefore REJECTS. Emitting it would hand a client an address this very
     // server refuses — the defect `findings:graphql-urn-canonical-on-read`
@@ -1261,7 +1261,7 @@ describe('addressing (#1171) — a Channel can be named after it is created', ()
     expect(await ChannelType.chatRootUrn(channel, {}, ctx(admin.id))).toBeNull();
     // The flat form it WOULD have emitted is exactly the one that resolves to
     // nothing — asserted, so the null above is a measurement and not a guess.
-    expect(await Q.channel({}, { ref: `hrn:node:${legacyMem.urn}:chats:team` }, ctx(admin.id))).toBeNull();
+    expect(await Q.channel({}, { ref: `ama:node:${legacyMem.urn}:chats:team` }, ctx(admin.id))).toBeNull();
     // The Channel itself is perfectly addressable by id.
     expect((await Q.channel({}, { ref: channel.id }, ctx(admin.id)))?.id).toBe(channel.id);
     // The LIST path eager-loads the host memory's urn (#1172, Copilot: a
@@ -1273,19 +1273,19 @@ describe('addressing (#1171) — a Channel can be named after it is created', ()
     expect(await ChannelType.chatRootUrn(page.items[0], {}, ctx(admin.id))).toBeNull();
     const flat = await Q.channels({}, { filter: { memoryRef: appMem.urn } }, ctx(admin.id));
     for (const item of flat.items) {
-      expect(await ChannelType.chatRootUrn(item, {}, ctx(admin.id))).toBe(`hrn:node:${appMem.urn}:${item.loc}`);
+      expect(await ChannelType.chatRootUrn(item, {}, ctx(admin.id))).toBe(`ama:node:${appMem.urn}:${item.loc}`);
     }
   });
 
   it('the address discloses no more than the id: a stranger reads null and cannot write', async () => {
     const { channel } = await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id });
-    const address = `hrn:node:${appMem.urn}:chats:team`;
+    const address = `ama:node:${appMem.urn}:chats:team`;
     // Widening a ref to accept a URN is a re-authorization event
     // (cor:api:140:01), so the gate is asserted on the NEW form, not inherited
     // from the id form's tests: a real-but-unreadable Channel addressed by URN
     // reads exactly like an address that names nothing at all.
     expect(await Q.channel({}, { ref: address }, ctx(stranger.id))).toBeNull();
-    expect(await Q.channel({}, { ref: `hrn:node:${appMem.urn}:chats:absent` }, ctx(stranger.id))).toBeNull();
+    expect(await Q.channel({}, { ref: `ama:node:${appMem.urn}:chats:absent` }, ctx(stranger.id))).toBeNull();
     expect(await Q.channel({}, { ref: channel.id }, ctx(stranger.id))).toBeNull();
     await expect(M.updateChannel({}, { ref: address, input: { name: 'x' } }, ctx(stranger.id))).rejects.toThrow();
     await expect(M.deleteChannel({}, { ref: address }, ctx(stranger.id))).rejects.toThrow();

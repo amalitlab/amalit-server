@@ -174,11 +174,11 @@ describe('#3437 item 3: the memory part of the URN comparison', () => {
     const otherId = (await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: `${ORG}:other`, name: 'other', class: 'knowledge' } })).id;
     await db.node.create({ data: { id: generateId(), memoryId: otherId, loc: 'author-task', name: 'Lookalike', isRunnable: true } });
     await expectRefused(
-      create('a', { authoredWith: { task: `hrn:node:${ORG}:other:author-task`, revision: 1 } }),
+      create('a', { authoredWith: { task: `ama:node:${ORG}:other:author-task`, revision: 1 } }),
       'AUTHORING_ATTESTATION_WRONG_TASK',
     );
     expect(await db.node.count({ where: { memoryId, loc: 'a' } })).toBe(0);
-    await create('a', { authoredWith: { task: `hrn:node:${ORG}:mem:author-task`, revision: 1 } });
+    await create('a', { authoredWith: { task: `ama:node:${ORG}:mem:author-task`, revision: 1 } });
     expect(await stored('a')).toMatchObject({ authoredByTask: taskId });
   });
 });
@@ -242,7 +242,7 @@ describe('#3437 item 4: the seams a `carry` context would silently open', () => 
       const first = await create('a', { authoredWith: claim() });
       await tombstone(first.id);
       const run = await runCtx();
-      const args = { urn: `hrn:node:${ORG}:mem:a`, name: 'A', content: 'by run' };
+      const args = { urn: `ama:node:${ORG}:mem:a`, name: 'A', content: 'by run' };
       await expectRefused(amalitCreateNode.execute(run as never, args), 'AUTHORING_ATTESTATION_MISSING');
       expect((await stored('a')).deletedAt).not.toBeNull();
       await amalitCreateNode.execute(run as never, { ...args, authoredWith: claim() });
@@ -255,7 +255,7 @@ describe('#3437 item 4: the seams a `carry` context would silently open', () => 
       const first = await create('files:report', { authoredWith: claim() });
       await tombstone(first.id);
       const run = await runCtx();
-      const args = { urn: `hrn:node:${ORG}:mem:files:report`, filename: 'report.md', content: 'text' };
+      const args = { urn: `ama:node:${ORG}:mem:files:report`, filename: 'report.md', content: 'text' };
       await expect(amalitStoreFile.execute(run as never, args)).rejects.toMatchObject({
         extensions: { code: 'AUTHORING_ATTESTATION_MISSING', role: 'guide', taskAccess: 'READABLE' },
       });
@@ -330,7 +330,7 @@ describe('#3437 item 7: an encrypted no-op, on real ciphertext', () => {
       await db.node.create({ data: { id: generateId(), memoryId: privateId, loc, name: loc, content: 'cat', role, ...stamp } });
     }
     await encryptWithSecret(null, { memoryRef: privateId, dataKey }, ctx());
-    sessionKeyCache.set('seams-3437', privateId, key);
+    sessionKeyCache.set('seams-3437', privateId, key, { memoryClass: 'private' });
   });
 
   const row = (loc: string) => stored(loc, privateId);

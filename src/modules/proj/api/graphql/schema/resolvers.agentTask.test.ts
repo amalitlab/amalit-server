@@ -905,7 +905,7 @@ describe('reads — the App\'s participants, workers included (cor:agt:050:21)',
     expect(owner).toEqual({ kind: 'USER', id: member.id, name: member.handle, urn: null });
     const assignee = await F.AgentTask.assignee(t, {}, ctx(reader.id));
     expect(assignee).toMatchObject({ kind: 'WORKER', id: anne.id, name: 'Anne' });
-    expect(assignee.urn).toMatch(/^hrn:worker:/);
+    expect(assignee.urn).toMatch(/^ama:worker:/);
   });
 });
 

@@ -31,8 +31,8 @@ describe('#8365 item 2: the v2 one-grant payload', () => {
     expect(createHash('sha256').update(bytes).digest('hex')).toBe(c.challengeHex);
   });
 
-  it('v2 is accepted beside both v1 tags; new requests keep pinning amalit v1 until the follow-up flip (#9224 split)', () => {
-    expect(CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION).toBe(GRANT_SIGNATURE_PAYLOAD_V1_AMALIT);
+  it('new requests pin v2 (the follow-up of the #9224 split); both v1 tags stay accepted', () => {
+    expect(CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION).toBe(V2);
     expect([...ACCEPTED_GRANT_SIGNATURE_PAYLOAD_VERSIONS].sort()).toEqual([GRANT_SIGNATURE_PAYLOAD_V1, GRANT_SIGNATURE_PAYLOAD_V1_AMALIT, V2].sort());
   });
 

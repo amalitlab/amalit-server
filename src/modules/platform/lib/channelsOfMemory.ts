@@ -38,6 +38,11 @@ async function softDeleteAll(
     await tx.channel.update({ where: { id: ch.id }, data: { deletedAt: at, deletedBy: actor } });
     await tx.app.updateMany({ where: { defaultChannelId: ch.id }, data: { defaultChannelId: null } });
   }
+  // #6332 A4 (acceptance 14): the values kept with the memory and the values of every chat of it go for good with them.
+  // Loaded when asked, like the lock module above: a static import would put the store's graph (the GraphQL helpers and the
+  // generated client) under the test setup's fill (coldImportGraph8004.test.ts) and ahead of a test's `vi.mock`.
+  const { deleteChatbotValuesOfMemory } = await import('./chatbotValues/store.js');
+  await deleteChatbotValuesOfMemory(tx, memoryId);
   return live.map((ch) => ch.chatRootNodeId);
 }
 
@@ -65,12 +70,21 @@ async function personMemberOtherThan(
   });
 }
 
-/** A merge moves the Channel row itself: same id, so its members, read state and register rows stay with it. */
+/**
+ * A merge moves the Channel row itself: same id, so its members, read state and register rows stay with it. #6332 A5
+ * (QAOG): its chatbot values kept with the memory it leaves move with it, in this transaction, so the chat still reads
+ * them and no row names the memory it left.
+ */
 async function rehome(
   tx: Prisma.TransactionClient,
   { channelId, toMemoryId, actor }: { channelId: string; toMemoryId: string; actor: string | null },
 ): Promise<void> {
+  const [from] = await tx.$queryRaw<Array<{ memory_id: string }>>`SELECT memory_id FROM channels WHERE id = ${channelId} FOR UPDATE`;
+  if (!from) throw new Error(`rehome: Channel ${channelId} is gone; nothing was moved`);
   await tx.channel.update({ where: { id: channelId }, data: { memoryId: toMemoryId, updatedBy: actor } });
+  // Loaded when asked, like the store in `softDeleteAll` (coldImportGraph8004.test.ts).
+  const { moveChatbotValuesOfChat } = await import('./chatbotValues/store.js');
+  await moveChatbotValuesOfChat(tx, { channelId, fromMemoryId: from.memory_id, toMemoryId });
 }
 
 /**

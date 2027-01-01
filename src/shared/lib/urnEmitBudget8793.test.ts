@@ -44,9 +44,9 @@ describe('#8793 (a): emission from stored rows is not counted', () => {
     withUrnTextBudget(100, () => {
       for (let i = 0; i < 2000; i += 1) {
         const node = safeNodeUrnV2Result(MEM, loc(i));
-        expect(node).toEqual({ urn: `hrn:node:${MEM}:${loc(i)}`, fellBack: false });
+        expect(node).toEqual({ urn: `ama:node:${MEM}:${loc(i)}`, fellBack: false });
         // The edge door has no Result form; a fallback is the same string, so the no-log assertion below carries it.
-        expect(safeEdgeUrnV2(MEM, `e${i}`)).toBe(`hrn:edge:${MEM}:e${i}`);
+        expect(safeEdgeUrnV2(MEM, `e${i}`)).toBe(`ama:edge:${MEM}:e${i}`);
       }
       expect(urnTextUsed()).toBe(0);
     });
@@ -72,7 +72,7 @@ describe('#8793 (a): emission from stored rows is not counted', () => {
   it('once client text has spent the budget, an emit still serves its row strictly and logs nothing; the next client read refuses', () => {
     withUrnTextBudget(50, () => {
       expect(() => chargeUrnText('c'.repeat(51))).toThrow(UrnTextBudgetError);
-      expect(safeNodeUrnV2Result(MEM, loc(1))).toEqual({ urn: `hrn:node:${MEM}:${loc(1)}`, fellBack: false });
+      expect(safeNodeUrnV2Result(MEM, loc(1))).toEqual({ urn: `ama:node:${MEM}:${loc(1)}`, fellBack: false });
       expect(() => normalizeUrnForLookup('a:b')).toThrow(UrnTextBudgetError);
     });
     expect(warned()).toEqual([]);
@@ -93,7 +93,7 @@ describe('#8793 (b): safeEmit lets a budget refusal through and never logs it as
 
   it('any other throw from the composer still falls back and warns once (the control for the injection)', () => {
     inject.budgetError = () => new Error('not the budget');
-    expect(safeNodeUrnV2Result(MEM, loc(1))).toEqual({ urn: `hrn:node:${MEM}:${loc(1)}`, fellBack: true });
+    expect(safeNodeUrnV2Result(MEM, loc(1))).toEqual({ urn: `ama:node:${MEM}:${loc(1)}`, fellBack: true });
     expect(warned()).toHaveLength(1);
     expect(warned()[0]).toMatch(NEEDS_REPAIR);
   });
@@ -101,13 +101,13 @@ describe('#8793 (b): safeEmit lets a budget refusal through and never logs it as
 
 describe('#8793: a real bad stored row still warns once and falls back, as before', () => {
   it('an empty edge loc', () => {
-    expect(withUrnTextBudget(1_000_000, () => safeEdgeUrnV2(MEM, ''))).toBe(`hrn:edge:${MEM}:`);
+    expect(withUrnTextBudget(1_000_000, () => safeEdgeUrnV2(MEM, ''))).toBe(`ama:edge:${MEM}:`);
     expect(warned()).toHaveLength(1);
     expect(warned()[0]).toMatch(NEEDS_REPAIR);
   });
 
   it('a doubled colon in a node loc', () => {
-    expect(withUrnTextBudget(1_000_000, () => safeNodeUrnV2Result(MEM, 'a::b'))).toEqual({ urn: `hrn:node:${MEM}:a::b`, fellBack: true });
+    expect(withUrnTextBudget(1_000_000, () => safeNodeUrnV2Result(MEM, 'a::b'))).toEqual({ urn: `ama:node:${MEM}:a::b`, fellBack: true });
     expect(warned()).toHaveLength(1);
     expect(warned()[0]).toMatch(NEEDS_REPAIR);
   });

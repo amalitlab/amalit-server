@@ -5,7 +5,7 @@
  *
  * What must hold for core's endpoint to be safe beside /graphql (the issue's acceptance, Xenophon's CHECKED):
  * - its schema is a part of the whole schema, field for field;
- * - its root fields are core's 43 queries and 79 mutations, and none of auth's 49;
+ * - its root fields are core's 44 queries and 79 mutations, and none of auth's 50;
  * - auth's types it reaches (User, Organization, Role and what they name) come with auth's fields only, and the two
  *   fields core adds to Organization;
  * - what the whole schema has beyond it, on its types, is exactly the fields a module above answers;
@@ -70,7 +70,7 @@ function fieldLines(type: GraphQLNamedType): Map<string, string> {
  * User) and the four those name in turn, without which their fields would not stand (Organization.members is
  * [OrgMember!]!, and so on). Written out: a type that joined or left shows here.
  */
-const AUTH_TYPES_SERVED = ['OrgMember', 'Organization', 'Role', 'SharedOrganization', 'SharedOrganizationsPage', 'User', 'UserOrganizationMembership'];
+const AUTH_TYPES_SERVED = ['OrgMember', 'Organization', 'OrganizationMembersPage', 'RenameServer', 'RenameServerState', 'Role', 'SharedOrganization', 'SharedOrganizationsPage', 'User', 'UserOrganizationMembership'];
 
 /**
  * The fields the whole schema has on core's endpoint's types and the endpoint has not: each is answered by a module
@@ -81,7 +81,8 @@ const AUTH_TYPES_SERVED = ['OrgMember', 'Organization', 'Role', 'SharedOrganizat
 const UPWARD_FIELDS: Record<string, string[]> = {
   Memory: ['agent', 'app', 'appLinksPage'],
   Node: ['actionUrn', 'eventCodeUrn', 'lintWarnings', 'specLint'],
-  Organization: ['agentOrgGrants', 'agents', 'apps', 'exchangeConnections'],
+  // #9342: and the pages of the three lists.
+  Organization: ['agentOrgGrants', 'agentOrgGrantsPage', 'agents', 'agentsPage', 'apps', 'appsPage', 'exchangeConnections'],
   User: ['appMemberships'],
 };
 
@@ -91,7 +92,7 @@ describe("core's manifest", () => {
     expect(graphql.version).toBe('v1');
     expect(graphql.typeDefs).toBe(coreTypeDefs);
     expect(moduleGraphqlPath(moduleManifests.core)).toBe(CORE_PATH);
-    expect(moduleGraphqlPaths(modules)).toEqual(['/auth/v1/graphql', CORE_PATH]);
+    expect(moduleGraphqlPaths(modules)).toEqual(['/auth/v1/graphql', CORE_PATH, '/fed/v1/graphql']);
   });
 
   it("its resolver map holds core's type resolvers as core exports them, Node's guarded map included", () => {
@@ -106,17 +107,17 @@ describe("core's endpoint schema", () => {
   // The whole surface: `whole` is the unpruned schema text, so the switches are on here (they are judged below).
   beforeEach(() => { vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true'); vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'true'); });
 
-  it("has core's 43 queries and 79 mutations, exactly the keys of core's maps, and none of auth's root fields", () => {
+  it("has core's 44 queries and 79 mutations, exactly the keys of core's maps, and none of auth's root fields", () => {
     const schema = own();
     const queries = Object.keys(schema.getQueryType()!.getFields()).sort();
     const mutations = Object.keys(schema.getMutationType()!.getFields()).sort();
-    expect(queries).toHaveLength(43);
+    expect(queries).toHaveLength(44);
     expect(mutations).toHaveLength(79);
     const map = coreGraphql().resolvers as unknown as ResolverMap;
     expect(queries).toEqual(Object.keys(map.Query ?? {}).sort());
     expect(mutations).toEqual(Object.keys(map.Mutation ?? {}).sort());
     const authRoots = [...Object.keys(authMap.Query!), ...Object.keys(authMap.Mutation!)];
-    expect(authRoots).toHaveLength(49);
+    expect(authRoots).toHaveLength(50);
     expect([...queries, ...mutations].filter((name) => authRoots.includes(name))).toEqual([]);
   });
 
@@ -140,7 +141,7 @@ describe("core's endpoint schema", () => {
     for (const name of AUTH_TYPES_SERVED) {
       const mine = [...fieldLines(schema.getType(name)!).keys()].sort();
       const auths = [...fieldLines(authOwn.getType(name)!).keys()];
-      const expected = name === 'Organization' ? [...auths, 'memories', 'subscriptions'].sort() : [...auths].sort();
+      const expected = name === 'Organization' ? [...auths, 'memories', 'memoriesPage', 'subscriptions', 'subscriptionsPage'].sort() : [...auths].sort();
       expect(mine, name).toEqual(expected);
     }
   });
@@ -207,7 +208,7 @@ describe('one resolver for a field, at both endpoints', () => {
     expect(typeof mine.User!.email).toBe('function');
     const core = (coreTypeResolvers as unknown as ResolverMap).Organization!;
     expect(Object.keys(mine.Organization ?? {}).sort()).toEqual([...Object.keys(authMap.Organization!), ...Object.keys(core)].sort());
-    for (const field of ['memories', 'subscriptions']) {
+    for (const field of ['memories', 'subscriptions', 'memoriesPage', 'subscriptionsPage']) {
       expect(mine.Organization![field], `Organization.${field}`).toBe(core[field]);
       expect(mine.Organization![field], `Organization.${field}`).toBe(full.Organization![field]);
     }

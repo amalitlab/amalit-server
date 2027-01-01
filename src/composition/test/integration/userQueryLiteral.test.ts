@@ -158,7 +158,7 @@ describe('users(filter.query) matches the query text literally', () => {
       const [row] = (await users('secret.person@other.test', c)).items;
       expect(row.id).toBe(fx.stranger);
       expect(await field('handle', row, c)).toBe('qqstranger');
-      expect(await field('urn', row, c)).toBe('hrn:user:qqstranger');
+      expect(await field('urn', row, c)).toBe('ama:user:qqstranger');
       expect(await field('githubUsername', row, c)).toBe('qq-gh');
       expect(await field('avatarUrl', row, c)).toBe('https://avatars.example.test/qqstranger.png');
       expect(await field('name', row, c)).toBeNull();

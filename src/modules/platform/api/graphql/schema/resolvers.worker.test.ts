@@ -8,7 +8,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
  * ("Iris") that does attributable work. `castWorker` mints nothing: it casts
  * an EXISTING installed agent under a name, allocating the name against the
  * `workers_app_name_uniq` constraint (the allocation primitive — advance past
- * WORKER_NAME_TAKEN in register mode). Workers retire (name reserved forever);
+ * WORKER_NAME_TAKEN in register mode). Workers retire (the name is free again, #8884);
  * `deleteWorker` is the only removal escape, for a never-used miscast.
  *
  * The auth matrix is tested one case per PRINCIPAL SHAPE
@@ -607,7 +607,7 @@ describe('castWorker — naming (#1050: the register is gone)', () => {
       await cast({ role: 'backend-engineer' });
       expect.fail('expected WORKER_NAME_REQUIRED');
     } catch (e) {
-      expect((e as GraphQLError).message).toMatch(/stays bound to its worker within the App/);
+      expect((e as GraphQLError).message).toMatch(/identity of its worker within the App while that worker is live/);
     }
   });
 
@@ -983,7 +983,7 @@ describe('#1344 — heldWorkers across readable Apps', () => {
       createdAt: new Date('2026-01-03T00:00:00Z'),
     });
 
-    const self = await Q.heldWorkers({}, { userRef: 'hrn:user:held-self' }, ctx(admin.id));
+    const self = await Q.heldWorkers({}, { userRef: 'ama:user:held-self' }, ctx(admin.id));
     expect(self.total).toBe(1);
     expect(self.items[0].id).toBe(first.id);
 
@@ -997,7 +997,7 @@ describe('#1344 — heldWorkers across readable Apps', () => {
     expect(other.total).toBe(2);
     expect(other.items.map((row: { id: string }) => row.id)).not.toContain(second.id);
     expect(other.items).toHaveLength(1);
-    expect(await W.appUrn(other.items[0], {}, ctx(admin.id))).toBe(`hrn:app:${app.urn}`);
+    expect(await W.appUrn(other.items[0], {}, ctx(admin.id))).toBe(`ama:app:${app.urn}`);
 
     const negativeOffset = await Q.heldWorkers(
       {},
@@ -1085,7 +1085,7 @@ describe('#1344 — heldWorkers across readable Apps', () => {
     expect(await W.urn(hidden, {}, ctx(outsider.id))).toContain('visible-identity');
     expect(await W.heldByUserId(hidden, {}, ctx(outsider.id))).toBeNull();
     // #1149: appUrn is a PROFILE field, readable by any signed-in user.
-    expect(await W.appUrn(hidden, {}, ctx(outsider.id))).toMatch(/^hrn:app:/);
+    expect(await W.appUrn(hidden, {}, ctx(outsider.id))).toMatch(/^ama:app:/);
     expect(await Q.heldWorkers({}, { userRef: 'visible-target' }, ctx(outsider.id))).toEqual({
       items: [],
       total: 0,
@@ -1218,7 +1218,7 @@ describe('#1344 — heldWorkers across readable Apps', () => {
     const page = await Q.heldWorkers({}, { userRef: admin.id }, ctx(admin.id));
     const item = page.items.find((row: { id: string }) => row.id === held.id);
     const expected = (resolvers as any).App.urn({ urn: legacy.urn });
-    expect(expected).toBe(`hrn:app:${org.urn}:legacy-team`);
+    expect(expected).toBe(`ama:app:${org.urn}:legacy-team`);
     expect(await W.appUrn(item, {}, ctx(admin.id), { operation: { operation: 'query' } })).toBe(expected);
   });
 

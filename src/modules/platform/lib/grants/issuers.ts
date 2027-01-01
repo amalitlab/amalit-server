@@ -15,8 +15,8 @@ import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.
 import { requirePersonOnlyAct } from '../../../auth/lib/auth/personAsThemselves.js';
 import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireScheduleAdmin } from '../../api/graphql/schema/resolvers.appRun.js';
-import { PLATFORM_ACTIONS, type IssuerRuleKey } from './actions.js';
-import { managesApp, managesAppInOwnRight } from '../auth/appManagement.js';
+import { registeredDefinition, type IssuerRuleKey } from './actions.js';
+import { managesApp, managesOnlyByPlatformRole } from '../auth/appManagement.js';
 import { resolveAppRef } from '../entityRef/appRef.js';
 import { requireSecretReadClientIssuer } from '../secrets/readClientIssuer.js';
 import { MANAGED_MEMORY_SELECT, managesGrantMemory } from './memoryManager.js';
@@ -27,14 +27,14 @@ import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js
  * also needs a manager of that Agent (hadron-internal#135, hrn:node:hadronmemory.com:specs:cor:dmo:050:13), the rule the grant's
  * use already judges (`signerStillEligible`, bootPromptGrant.ts); every other node-specific part is judged there alone.
  */
-async function requireAppManager(ctx: ContextBase, appRef: string, values?: unknown): Promise<void> {
+async function requireAppManagerOf(ctx: ContextBase, appRef: string, values?: unknown): Promise<{ id: string; organizationId: string | null; ownerUserId: string | null }> {
   const { id } = await resolveAppRef(ctx.db, appRef);
   const app = await ctx.db.app.findFirst({ where: { id, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
   if (!app || !(await managesApp(ctx, app, 'grant-give'))) throw authorizationDenied();
   // One id or a list (creation admits both shapes for a node-ref; the use admits one): each named node is judged.
   const sourceNode = valueOf(values, 'sourceNode');
   const ids = (Array.isArray(sourceNode) ? sourceNode : [sourceNode]).filter((x): x is string => typeof x === 'string');
-  if (ids.length === 0) return;
+  if (ids.length === 0) return app;
   // Deleted or not: a restored node would carry the grant with it.
   const nodes = await ctx.db.node.findMany({
     where: { id: { in: ids } }, select: { memory: { select: { ...MANAGED_MEMORY_SELECT, isInstallMemory: true } } },
@@ -42,17 +42,22 @@ async function requireAppManager(ctx: ContextBase, appRef: string, values?: unkn
   for (const { memory } of nodes) {
     if (memory.class === 'system' && !memory.isInstallMemory && !(await managesGrantMemory(ctx, memory))) throw authorizationDenied();
   }
+  return app;
+}
+
+async function requireAppManager(ctx: ContextBase, appRef: string, values?: unknown): Promise<void> {
+  await requireAppManagerOf(ctx, appRef, values);
 }
 
 /**
  * hadron-internal#162 (hrn:node:hadronmemory.com:specs:cor:dmo:050:13): {@link requireAppManager}, and the signer manages the App
- * in their own right, not by a platform role alone.
+ * in their own right, not by a platform role alone. {@link requireAppManagerOf} has already asked `managesApp` for this caller and
+ * App (act `grant-give`) and refused, so only the platform-role half of `managesAppInOwnRight` is left to ask: the same
+ * predicate, without its first `managesApp` call (#9249).
  */
 async function requireAppManagerInOwnRight(ctx: ContextBase, appRef: string, values?: unknown): Promise<void> {
-  await requireAppManager(ctx, appRef, values);
-  const { id } = await resolveAppRef(ctx.db, appRef);
-  const app = await ctx.db.app.findFirst({ where: { id, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
-  if (!app || !(await managesAppInOwnRight(ctx, app))) throw authorizationDenied();
+  const app = await requireAppManagerOf(ctx, appRef, values);
+  if (await managesOnlyByPlatformRole(ctx, app)) throw authorizationDenied();
 }
 
 /** #3998: a gate that depends on what the grant names (one secret) also receives the grant's stored values. */
@@ -138,7 +143,9 @@ export const ISSUER_RULES: Readonly<Record<IssuerRuleKey, IssuerGate>> = {
  * platform admins included. Never answers for a caller it cannot identify.
  */
 export async function requireActionIssuer(ctx: ContextBase, actionName: string, appRef: string, values?: unknown): Promise<void> {
-  const action = PLATFORM_ACTIONS.find((a) => a.name === actionName);
+  // #9262 (QAAI = A): the code list's definition, while the stored row holds the same meaning (`registeredDefinition`), as grant
+  // creation and the ceremony's sentence read it; a lagging row is an unknown action here too.
+  const action = await registeredDefinition(ctx.db, actionName);
   // #3730 item 1: an OWN-property hit on the closed record only — a plain Record lookup would answer an inherited property
   // name ('toString' is a function that never refuses; '__proto__' an object that is not callable), so a rule key that only
   // LOOKS like one must land here as "no gate", exactly like a typo: the action has no issuer and refuses everyone.

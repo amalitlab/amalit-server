@@ -27,7 +27,7 @@ import { getMemberOrgIds } from '../../auth/lib/auth/memberOrgIds.js';
 import { canReadScope } from '../../core/lib/scopes.js';
 import type { RestoredMcpSelection } from './mcpSessionState.js';
 import type { EncryptionKey } from '../../../shared/lib/crypto.js';
-import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
+import { sessionKeyCache, type KeyHolding } from '../../core/lib/sessionKeyCache.js';
 import { sessionNamesOfRequest, toolCalls, trimmedName } from '../../../shared/mcp/sessionNames.js';
 
 export { sessionNamesOfRequest };
@@ -223,8 +223,9 @@ export async function holdKeyOnNamedSession(
   sessionId: string,
   memoryId: string,
   key: EncryptionKey,
+  holding: KeyHolding,
 ): Promise<boolean> {
-  sessionKeyCache.set(sessionId, memoryId, key);
+  sessionKeyCache.set(sessionId, memoryId, key, holding);
   let open: { id: string } | null;
   try {
     open = await db.session.findFirst({ where: { id: sessionId, endedAt: null, deletedAt: null }, select: { id: true } });

@@ -34,6 +34,7 @@ import type { Express, Request } from 'express';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { resolveUserRefOrEmail } from '../lib/entityRef/userRef.js';
 import { issueLoginCode } from './authHandoff.js';
+import { AccountSuspended, assertMayStartSignIn } from '../lib/registry/signInGate.js';
 import { isServerLocalPath } from './server-local-path.js';
 
 /** Landing page when the caller doesn't ask for one. */
@@ -111,6 +112,15 @@ export function mountDevLoginRoutes(app: Express, db: PrismaClient): void {
       ({ id: userId } = await resolveUserRefOrEmail(db, email));
     } catch {
       res.status(404).json({ error: 'No user with that email' });
+      return;
+    }
+
+    // amalit-server#8929: a suspended account may not start a sign-in on a server that blocks, by this door either.
+    try {
+      await assertMayStartSignIn(db, userId);
+    } catch (err) {
+      if (!(err instanceof AccountSuspended)) throw err;
+      res.status(403).json({ error: 'This account is suspended.', code: 'ACCOUNT_SUSPENDED' });
       return;
     }
 

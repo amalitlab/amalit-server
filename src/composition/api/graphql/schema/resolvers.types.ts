@@ -94,7 +94,7 @@ import {
   orgAppOwnerMemberWhere,
   readPrimaryAgentRecordFromEager,
   readAllAgentRecordsFromEager,
-  resolveAppTeamSpaceMemoryIds,
+  resolveAppSharedMemoryId,
 } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.app.js';
 import { defaultAiConfigOf } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.aiConfig.js';
 import { listOrgExchangeConnections } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.connection.js';
@@ -117,11 +117,28 @@ import { isSessionLive, loadLastEventBySession, sessionLapsesAt, sessionState, D
 import type { SessionType } from '../../../../generated/prisma/index.js';
 import { hasBoundAppSession, strictSessionMemoryFilter } from '../../../../modules/platform/lib/auth/sessionPrivacy.js';
 import { projectSessionEventsFor } from '../../../../modules/core/api/graphql/schema/resolvers.usageProjection.js';
+import { createdAtThen, pageArgs, pageEnvelope, pageOfField, sameValueThen } from '../../../../shared/api/graphql/pageBounds.js';
 import { secretFields } from '../../../../modules/platform/api/graphql/schema/resolvers.secret.js';
 
 // Request-local only: a session list computes the event memory set once.
 type SessionEventMemorySet = { ids: string[]; delegatedMemoryId: string | null };
 const sessionEventMemoryReads = new WeakMap<Context, Promise<SessionEventMemorySet>>();
+/**
+ * #1645 / #9342: the rows `Session.events` and `Session.eventsPage` read: the session, if the caller may read it (null if not),
+ * and the filter on its events (its own, with no memory or a memory the session read admits). One function, so the list, the
+ * page and its total cannot disagree.
+ */
+async function sessionEventsScope(ctx: Context, sessionId: string) {
+  const session = await ctx.db.session.findFirst({
+    where: { AND: [{ id: sessionId }, await sessionScopeFilter(ctx)] },
+    select: { id: true, userId: true },
+  });
+  if (!session) return null;
+  const memoryIds = await sessionEventMemoryIds(ctx, sessionId);
+  const where: Prisma.UsageEventWhereInput = { sessionId, OR: [{ memoryId: null }, { memoryId: { in: memoryIds } }] };
+  return { session, where };
+}
+
 function sessionEventMemoryIds(ctx: Context, parentSessionId: string): Promise<string[]> {
   let read = sessionEventMemoryReads.get(ctx);
   if (!read) {
@@ -1364,6 +1381,16 @@ export const typeResolvers = {
         orderBy: { createdAt: 'asc' },
       });
     },
+    /**
+     * #9342 (cor:api:120:04, S6 of #2213): the pages of the App's access lists. Each is the old field itself, called for this
+     * parent at request time and cut into a page (`pageOfField`), so it gives that field's answer and nothing else: the same
+     * rows, null where the field is withheld, an empty page with total 0 where it is empty. Where the field's order has ties
+     * (members: createdAt), the rest of the row's key breaks them; the install lists are already in a total order.
+     */
+    membersPage: pageOfField('members', (): unknown => typeResolvers.App.members, createdAtThen('userId')),
+    appAgentsPage: pageOfField('appAgents', (): unknown => typeResolvers.App.appAgents),
+    agentsPage: pageOfField('agents', (): unknown => typeResolvers.App.agents),
+    attachedMemoriesPage: pageOfField('attachedMemories', (): unknown => typeResolvers.App.attachedMemories),
     memberCount: async (a: { id: string }, _: unknown, ctx: Context) => {
       if (await appRosterWithheld(ctx, a)) return null;
       await primeAppRow(ctx, a.id); // #6293: the gate below reads the row from the request memo
@@ -1395,30 +1422,9 @@ export const typeResolvers = {
      */
     sharedMemory: async (a: { id: string }, _: unknown, ctx: Context) => {
       if (await appMemberOnlyView(ctx, a)) return null; // #5636: the team space is not in the member projection
-      const teamSpaceIds = await resolveAppTeamSpaceMemoryIds(ctx.db, a.id);
-      if (teamSpaceIds.length === 0) return null;
-      const worklogRoot = await ctx.db.node.findFirst({
-        // loc-scope-ok: deliberately spans the App's OWN app-class memories —
-        // the tenant scope is the resolved team-space id set (mirrors
-        // locateWorklogRoot). #1031: resolved rather than filtered, because
-        // LEGACY pre-#723 spaces have no #723 key and are column-identical to
-        // name-addressable createMemoryInApp memories — telling them apart is
-        // a URN match, not a column one.
-        where: {
-          loc: WORKLOG_LOC,
-          deletedAt: null,
-          memoryId: { in: teamSpaceIds },
-        },
-        orderBy: { createdAt: 'asc' },
-        select: { memoryId: true },
-      });
-      const memory = worklogRoot
-        ? await ctx.db.memory.findUnique({ where: { id: worklogRoot.memoryId } })
-        : // Oldest team space wins when no ledger exists yet. The id set is
-          // already createdAt-ordered by the resolver.
-          (teamSpaceIds[0]
-            ? await ctx.db.memory.findUnique({ where: { id: teamSpaceIds[0] } })
-            : null);
+      const sharedId = await resolveAppSharedMemoryId(ctx.db, a.id, WORKLOG_LOC); // #9675: the one pick an ask by App shares
+      if (!sharedId) return null;
+      const memory = await ctx.db.memory.findUnique({ where: { id: sharedId } });
       if (!memory || memory.deletedAt) return null;
       return (await canReadMemoryRecord(ctx, memory)) ? memory : null;
     },
@@ -1629,18 +1635,25 @@ export const typeResolvers = {
      * principal's events are volume only, the caller's own session stays whole (projectSessionEventsFor).
      */
     events: async (s: { id: string }, _: unknown, ctx: Context) => {
-      const session = await ctx.db.session.findFirst({
-        where: { AND: [{ id: s.id }, await sessionScopeFilter(ctx)] },
-        select: { id: true, userId: true },
-      });
-      if (!session) return [];
-      const memoryIds = await sessionEventMemoryIds(ctx, s.id);
-      const rows = await ctx.db.usageEvent.findMany({
-        where: { sessionId: s.id, OR: [{ memoryId: null }, { memoryId: { in: memoryIds } }] },
-        orderBy: { createdAt: 'desc' },
-        take: 50,
-      });
-      return projectSessionEventsFor(ctx, session, rows);
+      const scope = await sessionEventsScope(ctx, s.id);
+      if (!scope) return [];
+      const rows = await ctx.db.usageEvent.findMany({ where: scope.where, orderBy: { createdAt: 'desc' }, take: 50 });
+      return projectSessionEventsFor(ctx, scope.session, rows);
+    },
+    /**
+     * #9342 (cor:api:120:04): every event `events` would read, a page at a time: the same session gate, the same row filter
+     * (`sessionEventsScope`, one function for both) and the same projection, newest first then by id (a total order; the first
+     * 50 are `events`' rows), and `total` the count of that filter. One `count` and one row read per session.
+     */
+    eventsPage: async (s: { id: string }, args: { limit?: number | null; offset?: number | null }, ctx: Context) => {
+      const { take, skip } = pageArgs(args ?? {});
+      const scope = await sessionEventsScope(ctx, s.id);
+      if (!scope) return pageEnvelope([], 0, 0);
+      const [total, rows] = await Promise.all([
+        ctx.db.usageEvent.count({ where: scope.where }),
+        take === 0 ? Promise.resolve([]) : ctx.db.usageEvent.findMany({ where: scope.where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip, take }),
+      ]);
+      return pageEnvelope(projectSessionEventsFor(ctx, scope.session, rows), total, skip);
     },
     outcomeMeta: (session: { outcomeMeta: unknown }) => deserializeJson(session.outcomeMeta),
     /**
@@ -1742,6 +1755,13 @@ export const typeResolvers = {
         });
       },
     }),
+    /**
+     * #9342 (cor:api:120:04): pages of the lists above, each the old field itself (closed by default with it: a closed
+     * organization's field is empty, so its page is empty with total 0), with the rest of the row's key breaking a tie.
+     */
+    agentsPage: pageOfField('agents', (): unknown => typeResolvers.Organization.agents, sameValueThen('name', 'id')),
+    appsPage: pageOfField('apps', (): unknown => typeResolvers.Organization.apps, sameValueThen('name', 'id')),
+    agentOrgGrantsPage: pageOfField('agentOrgGrants', (): unknown => typeResolvers.Organization.agentOrgGrants, createdAtThen('agentId')),
   },
   // ExchangeConnection / SlackConnection have no entry: their only resolvers
   // were timestamp serializers, now handled by the DateTime scalar (#205).
@@ -2021,6 +2041,15 @@ export const typeResolvers = {
         orderBy: { createdAt: 'asc' },
       });
     },
+    /**
+     * #9342 (cor:api:120:04): pages of the Agent's lists, each the old field itself called for this parent (`pageOfField`), so
+     * the same rows for the same caller and a total only of those rows; the rest of the row's key breaks a tie in its order.
+     */
+    memoryItemsPage: pageOfField('memoryItems', (): unknown => typeResolvers.Agent.memoryItems),
+    importsPage: pageOfField('imports', (): unknown => typeResolvers.Agent.imports),
+    importedByPage: pageOfField('importedBy', (): unknown => typeResolvers.Agent.importedBy, sameValueThen('position', 'parentAgentId')),
+    appAgentsPage: pageOfField('appAgents', (): unknown => typeResolvers.Agent.appAgents, createdAtThen('appId')),
+    orgGrantsPage: pageOfField('orgGrants', (): unknown => typeResolvers.Agent.orgGrants, createdAtThen('orgId')),
     // 298: Canonicalize URN on read. Converts legacy single-colon hierarchy
     // to canonical spec-021 double-colon form for both legacy and migrated rows.
     urn: (a: { urn?: string | null }) => {

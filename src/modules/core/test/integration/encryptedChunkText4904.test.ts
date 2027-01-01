@@ -19,7 +19,7 @@ import { embeddingDispatcher } from '../../jobs/embedNodes.js';
 import { upsertChunkVectors } from '../../services/embedding/vectors.js';
 import { backendPid, waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
 import { encryptWithSecret } from '../../../platform/test/encryptMemoryWithSecret.js';
-import { resolvers, type Context as GqlContext } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context as GqlContext } from '../../../../composition/memoryOnly/resolvers.js';
 
 // A pass-through spy: the database trigger would mask a writer that still passes text, so the writer is pinned directly.
 vi.mock('../../services/embedding/vectors.js', async (orig) => {
@@ -85,7 +85,7 @@ async function encryptedMemory(embeddingSource: 'contentChunks' | 'both', name: 
     ctx,
   );
   expect(updated.vectorIndexEncryptedAckAt, 'the risk is acknowledged').not.toBeNull();
-  sessionKeyCache.set('embed5094', memory.id, parseDataKey(generateDataKey().raw.toString('base64')));
+  sessionKeyCache.set('embed5094', memory.id, parseDataKey(generateDataKey().raw.toString('base64')), { memoryClass: 'private' });
   await idle();
   return memory.id;
 }

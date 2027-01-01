@@ -156,7 +156,7 @@ const URN_COST = 117;
 /** Seal every chat message of the memory under a session key, as the encrypted-channel tests of #2980 do. */
 async function seal(): Promise<void> {
   const key = generateDataKey();
-  sessionKeyCache.set('ms-8802', memory.id, key);
+  sessionKeyCache.set('ms-8802', memory.id, key, { memoryClass: 'private' });
   await db.memory.update({ where: { id: memory.id }, data: { isEncrypted: true } });
   for (const m of await db.node.findMany({ where: { memoryId: memory.id, nodeType: 'chat-message' } })) {
     const enc = encryptNodeFieldsWithKey({ content: m.content ?? null, data: (m.data ?? null) as unknown }, key);

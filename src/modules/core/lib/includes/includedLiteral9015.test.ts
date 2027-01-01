@@ -138,7 +138,7 @@ describe('#9015 part 2: the includer\'s render does not reach into a literal nod
     const sealed = (await db.memory.create({
       data: { id: generateId(), class: 'system', name: 'sealed', urn: `lit-${n}.example:sealed`, organizationId: orgId, isEncrypted: true },
     })).id;
-    sessionKeyCache.set(generateId(), sealed, generateDataKey());
+    sessionKeyCache.set(generateId(), sealed, generateDataKey(), { memoryClass: 'private' });
     try {
       const info = { id: sealed, isEncrypted: true };
       const fields = encryptNodeFields({ content: 'r {{name}}', data: { appRunId: 'run-1' } }, info);
@@ -158,6 +158,10 @@ describe('#9015: restoring held bodies refuses a placeholder it did not place (A
     expect(() => restoreLiteralBodies('a \u0001G\u00010 b', held)).toThrow(/unbalanced/);
     expect(() => restoreLiteralBodies('a \u0001G\u00017\u0001G\u0001 b', held)).toThrow(/names no body/);
     expect(() => restoreLiteralBodies('a \u0001G\u0001x\u0001G\u0001 b', held)).toThrow(/names no body/);
+    // #9101 item 2: the index is digits only. An empty one would read as body 0 (`Number('')`), and so would ' 0' and '+0'.
+    for (const index of ['', ' 0', '+0', '-1', '0x0', '1.5', '0 ', '\u0660']) {
+      expect(() => restoreLiteralBodies(`a \u0001G\u0001${index}\u0001G\u0001 b`, held), JSON.stringify(index)).toThrow(/names no body/);
+    }
   });
 });
 
@@ -205,7 +209,7 @@ describe('#9015 part 3 of the write: the cycle walk stops at a literal node', ()
     const sealed = (await db.memory.create({
       data: { id: generateId(), class: 'system', name: 'sealed-w', urn: `lit-${n}.example:sealed-w`, organizationId: orgId, isEncrypted: true },
     })).id;
-    sessionKeyCache.set(generateId(), sealed, generateDataKey());
+    sessionKeyCache.set(generateId(), sealed, generateDataKey(), { memoryClass: 'private' });
     try {
       const fields = encryptNodeFields({ content: 'back {{> w}}', data: { appRunId: 'run-1' } }, { id: sealed, isEncrypted: true });
       await put('w', 'plain', {}, sealed);

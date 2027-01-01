@@ -19,6 +19,7 @@ import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorized
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { Prisma, type RegisterEntry } from '../../../../../generated/prisma/index.js';
 import { type Context, type ContextBase, getAccessibleMemoryIds, resolveOrgScope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
@@ -82,20 +83,17 @@ async function withRegisterOwnerWrite<T>(
   return withAuthorizedTx(ctx, anchors, txCtx => requireRegisterOwnerWrite(txCtx, owner), write, { lockMode: 'exclusive' });
 }
 
-export const registerQueries = {
-  registerEntry: async (_: unknown, { ref }: { ref: string }, ctx: Context) => readableEntry(ctx, ref),
-
-  /**
-   * Spec 049 Phase 6 — an attendee's resolved register. Gated on App
-   * participation (the Worker's App, or the given App) — the same gate the
-   * Worker's briefing sits behind; anything foreign or nonexistent is an
-   * empty list, never an oracle.
-   */
-  attendeeRegister: async (
-    _: unknown,
-    { workerRef, agentRef, appRef }: { workerRef?: string | null; agentRef?: string | null; appRef?: string | null },
-    ctx: Context,
-  ) => {
+/**
+ * The gate and the rows of `attendeeRegister` and `attendeeRegisterPage` (#9341), judged in one place. Without a window it is
+ * the whole register as before; with one, `rows` is that window of the attendee's rows (in the register's own order: the
+ * channel membership's creation, then id) and `total` how many there are. A foreign or nonexistent attendee is the empty
+ * answer, never an oracle.
+ */
+async function readAttendeeRegister(
+  ctx: Context,
+  { workerRef, agentRef, appRef }: { workerRef?: string | null; agentRef?: string | null; appRef?: string | null },
+  paging?: { take: number; skip: number },
+): Promise<{ rows: ReturnType<typeof toGqlRegisterRows>; total: number }> {
     let attendee: RegisterAttendee | null = null;
     let appId: string | null = null;
     if (workerRef?.trim()) {
@@ -109,7 +107,7 @@ export const registerQueries = {
       } catch (e) {
         // #4893/#2975: only a name-resolution failure is the empty answer; a database fault propagates.
         if (!refNamesNothing(e, { ambiguousNamesNothing: true })) throw e;
-        return [];
+        return { rows: [], total: 0 };
       }
     } else if (agentRef?.trim() && appRef?.trim()) {
       // #4893/#2975: only a name-resolution failure is the empty answer; a database fault
@@ -121,19 +119,57 @@ export const registerQueries = {
       const fault = [agentArm, appArm].find((r): r is PromiseRejectedResult =>
         r.status === 'rejected' && !refNamesNothing(r.reason, { ambiguousNamesNothing: true }));
       if (fault) throw fault.reason;
-      if (agentArm.status === 'rejected' || appArm.status === 'rejected') return [];
+      if (agentArm.status === 'rejected' || appArm.status === 'rejected') return { rows: [], total: 0 };
       attendee = { agentId: agentArm.value.id, appId: appArm.value.id };
       appId = appArm.value.id;
     } else {
       throw new GraphQLError('Pass workerRef, or agentRef with appRef.', { extensions: { code: 'BAD_USER_INPUT' } });
     }
-    if (!attendee || !appId) return [];
+    if (!attendee || !appId) return { rows: [], total: 0 };
     const app = await ctx.db.app.findFirst({ where: { id: appId, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
-    if (!app) return [];
+    if (!app) return { rows: [], total: 0 };
     const admitted = ctx.userId ? await isAppParticipant(ctx, app) : ctx.appId === app.id;
-    if (!admitted) return [];
-    const view = await resolveRegister(ctx.db, { attendee, actor: ctx, accessActor: 'ATTENDEE' });
-    return view ? toGqlRegisterRows(view) : [];
+    if (!admitted) return { rows: [], total: 0 };
+    if (!paging) {
+      const view = await resolveRegister(ctx.db, { attendee, actor: ctx, accessActor: 'ATTENDEE' });
+      const rows = view ? toGqlRegisterRows(view) : [];
+      return { rows, total: rows.length };
+    }
+    // The page: the attendee's rows are collected once, counted, and only the page's rows are resolved (channel, standing, cursor).
+    const collected = await collectRegisterRows(ctx.db, attendee, ctx.sessionId);
+    if (!collected) return { rows: [], total: 0 };
+    const view = await resolveRegister(ctx.db, { attendee, actor: ctx, accessActor: 'ATTENDEE', rows: collected.rows.slice(paging.skip, paging.skip + paging.take) });
+    return { rows: view ? toGqlRegisterRows(view) : [], total: collected.rows.length };
+}
+
+export const registerQueries = {
+  registerEntry: async (_: unknown, { ref }: { ref: string }, ctx: Context) => readableEntry(ctx, ref),
+
+  /**
+   * Spec 049 Phase 6 — an attendee's resolved register. Gated on App
+   * participation (the Worker's App, or the given App) — the same gate the
+   * Worker's briefing sits behind; anything foreign or nonexistent is an
+   * empty list, never an oracle.
+   */
+  attendeeRegister: async (
+    _: unknown,
+    args: { workerRef?: string | null; agentRef?: string | null; appRef?: string | null },
+    ctx: Context,
+  ) => (await readAttendeeRegister(ctx, args)).rows,
+
+  /**
+   * #9341 (#2213 S5, cor:api:120:04): `attendeeRegister` as a page: the same gate, the same rows in the same order, with the real
+   * total (the rows the caller may see, one per Channel). The register is put together in memory, so a page bounds the answer and
+   * the per-row resolution, not the collection of the attendee's rows.
+   */
+  attendeeRegisterPage: async (
+    _: unknown,
+    args: { workerRef?: string | null; agentRef?: string | null; appRef?: string | null; limit?: number | null; offset?: number | null },
+    ctx: Context,
+  ) => {
+    const paging = pageArgs(args);
+    const { rows, total } = await readAttendeeRegister(ctx, args, paging);
+    return pageEnvelope(rows, total, paging.skip);
   },
 
   registerEntries: async (

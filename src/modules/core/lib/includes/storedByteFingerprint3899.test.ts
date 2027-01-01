@@ -33,7 +33,7 @@ beforeEach(async () => {
 
 describe('stored-byte fingerprint (#3899)', () => {
   const sealedBytes = () => {
-    sessionKeyCache.set('fp3899-sealed', memory.id, generateDataKey());
+    sessionKeyCache.set('fp3899-sealed', memory.id, generateDataKey(), { memoryClass: 'private' });
     const sealed = encryptNodeFields({ content: 'secret {{> nowhere}}' }, { id: memory.id, isEncrypted: true });
     sessionKeyCache.clear();
     return sealed.content as string;

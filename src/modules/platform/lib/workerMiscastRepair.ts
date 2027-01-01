@@ -151,9 +151,9 @@ async function encryptedHistoryMayReference(db: Reader, worker: { id: string }, 
  * un-retires a worker, MUST revisit this predicate (an explicit discriminator column is the durable form, #4312 follow-up).
  * #8876 is such a path: a reinstall revives a Worker its uninstall retired (`reconcileInstallWorkers`). The tickers that
  * retirement ended then fall outside the window (the Worker is no longer retired), so they read as history and a delete of
- * the revived Worker refuses WORKER_IN_USE: loud, never a removal; the follow-up of amalit-server#8920 records it.
- * So retirement's own
- * bookkeeping cannot make a retired, never-used casting undeletable, while a ticker deleted before the retirement stays
+ * the revived Worker refuses WORKER_IN_USE: loud, never a removal. That refusal is the decided behaviour (amalit-server#9112,
+ * QAMT = document): deleting a revived Worker whose retirement ended generated tickers refuses WORKER_IN_USE, and this
+ * predicate is not widened for it. So retirement's own bookkeeping cannot make a retired, never-used casting undeletable, while a ticker deleted before the retirement stays
  * history (#2024), and an edit (`edited_at`), a delivered tick or another worker's subscription still refuse.
  */
 export async function removableGeneratedTickerIds(db: Reader, workerId: string): Promise<string[]> {

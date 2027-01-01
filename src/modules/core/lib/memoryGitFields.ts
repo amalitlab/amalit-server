@@ -27,3 +27,16 @@ export function assertMemoryGitFieldsMayBeStored(fields: MemoryGitFields): void 
   const refusal = coreNeeds.use('memoryGitFields')(fields);
   if (refusal) throw new GraphQLError(refusal.message, { extensions: { code: CODE_OF[refusal.field] } });
 }
+
+/**
+ * Whether a memory has a Git mirror binding: any of the columns a mirror is configured by. One list, read by the transfer
+ * blocker ("Git mirror binding", `resolvers.mutation.memoryTransfer.ts`) and by #6909's refusals (no binding on an
+ * encrypted `personal` memory, `resolvers.mutation.memory.ts`), so the two cannot drift (#9384, from #9257's seat
+ * finding F14).
+ */
+export function hasGitMirrorBinding(memory: {
+  source: string | null; sourceTokenEncrypted: string | null; sourceTokenExpiresAt: Date | null; readBranch: string | null; writeBranch: string | null;
+}): boolean {
+  return memory.source !== null || memory.sourceTokenEncrypted !== null || memory.sourceTokenExpiresAt !== null ||
+    memory.readBranch !== null || memory.writeBranch !== null;
+}

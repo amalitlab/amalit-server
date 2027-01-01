@@ -14,9 +14,23 @@ import { TYPEDEFS_PATHS, scanClaims, staticTypeDefs } from './audit-sdl-claims23
 
 const root = join(__dirname, '..');
 const script = join(root, 'scripts/audit-sdl-claims2301.mjs');
-const audit = (cwd: string, ref: string) => spawnSync(process.execPath, [script, ref], { cwd, encoding: 'utf8', maxBuffer: 256 << 20 });
+// `spawnSync` blocks the worker, so vitest's own timeout cannot fire while a child runs: a hung audit would hang the file. The child gets its
+// own limit, under the describe's 30 s, so a hang is killed and the assertions on its exit status fail.
+const SPAWN_LIMIT_MS = 25_000;
+const audit = (cwd: string, ref: string) => spawnSync(process.execPath, [script, ref], { cwd, encoding: 'utf8', maxBuffer: 256 << 20, timeout: SPAWN_LIMIT_MS });
+// #9413: the same limit on the plain `git` helpers (the 1 MiB test and the pre-move test run `git` in a temp repository): a hung `git`
+// is killed at the limit, its `status` is null and the assertions on it fail, where it would otherwise block the worker for good.
+const GIT_IDENT = ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false'];
+const gitWithLimit = (timeout: number) => (cwd: string, a: string[], env?: NodeJS.ProcessEnv) =>
+  spawnSync('git', [...GIT_IDENT, ...a], { cwd, encoding: 'utf8', timeout, ...(env ? { env } : {}) });
+const runGit = gitWithLimit(SPAWN_LIMIT_MS);
 
-describe('#6160 SDL claims audit: both layouts', () => {
+// #9379: an explicit budget, on the describe. Three tests here do real process work with `spawnSync` (the HEAD audit; the 1 MiB SDL,
+// three `git` and one audit; the pre-move test, six `git` and two audits, each audit a cold `node` that loads typescript and graphql).
+// Idle cost: 576 ms for the slowest, about 450 ms for the 1 MiB test. On a saturated CI shard the pre-move test took 5568 ms, over the
+// 5 s default, because every spawned process started slowly (process start-up, not compute). 30 s is about 50 times the idle cost of the
+// slowest test and still far below a hang: a ceiling, not a mask (the assertions are untouched; a hung audit is killed at 25 s by its own spawn limit and fails).
+describe('#6160 SDL claims audit: both layouts', { timeout: 30_000 }, () => {
   it('at this checkout\'s HEAD it audits the whole SDL: every module\'s part, the interpolated constants filled in', () => {
     const r = audit(root, 'HEAD');
     expect(r.status, r.stderr).toBe(0);
@@ -24,7 +38,7 @@ describe('#6160 SDL claims audit: both layouts', () => {
     expect(out.count).toBe(out.rows.length);
     expect(new Set(out.rows.map((x) => x.path))).toEqual(new Set([
       'src/shared/api/graphql/schema/typeDefs.ts', 'src/composition/api/graphql/schema/typeDefs.ts', 'src/modules/auth/api/graphql/schema/typeDefs.ts',
-      'src/modules/core/api/graphql/schema/typeDefs.ts',
+      'src/modules/core/api/graphql/schema/typeDefs.ts', 'src/modules/fed/api/graphql/schema/typeDefs.ts',
     ]));
     expect(out.rows.filter((x) => x.text.includes('${'))).toEqual([]);
   });
@@ -79,7 +93,7 @@ describe('#6160 SDL claims audit: both layouts', () => {
       const fields = Array.from({ length: 30_000 }, (_, i) => `  "Plain field with a long enough description to fill the file." f${i}: String`);
       mkdirSync(join(dir, 'src/composition/api/graphql/schema'), { recursive: true });
       writeFileSync(join(dir, 'src/composition/api/graphql/schema/typeDefs.ts'), `export const typeDefs = \`type Query {\n  "Only last." last: String\n${fields.join('\n')}\n}\`;\n`);
-      const g = (...a: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, encoding: 'utf8' });
+      const g = (...a: string[]) => runGit(dir, a);
       g('init', '-q'); g('add', '-A'); g('commit', '-qm', 'big');
       expect(Number(g('cat-file', '-s', 'HEAD:src/composition/api/graphql/schema/typeDefs.ts').stdout)).toBeGreaterThan(1 << 20);
       const r = audit(dir, 'HEAD');
@@ -93,8 +107,8 @@ describe('#6160 SDL claims audit: both layouts', () => {
   it('in one repository, a pre-move commit and a post-move commit each read their own path', () => {
     const dir = mkdtempSync(join(tmpdir(), 'claims6160-'));
     const git = (...a: string[]) => {
-      const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, encoding: 'utf8' });
-      expect(r.status, `git ${a.join(' ')}: ${r.stderr}`).toBe(0);
+      const r = runGit(dir, a);
+      expect(r.status, `git ${a.join(' ')}: ${r.stderr}${r.error ? ` (${r.error.message})` : ''}`).toBe(0);
       return r.stdout.trim();
     };
     const put = (rel: string, field: string) => {
@@ -113,6 +127,23 @@ describe('#6160 SDL claims audit: both layouts', () => {
       expect(coords('HEAD')).toEqual(['Query.after']);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('#9413: a hung `git` is killed at the spawn limit and fails, it does not hang the file', () => {
+    const bin = mkdtempSync(join(tmpdir(), 'claims6160-hung-git-'));
+    try {
+      // A `git` that never returns, first on the PATH: the helper must be the thing that ends it.
+      writeFileSync(join(bin, 'git'), '#!/bin/sh\nexec sleep 20\n', { mode: 0o755 });
+      const started = Date.now();
+      const r = gitWithLimit(300)(bin, ['status'], { ...process.env, PATH: `${bin}:${process.env.PATH}` });
+      expect(r.error, 'the child was not killed by its spawn limit').toMatchObject({ code: 'ETIMEDOUT' });
+      expect(r.status).toBeNull();
+      expect(Date.now() - started).toBeLessThan(10_000);
+      // The default limit is the audit's own, so the helpers and `audit()` cannot drift apart.
+      expect(SPAWN_LIMIT_MS).toBe(25_000);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
     }
   });
 });

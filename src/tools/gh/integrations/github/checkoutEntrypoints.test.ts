@@ -32,6 +32,10 @@ vi.mock('node:fs', async original => ({ ...(await original<typeof import('node:f
 vi.mock('./githubApp.js', () => ({ getInstallationToken: vi.fn(async () => 'fixture-token'), toHttpsUrl: (source: string) => source }));
 
 const SOURCE = 'https://github.com/synthetic/checkout-fixture.git';
+// #9528: every case here runs real git (the bare repo in beforeEach, `publishFixture`, the adapters). Measured alone on one
+// pinned CPU, a case takes 0.2-0.5 s; with 5, 10, 20 and 40 busy loops on that CPU the slowest takes 2.7, 6.8, 7.3 and 10.3 s,
+// and a loaded CI shard ran 'sync protects refused sidecar source' for 8.3 s. 60 s is the budget for a file that is slow, not hung.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const env = vi.hoisted(() => ({ root: '', bare: '', failCloneRestore: false }));
 vi.mock('../../../../shared/config.js', async original => ({
   ...(await original<typeof import('../../../../shared/config.js')>()),

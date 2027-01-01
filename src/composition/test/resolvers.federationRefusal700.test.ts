@@ -4,7 +4,8 @@
  * stripped back to the local URN. Legacy `@handle` / `user:handle` owner forms are not the suffix and keep their answer.
  */
 import { ApolloServer } from '@apollo/server';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FakeRegistry } from '@amalit/registry-client/fake';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
@@ -12,6 +13,9 @@ import { normalizeUrnForLookup, parseUrn, parseUrnInput } from '../../shared/lib
 import { formatGraphQLError } from '../../modules/core/api/graphql/formatError.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { authNeeds } from '../../modules/auth/needs.js';
+import { setRegistryClientForTests } from '../../modules/fed/lib/registryClient.js';
+import { fillFedSlots } from '../../modules/fed/fill.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 beforeAll(() => server.start());
@@ -50,48 +54,78 @@ const FEDERATED = [
   'hrn:node:nobody.test:nomem:loc@other.example',
 ];
 
-describe('node(ref:) on a federated URN (#700)', () => {
-  it.each(FEDERATED)('%s is refused FEDERATION_NOT_SUPPORTED and returns no node', async (ref) => {
-    const result = await readNode(ref);
-    expect(result.data?.node ?? null).toBeNull();
-    expect(result.errors?.[0]?.extensions).toMatchObject({ code: 'FEDERATION_NOT_SUPPORTED', reason: 'federation-not-supported' });
-    expect(result.errors![0]!.message).toMatch(/[Ff]ederation is not supported yet/);
-    // #5168: the refusal never quotes what the caller typed.
-    expect(JSON.stringify(result.errors)).not.toContain('other.example');
+// #8928 (S12): the refusal is the same on a server that has joined a registry, and asks the registry nothing.
+const realFetch = globalThis.fetch;
+const MODES = ['island', 'registry'] as const;
+
+describe.each(MODES)('%s', (mode) => {
+  let fake: FakeRegistry;
+  beforeEach(async () => {
+    fake = new FakeRegistry();
+    globalThis.fetch = fake.fetch;
+    if (mode === 'registry') {
+      const { privateJwk, kid } = await fake.addServer({ id: 'eu' });
+      vi.stubEnv('REGISTRY_URL', fake.url);
+      vi.stubEnv('REGISTRY_SERVER_ID', 'eu');
+      vi.stubEnv('REGISTRY_SERVER_KEYRING', JSON.stringify([{ ...privateJwk, kid }]));
+    } else {
+      for (const name of ['REGISTRY_URL', 'REGISTRY_SERVER_ID', 'REGISTRY_SERVER_KEYRING']) vi.stubEnv(name, undefined);
+    }
+    setRegistryClientForTests(null);
+    fillFedSlots();
+    expect(authNeeds.use('registryMode')()).toBe(mode);
+  });
+  afterEach(() => {
+    expect(fake.calls()).toEqual([]);
+    globalThis.fetch = realFetch;
+    vi.unstubAllEnvs();
+    setRegistryClientForTests(null);
+    fillFedSlots();
   });
 
-  it('the same code answers another door that takes a URN (the shared error adapter)', async () => {
-    const result = await run('query($ref: ID!) { memory(ref: $ref) { urn } }', { ref: 'hrn:mem:acme.test:mem@other.example' });
-    expect(result.errors?.[0]?.extensions?.code).toBe('FEDERATION_NOT_SUPPORTED');
-  });
-});
+  describe('node(ref:) on a federated URN (#700)', () => {
+    it.each(FEDERATED)('%s is refused FEDERATION_NOT_SUPPORTED and returns no node', async (ref) => {
+      const result = await readNode(ref);
+      expect(result.data?.node ?? null).toBeNull();
+      expect(result.errors?.[0]?.extensions).toMatchObject({ code: 'FEDERATION_NOT_SUPPORTED', reason: 'federation-not-supported' });
+      expect(result.errors![0]!.message).toMatch(/[Ff]ederation is not supported yet/);
+      // #5168: the refusal never quotes what the caller typed.
+      expect(JSON.stringify(result.errors)).not.toContain('other.example');
+    });
 
-describe('what the federation refusal leaves unchanged (#700)', () => {
-  it('a plain URN still reads the node', async () => {
-    const result = await readNode('hrn:node:acme.test:mem:loc');
-    expect(result.errors).toBeUndefined();
-    expect(result.data?.node).toEqual({ loc: 'loc' });
-  });
-
-  it.each([
-    'hrn:node:@holger::mem::loc',
-    'hrn:node:user:holger::mem::loc',
-    // A suffix that is not a dotted hostname is not an instance.
-    'hrn:node:acme.test:mem:ke@y',
-  ])('%s does not get the federation code', async (ref) => {
-    const result = await readNode(ref);
-    expect(result.errors?.[0]?.extensions?.code).not.toBe('FEDERATION_NOT_SUPPORTED');
+    it('the same code answers another door that takes a URN (the shared error adapter)', async () => {
+      const result = await run('query($ref: ID!) { memory(ref: $ref) { urn } }', { ref: 'hrn:mem:acme.test:mem@other.example' });
+      expect(result.errors?.[0]?.extensions?.code).toBe('FEDERATION_NOT_SUPPORTED');
+    });
   });
 
-  it('a bare loc holding "@" is a loc, not a URN', async () => {
-    const result = await readNode('someone@other.example', 'hrn:mem:acme.test:mem');
-    expect(result.errors).toBeUndefined();
-    expect(result.data?.node).toBeNull();
-  });
+  describe('what the federation refusal leaves unchanged (#700)', () => {
+    it('a plain URN still reads the node', async () => {
+      const result = await readNode('hrn:node:acme.test:mem:loc');
+      expect(result.errors).toBeUndefined();
+      expect(result.data?.node).toEqual({ loc: 'loc' });
+    });
 
-  it('legacy owner forms normalize as before, and a malformed atom keeps its own reason', () => {
-    expect(normalizeUrnForLookup(parseUrnInput('hrn:memory:@holger::notes').value)).toBe('@holger:notes');
-    expect(normalizeUrnForLookup(parseUrnInput('hrn:memory:user:holger::notes').value)).toBe('user:holger:notes');
-    expect(() => parseUrn('hrn:mem:a@b:slug')).toThrow(expect.objectContaining({ reason: expect.not.stringMatching('federation') }));
+    it.each([
+      'hrn:node:@holger::mem::loc',
+      'hrn:node:user:holger::mem::loc',
+      // A suffix that is not a dotted hostname is not an instance.
+      'hrn:node:acme.test:mem:ke@y',
+    ])('%s does not get the federation code', async (ref) => {
+      const result = await readNode(ref);
+      expect(result.errors?.[0]?.extensions?.code).not.toBe('FEDERATION_NOT_SUPPORTED');
+    });
+
+    it('a bare loc holding "@" is a loc, not a URN', async () => {
+      const result = await readNode('someone@other.example', 'hrn:mem:acme.test:mem');
+      expect(result.errors).toBeUndefined();
+      expect(result.data?.node).toBeNull();
+    });
+
+    it('legacy owner forms normalize as before, and a malformed atom keeps its own reason', () => {
+      expect(normalizeUrnForLookup(parseUrnInput('hrn:memory:@holger::notes').value)).toBe('@holger:notes');
+      expect(normalizeUrnForLookup(parseUrnInput('hrn:memory:user:holger::notes').value)).toBe('user:holger:notes');
+      expect(() => parseUrn('hrn:mem:a@b:slug')).toThrow(expect.objectContaining({ reason: expect.not.stringMatching('federation') }));
+    });
   });
 });

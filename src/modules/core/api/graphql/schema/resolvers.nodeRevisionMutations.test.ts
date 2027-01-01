@@ -15,7 +15,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 import { composeNodeRevUrn } from '../../../lib/entityRef/nodeRevRef.js';
 
 let org: { id: string; urn: string };
@@ -233,7 +233,7 @@ describe('nodeRevision query (#617 Display)', () => {
     await db.nodeRevision.update({ where: { id: v2.id }, data: { editedBy: editor.id } });
     const parent = await db.nodeRevision.findUniqueOrThrow({ where: { id: v2.id } });
     const res = await resolvers.NodeRevision.editedByUser(parent, null, adminCtx());
-    expect(res).toEqual({ handle: 'nvm-editor', urn: 'hrn:user:nvm-editor' });
+    expect(res).toEqual({ handle: 'nvm-editor', urn: 'ama:user:nvm-editor' });
     // Never exposes name/email — the type has no such fields.
     expect(res).not.toHaveProperty('name');
     expect(res).not.toHaveProperty('email');
@@ -254,7 +254,7 @@ describe('nodeRevision query (#617 Display)', () => {
   it('resolves the editor with its handle', async () => {
     const editor = await db.user.create({ data: { githubId: 7302, githubUsername: 'nvm', roles: ['READER'] } });
     const res = await resolvers.NodeRevision.editedByUser({ editedBy: editor.id }, null, adminCtx());
-    expect(res).toMatchObject({ handle: editor.handle, urn: `hrn:user:${editor.handle}` });
+    expect(res).toMatchObject({ handle: editor.handle, urn: `ama:user:${editor.handle}` });
   });
 
   it('returns null for a snapshot captured in a memory the caller cannot read (moved-node leak)', async () => {

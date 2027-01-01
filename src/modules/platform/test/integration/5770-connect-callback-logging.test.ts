@@ -30,19 +30,22 @@ vi.mock('../../lib/emailClient.js', async (importOriginal) => ({
   subscribeToolFolder: vi.fn(async () => ({})),
 }));
 
-/** The re-check arm's role read fails ONCE when armed (an operational fault, not a refusal); otherwise the real one. */
+/**
+ * The re-check arm's role read fails ONCE when armed (an operational fault, not a refusal); otherwise the real one. Since
+ * amalit-server#9623 the callback reads the roles with the suspension flag (`getCurrentPrincipal`), so that is the read failed.
+ */
 const recheck = vi.hoisted(() => ({ failNext: false }));
 vi.mock('../../../auth/middleware/auth.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../auth/middleware/auth.js')>();
   return {
     ...actual,
-    getCurrentUserRoles: (async (...args: Parameters<typeof actual.getCurrentUserRoles>) => {
+    getCurrentPrincipal: (async (...args: Parameters<typeof actual.getCurrentPrincipal>) => {
       if (recheck.failNext) {
         recheck.failNext = false;
         throw new Error('RECHECK-DB-DOWN connection to 10.0.0.9:5432 refused');
       }
-      return actual.getCurrentUserRoles(...args);
-    }) as typeof actual.getCurrentUserRoles,
+      return actual.getCurrentPrincipal(...args);
+    }) as typeof actual.getCurrentPrincipal,
   };
 });
 
@@ -50,6 +53,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { issueExchangeStartNonce } from '../../../auth/auth/authHandoff.js';
 import { createToolConnection, deleteToolConnection } from '../../lib/emailClient.js';
+import { chatToolTeardownIdle } from '../../lib/chatToolTeardown.js';
 import { confirmConnect } from '../../../../shared/test/connectInterstitial.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
@@ -357,6 +361,7 @@ describe('item 5: coverage', () => {
     const res = await callback('code=c');
     expect(new URL(res.headers.get('location')!).searchParams.get('exchangeError')).toBe('server_error');
     expect(createToolConnection).toHaveBeenCalledTimes(1);
+    await chatToolTeardownIdle(); // #6917: the tool delete is the recorded intent's first attempt, after the commit
     expect(deleteToolConnection).toHaveBeenCalledWith('gmail', 'tool-conn-orphan-5770');
     expect(internalFaultLines()).toHaveLength(1);
     expect(await db.exchangeConnection.count()).toBe(0);

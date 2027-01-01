@@ -10,7 +10,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { generateDataKey } from '../../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../sessionKeyCache.js';
 import { encryptNodeFields } from '../nodeCrypto.js';
-import { assertIncludesWritable, includeRefusalCode } from './writeIncludes.js';
+import { assertIncludesWritable, dropIncludeEdgesIfLiteral, includeRefusalCode, syncDerivedIncludesEdges } from './writeIncludes.js';
 
 let orgId: string;
 let memoryId: string;
@@ -51,7 +51,7 @@ describe('assertIncludesWritable and the stored row (#9105)', () => {
     const sealed = (await db.memory.create({
       data: { id: generateId(), class: 'system', name: 'sealed', urn: `w9105-${n}.example:sealed`, organizationId: orgId, isEncrypted: true },
     })).id;
-    sessionKeyCache.set(generateId(), sealed, generateDataKey());
+    sessionKeyCache.set(generateId(), sealed, generateDataKey(), { memoryClass: 'private' });
     try {
       const enc = encryptNodeFields({ content: 'x', data: { appRunId: 'run-1' } }, { id: sealed, isEncrypted: true });
       await put('stamped', { content: enc.content, data: enc.data }, sealed);
@@ -62,5 +62,43 @@ describe('assertIncludesWritable and the stored row (#9105)', () => {
       await put('sealedrec', { nodeType: 'record' }, sealed);
       expect(await check('sealedrec', { rowIsWritten: true }, sealed)).toEqual({ tags: [], code: null });
     } finally { sessionKeyCache.clear(); }
+  });
+});
+
+describe('storedRowIsLiteral and dropIncludeEdgesIfLiteral, the branches around the stamp (#9203)', () => {
+  it('#9203 item 1: an encrypted run stamp that will not open (another key) takes the strict reading: not literal, every check runs', async () => {
+    const sealed = (await db.memory.create({
+      data: { id: generateId(), class: 'system', name: 'sealed2', urn: `w9105-${n}.example:sealed2`, organizationId: orgId, isEncrypted: true },
+    })).id;
+    try {
+      sessionKeyCache.set(generateId(), sealed, generateDataKey(), { memoryClass: 'private' });
+      const enc = encryptNodeFields({ content: 'x', data: { appRunId: 'run-1' } }, { id: sealed, isEncrypted: true });
+      await put('stamped', { content: enc.content, data: enc.data }, sealed);
+      // Control: with the key it was sealed with, the stamp opens and the row is literal.
+      expect(await check('stamped', { rowIsWritten: true }, sealed)).toEqual({ tags: [], code: null });
+      // A key is present but it is not the one that sealed the row: the open fails, and the answer is "not literal".
+      sessionKeyCache.clear();
+      sessionKeyCache.set(generateId(), sealed, generateDataKey(), { memoryClass: 'private' });
+      expect((await check('stamped', { rowIsWritten: true }, sealed)).code).toBe('INCLUDE_TARGET_UNAVAILABLE');
+    } finally { sessionKeyCache.clear(); }
+  });
+
+  it('#9203 item 2: dropIncludeEdgesIfLiteral drops a literal node\'s derived edges and keeps a page\'s (control)', async () => {
+    await put('target');
+    const tagged = async (loc: string, extra: Record<string, unknown> = {}) => {
+      const row = await put(loc, { content: 't {{> target}}', ...extra });
+      const tags = await assertIncludesWritable(db as never, row as never, 't {{> target}}', [memoryId]);
+      await syncDerivedIncludesEdges(db as never, row as never, tags, [memoryId]);
+      return row;
+    };
+    const edges = (id: string) => db.edge.count({ where: { sourceId: id, governedKind: 'INCLUDE' } });
+    const page = await tagged('page');
+    expect(await edges(page.id)).toBe(1);
+    await dropIncludeEdgesIfLiteral(db as never, page as never);
+    expect(await edges(page.id), 'a page keeps its derived edges').toBe(1);
+    // The same node retyped to a record: its edges go.
+    await db.node.update({ where: { id: page.id }, data: { nodeType: 'record' } });
+    await dropIncludeEdgesIfLiteral(db as never, page as never);
+    expect(await edges(page.id)).toBe(0);
   });
 });

@@ -14,6 +14,12 @@
  *     revision snapshot's `editedBy*`.
  *
  * Outside any holder (system jobs, scripts) the actor is "nobody": both null.
+ *
+ * #9384 (from #9257's seat finding P3-3, cor:sec:040:02): "outside a request" means STARTED outside one. Work a request
+ * starts and does not await (`setImmediate`, a `void` promise) inherits this holder, and with it `keyOwnerUserId`, so
+ * it is served the owner's held personal key. Work that may act for anyone but the request's own caller opens its own
+ * scope first: {@link runAsSystem} (nobody), or {@link runAsActor} with the actor it acts as. The `node.written` local
+ * handlers do (`modules/core/lib/events/nodeWritten.ts`, pinned in `encryptedPersonalHardening9384.test.ts`).
  */
 
 import { AsyncLocalStorage } from 'async_hooks';
@@ -37,6 +43,14 @@ export type RequestActor = {
    * Absent everywhere else.
    */
   ambiguousSessionIds?: readonly string[];
+  /**
+   * #6909 (cor:sec:040:02, cor:sec:040:04): the user a held key of an encrypted `personal` memory may be served to in this
+   * request: the request's user when that user acts as themselves (a sign-in or user credential, no App key, run,
+   * impersonation or bound worker session), else absent. Published once per request / tool call with the user
+   * (`publishRequestCaller` in core). Never inherited by {@link runAsActor}: a scope acting as a Worker or a run is not
+   * the person. Absent means no personal key is served.
+   */
+  keyOwnerUserId?: string;
 };
 
 export const requestActorStorage = new AsyncLocalStorage<RequestActor>();
@@ -100,6 +114,22 @@ export function publishUser(userId: string | null | undefined): void {
 }
 
 /**
+ * #6909: record the user a held personal key may be served to in this request (see {@link RequestActor.keyOwnerUserId}).
+ * Called only by core's `publishRequestCaller`, beside {@link publishUser}. A no-op outside a holder.
+ */
+export function publishKeyOwner(userId: string | null | undefined): void {
+  const holder = requestActorStorage.getStore();
+  if (!holder) return;
+  if (userId) holder.keyOwnerUserId = userId;
+  else delete holder.keyOwnerUserId;
+}
+
+/** #6909: the current request's key owner, or null (outside a request, or a caller who does not act as themselves). */
+export function currentKeyOwner(): string | null {
+  return requestActorStorage.getStore()?.keyOwnerUserId ?? null;
+}
+
+/**
  * Run `fn` as `actor` — a headless run's scope, and tests. Awaited INSIDE the
  * scope on purpose: a PrismaPromise is lazy, so a query returned unawaited
  * would execute (and read the actor) after the scope had already closed.
@@ -109,6 +139,8 @@ export function runAsActor<T>(actor: RequestActor, fn: () => T | PromiseLike<T>)
   // inside an authenticated request); a scope with no surrounding request has none.
   const userId = actor.userId !== undefined ? actor.userId : currentActor().userId ?? null;
   const scoped: RequestActor = { ...actor };
+  // #6909: a Worker's or a run's scope is not the person, so it never inherits the key owner.
+  delete scoped.keyOwnerUserId;
   if (userId) scoped.userId = userId;
   else delete scoped.userId;
   return requestActorStorage.run(scoped, async () => await fn());
@@ -127,6 +159,8 @@ export function runInChildActorScope<T>(fn: () => T | PromiseLike<T>): Promise<T
   const child: RequestActor = { workerId: parent.workerId, agentId: parent.agentId };
   if (parent.userId) child.userId = parent.userId;
   if (parent.ambiguousSessionIds) child.ambiguousSessionIds = [...parent.ambiguousSessionIds];
+  // #6909: the same request's caller; the tool call republishes it from its own auth.
+  if (parent.keyOwnerUserId) child.keyOwnerUserId = parent.keyOwnerUserId;
   return requestActorStorage.run(child, async () => await fn());
 }
 

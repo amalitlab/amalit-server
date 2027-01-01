@@ -18,7 +18,8 @@ import {
 } from 'jose';
 import { enforceIdTokenNonce, type NonceExpectation } from './providerNonce.js';
 import { db } from '../../../shared/integrations/db/client.js';
-import { generateUniqueHandle, isHandleTaken } from '../lib/userHandle.js';
+import { isHandleTaken } from '../lib/userHandle.js';
+import { reserveGeneratedHandle, withClaimedRoot } from '../lib/registry/claimedRoot.js';
 import { ensureUserPrincipal, RootNameTakenError } from '../lib/principal/mintPrincipal.js';
 import { flagProviderEmailMismatch } from './providerEmailMismatch.js';
 import { recordSignIn } from '../lib/signIns/records.js';
@@ -192,16 +193,19 @@ async function createFreshUser(identity: GoogleIdentity) {
   // Two attempts so a lost handle race regenerates rather than failing signup;
   // the DB `lower(handle)` unique index stays the real guard.
   for (let attempt = 0; attempt < 2; attempt++) {
-    const handle = await generateUniqueHandle(db, {
-      seeds: [identity.name, identity.email?.split('@')[0]],
-    });
+    // amalit-server#8924: the handle is reserved at the registry too (a handle it calls taken or invalid is replaced by the next
+    // candidate), and the transaction below confirms the claim as its last step. On an island both are no-ops.
+    const seeds = [identity.name, identity.email?.split('@')[0]];
+    const claim = await reserveGeneratedHandle(db, { seeds });
+    let handle = claim.name; // the name the transaction used last (a re-reservation may replace it)
     try {
       // #692: create the user and mint its pool principal in ONE transaction.
-      return await db.$transaction(async (tx) => {
+      return await withClaimedRoot(db, claim, async (tx, claimed) => {
+        handle = claimed.name;
         const user = await tx.user.create({
           data: {
             googleId: identity.sub,
-            handle,
+            handle: claimed.name,
             identityProvider: 'GOOGLE',
             email: identity.emailVerified ? identity.email : null,
             name: identity.name,
@@ -209,10 +213,10 @@ async function createFreshUser(identity: GoogleIdentity) {
             roles: ['READER'],
           },
         });
-        await ensureUserPrincipal(tx, user);
+        const principalId = await ensureUserPrincipal(tx, user);
         await recordSignIn(tx, { userId: user.id, provider: 'google', via: 'signup' });
-        return user;
-      });
+        return { value: user, minted: principalId ? { kind: 'user' as const, userId: user.id, principalId } : null };
+      }, { regenerate: () => reserveGeneratedHandle(db, { seeds }) });
     } catch (err: any) {
       // The handle got taken in the pool between the probe and the mint (a
       // rare race) — regenerate and retry.

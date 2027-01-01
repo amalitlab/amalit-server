@@ -195,7 +195,7 @@ describe('#8942: the answers', () => {
     const key = generateDataKey();
     await encryptWithSecret(null, { memoryRef: memoryId, dataKey: key.raw.toString('base64') }, ctxOf(ownerId));
     // The key held, as an open session holds it.
-    sessionKeyCache.set(generateId(), memoryId, parseDataKey(key.raw.toString('base64')));
+    sessionKeyCache.set(generateId(), memoryId, parseDataKey(key.raw.toString('base64')), { memoryClass: 'private' });
     const [stored] = await db.$queryRaw<{ abstract: string }[]>`SELECT abstract FROM nodes WHERE id = ${a.id}`;
     expect(stored!.abstract).not.toBe('the abstract');
     const light = (await read(a.id, LIGHT)).data?.node;

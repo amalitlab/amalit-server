@@ -409,7 +409,7 @@ describe('#2608 register role candidates', () => {
     expect(r.candidates.map((x: any) => x.worker.id)).toEqual([w.id]);
     expect(r.candidates[0].depth).toBe(1);
     const taskUrn: string = r.candidates[0].taskUrn;
-    expect(taskUrn).toBe(`hrn:node:${baseMemory.urn}:tasks:finish`);
+    expect(taskUrn).toBe(`ama:node:${baseMemory.urn}:tasks:finish`);
     const q = (resolvers.Query as any).node;
     const byUrn = await q({}, { ref: taskUrn }, ctx(admin.id));
     const viaChild = await q({}, { ref: 'tasks:finish', memoryRef: childMemory.urn }, ctx(admin.id));

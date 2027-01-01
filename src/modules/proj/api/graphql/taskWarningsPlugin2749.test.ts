@@ -174,7 +174,7 @@ describe('encrypted merge and restore, and a section save', () => {
     db.node.create({ data: { id: generateId(), memoryId: encryptedId, loc, name: loc, content: encrypted(content) } });
 
   it('mergeNodes into an encrypted target advises on the merged plaintext and saves it encrypted', async () => {
-    sessionKeyCache.set('s2749', encryptedId, generateDataKey());
+    sessionKeyCache.set('s2749', encryptedId, generateDataKey(), { memoryClass: 'private' });
     const source = await sealedNode('src', urnPin());
     const target = await sealedNode('tgt', 'base text');
     const r = await run(
@@ -191,7 +191,7 @@ describe('encrypted merge and restore, and a section save', () => {
   });
 
   it('a merge that adds no pin to the encrypted target advises nothing', async () => {
-    sessionKeyCache.set('s2749', encryptedId, generateDataKey());
+    sessionKeyCache.set('s2749', encryptedId, generateDataKey(), { memoryClass: 'private' });
     const source = await sealedNode('src', 'more plain text');
     const target = await sealedNode('tgt', 'base text');
     const r = await run('mutation($i:MergeNodesInput!){mergeNodes(input:$i){id}}', { i: { source: source.id, target: target.id, include: ['CONTENT'] } });
@@ -200,7 +200,7 @@ describe('encrypted merge and restore, and a section save', () => {
   });
 
   it('restoreNodeRevision of an encrypted pinned revision advises; restoring an unpinned revision does not', async () => {
-    sessionKeyCache.set('s2749', encryptedId, generateDataKey());
+    sessionKeyCache.set('s2749', encryptedId, generateDataKey(), { memoryClass: 'private' });
     const node = await sealedNode('doc', 'v1 plain');
     const update = (content: string) => M.updateNode(null, { input: { ref: node.id, content } }, ctx());
     await update(urnPin()); // revision 2 carries the pin once the next write snapshots it

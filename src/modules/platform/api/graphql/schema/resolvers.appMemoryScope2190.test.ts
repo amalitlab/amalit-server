@@ -200,9 +200,10 @@ describe('#2190 — what is in scope, and why', () => {
     );
   });
 
-  it('an org reader who is not an App member gets no team space', async () => {
+  // hadron-internal#129 (QAON = no) changed this on purpose: the READER kept sysAlpha, sysBeta and sysCore before.
+  it('an org reader who is not an App member gets no team space and no installed Agent\'s definition', async () => {
     expect(keysOf(await scopeAll('reader'))).toEqual(
-      ['KnowA', 'KnowB', 'KnowEmpty', 'KnowEnc', 'KnowShared', 'sysAlpha', 'sysBeta', 'sysCore'],
+      ['KnowA', 'KnowB', 'KnowEmpty', 'KnowEnc', 'KnowShared'],
     );
   });
 
@@ -254,17 +255,15 @@ describe('#4890 — description rides the record gate, not the row\'s audience',
   });
 
   it('a row the record gate refuses is still listed, with description null', async () => {
-    // Preconditions, so the scenario cannot silently weaken: an org READER
-    // cannot open the system records (their audience is the installed/
-    // licensed Agent or a manager, never the record-only org-member shortcut,
-    // #1807), while the App lens arm above still lists them — the two gates
-    // genuinely differ for these rows.
-    expect(await Q.memory({}, { ref: mem.sysAlpha! }, ctx('reader'))).toBeNull();
-    expect(await Q.memory({}, { ref: mem.sysCore! }, ctx('reader'))).toBeNull();
-    const rows = await scopeAll('reader');
-    const sysAlpha = rows.find((r) => r.memoryId === mem.sysAlpha)!;
+    // Preconditions, so the scenario cannot silently weaken: an App member
+    // cannot open the record of the base Beta inherits (sysCore is in scope
+    // only as an INHERITED_BASE), while the lens lists it — the two gates
+    // genuinely differ for this row. (Before hadron-internal#129 this used an
+    // org READER outside the App, who no longer gets any definition row.)
+    expect(await Q.memory({}, { ref: mem.sysCore! }, ctx('member'))).toBeNull();
+    const rows = await scopeAll('member');
     const sysCore = rows.find((r) => r.memoryId === mem.sysCore)!;
-    expect(sysAlpha.description).toBeNull();
+    expect(sysCore).toBeDefined();
     expect(sysCore.description).toBeNull();
   });
 

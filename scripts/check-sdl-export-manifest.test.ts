@@ -208,7 +208,7 @@ describe('the guard CLI on a fixture tree', () => {
 });
 
 describe('the real repository', () => {
-  it('the committed manifest matches the closure byte-for-byte, and today it is the six known files', () => {
+  it('the committed manifest matches the closure byte-for-byte, and today it is the seven known files', () => {
     const { files, errors } = computeClosure({ root: REPO, entry: 'scripts/export-graphql-sdl.mjs' });
     expect(errors).toEqual([]);
     // Pinned on purpose, the one assertion not derived from the code under test: when the export legitimately
@@ -219,6 +219,8 @@ describe('the real repository', () => {
       // #6153: auth's part of the schema text; every module that is cut out adds its own here.
       'src/modules/auth/api/graphql/schema/typeDefs.ts',
       'src/modules/core/api/graphql/schema/typeDefs.ts',
+      // #8931: fed's part of the schema text.
+      'src/modules/fed/api/graphql/schema/typeDefs.ts',
       'src/modules/team/lib/agentTasks/teamMetricsCaps.ts',
       // #6153: the schema base (the scalars).
       'src/shared/api/graphql/schema/typeDefs.ts',

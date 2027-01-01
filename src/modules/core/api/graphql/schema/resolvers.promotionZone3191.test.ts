@@ -11,7 +11,7 @@ import { MODELS_WITHOUT_ID } from '../../../../../shared/integrations/db/client.
 import { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers } from '../../../../../composition/memoryOnly/resolvers.js';
 import { withTestOperationKey } from '../../../../../shared/test/operationKey.js';
 
 const ZONES = ['UTC', 'America/Los_Angeles', 'Asia/Tokyo'] as const;

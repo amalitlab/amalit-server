@@ -17,6 +17,7 @@ import type { ApolloServerPlugin } from '@apollo/server';
 import type { AuthContext } from '../modules/auth/middleware/auth.js';
 import { AUTHORIZATION_DENIED_CODE } from '../modules/auth/lib/auth/authorizationDenied.js';
 import { fragmentMap, topLevelFieldNames } from '../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
+import { PERSON_ONLY_ROUTE } from '../modules/platform/lib/personOnlyRoute.js';
 import { otherSessionRefusal, WORKER_CREDENTIAL_OTHER_SESSION } from '../modules/platform/lib/requestSessionBinding.js';
 
 /** `required` only beside `own` (#7701, blind P3): it is the own argument's, and a rule without one has nothing to require. */
@@ -64,7 +65,7 @@ export const WORKER_CREDENTIAL_SURFACE = {
       createTicker updateTicker deleteTicker subscribeWorker unsubscribeWorker applyAgentTickerTemplates setAppTickerSettings setAppDeliverySettings
       setWorkerWakeSettings acknowledgeWakes acknowledgeDeliveryBatches setTeamPause setAppSweepMode setWorkerLeaveAlone setWorkerLifecycle setWorkerOpenTaskLimit setAppProperties
       setTeamStopSignal liftTeamStopSignal setWorkerAvailability setModelFamilyAvailability setAppModelGroup deleteAppModelGroup
-      assignHostWorker unassignHostWorker updateAgentTeamHost setHostSetupSource issueHostOperation
+      assignHostWorker unassignHostWorker updateAgentTeamHost setHostResetContext setHostSetupSource issueHostOperation
       castWorker retireWorker updateWorker renameWorker changeWorkerAgent deleteWorker setWorkerReportsTo
       ensureAppMember removeAppMember leaveApp revokeAppKey revokeAppKeyScope revokeGrant revokeAppGrant
       revokeAutomationTeamSnapshotGrant recordGrantUse setAssetPublicLink
@@ -160,7 +161,7 @@ export function judge(rule: Rule | undefined, args: unknown, ownSessionId: strin
 function refusalText(verdict: Exclude<Verdict, null>, door: string): string {
   if (verdict.kind === 'other-session') return otherSessionRefusal().message;
   if (verdict.kind === 'argument') return `A worker session's credential may not call ${door} this way: check its argument ${verdict.argument}.`;
-  return `A worker session's credential may not call ${door}. A person does this with their own credential.`;
+  return `A worker session's credential may not call ${door}. ${PERSON_ONLY_ROUTE}`;
 }
 
 /** The root fields of an operation as nodes, fragments expanded. {@link topLevelFieldNames} has proven it can be walked. */

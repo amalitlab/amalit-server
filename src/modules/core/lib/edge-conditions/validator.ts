@@ -191,7 +191,7 @@ function checkEdgeVarPath(path: string): ValidateResult {
   if (!hasScope) {
     return failure(
       'UNKNOWN_SCOPE',
-      `'${path}' does not begin with a valid scope (memory./chat./agent./message.data.) or builtin (now()/today())`,
+      `'${path}' does not begin with a valid scope (memory./chat./agent./message.data./app./task./channel./user.) or builtin (now()/today())`,
       { field: path },
     );
   }

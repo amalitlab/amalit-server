@@ -1,4 +1,5 @@
 import { importMarkerOf, lockInstallWorkers, requireNotLastOfInstall, retireWorkerEffects } from '../../../lib/installWorkers.js';
+import { callerOwnsWorkerMemory } from '../../../lib/auth/workingMemoryReach.js';
 import { adoptAppPointer } from '../../../lib/bootPrompt/appPointer.js';
 import { personalOrgAgentServeAllowed } from '../../../lib/auth/personalOrgAgentInstall.js';
 import { canReadSession } from '../../../lib/sessionSuperseded.js';
@@ -824,13 +825,14 @@ export async function provisionWorkerMemory(
  * memory yet gets one when its session starts, before the prompt is filled: its own, or for a Worker of the App's main
  * Agent the App's shared memory, find-or-created (#8882, `ensureWorkerWorkspace`). A Worker gone by now returns here. Failing to create it refuses the start
  * (never an empty value). Runs before the bind's transaction: nothing is written for a session that is then refused
- * other than the worker's own memory, which the cast would have created anyway.
+ * other than the memory this step makes: the worker's own, which the cast would have created anyway, or, for a main-Agent
+ * Worker, the App's shared memory (find-or-created, shared by the App's other main-Agent Workers).
  */
 export async function ensureWorkerMemoryForBind(ctx: Context, workerId: string): Promise<void> {
   // #8882: a main-Agent Worker of an uninstalled App gets nothing here, so the bind's own refusal (APP_UNINSTALLED) is
   // the answer, judged after this step as before. Every other Worker is provisioned as it always was.
   const w = await ctx.db.worker.findUnique({ where: { id: workerId }, select: { id: true, appId: true, agentId: true, memoryId: true, app: { select: { uninstalledAt: true } } } });
-  // A Worker gone by now is the bind's own refusal to give, as on main (#8962 blind P2-3).
+  // A Worker gone by now is the bind's own refusal to give, as on main.
   if (!w) return;
   if (w.app.uninstalledAt && (await usesSharedWorkspace(ctx.db, w))) return;
   await ensureWorkerWorkspace(ctx, workerId);
@@ -847,7 +849,7 @@ export async function ensureWorkerWorkspace(ctx: Context, workerId: string): Pro
     where: { id: workerId },
     select: { id: true, name: true, slug: true, appId: true, agentId: true, memoryId: true },
   });
-  if (!worker) throw workerMemoryUnavailable(workerId);
+  if (!worker) throw workerMemoryUnavailable(workerId, false);
   const existing = await resolveWorkerWorkspace(ctx.db, worker);
   if (existing) return existing;
   const app = await ctx.db.app.findUniqueOrThrow({
@@ -856,7 +858,7 @@ export async function ensureWorkerWorkspace(ctx: Context, workerId: string): Pro
   });
   if (await usesSharedWorkspace(ctx.db, worker)) {
     // An uninstalled App's shared memory is not made here: the bind's own APP_UNINSTALLED refusal answers it.
-    if (app.uninstalledAt) throw workerMemoryUnavailable(workerId);
+    if (app.uninstalledAt) throw workerMemoryUnavailable(workerId, true);
     try {
       const agent = await ctx.db.agent.findUniqueOrThrow({ where: { id: worker.agentId }, select: { urn: true, name: true } });
       await findOrCreateAppClassMemory({
@@ -871,11 +873,11 @@ export async function ensureWorkerWorkspace(ctx: Context, workerId: string): Pro
     }
     const memoryId = await liveSharedMemoryOf(ctx.db, app.id, worker.agentId);
     if (memoryId) return { memoryId, locPrefix: workerSharedLocPrefix(worker.id) };
-    throw workerMemoryUnavailable(workerId);
+    throw workerMemoryUnavailable(workerId, true);
   }
   const memoryId = await provisionWorkerMemory(ctx, app, worker);
   if (memoryId) return { memoryId, locPrefix: '' };
-  throw workerMemoryUnavailable(workerId);
+  throw workerMemoryUnavailable(workerId, false);
 }
 
 /**
@@ -893,9 +895,12 @@ async function workspaceOfParent(
   return row ? resolveWorkerWorkspace(ctx.db, row) : null;
 }
 
-function workerMemoryUnavailable(workerId: string): GraphQLError {
+/** `shared`: the Worker works in the App's shared memory (a main-Agent Worker with none of its own), so that is the one named. */
+function workerMemoryUnavailable(workerId: string, shared: boolean): GraphQLError {
   return new GraphQLError(
-    'This worker has no working memory (its own, or the App\'s shared memory for a main-Agent Worker) and making it failed, so the session was not started; try again.',
+    shared
+      ? 'This worker has no working memory of its own, and the App\'s shared memory, where a main-Agent Worker works, could not be made, so the session was not started; try again.'
+      : 'This worker has no working memory and making it failed, so the session was not started; try again.',
     { extensions: { code: 'WORKER_MEMORY_UNAVAILABLE', workerId } },
   );
 }
@@ -1125,7 +1130,7 @@ export const workerMutations = {
    * the register entirely); multiple castings of one agent per App are legal
    * (Iris and Henry, both `backend-engineer`). The agent must be installed in
    * the App AT CAST TIME; the Worker row survives a later uninstall
-   * (cor:agt:020:02 — the name binds forever).
+   * (cor:agt:020:02; a retired Worker's name is free again, #8884).
    *
    * Resolution (App gate, agent by ref or personaRole) is shared with
    * `castWorkerPreview` via `resolveCastTarget` (#964), so preview and cast
@@ -1341,15 +1346,15 @@ export const workerMutations = {
     } else {
       // #1050: there is no register to allocate from, so a nameless cast has
       // no name source and refuses rather than inventing one. A worker's name
-      // is its identity and permanent per App (cor:agt:020:02) — a
-      // server-derived name would be a permanent identifier nobody chose.
+      // is its identity per App while it is live (cor:agt:020:02), and its URN
+      // follows it — a server-derived name would be an identifier nobody chose.
       //
       // This is the path the register used to serve, and dropping it costs
       // nothing measurable: across both orgs every cast was effectively an
       // explicit name already (the ordered pool allocated nothing a --name
       // would not have, #1050 evidence).
       throw new GraphQLError(
-        'Pass a name for the worker — a name stays bound to its worker within the App (cor:agt:020:02), so it is chosen, never derived.',
+        'Pass a name for the worker — a name is the identity of its worker within the App while that worker is live (cor:agt:020:02), so it is chosen, never derived.',
         { extensions: { code: 'WORKER_NAME_REQUIRED', ...(workerRole ? { role: workerRole } : {}) } },
       );
     }
@@ -1361,10 +1366,10 @@ export const workerMutations = {
   },
 
   /**
-   * retireWorker — end the casting while reserving its name FOREVER
-   * (cor:agt:020:02): a retired worker stops authoring (team chat's
-   * worker-App pin checks retirement at post time) and refuses new session
-   * bindings; the row — and its name reservation — survive. Idempotent: the
+   * retireWorker — end the casting (cor:agt:020:02): a retired worker stops
+   * authoring (team chat's worker-App pin checks retirement at post time) and
+   * refuses new session bindings; the row, its slug and its URN survive, and its
+   * name is free again for another Worker (#8884). Idempotent: the
    * claim is guarded on `retiredAt: null`, so retiring twice (or racing
    * another retirer) returns the already-retired row unchanged.
    */
@@ -1553,8 +1558,8 @@ export const workerMutations = {
    * - **The holder**, releasing their own name. No notice owed; they are the
    *   only party losing anything.
    * - **An App/org admin**, force-releasing somebody else's. This exists for
-   *   the case the holding model otherwise strands — a person leaves and their
-   *   names are held forever — and it is the ONE path by which a name changes
+   *   the case the holding model otherwise strands — a person leaves and
+   *   their names have nobody to release them — and it is the ONE path by which a name changes
    *   hands without its holder acting.
    *
    * That second path posts to the team chat, naming who released what and from
@@ -1565,8 +1570,8 @@ export const workerMutations = {
    * from recovering a departed colleague's names.
    *
    * Releasing does NOT retire the worker, free the name for a different
-   * casting, or touch its history: the name stays permanently allocated to
-   * this casting (cor:agt:020:02), and the handoff sequence and worklog travel
+   * casting, or touch its history: the name stays with this casting while
+   * it is live (cor:agt:020:02), and the handoff sequence and worklog travel
    * with the worker to whoever holds it next (Holger, 2026-08-19). Release is
    * about WHO holds it, never about what it is.
    */
@@ -1688,9 +1693,13 @@ export const workerMutations = {
     // — which is exactly what a client cannot achieve from outside, however
     // tightly it re-reads. Zero rows under an assertion therefore means the
     // hold moved in that window.
+    // hadron-internal#290 (QAOS = no): a non-holder who releases a name and does not own its working memory may not take it
+    // back until another person has held it. The record is written in the SAME statement as the release, on this path only: a
+    // holder's own release, and the owner's, write none (and clear a stale one).
+    const releasedBy = !isHolder && ctx.userId && !(await callerOwnsWorkerMemory(ctx.db, ctx, app)) ? ctx.userId : null;
     const released = await ctx.db.worker.updateMany({
       where: { id: worker.id, heldByUserId: worker.heldByUserId },
-      data: { heldByUserId: null, heldAt: null, updatedBy: ctx.userId ?? null },
+      data: { heldByUserId: null, heldAt: null, releasedByUserId: releasedBy, updatedBy: ctx.userId ?? null },
     });
     if (released.count === 0 && assertsHolder) {
       // Zero rows under an assertion means the hold moved between the read
@@ -1768,7 +1777,8 @@ export const workerMutations = {
             body:
               `The name **${plainly(workerDisplayName(worker, app.urn))}** was released by ${plainly(nameOf(actor))}, ` +
               `and was held by ${plainly(nameOf(holder))}. ` +
-              'It is now unheld — the next person to bind it holds it. ' +
+              'It is now unheld — the next person to bind it holds it' +
+              (releasedBy ? ', other than whoever released it, unless they own its working memory. ' : '. ') +
               'Nothing about the worker itself changed: its history, worklog and handoffs stay with the name.',
             replyToSeq: null,
             sessionRef: null,
@@ -2368,7 +2378,7 @@ export const workerQueries = {
 
   /**
    * castWorkerPreview — #964: the dry-run for the one IRREVERSIBLE act in the
-   * team feature (a cast name is never freed, cor:agt:020:02). A QUERY, not a
+   * team feature (a cast name is taken until its Worker is retired or renamed, #8884, cor:agt:020:02). A QUERY, not a
    * dryRun flag: a Boolean argument cannot switch a GraphQL return type, and
    * "single implementation" is a server-code property — the resolution half
    * (`resolveCastTarget`: App gate, agent by ref or personaRole, typed
@@ -2418,7 +2428,7 @@ export const workerQueries = {
         // the preview's whole contract is to answer "what would the cast do",
         // so a nameless preview must fail exactly where the cast would.
         throw new GraphQLError(
-          'Pass a name for the worker — a name stays bound to its worker within the App (cor:agt:020:02), so it is chosen, never derived.',
+          'Pass a name for the worker — a name is the identity of its worker within the App while that worker is live (cor:agt:020:02), so it is chosen, never derived.',
           { extensions: { code: 'WORKER_NAME_REQUIRED', ...(workerRole ? { role: workerRole } : {}) } },
         );
       }
@@ -2887,7 +2897,7 @@ export async function serveBindInTransaction(
   const role = worker.role ?? agent.personaRole ?? '';
   const variables = await workerPlatformValues({ ...ctx, db: tx as never }, worker, agent, role, bind.llmModel);
   // #1620 (QHT A): the start created the memory before this transaction; a bind never serves an unfilled value.
-  if (variables['worker.memory'] === WORKER_MEMORY_UNSET) throw workerMemoryUnavailable(bind.workerId);
+  if (variables['worker.memory'] === WORKER_MEMORY_UNSET) throw workerMemoryUnavailable(bind.workerId, await usesSharedWorkspace(tx, worker));
   await recordServedPrompt(tx, { kind: 'BIND', sessionId: bind.sessionId, appId: bind.appId, agentId: bind.agentId, workerId: bind.workerId }, served, { ...variables });
 }
 

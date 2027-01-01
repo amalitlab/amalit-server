@@ -4,6 +4,7 @@
  * code path writes a grant or an action (S1a has no writer).
  */
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
+import { ActionMeaningChangedError, PLATFORM_ACTIONS, upsertPlatformActions } from '../lib/grants/actions.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { generateId } from '../../../shared/lib/id.js';
 
@@ -38,8 +39,27 @@ export async function seedWorld(): Promise<World> {
   return { orgUrn: org.urn, orgId: org.id, appId: app.id, app2Id: app2.id, userId: u1.id, user2Id: u2.id, agentId: agent.id, workerId: worker.id, sessionId: session.id };
 }
 
-/** A synthetic registered action (the registered-action FK needs a target). Removed by {@link dropTestActions}. */
+/**
+ * A registered action row (the registered-action FK needs a target). A synthetic name gets a synthetic row, removed by
+ * {@link dropTestActions}. A name the code list ships gets its SHIPPED definition (#9262, cor:acl:140:02): the deploy is insert-only
+ * and refuses a stored row whose meaning differs from the code, so a synthetic row under a real name would outlive this test and make
+ * the next upsert in the same database refuse (CI shard 3 of #9298: movedNodeBranch7034 after a staff test).
+ */
 export async function ensureTestAction(name = TEST_ACTION): Promise<void> {
+  const shipped = PLATFORM_ACTIONS.find((a) => a.name === name);
+  if (shipped) {
+    try {
+      await upsertPlatformActions(db, [shipped]);
+    } catch (e) {
+      // amalit-server#9392: a test that set up drift on this action and then asked for the fixture meets the deploy's refusal here.
+      if (e instanceof ActionMeaningChangedError) {
+        throw new Error(`ensureTestAction(${name}): the stored row of this shipped action differs from the code (${e.changes.map((c) => c.field).join(', ')}), `
+          + 'so the deploy writer refuses it. Reset the drifted fields of the stored row directly (an UPDATE; upsertPlatformActions only inserts and refuses a drifted row) before using a fixture that needs this action.', { cause: e });
+      }
+      throw e;
+    }
+    return;
+  }
   await db.$executeRawUnsafe(
     `INSERT INTO actions (name, source, parameters, enforcement, issuer_rule, summary_template, created_at, updated_at)
      VALUES ($1, 'PLATFORM', '[]'::jsonb, 'RECORDED_ONLY', 'TEST_ONLY', 'test', ${DB_NOW}, ${DB_NOW}) ON CONFLICT (name) DO NOTHING`, name);

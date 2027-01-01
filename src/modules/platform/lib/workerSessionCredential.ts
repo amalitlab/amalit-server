@@ -53,7 +53,16 @@ export type WorkerSessionCredentialEnd =
   | 'holder-deleted' | 'holder-may-not-hold' | 'lineage-withdrawn' | 'issued-before-switch-on' | 'rotated';
 
 export type WorkerSessionCredentialCheck =
-  | { live: true; credential: { id: string; sessionId: string; workerId: string; appId: string; holderUserId: string } }
+  | {
+    live: true;
+    credential: {
+      id: string; sessionId: string; workerId: string; appId: string; holderUserId: string;
+      /** amalit-server#9623: the holder's registry suspension flag, read with the holder's row; `auth` judges it. */
+      holderRegistrySuspendedAt: Date | null;
+      /** amalit-server#9738: the holder's own-server suspension mark, read with the same row. */
+      holderLocalSuspendedAt: Date | null;
+    };
+  }
   | { live: false; reason: WorkerSessionCredentialEnd | 'unknown' };
 
 export function hashWorkerSessionCredential(raw: string): string {
@@ -258,7 +267,8 @@ export async function checkWorkerSessionCredential(db: Db, raw: string, now: Dat
   const row = await db.workerSessionCredential.findUnique({ where: { keyHash: hashWorkerSessionCredential(raw) } });
   if (!row) return { live: false, reason: 'unknown' };
   if (row.revokedAt) return { live: false, reason: row.revokedReason as WorkerSessionCredentialEnd };
-  const ended = await findEndReason(db, row, now);
+  const holder: HolderSeen = {};
+  const ended = await findEndReason(db, row, now, false, holder);
   if (ended) {
     const stamped = await db.workerSessionCredential.updateMany({
       where: { id: row.id, revokedAt: null },
@@ -272,7 +282,11 @@ export async function checkWorkerSessionCredential(db: Db, raw: string, now: Dat
   }
   return {
     live: true,
-    credential: { id: row.id, sessionId: row.sessionId, workerId: row.workerId, appId: row.appId, holderUserId: row.holderUserId },
+    credential: {
+      id: row.id, sessionId: row.sessionId, workerId: row.workerId, appId: row.appId, holderUserId: row.holderUserId,
+      holderRegistrySuspendedAt: holder.registrySuspendedAt ?? null,
+      holderLocalSuspendedAt: holder.localSuspendedAt ?? null,
+    },
   };
 }
 
@@ -442,7 +456,12 @@ type CredentialRow = {
  * The first end condition that holds now (QMH), or null while the credential is live. Reads only; stamps nothing.
  * `withoutLineage` leaves out what the credential descends from, for a rotation that gives the new one a lineage of its own.
  */
-async function findEndReason(db: Db, row: CredentialRow, now: Date, withoutLineage = false): Promise<WorkerSessionCredentialEnd | null> {
+/** What {@link findEndReason} saw of the holder's row, for a caller that needs it without reading the row again (#9623). */
+interface HolderSeen { registrySuspendedAt?: Date | null; localSuspendedAt?: Date | null }
+
+async function findEndReason(
+  db: Db, row: CredentialRow, now: Date, withoutLineage = false, holderSeen?: HolderSeen,
+): Promise<WorkerSessionCredentialEnd | null> {
   const session = await db.session.findUnique({
     where: { id: row.sessionId },
     select: { endedAt: true, deletedAt: true, expiresAt: true, workerId: true, userId: true, appId: true },
@@ -460,8 +479,10 @@ async function findEndReason(db: Db, row: CredentialRow, now: Date, withoutLinea
   // The hold it was issued under, not merely the same person: a release and a re-take is a new hold (FIT condition 2).
   if (worker.heldByUserId !== row.holderUserId || (worker.heldAt?.getTime() ?? null) !== (row.holdAt?.getTime() ?? null)) return 'hold-changed';
 
-  const holder = await db.user.findUnique({ where: { id: row.holderUserId }, select: { deletedAt: true, roles: true } });
+  const holder = await db.user.findUnique({ where: { id: row.holderUserId }, select: { deletedAt: true, roles: true, registrySuspendedAt: true, localSuspendedAt: true } });
   if (!holder || holder.deletedAt) return 'holder-deleted';
+  // #9623: a suspension ends nothing (the credential works again on the lift); the token step refuses it, from this read.
+  if (holderSeen) { holderSeen.registrySuspendedAt = holder.registrySuspendedAt; holderSeen.localSuspendedAt = holder.localSuspendedAt; }
 
   const app = await db.app.findUnique({
     where: { id: row.appId },

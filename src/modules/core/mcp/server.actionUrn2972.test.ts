@@ -75,14 +75,14 @@ describe('#2972 — Action URN line, nested register: locs (amalit_get_node)', (
     const ours = warn.mock.calls.filter((c) => String(c[0]).includes(teamMemoryId));
     expect(ours).toEqual([]);
     // The node itself is served — a namespace loc reads fine by node address.
-    expect(text).toContain(`hrn:node:${teamMemoryUrn}:register:a:b`);
+    expect(text).toContain(`ama:node:${teamMemoryUrn}:register:a:b`);
     warn.mockRestore();
   });
 
   it('a single-atom unemittable stored code still omits the line AND warns (drift defence, evidence)', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await rawNode(teamMemoryId, 'register:bad code!');
-    const text = await getNode(`hrn:node:${teamMemoryUrn}:register:bad code!`);
+    const text = await getNode(`ama:node:${teamMemoryUrn}:register:bad code!`);
     expect(text).not.toContain('Event code URN:');
     // Scoped to THIS memory: async warns from earlier tests can land in the
     // spy after their own restore, and the node's own URN line warns
@@ -105,10 +105,10 @@ describe('#2972 — Action URN line, batch (amalit_get_nodes)', () => {
       emitNodeUrnV2(teamMemoryUrn, `register:${CODE}`),
       emitNodeUrnV2(teamMemoryUrn, 'register:a:b'),
     ]);
-    expect(text).toContain(`Event code URN: hrn:eventcode:${teamAgent.urn}:${CODE}`);
+    expect(text).toContain(`Event code URN: ama:eventcode:${teamAgent.urn}:${CODE}`);
     // the nested loc gets no line of its own while its node line is present
-    expect(text).not.toContain(`Event code URN: hrn:eventcode:${teamAgent.urn}:a:b`);
-    expect(text).toContain(`hrn:node:${teamMemoryUrn}:register:a:b`);
+    expect(text).not.toContain(`Event code URN: ama:eventcode:${teamAgent.urn}:a:b`);
+    expect(text).toContain(`ama:node:${teamMemoryUrn}:register:a:b`);
     // Scoped to THIS memory (async leak from earlier tests is not ours).
     const ours = warn.mock.calls.filter((c) => String(c[0]).includes(teamMemoryId));
     expect(ours).toEqual([]);

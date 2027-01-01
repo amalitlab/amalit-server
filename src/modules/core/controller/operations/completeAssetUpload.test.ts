@@ -13,7 +13,7 @@ import { sessionKeyCache } from '../../lib/sessionKeyCache.js';
 import { generateDataKey, parseDataKey } from '../../../../shared/lib/crypto.js';
 import { isEncryptedStorageKey } from '../../lib/asset/encryption.js';
 import { completeAssetUpload } from './completeAssetUpload.js';
-import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers } from '../../../../composition/memoryOnly/resolvers.js';
 
 const headObjectMock = vi.hoisted(() => vi.fn());
 const deleteObjectMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
@@ -237,7 +237,7 @@ describe('completeAssetUpload', () => {
     });
     const keyB64 = generateDataKey().raw.toString('base64');
     const key = parseDataKey(keyB64);
-    sessionKeyCache.set(generateId(), memory.id, key);
+    sessionKeyCache.set(generateId(), memory.id, key, { memoryClass: 'private' });
 
     const entry = buildEntry();
     headObjectMock.mockResolvedValueOnce({

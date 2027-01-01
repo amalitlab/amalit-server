@@ -5,7 +5,7 @@ import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.j
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';
 // nodeMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
-import { attachReverseEdgeWarning, attachReverseEdgeWarnings, linkKey, liveOutgoingLinks, recordNewLinks, reverseEdgeWarning, reverseEdgeWarnings, type NewLink } from '../../../lib/reverseEdgeWarning.js';
+import { attachReverseEdgeWarning, attachReverseEdgeWarnings, linkKey, liveOutgoingLinks, recordNewLinks, reverseEdgeWarning, reverseEdgeWarnings, type WrittenLink } from '../../../lib/reverseEdgeWarning.js';
 import { edgeQueries, edgeMemoriesReadable } from './resolvers.query.edge.js';
 import { edgeDisplayOrder, outgoingEdgeRows } from '../../../lib/edgeOrder.js';
 import { foreignEdgeMemoryIds } from '../../../lib/foreignEdgeMemories.js';
@@ -33,11 +33,14 @@ import {
   lockMemoryConfigShared,
   mergedGovernedState,
   mayChangeGovernance,
+  coordinationSetOf,
+  outsideCoordinationSet,
   governedKindsOf,
   GOVERNED_KINDS,
   type GovernedKind,
   type GovernedContext,
   type GovernedMerge,
+  type NodeWriteMode,
 } from '../../../lib/governedRole.js';
 import { taskIndexEdge, withTaskSkillExport } from '../../../lib/taskCreateExtras.js';
 import type { TaskIndexInput, TaskSkillExportInput } from '../../../needs.js';
@@ -180,9 +183,9 @@ import { concealWriteBeyondRead, INSTALL_CONCEALED } from './installConcealment.
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { liveReadSnapshotContext, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { attachIncludePinWarnings, carryIncludePinWarnings, captureIncludePinWarningLifetime } from '../../../lib/includes/plainPinWarnings.js';
-import { assertRunCreateIncludePolicy, assertRunIncludePolicy, type IncludeTagPolicy } from '../../../lib/includes/runWriteTags.js';
+import { assertRunCreateIncludePolicy, assertRunIncludePolicy, includesJudgedBy, type IncludeTagPolicy } from '../../../lib/includes/runWriteTags.js';
 import { isUserlessRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
-import { assertIncludesWritable, includeRefusal, dropIncludeEdgesIfLiteral, storedRowIsLiteral, syncDerivedIncludesEdges } from '../../../lib/includes/writeIncludes.js';
+import { assertIncludesWritable, includeRefusal, dropIncludeEdgesIfLiteral, storedRowIsLiteral, syncDerivedIncludesEdges, writtenRowOptions } from '../../../lib/includes/writeIncludes.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCounts } from '../../../lib/pendingEdgePromotion.js';
 import { memoryIsVectorIndexed } from '../../../lib/embedding/indexing.js';
 import { ownerLimitCaller, requireNodeHeadroom, type NodeOwnerLimit } from '../../../../auth/lib/ownerLimits/nodes.js';
@@ -329,7 +332,6 @@ export async function deleteEdgeInDoorTx(
 // the GraphQL surface. Every single-write invariant lives here once:
 // per-memory write auth, encryption (decrypt→mutate→re-encrypt), NodeRevision
 // snapshot, abstractOriginHash recompute, re-embed enqueue, git mirror.
-type NodeWriteMode = 'create' | 'update' | 'upsert';
 /** NodeInput with `name` optional — update mode preserves it on omit (D4). */
 type NodeWriteInput = Omit<NodeInput, 'name'> & { name?: string };
 
@@ -377,7 +379,7 @@ export async function classifyFailedUpdate(
  * #6948: the reverse-link lookup behind the caller's GraphQL read gate, the one #6762's createEdge door uses (the
  * caller's readable memories, then edgeQueries.edge per link). Post-commit only; never fails the write.
  */
-export function graphqlReverseEdgeWarnings(ctx: Context, links: NewLink[]) {
+export function graphqlReverseEdgeWarnings(ctx: Context, links: WrittenLink[]) {
   return reverseEdgeWarnings(ctx.db, links, tx => getAccessibleMemoryIds(withoutRequestCaches(ctx, tx)),
     async (tx, id) => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx, tx)),
     (tx, memories) => edgeMemoriesReadable(withoutRequestCaches(ctx, tx), memories));
@@ -515,6 +517,15 @@ async function writeNodeCoreRaw(
     /** #1326 — an internal clone carries the source's already-stored stamp. */
     copiedAuthorship?: NodeAuthorshipStamp;
     /**
+     * #9642 (cor:acl:010:01's exception for a private question, Holger's QAQV a) — the question door has judged, by its own
+     * predicate, that this caller may write THIS question in a member's personal memory they cannot otherwise write: the
+     * asker of a private question. It stands in for the memory write gate on both of its runs (the preflight and the
+     * in-transaction re-check), and for nothing else: every other check of the core still runs. Accepted only together with
+     * `ownsKind: 'question'` (anything else is a server fault, thrown loudly), so no other door can lend it out, and it adds
+     * nothing to `requireMemoryWriteAccess`, which every other write still asks.
+     */
+    doorWriteGate?: { kind: 'question'; target: { memoryId: string; loc: string; nodeId?: string }; authorize: (authCtx: ContextBase) => Promise<void> };
+    /**
      * #1330 — a node the SERVER writes on its own account, exempt from the
      * strict-sub-role refusal (`assertRoleDeclaredForWrite`). Only server code
      * can pass it, never a client, which is what makes the exemption
@@ -565,6 +576,15 @@ async function writeNodeCoreRaw(
       // memory without record-read access. Internal callers pass no
       // concealUnreadable and keep the bare denial.
       const conceal = opts?.concealUnreadable;
+      const doorGate = opts?.doorWriteGate;
+      if (doorGate && (doorGate.kind !== 'question' || opts?.ownsKind !== 'question' || conceal)) {
+        throw new Error('doorWriteGate is the question door\'s alone (ownsKind: question, no concealUnreadable)');
+      }
+      // #9642: the gate stands in only for the one write the door judged: this memory, this loc, and on an update this node.
+      if (doorGate && (doorGate.target.memoryId !== resolvedMemoryId || doorGate.target.loc !== input.loc
+        || (mode === 'create' ? doorGate.target.nodeId != null : (doorGate.target.nodeId == null || opts?.targetNodeId !== doorGate.target.nodeId)))) {
+        throw new Error('doorWriteGate names another write than this one (memory, loc or node)');
+      }
       // #2484: the destination an App's write grant for its userless runs is judged against — this create or update, at
       // this loc. Named only when the write carries no inline edges: a grant permits node create/update under a
       // prefix and "no edges outside the prefix", and an `edges` list (even an empty one, which replaces the node's
@@ -577,15 +597,21 @@ async function writeNodeCoreRaw(
       // on-behalf-of user creates no INCLUDE edge (`noNewIncludeEdges`). So it names its destination with `includesJudged`,
       // whatever its text holds: the grant judges the place first, and only then is the stored row read.
       const carriesIncludeTag = typeof input.content === 'string' && input.content.includes('{{>');
-      const includesJudged = opts?.includeTagPolicy !== undefined;
+      const includesJudged = includesJudgedBy(opts?.includeTagPolicy);
       const grantDestination: WriteDestination | undefined =
         input.edges === undefined && (!carriesIncludeTag || includesJudged) && !opts?.taskIndex
           ? { loc: input.loc, verb: mode, ...(includesJudged ? { includesJudged: true as const } : {}) }
           : undefined;
+      // #9287: meant for EVERY write a userless run principal (`isUserlessRunPrincipal`) makes through this core, whether or not it
+      // passes `includeTagPolicy` or holds a grant: such a run never adds an INCLUDE edge, so a tag the node holds (kept, or taken
+      // as text in a literal node) stays as it is, with its edge or without one (pinned by "keeps a held tag that has no edge yet",
+      // grantRunIncludeTags9109.test.ts). Dropping a tag still drops its edge.
       const noNewIncludeEdges = isUserlessRunPrincipal(ctx);
       const authorizeWrite = async (authCtx: ContextBase) => {
         const gate = () => requireMemoryWriteAccess(authCtx, resolvedMemoryId, grantDestination);
-        if (!conceal) {
+        if (doorGate) {
+          await doorGate.authorize(authCtx);
+        } else if (!conceal) {
           await gate();
         } else if (conceal.entity === 'node') {
           await concealUnreadableNodeDenial(authCtx, resolvedMemoryId, () => nodeNotFoundError(conceal.ref), gate);
@@ -1246,11 +1272,12 @@ async function writeNodeCoreRaw(
       const participatesInGovernance = mayChangeGovernance(mode, input, opts?.ownsKind);
       async function lockWriteMemories(tx: Prisma.TransactionClient): Promise<void> {
         if (resolvedEdges === null && !participatesInGovernance) return;
-        const memoryIds = [input.memoryId, ...inlineEdgeTargets.map((target) => target.memoryId)];
+        const memoryIds = coordinationSetOf(input.memoryId, inlineEdgeTargets.map((target) => target.memoryId));
         const declared = opts?.transaction?.coordinationMemories;
-        if (declared && memoryIds.some(id => !declared.includes(id))) {
+        if (declared && outsideCoordinationSet(declared, memoryIds).length > 0) {
           // An endpoint moved after the outer preflight. Never append a key after the caller's loc/node locks.
-          throw new GraphQLError('An inline edge target moved while the write waited; re-read and retry.', {
+          // #4676 F4: the text names what happened (outside the declared set); the code is unchanged and pinned.
+          throw new GraphQLError('An inline edge target is now in a different memory than when this write started (it moved while the write waited); re-read and retry.', {
             extensions: { code: 'NODE_WRITE_CONFLICT' },
           });
         }
@@ -1268,16 +1295,17 @@ async function writeNodeCoreRaw(
       let includeWarningContentSaved = false;
       let includeWarningStoredContent: string | null = null;
       // #6948: the links this write made new (set by replaceInlineEdges, read after the commit).
-      let inlineNewLinks: NewLink[] = [];
+      let inlineWrittenLinks: WrittenLink[] = [];
       // #2041 S2b — `storedPlaintext` is the includer's plaintext from the row
       // this write locked and revalidated, before its update; null for a create
       // or a resurrected tombstone, whose old text is not the includer's.
       // `created`: this write made the node (a fresh insert or a revive), so a run door's tags are judged on the written row (#9109).
+      // Required, no default (#9287): a default of `false` let a create call site that left it out skip the create check silently.
       async function finalizeNodeWrite<T extends { id: string; loc: string; memoryId: string }>(
         tx: Prisma.TransactionClient,
         writtenNode: T,
         storedPlaintext: string | null,
-        created = false,
+        created: boolean,
       ): Promise<T> {
         writeEmbeddingWorkToken = await stampEmbeddingObligation(tx, writtenNode.id, writtenNode.memoryId);
         if (input.content !== undefined) {
@@ -1285,7 +1313,7 @@ async function writeNodeCoreRaw(
           if (opts?.includeTagPolicy && created) {
             assertRunCreateIncludePolicy(await storedRowIsLiteral(tx, writtenNode.id), input.content);
           }
-          const stored = { storedPlaintext, rowIsWritten: true as const };
+          const stored = writtenRowOptions(storedPlaintext);
           const tags = await assertIncludesWritable(tx, writtenNode, input.content, readableForIncludes, undefined, stored);
           const result = await replaceInlineEdges(tx, writtenNode);
           await syncDerivedIncludesEdges(tx, writtenNode, tags, readableForIncludes, { ...stored, noNewEdges: noNewIncludeEdges });
@@ -1328,7 +1356,7 @@ async function writeNodeCoreRaw(
         // a save that sends its links again makes none of them new. Only a GraphQL operation gets advice (afterCommit).
         if (includeWarningLifetime.graphql) {
           const before = await liveOutgoingLinks(tx, writtenNode.id);
-          inlineNewLinks = resolvedEdges.map((edge, i) => ({
+          inlineWrittenLinks = resolvedEdges.map((edge, i) => ({
             sourceId: writtenNode.id, targetId: edge.targetNodeId, name: edge.name, memoryId: writtenNode.memoryId, loc: inlineLocs[i]!,
             heldIn: before.get(linkKey(edge.targetNodeId, edge.name)),
           }));
@@ -1760,7 +1788,7 @@ async function writeNodeCoreRaw(
             const updated = await tx.node.update({ where, data, include });
             if (opts?.outcome) opts.outcome.revised = needsRevision;
             if (opts?.transaction) await markNodeWrittenInTx(tx);   // #443: a shared transaction's later root allocation is refused
-            return { conflict: false, node: await finalizeNodeWrite(tx, updated, currentForDiff.content ?? null) };
+            return { conflict: false, node: await finalizeNodeWrite(tx, updated, currentForDiff.content ?? null, false) };
           });
           if (result.conflict) {
             throw new GraphQLError(
@@ -2189,9 +2217,9 @@ async function writeNodeCoreRaw(
         if (includeWarningContentSaved) attachIncludePinWarnings(includeWarningContext, finalNode, input.content, includeWarningStoredContent, { ...ctx, db: pooledDb }, includeWarningLifetime);
         // #6948: reverse-link advice for the links this write made new, looked up once per operation at the response.
         // A write with no GraphQL operation (an MCP or internal caller) has no response path, so it gives none.
-        if (inlineNewLinks.length && includeWarningLifetime.graphql) {
+        if (inlineWrittenLinks.length && includeWarningLifetime.graphql) {
           const readCtx = { ...ctx, db: pooledDb };
-          recordNewLinks(includeWarningContext, includeWarningLifetime.path, inlineNewLinks, links => graphqlReverseEdgeWarnings(readCtx, links));
+          recordNewLinks(includeWarningContext, includeWarningLifetime.path, inlineWrittenLinks, links => graphqlReverseEdgeWarnings(readCtx, links));
         }
         void publishNodeWritten({
           nodeId: finalNode.id,
@@ -2440,7 +2468,7 @@ async function updateNodeCore(
 async function nodeWriteCoordinationMemories(ctx: ContextBase, memoryId: string, input: Pick<UpdateNodeInput, 'role' | 'isRunnable' | 'edges'>,
   ownsKind?: GovernedKind): Promise<string[]> {
   if (!mayChangeGovernance('update', input, ownsKind) && input.edges === undefined) return [];
-  const ids = new Set([memoryId]);
+  const endpointMemoryIds: string[] = [];
   for (const edge of input.edges ?? []) {
     let id: string;
     try {
@@ -2460,9 +2488,9 @@ async function nodeWriteCoordinationMemories(ctx: ContextBase, memoryId: string,
         extensions: { code: 'NODE_NOT_FOUND' },
       });
     }
-    ids.add(target.memoryId);
+    endpointMemoryIds.push(target.memoryId);
   }
-  return [...ids];
+  return coordinationSetOf(memoryId, endpointMemoryIds); // #4676 F4: the one definition, shared with the writer
 }
 
 /**
@@ -4062,7 +4090,7 @@ export const nodeMutations = {
           if (p.contentChanged) {
             const text = p.plaintext.content;
             readableForIncludes ??= text?.includes('{{>') ? await getAccessibleMemoryIds(txCtx) : null;
-            const stored = { storedPlaintext: p.storedContent, rowIsWritten: true as const };
+            const stored = writtenRowOptions(p.storedContent);
             const tags = await assertIncludesWritable(tx, raw, text, readableForIncludes, undefined, stored);
             await syncDerivedIncludesEdges(tx, raw, tags, readableForIncludes, stored);
           }
@@ -5223,7 +5251,7 @@ export const nodeMutations = {
       // ── Atomic write: revision snapshot → target update → edge re-point →
       //    source delete ──────────────────────────────────────────────────
       let pendingSourceMemories: string[] = []; // #449
-      let movedLinks: NewLink[] = []; // #6948: the links whose source or target this merge changed
+      let movedLinks: WrittenLink[] = []; // #6948: the links whose source or target this merge changed
       await mapDeadlockToWriteConflict(target.memoryId, () => ctx.db.$transaction(async (tx) => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [...authedMemories] });
         // #1213: an owning merge joins regardless of its earlier signal snapshots.
@@ -5392,7 +5420,7 @@ export const nodeMutations = {
             // The target's text before the fold: tgtPt, revalidated against the
             // locked row above (revisionStateMatches), so only the source's tags
             // and any the fold changes count as added (#2041 S2b).
-            const stored = { storedPlaintext: tgtPt.content ?? null, rowIsWritten: true as const };
+            const stored = writtenRowOptions(tgtPt.content ?? null);
             const tags = await assertIncludesWritable(tx, target, text, readable, undefined, stored);
             await syncDerivedIncludesEdges(tx, target, tags, readable, stored);
           }
@@ -5947,7 +5975,7 @@ export const nodeMutations = {
         {
           const text = plaintextFields.content as string | null;
           const readable = text?.includes('{{>') ? await getAccessibleMemoryIds(ctx) : null;
-          const stored = { storedPlaintext: (logicalCurrent.content as string | null) ?? null, rowIsWritten: true as const };
+          const stored = writtenRowOptions((logicalCurrent.content as string | null) ?? null);
           const tags = await assertIncludesWritable(tx, current, text, readable, undefined, stored);
           await syncDerivedIncludesEdges(tx, current, tags, readable, stored);
         }

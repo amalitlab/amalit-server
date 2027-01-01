@@ -9,6 +9,7 @@
 // No refusal repeats the caller's App reference, host id or permission id (#5168).
 
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { taskError } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { notPersonShape, requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
@@ -17,7 +18,7 @@ import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/a
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import {
-  giveHostLaunchConsent, listOwnHostLaunchConsents, withdrawHostLaunchConsent, type HostLaunchConsentRow,
+  countOwnHostLaunchConsents, giveHostLaunchConsent, listOwnHostLaunchConsents, withdrawHostLaunchConsent, type HostLaunchConsentRow,
 } from '../../../../platform/lib/hostLaunchConsent.js';
 import { HOST_ID_PATTERN } from '../../../lib/hostOperations/types.js';
 
@@ -106,5 +107,20 @@ export const hostLaunchConsentQueries = {
     if (take === 0) return [];
     const rows = await listOwnHostLaunchConsents(ctx.db, ctx.userId, take);
     return Promise.all(rows.map((r) => shown(ctx.db, r)));
+  },
+
+  /**
+   * #9341 (#2213 S5, cor:api:120:04): `myHostLaunchConsents` as a page. The same gate (anyone who is not a person acting as
+   * themselves reads an empty page with total 0), the same rows in the same order, the withdrawn ones included, with the
+   * real total. The default is 20 here (the list's is 100) and the cap 200 (the list's is 500).
+   */
+  myHostLaunchConsentsPage: async (_: unknown, a: { limit?: number | null; offset?: number | null }, ctx: Context) => {
+    const { take, skip } = pageArgs(a);
+    if (!ctx.userId || (await notPersonShape(ctx)) !== null) return pageEnvelope([], 0, skip);
+    const [total, rows] = await Promise.all([
+      countOwnHostLaunchConsents(ctx.db, ctx.userId),
+      take === 0 ? Promise.resolve([]) : listOwnHostLaunchConsents(ctx.db, ctx.userId, take, skip),
+    ]);
+    return pageEnvelope(await Promise.all(rows.map((r) => shown(ctx.db, r))), total, skip);
   },
 };

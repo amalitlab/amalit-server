@@ -24,12 +24,14 @@ import {
   type AuthContext,
 } from '../../modules/auth/middleware/auth.js';
 import { isBillingOnlyPrincipal } from '../../modules/auth/lib/auth/billingRole.js';
+import { AccountSuspended } from '../../modules/auth/lib/registry/credentialSuspension.js';
 import { callerKind } from '../../modules/auth/lib/callerKind.js';
 import type { Context } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { formatGraphQLError, isExpectedClientError } from '../../modules/core/api/graphql/formatError.js';
 import { encryptMemoryTargetRef, stageRequestMemoryKeys, MemoryUnlockError } from '../../modules/core/lib/memoryUnlock.js';
 import { requestFirstEncryptionStorage, requestKeyStorage } from '../../modules/core/lib/requestKeys.js';
 import { requestHostKeyUseStorage, withRootFieldOrdinals } from '../../shared/lib/requestHostKeyUse.js';
+import { withRootFieldClassCharge } from '../rateClassCharge.js';
 import { bindRequestId } from '../../shared/lib/requestContext.js';
 import { requestOperationKeyStorage, stageRequestOperationKey } from '../../shared/lib/requestOperationKey.js';
 import { emptyActor, requestActorStorage } from '../../shared/lib/requestActor.js';
@@ -152,7 +154,9 @@ export async function mountGraphqlEndpoint(
     status400ForVariableCoercionErrors: false,
     typeDefs,
     // #6234: each root field runs under its position in the operation, so a host key's one use row is in root-field order.
-    resolvers: withRootFieldOrdinals(deploymentResolvers),
+    // #9611: the root fields the rate class table marks `charged` charge their class first. Count-only: over the limit the answer is
+    // the one it was; an unreadable policy store refuses the call RATE_LIMITED (#9673, blind F4).
+    resolvers: withRootFieldOrdinals(withRootFieldClassCharge(deploymentResolvers)),
     plugins: [...plugins()],
     // #918 — typed client errors carry their stable `extensions.code`.
     // The mapping list lives beside the Sentry predicate that reads it.
@@ -239,7 +243,13 @@ export async function mountGraphqlEndpoint(
     (_req, _res, next) => requestActorStorage.run(emptyActor(), next),
     expressMiddleware(apollo, {
       context: async ({ req }) => recordContextRefusal(async () => {
-        const { auth, credentialStatus } = await resolveCredentialContextWithStatus(req, db);
+        const { auth, credentialStatus } = await resolveCredentialContextWithStatus(req, db).catch((error: unknown) => {
+          // amalit-server#9623: a suspended person's credential is answered 403 ACCOUNT_SUSPENDED, never as anonymous.
+          if (error instanceof AccountSuspended) {
+            throw new GraphQLError(error.message, { extensions: { code: 'ACCOUNT_SUSPENDED', http: { status: 403 } } });
+          }
+          throw error;
+        });
         // #7097: who called, as soon as the credential is read, so a refusal below still says it.
         noteCaller(callerKind(auth), 'none');
         const surfaceRefusal = oauthSurfaceRefusal(auth, 'account');

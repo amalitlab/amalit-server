@@ -63,8 +63,26 @@ async function measured(srv: Srv, args: Record<string, unknown>) {
   return { text, ops: scope.dbOps, rows: scope.dbRows };
 }
 
+/**
+ * #9613: the tool is charged before it runs. The exact path's statements and rows vary with what the counters already hold
+ * (a running server counts in memory, with none), and this file measures the listing's own reads, so the admission is stubbed.
+ * #9782: in EVERY describe that measures, not only the first: the admission reads the caller's rows of the current rate window (one row
+ * once an earlier call made it, none in a new window), so a measurement that includes it changes by one row when the window rolls over
+ * between two identical calls, which is what failed 'another tenant' under CPU load ("expected 29 to be 30").
+ */
+function stubAdmission() {
+  const real = db.$transaction.bind(db) as (...a: unknown[]) => unknown;
+  vi.spyOn(db, '$transaction').mockImplementation(((...args: unknown[]) => {
+    if (typeof args[0] === 'function' && String(args[0]).includes('admitRateInTx')) return Promise.resolve({ admitted: true, retryAfterSeconds: 0, fieldClass: 'FAN_OUT_READS' });
+    return real(...args);
+  }) as never);
+}
+
 describe('#8635 slice B: the rows a listing reads follow its window, not the subtree under it', () => {
-  beforeEach(async () => { await cleanDb(db); });
+  beforeEach(async () => {
+    await cleanDb(db);
+    stubAdmission();
+  });
 
   /**
    * `top` with four children, each the head of a chain reaching exactly `depth` levels below `top` (the window, the same in
@@ -89,7 +107,7 @@ describe('#8635 slice B: the rows a listing reads follow its window, not the sub
     // Outside the listed parent: nothing of it may be read, however deep (the prefix bounds the aggregate too).
     for (let e = 0; e < elsewhere; e++) rows.push(`topx:e${e}`, `topx:e${e}:a:b:c:d`, `top-x:e${e}:a:b:c:d`);
     await seed(memory.id, rows);
-    return { srv, memoryUrn: `hrn:mem:${memory.urn}` };
+    return { srv, memoryUrn: `ama:mem:${memory.urn}` };
   }
 
   it.each([1, 2, 3])('depth %i: a subtree eight times larger below the window reads the same statements and rows', async (depth) => {
@@ -123,10 +141,46 @@ describe('#8635 slice B: the rows a listing reads follow its window, not the sub
     expect(fractional.rows).toBe(exact.rows);
     expect(fractional.text).toBe(exact.text);
   });
+  // #9134: the other floor, one window per branch root, is reached only by a whole-memory listing of a branch-limited reader.
+  it('a branch-limited listing of the whole memory at depth 1.5 reads and answers as at depth 1 (each root floors)', async () => {
+    await seedBranchRig('br9134');
+    const m = await alicesMemory();
+    await seed(m.id, ['docs', 'docs:api', 'docs:api:v1', 'docs:api:v1:x', 'other']);
+    await activeGrant({ memory: m.id, branch: 'docs' });
+    const srv = createTestableMcpServer(keyAuth());
+    const args = { memoryUrn: `hrn:mem:${m.urn}` };
+    const exact = await measured(srv, { ...args, depth: 1 });
+    const next = await measured(srv, { ...args, depth: 2 });
+    const fractional = await measured(srv, { ...args, depth: 1.5 });
+    expect(next.rows).toBeGreaterThan(exact.rows);
+    expect(next.text).not.toBe(exact.text);
+    expect(fractional.ops).toBe(exact.ops);
+    expect(fractional.rows).toBe(exact.rows);
+    expect(fractional.text).toBe(exact.text);
+  });
 });
 
 describe('#8635 slice B: the same answer as before, literally', () => {
-  beforeEach(async () => { await cleanDb(db); });
+  beforeEach(async () => { await cleanDb(db); stubAdmission(); });
+
+  // #9782: a measurement of a listing's own reads must not include the admission's. The admission reads the caller's rows of the current
+  // rate window (one row once an earlier call made it, none in a new window), so two identical calls measured on either side of a window
+  // rollover differed by one row ("expected 29 to be 30") under CPU load. With the admission stubbed it never reads or writes a bucket, so
+  // no rollover can reach the count. The bucket table staying empty is what proves the stub took hold (a stub that stopped matching the
+  // admission would leave buckets here and fail this loudly, instead of the flake coming back unseen).
+  it('a measured listing never touches the admission\'s rate buckets, so a window rollover cannot change its rows (#9782)', async () => {
+    const { user, org, srv } = await reader('roll9782.example');
+    await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
+    const own = await db.memory.create({ data: { urn: 'roll9782.example:kb', name: 'kb', class: 'knowledge', organizationId: org.id } });
+    await seed(own.id, ['top', 'top:a', 'top:a:b']);
+    const args = { memoryUrn: `ama:mem:${own.urn}`, parentRel: 'top', depth: 1 };
+    await measured(srv, args);
+    const before = await measured(srv, args);
+    const after = await measured(srv, args);
+    expect(await db.rateLimitBucket.count()).toBe(0);
+    expect(after.text).toBe(before.text);
+    expect(after.rows).toBe(before.rows);
+  });
 
   async function plain() {
     const { user, org, srv } = await reader('same8635.example');
@@ -148,7 +202,7 @@ describe('#8635 slice B: the same answer as before, literally', () => {
       const target = await db.node.findFirstOrThrow({ where: { memoryId: memory.id, loc: on } });
       await comment(memory.id, loc, target.id, user.id);
     }
-    return { srv, memoryUrn: `hrn:mem:${memory.urn}` };
+    return { srv, memoryUrn: `ama:mem:${memory.urn}` };
   }
 
   const PLAIN: Array<[string, Record<string, unknown>]> = [
@@ -201,7 +255,7 @@ describe('#8635 slice B: the same answer as before, literally', () => {
       'tasks:own', 'tasks:own:sub', 'tasks:own:sub:leaf',
       { loc: 'tasks:over', name: 'Overridden' }, 'tasks:over:own-child',
     ]);
-    return { srv, memoryUrn: `hrn:mem:${derived.memUrn}` };
+    return { srv, memoryUrn: `ama:mem:${derived.memUrn}` };
   }
 
   const INHERITED: Array<[string, Record<string, unknown>]> = [
@@ -233,7 +287,7 @@ describe('#8635 slice B: the same answer as before, literally', () => {
     ]);
     await activeGrant({ memory: m.id, branch: 'docs' });
     await activeGrant({ memory: m.id, branch: 'team:notes' });
-    const text = await createTestableMcpServer(keyAuth()).callToolText('amalit_list_nodes', { memoryUrn: `hrn:mem:${m.urn}`, ...args });
+    const text = await createTestableMcpServer(keyAuth()).callToolText('amalit_list_nodes', { memoryUrn: `ama:mem:${m.urn}`, ...args });
     same(_label, text.replaceAll(m.urn, 'MEM'));
   });
 
@@ -244,14 +298,14 @@ describe('#8635 slice B: the same answer as before, literally', () => {
     await activeGrant({ memory: m.id, branch: 'team:notes' });
     const srv = createTestableMcpServer(keyAuth());
     for (const args of [{ depth: 1 }, { depth: 2 }, { depth: 3 }, { parentRel: 'team', depth: 1 }, { parentRel: 'team', depth: 3 }]) {
-      const text = await srv.callToolText('amalit_list_nodes', { memoryUrn: `hrn:mem:${m.urn}`, ...args });
+      const text = await srv.callToolText('amalit_list_nodes', { memoryUrn: `ama:mem:${m.urn}`, ...args });
       for (const outside of ['hidden', 'notesx', 'teamx']) expect(text).not.toContain(outside);
       expect(text).not.toMatch(/team — |team \[/); // the branch root's parent is never a row
     }
     // Under a parent above the branch root, rows outside the branch are not read either, not even into the aggregate.
-    const before = await measured(srv, { memoryUrn: `hrn:mem:${m.urn}`, parentRel: 'team', depth: 1 });
+    const before = await measured(srv, { memoryUrn: `ama:mem:${m.urn}`, parentRel: 'team', depth: 1 });
     await seed(m.id, Array.from({ length: 12 }, (_, i) => `team:hidden${i}:deep:x`));
-    const after = await measured(srv, { memoryUrn: `hrn:mem:${m.urn}`, parentRel: 'team', depth: 1 });
+    const after = await measured(srv, { memoryUrn: `ama:mem:${m.urn}`, parentRel: 'team', depth: 1 });
     expect(after.text).toBe(before.text);
     expect(after.rows).toBe(before.rows);
   });
@@ -294,11 +348,11 @@ describe('#8635 slice B: the same answer as before, literally', () => {
     await seed(bobs.id, ['top:SECRETX:deep1', 'top:a:SECRETY:deep2:x', 'top:a:b:SECRETZ:deep3', 'SECRETW:one:two']);
     // N1: '_' in a listed prefix is a literal; 'tXp' would match an unescaped 't_p:%'.
     await seed(own.id, ['tXp:k:deep:x', 'tXp:other:deep:y']);
-    const memoryUrn = `hrn:mem:${own.urn}`;
+    const memoryUrn = `ama:mem:${own.urn}`;
     const calls: Array<Record<string, unknown>> = [
       { memoryUrn, depth: 1 }, { memoryUrn, depth: 2 },
       { memoryUrn, parentRel: 'top', depth: 1 }, { memoryUrn, parentRel: 'top', depth: 2 },
-      { parentRel: `hrn:node:${own.urn}:top`, depth: 1 }, { parentRel: `hrn:node:${own.urn}:top:a`, depth: 1 },
+      { parentRel: `ama:node:${own.urn}:top`, depth: 1 }, { parentRel: `ama:node:${own.urn}:top:a`, depth: 1 },
     ];
     for (const args of calls) {
       const text = await srv.callToolText('amalit_list_nodes', args);
@@ -313,7 +367,7 @@ describe('#8635 slice B: the same answer as before, literally', () => {
     expect(deep).not.toMatch(/top:a:b \[info\] \(/);
     // N1: under t_p, only t_p's own child, with no count from tXp's deep rows.
     const under = await srv.callToolText('amalit_list_nodes', { memoryUrn, parentRel: 't_p', depth: 1 });
-    expect(under).toBe(`Tree: t_p\n├── hrn:node:${own.urn}:t_p:k — t_p:k [info]`);
+    expect(under).toBe(`Tree: t_p\n├── ama:node:${own.urn}:t_p:k — t_p:k [info]`);
     // The '_' is matched literally in the aggregate too: rows under tXp are not read, so adding them changes nothing read.
     const before = await measured(srv, { memoryUrn, parentRel: 't_p', depth: 1 });
     await seed(own.id, Array.from({ length: 12 }, (_, i) => `tXp:n${i}:deep:x`));
@@ -346,59 +400,59 @@ const EXPECTED: Record<string, string> = {
   "parent a, depth -1":
     "No child nodes found under \"a\".",
   "parent a, depth 300 (past the 256-segment window)":
-    "Tree: a\n├── hrn:node:same8635.example:kb:a:b — a:b [info] (1 children)\n  ├── hrn:node:same8635.example:kb:a:b:c — a:b:c [info] (1 children)\n    ├── hrn:node:same8635.example:kb:a:b:c:d — a:b:c:d [info] (1 children)\n      ├── hrn:node:same8635.example:kb:a:b:c:d:e — a:b:c:d:e [info]\n├── hrn:node:same8635.example:kb:a:gone — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:same8635.example:kb:a:gone:kept — a:gone:kept [info]\n├── hrn:node:same8635.example:kb:a:n — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:same8635.example:kb:a:n:t — a:n:t [info]\n├── hrn:node:same8635.example:kb:a:q — a:q [info]\n  ├── hrn:node:same8635.example:kb:a:q:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── hrn:node:same8635.example:kb:a:q:deep:task — a:q:deep:task [info]\n├── hrn:node:same8635.example:kb:a:r — a:r [info] (1 children)\n  ├── hrn:node:same8635.example:kb:a:r:s — a:r:s [info]\n├── hrn:node:same8635.example:kb:a:x — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:same8635.example:kb:a:x:y — a:x:y [info] (1 children)\n    ├── hrn:node:same8635.example:kb:a:x:y:z — a:x:y:z [info]",
+    "Tree: a\n├── ama:node:same8635.example:kb:a:b — a:b [info] (1 children)\n  ├── ama:node:same8635.example:kb:a:b:c — a:b:c [info] (1 children)\n    ├── ama:node:same8635.example:kb:a:b:c:d — a:b:c:d [info] (1 children)\n      ├── ama:node:same8635.example:kb:a:b:c:d:e — a:b:c:d:e [info]\n├── ama:node:same8635.example:kb:a:gone — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:same8635.example:kb:a:gone:kept — a:gone:kept [info]\n├── ama:node:same8635.example:kb:a:n — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:same8635.example:kb:a:n:t — a:n:t [info]\n├── ama:node:same8635.example:kb:a:q — a:q [info]\n  ├── ama:node:same8635.example:kb:a:q:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── ama:node:same8635.example:kb:a:q:deep:task — a:q:deep:task [info]\n├── ama:node:same8635.example:kb:a:r — a:r [info] (1 children)\n  ├── ama:node:same8635.example:kb:a:r:s — a:r:s [info]\n├── ama:node:same8635.example:kb:a:x — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:same8635.example:kb:a:x:y — a:x:y [info] (1 children)\n    ├── ama:node:same8635.example:kb:a:x:y:z — a:x:y:z [info]",
   "whole memory, depth 1":
-    "Tree: hrn:mem:same8635.example:kb\n├── hrn:node:same8635.example:kb:a — a [info] (3 children)\n├── hrn:node:same8635.example:kb:g — (missing — use amalit_create_parent_node to materialize)\n├── hrn:node:same8635.example:kb:m — m [info] (3 children)\n├── hrn:node:same8635.example:kb:m-x — m-x [info] (1 children)",
+    "Tree: ama:mem:same8635.example:kb\n├── ama:node:same8635.example:kb:a — a [info] (3 children)\n├── ama:node:same8635.example:kb:g — (missing — use amalit_create_parent_node to materialize)\n├── ama:node:same8635.example:kb:m — m [info] (3 children)\n├── ama:node:same8635.example:kb:m-x — m-x [info] (1 children)",
   "whole memory, depth 2":
-    "Tree: hrn:mem:same8635.example:kb\n├── hrn:node:same8635.example:kb:a — a [info] (3 children)\n  ├── hrn:node:same8635.example:kb:a:b — a:b [info] (1 children)\n  ├── hrn:node:same8635.example:kb:a:gone — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:same8635.example:kb:a:n — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:same8635.example:kb:a:q — a:q [info]\n  ├── hrn:node:same8635.example:kb:a:r — a:r [info] (1 children)\n  ├── hrn:node:same8635.example:kb:a:x — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── hrn:node:same8635.example:kb:g — (missing — use amalit_create_parent_node to materialize)\n  ├── hrn:node:same8635.example:kb:g:h — (missing — use amalit_create_parent_node to materialize)\n├── hrn:node:same8635.example:kb:m — m [info] (3 children)\n  ├── hrn:node:same8635.example:kb:m:1 — m:1 [info]\n  ├── hrn:node:same8635.example:kb:m:2 — m:2 [info] (1 children)\n  ├── hrn:node:same8635.example:kb:m:3 — m:3 [info]\n├── hrn:node:same8635.example:kb:m-x — m-x [info] (1 children)\n  ├── hrn:node:same8635.example:kb:m-x:1 — m-x:1 [info]",
+    "Tree: ama:mem:same8635.example:kb\n├── ama:node:same8635.example:kb:a — a [info] (3 children)\n  ├── ama:node:same8635.example:kb:a:b — a:b [info] (1 children)\n  ├── ama:node:same8635.example:kb:a:gone — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:same8635.example:kb:a:n — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:same8635.example:kb:a:q — a:q [info]\n  ├── ama:node:same8635.example:kb:a:r — a:r [info] (1 children)\n  ├── ama:node:same8635.example:kb:a:x — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── ama:node:same8635.example:kb:g — (missing — use amalit_create_parent_node to materialize)\n  ├── ama:node:same8635.example:kb:g:h — (missing — use amalit_create_parent_node to materialize)\n├── ama:node:same8635.example:kb:m — m [info] (3 children)\n  ├── ama:node:same8635.example:kb:m:1 — m:1 [info]\n  ├── ama:node:same8635.example:kb:m:2 — m:2 [info] (1 children)\n  ├── ama:node:same8635.example:kb:m:3 — m:3 [info]\n├── ama:node:same8635.example:kb:m-x — m-x [info] (1 children)\n  ├── ama:node:same8635.example:kb:m-x:1 — m-x:1 [info]",
   "whole memory, depth 3":
-    "Tree: hrn:mem:same8635.example:kb\n├── hrn:node:same8635.example:kb:a — a [info] (3 children)\n  ├── hrn:node:same8635.example:kb:a:b — a:b [info] (1 children)\n    ├── hrn:node:same8635.example:kb:a:b:c — a:b:c [info] (1 children)\n  ├── hrn:node:same8635.example:kb:a:gone — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── hrn:node:same8635.example:kb:a:gone:kept — a:gone:kept [info]\n  ├── hrn:node:same8635.example:kb:a:n — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── hrn:node:same8635.example:kb:a:n:t — a:n:t [info]\n  ├── hrn:node:same8635.example:kb:a:q — a:q [info]\n    ├── hrn:node:same8635.example:kb:a:q:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:same8635.example:kb:a:r — a:r [info] (1 children)\n    ├── hrn:node:same8635.example:kb:a:r:s — a:r:s [info]\n  ├── hrn:node:same8635.example:kb:a:x — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── hrn:node:same8635.example:kb:a:x:y — a:x:y [info] (1 children)\n├── hrn:node:same8635.example:kb:g — (missing — use amalit_create_parent_node to materialize)\n  ├── hrn:node:same8635.example:kb:g:h — (missing — use amalit_create_parent_node to materialize)\n    ├── hrn:node:same8635.example:kb:g:h:i — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── hrn:node:same8635.example:kb:m — m [info] (3 children)\n  ├── hrn:node:same8635.example:kb:m:1 — m:1 [info]\n  ├── hrn:node:same8635.example:kb:m:2 — m:2 [info] (1 children)\n    ├── hrn:node:same8635.example:kb:m:2:i — m:2:i [info] (1 children)\n[cut] Showing entries 1-20 of 23 (limit 20); send offset: 20 for the next page.",
+    "Tree: ama:mem:same8635.example:kb\n├── ama:node:same8635.example:kb:a — a [info] (3 children)\n  ├── ama:node:same8635.example:kb:a:b — a:b [info] (1 children)\n    ├── ama:node:same8635.example:kb:a:b:c — a:b:c [info] (1 children)\n  ├── ama:node:same8635.example:kb:a:gone — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── ama:node:same8635.example:kb:a:gone:kept — a:gone:kept [info]\n  ├── ama:node:same8635.example:kb:a:n — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── ama:node:same8635.example:kb:a:n:t — a:n:t [info]\n  ├── ama:node:same8635.example:kb:a:q — a:q [info]\n    ├── ama:node:same8635.example:kb:a:q:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:same8635.example:kb:a:r — a:r [info] (1 children)\n    ├── ama:node:same8635.example:kb:a:r:s — a:r:s [info]\n  ├── ama:node:same8635.example:kb:a:x — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── ama:node:same8635.example:kb:a:x:y — a:x:y [info] (1 children)\n├── ama:node:same8635.example:kb:g — (missing — use amalit_create_parent_node to materialize)\n  ├── ama:node:same8635.example:kb:g:h — (missing — use amalit_create_parent_node to materialize)\n    ├── ama:node:same8635.example:kb:g:h:i — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── ama:node:same8635.example:kb:m — m [info] (3 children)\n  ├── ama:node:same8635.example:kb:m:1 — m:1 [info]\n  ├── ama:node:same8635.example:kb:m:2 — m:2 [info] (1 children)\n    ├── ama:node:same8635.example:kb:m:2:i — m:2:i [info] (1 children)\n[cut] Showing entries 1-20 of 23 (limit 20); send offset: 20 for the next page.",
   "parent a, depth 1":
-    "Tree: a\n├── hrn:node:same8635.example:kb:a:b — a:b [info] (1 children)\n├── hrn:node:same8635.example:kb:a:gone — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── hrn:node:same8635.example:kb:a:n — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── hrn:node:same8635.example:kb:a:q — a:q [info]\n├── hrn:node:same8635.example:kb:a:r — a:r [info] (1 children)\n├── hrn:node:same8635.example:kb:a:x — (missing — use amalit_create_parent_node to materialize) (1 children)",
+    "Tree: a\n├── ama:node:same8635.example:kb:a:b — a:b [info] (1 children)\n├── ama:node:same8635.example:kb:a:gone — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── ama:node:same8635.example:kb:a:n — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── ama:node:same8635.example:kb:a:q — a:q [info]\n├── ama:node:same8635.example:kb:a:r — a:r [info] (1 children)\n├── ama:node:same8635.example:kb:a:x — (missing — use amalit_create_parent_node to materialize) (1 children)",
   "parent a, depth 2":
-    "Tree: a\n├── hrn:node:same8635.example:kb:a:b — a:b [info] (1 children)\n  ├── hrn:node:same8635.example:kb:a:b:c — a:b:c [info] (1 children)\n├── hrn:node:same8635.example:kb:a:gone — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:same8635.example:kb:a:gone:kept — a:gone:kept [info]\n├── hrn:node:same8635.example:kb:a:n — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:same8635.example:kb:a:n:t — a:n:t [info]\n├── hrn:node:same8635.example:kb:a:q — a:q [info]\n  ├── hrn:node:same8635.example:kb:a:q:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── hrn:node:same8635.example:kb:a:r — a:r [info] (1 children)\n  ├── hrn:node:same8635.example:kb:a:r:s — a:r:s [info]\n├── hrn:node:same8635.example:kb:a:x — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:same8635.example:kb:a:x:y — a:x:y [info] (1 children)",
+    "Tree: a\n├── ama:node:same8635.example:kb:a:b — a:b [info] (1 children)\n  ├── ama:node:same8635.example:kb:a:b:c — a:b:c [info] (1 children)\n├── ama:node:same8635.example:kb:a:gone — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:same8635.example:kb:a:gone:kept — a:gone:kept [info]\n├── ama:node:same8635.example:kb:a:n — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:same8635.example:kb:a:n:t — a:n:t [info]\n├── ama:node:same8635.example:kb:a:q — a:q [info]\n  ├── ama:node:same8635.example:kb:a:q:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── ama:node:same8635.example:kb:a:r — a:r [info] (1 children)\n  ├── ama:node:same8635.example:kb:a:r:s — a:r:s [info]\n├── ama:node:same8635.example:kb:a:x — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:same8635.example:kb:a:x:y — a:x:y [info] (1 children)",
   "parent a, depth 3":
-    "Tree: a\n├── hrn:node:same8635.example:kb:a:b — a:b [info] (1 children)\n  ├── hrn:node:same8635.example:kb:a:b:c — a:b:c [info] (1 children)\n    ├── hrn:node:same8635.example:kb:a:b:c:d — a:b:c:d [info] (1 children)\n├── hrn:node:same8635.example:kb:a:gone — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:same8635.example:kb:a:gone:kept — a:gone:kept [info]\n├── hrn:node:same8635.example:kb:a:n — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:same8635.example:kb:a:n:t — a:n:t [info]\n├── hrn:node:same8635.example:kb:a:q — a:q [info]\n  ├── hrn:node:same8635.example:kb:a:q:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── hrn:node:same8635.example:kb:a:q:deep:task — a:q:deep:task [info]\n├── hrn:node:same8635.example:kb:a:r — a:r [info] (1 children)\n  ├── hrn:node:same8635.example:kb:a:r:s — a:r:s [info]\n├── hrn:node:same8635.example:kb:a:x — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:same8635.example:kb:a:x:y — a:x:y [info] (1 children)\n    ├── hrn:node:same8635.example:kb:a:x:y:z — a:x:y:z [info]",
+    "Tree: a\n├── ama:node:same8635.example:kb:a:b — a:b [info] (1 children)\n  ├── ama:node:same8635.example:kb:a:b:c — a:b:c [info] (1 children)\n    ├── ama:node:same8635.example:kb:a:b:c:d — a:b:c:d [info] (1 children)\n├── ama:node:same8635.example:kb:a:gone — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:same8635.example:kb:a:gone:kept — a:gone:kept [info]\n├── ama:node:same8635.example:kb:a:n — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:same8635.example:kb:a:n:t — a:n:t [info]\n├── ama:node:same8635.example:kb:a:q — a:q [info]\n  ├── ama:node:same8635.example:kb:a:q:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── ama:node:same8635.example:kb:a:q:deep:task — a:q:deep:task [info]\n├── ama:node:same8635.example:kb:a:r — a:r [info] (1 children)\n  ├── ama:node:same8635.example:kb:a:r:s — a:r:s [info]\n├── ama:node:same8635.example:kb:a:x — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:same8635.example:kb:a:x:y — a:x:y [info] (1 children)\n    ├── ama:node:same8635.example:kb:a:x:y:z — a:x:y:z [info]",
   "parent a:x (missing), depth 1":
-    "Tree: a:x\n├── hrn:node:same8635.example:kb:a:x:y — a:x:y [info] (1 children)",
+    "Tree: a:x\n├── ama:node:same8635.example:kb:a:x:y — a:x:y [info] (1 children)",
   "parent g:h (missing), depth 2":
-    "Tree: g:h\n├── hrn:node:same8635.example:kb:g:h:i — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:same8635.example:kb:g:h:i:j — g:h:i:j [info] (1 children)",
+    "Tree: g:h\n├── ama:node:same8635.example:kb:g:h:i — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:same8635.example:kb:g:h:i:j — g:h:i:j [info] (1 children)",
   "runnable only, whole memory, depth 1":
-    "Tree: hrn:mem:same8635.example:kb\n├── hrn:node:same8635.example:kb:a — a [info] (1 children)",
+    "Tree: ama:mem:same8635.example:kb\n├── ama:node:same8635.example:kb:a — a [info] (1 children)",
   "runnable only, parent a, depth 2":
-    "Tree: a\n├── hrn:node:same8635.example:kb:a:n — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:same8635.example:kb:a:n:t — a:n:t [info]\n├── hrn:node:same8635.example:kb:a:q — a:q [info]\n  ├── hrn:node:same8635.example:kb:a:q:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── hrn:node:same8635.example:kb:a:r — a:r [info] (1 children)\n  ├── hrn:node:same8635.example:kb:a:r:s — a:r:s [info]",
+    "Tree: a\n├── ama:node:same8635.example:kb:a:n — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:same8635.example:kb:a:n:t — a:n:t [info]\n├── ama:node:same8635.example:kb:a:q — a:q [info]\n  ├── ama:node:same8635.example:kb:a:q:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── ama:node:same8635.example:kb:a:r — a:r [info] (1 children)\n  ├── ama:node:same8635.example:kb:a:r:s — a:r:s [info]",
   "non-runnable only, parent a, depth 1":
-    "Tree: a\n├── hrn:node:same8635.example:kb:a:q — a:q [info]",
+    "Tree: a\n├── ama:node:same8635.example:kb:a:q — a:q [info]",
   "parent a, depth 2, a page in the middle":
-    "Tree: a\n├── hrn:node:same8635.example:kb:a:gone — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:same8635.example:kb:a:gone:kept — a:gone:kept [info]\n├── hrn:node:same8635.example:kb:a:n — (missing — use amalit_create_parent_node to materialize) (1 children)\n[cut] Showing entries 3-5 of 12 (limit 3); send offset: 5 for the next page.",
+    "Tree: a\n├── ama:node:same8635.example:kb:a:gone — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:same8635.example:kb:a:gone:kept — a:gone:kept [info]\n├── ama:node:same8635.example:kb:a:n — (missing — use amalit_create_parent_node to materialize) (1 children)\n[cut] Showing entries 3-5 of 12 (limit 3); send offset: 5 for the next page.",
   "parent a, depth 3, the last page":
-    "Tree: a\n  ├── hrn:node:same8635.example:kb:a:q:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── hrn:node:same8635.example:kb:a:q:deep:task — a:q:deep:task [info]\n├── hrn:node:same8635.example:kb:a:r — a:r [info] (1 children)\n  ├── hrn:node:same8635.example:kb:a:r:s — a:r:s [info]\n[cut] Showing entries 9-12 of 15 (limit 4); send offset: 12 for the next page.",
+    "Tree: a\n  ├── ama:node:same8635.example:kb:a:q:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── ama:node:same8635.example:kb:a:q:deep:task — a:q:deep:task [info]\n├── ama:node:same8635.example:kb:a:r — a:r [info] (1 children)\n  ├── ama:node:same8635.example:kb:a:r:s — a:r:s [info]\n[cut] Showing entries 9-12 of 15 (limit 4); send offset: 12 for the next page.",
   "parent a:b:c:d:e (a leaf)":
     "No child nodes found under \"a:b:c:d:e\".",
   "inherited, parent tasks, depth 1":
-    "Tree: tasks\n├── hrn:node:inh8635.example:derived-system:tasks:boot — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── hrn:node:inh8635.example:derived-system:tasks:gap — (missing — use amalit_create_parent_node to materialize)\n├── hrn:node:inh8635.example:base-system:tasks:keep — tasks:keep [info] (inherited from hrn:agent:inh8635.example:base) (1 children)\n├── hrn:node:inh8635.example:derived-system:tasks:over — Overridden [info] (2 children)\n├── hrn:node:inh8635.example:derived-system:tasks:own — tasks:own [info] (1 children)\n├── hrn:node:inh8635.example:base-system:tasks:run — tasks:run [info] (inherited from hrn:agent:inh8635.example:base)",
+    "Tree: tasks\n├── ama:node:inh8635.example:derived-system:tasks:boot — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── ama:node:inh8635.example:derived-system:tasks:gap — (missing — use amalit_create_parent_node to materialize)\n├── ama:node:inh8635.example:base-system:tasks:keep — tasks:keep [info] (inherited from ama:agent:inh8635.example:base) (1 children)\n├── ama:node:inh8635.example:derived-system:tasks:over — Overridden [info] (2 children)\n├── ama:node:inh8635.example:derived-system:tasks:own — tasks:own [info] (1 children)\n├── ama:node:inh8635.example:base-system:tasks:run — tasks:run [info] (inherited from ama:agent:inh8635.example:base)",
   "inherited, parent tasks, depth 2":
-    "Tree: tasks\n├── hrn:node:inh8635.example:derived-system:tasks:boot — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:inh8635.example:base-system:tasks:boot:child — tasks:boot:child [info] (inherited from hrn:agent:inh8635.example:base) (1 children)\n├── hrn:node:inh8635.example:derived-system:tasks:gap — (missing — use amalit_create_parent_node to materialize)\n  ├── hrn:node:inh8635.example:derived-system:tasks:gap:a — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── hrn:node:inh8635.example:base-system:tasks:keep — tasks:keep [info] (inherited from hrn:agent:inh8635.example:base) (1 children)\n  ├── hrn:node:inh8635.example:base-system:tasks:keep:deep — tasks:keep:deep [info] (inherited from hrn:agent:inh8635.example:base) (1 children)\n├── hrn:node:inh8635.example:derived-system:tasks:over — Overridden [info] (2 children)\n  ├── hrn:node:inh8635.example:base-system:tasks:over:base-only — tasks:over:base-only [info] (inherited from hrn:agent:inh8635.example:base) (1 children)\n  ├── hrn:node:inh8635.example:derived-system:tasks:over:own-child — tasks:over:own-child [info]\n├── hrn:node:inh8635.example:derived-system:tasks:own — tasks:own [info] (1 children)\n  ├── hrn:node:inh8635.example:derived-system:tasks:own:sub — tasks:own:sub [info] (1 children)\n├── hrn:node:inh8635.example:base-system:tasks:run — tasks:run [info] (inherited from hrn:agent:inh8635.example:base)\n  ├── hrn:node:inh8635.example:derived-system:tasks:run:deep — (missing — use amalit_create_parent_node to materialize) (1 children)",
+    "Tree: tasks\n├── ama:node:inh8635.example:derived-system:tasks:boot — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:inh8635.example:base-system:tasks:boot:child — tasks:boot:child [info] (inherited from ama:agent:inh8635.example:base) (1 children)\n├── ama:node:inh8635.example:derived-system:tasks:gap — (missing — use amalit_create_parent_node to materialize)\n  ├── ama:node:inh8635.example:derived-system:tasks:gap:a — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── ama:node:inh8635.example:base-system:tasks:keep — tasks:keep [info] (inherited from ama:agent:inh8635.example:base) (1 children)\n  ├── ama:node:inh8635.example:base-system:tasks:keep:deep — tasks:keep:deep [info] (inherited from ama:agent:inh8635.example:base) (1 children)\n├── ama:node:inh8635.example:derived-system:tasks:over — Overridden [info] (2 children)\n  ├── ama:node:inh8635.example:base-system:tasks:over:base-only — tasks:over:base-only [info] (inherited from ama:agent:inh8635.example:base) (1 children)\n  ├── ama:node:inh8635.example:derived-system:tasks:over:own-child — tasks:over:own-child [info]\n├── ama:node:inh8635.example:derived-system:tasks:own — tasks:own [info] (1 children)\n  ├── ama:node:inh8635.example:derived-system:tasks:own:sub — tasks:own:sub [info] (1 children)\n├── ama:node:inh8635.example:base-system:tasks:run — tasks:run [info] (inherited from ama:agent:inh8635.example:base)\n  ├── ama:node:inh8635.example:derived-system:tasks:run:deep — (missing — use amalit_create_parent_node to materialize) (1 children)",
   "inherited, parent tasks, depth 3":
-    "Tree: tasks\n├── hrn:node:inh8635.example:derived-system:tasks:boot — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:inh8635.example:base-system:tasks:boot:child — tasks:boot:child [info] (inherited from hrn:agent:inh8635.example:base) (1 children)\n    ├── hrn:node:inh8635.example:base-system:tasks:boot:child:leaf — tasks:boot:child:leaf [info] (inherited from hrn:agent:inh8635.example:base)\n├── hrn:node:inh8635.example:derived-system:tasks:gap — (missing — use amalit_create_parent_node to materialize)\n  ├── hrn:node:inh8635.example:derived-system:tasks:gap:a — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── hrn:node:inh8635.example:base-system:tasks:gap:a:b — tasks:gap:a:b [info] (inherited from hrn:agent:inh8635.example:base)\n├── hrn:node:inh8635.example:base-system:tasks:keep — tasks:keep [info] (inherited from hrn:agent:inh8635.example:base) (1 children)\n  ├── hrn:node:inh8635.example:base-system:tasks:keep:deep — tasks:keep:deep [info] (inherited from hrn:agent:inh8635.example:base) (1 children)\n    ├── hrn:node:inh8635.example:base-system:tasks:keep:deep:x — tasks:keep:deep:x [info] (inherited from hrn:agent:inh8635.example:base) (1 children)\n├── hrn:node:inh8635.example:derived-system:tasks:over — Overridden [info] (2 children)\n  ├── hrn:node:inh8635.example:base-system:tasks:over:base-only — tasks:over:base-only [info] (inherited from hrn:agent:inh8635.example:base) (1 children)\n    ├── hrn:node:inh8635.example:base-system:tasks:over:base-only:leaf — tasks:over:base-only:leaf [info] (inherited from hrn:agent:inh8635.example:base)\n  ├── hrn:node:inh8635.example:derived-system:tasks:over:own-child — tasks:over:own-child [info]\n├── hrn:node:inh8635.example:derived-system:tasks:own — tasks:own [info] (1 children)\n  ├── hrn:node:inh8635.example:derived-system:tasks:own:sub — tasks:own:sub [info] (1 children)\n    ├── hrn:node:inh8635.example:derived-system:tasks:own:sub:leaf — tasks:own:sub:leaf [info]\n├── hrn:node:inh8635.example:base-system:tasks:run — tasks:run [info] (inherited from hrn:agent:inh8635.example:base)\n  ├── hrn:node:inh8635.example:derived-system:tasks:run:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── hrn:node:inh8635.example:base-system:tasks:run:deep:job — tasks:run:deep:job [info] (inherited from hrn:agent:inh8635.example:base)",
+    "Tree: tasks\n├── ama:node:inh8635.example:derived-system:tasks:boot — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:inh8635.example:base-system:tasks:boot:child — tasks:boot:child [info] (inherited from ama:agent:inh8635.example:base) (1 children)\n    ├── ama:node:inh8635.example:base-system:tasks:boot:child:leaf — tasks:boot:child:leaf [info] (inherited from ama:agent:inh8635.example:base)\n├── ama:node:inh8635.example:derived-system:tasks:gap — (missing — use amalit_create_parent_node to materialize)\n  ├── ama:node:inh8635.example:derived-system:tasks:gap:a — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── ama:node:inh8635.example:base-system:tasks:gap:a:b — tasks:gap:a:b [info] (inherited from ama:agent:inh8635.example:base)\n├── ama:node:inh8635.example:base-system:tasks:keep — tasks:keep [info] (inherited from ama:agent:inh8635.example:base) (1 children)\n  ├── ama:node:inh8635.example:base-system:tasks:keep:deep — tasks:keep:deep [info] (inherited from ama:agent:inh8635.example:base) (1 children)\n    ├── ama:node:inh8635.example:base-system:tasks:keep:deep:x — tasks:keep:deep:x [info] (inherited from ama:agent:inh8635.example:base) (1 children)\n├── ama:node:inh8635.example:derived-system:tasks:over — Overridden [info] (2 children)\n  ├── ama:node:inh8635.example:base-system:tasks:over:base-only — tasks:over:base-only [info] (inherited from ama:agent:inh8635.example:base) (1 children)\n    ├── ama:node:inh8635.example:base-system:tasks:over:base-only:leaf — tasks:over:base-only:leaf [info] (inherited from ama:agent:inh8635.example:base)\n  ├── ama:node:inh8635.example:derived-system:tasks:over:own-child — tasks:over:own-child [info]\n├── ama:node:inh8635.example:derived-system:tasks:own — tasks:own [info] (1 children)\n  ├── ama:node:inh8635.example:derived-system:tasks:own:sub — tasks:own:sub [info] (1 children)\n    ├── ama:node:inh8635.example:derived-system:tasks:own:sub:leaf — tasks:own:sub:leaf [info]\n├── ama:node:inh8635.example:base-system:tasks:run — tasks:run [info] (inherited from ama:agent:inh8635.example:base)\n  ├── ama:node:inh8635.example:derived-system:tasks:run:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── ama:node:inh8635.example:base-system:tasks:run:deep:job — tasks:run:deep:job [info] (inherited from ama:agent:inh8635.example:base)",
   "inherited, whole memory, depth 1":
-    "Tree: hrn:mem:inh8635.example:derived-system\n├── hrn:node:inh8635.example:base-system:tasks — tasks [info] (inherited from hrn:agent:inh8635.example:base) (4 children)",
+    "Tree: ama:mem:inh8635.example:derived-system\n├── ama:node:inh8635.example:base-system:tasks — tasks [info] (inherited from ama:agent:inh8635.example:base) (4 children)",
   "inherited, runnable only, parent tasks, depth 1":
-    "Tree: tasks\n├── hrn:node:inh8635.example:base-system:tasks:run — tasks:run [info] (inherited from hrn:agent:inh8635.example:base)",
+    "Tree: tasks\n├── ama:node:inh8635.example:base-system:tasks:run — tasks:run [info] (inherited from ama:agent:inh8635.example:base)",
   "inherited, parent tasks, depth 2, a page":
-    "Tree: tasks\n├── hrn:node:inh8635.example:base-system:tasks:keep — tasks:keep [info] (inherited from hrn:agent:inh8635.example:base) (1 children)\n  ├── hrn:node:inh8635.example:base-system:tasks:keep:deep — tasks:keep:deep [info] (inherited from hrn:agent:inh8635.example:base) (1 children)\n├── hrn:node:inh8635.example:derived-system:tasks:over — Overridden [info] (2 children)\n  ├── hrn:node:inh8635.example:base-system:tasks:over:base-only — tasks:over:base-only [info] (inherited from hrn:agent:inh8635.example:base) (1 children)\n[cut] Showing entries 5-8 of 13 (limit 4); send offset: 8 for the next page.",
+    "Tree: tasks\n├── ama:node:inh8635.example:base-system:tasks:keep — tasks:keep [info] (inherited from ama:agent:inh8635.example:base) (1 children)\n  ├── ama:node:inh8635.example:base-system:tasks:keep:deep — tasks:keep:deep [info] (inherited from ama:agent:inh8635.example:base) (1 children)\n├── ama:node:inh8635.example:derived-system:tasks:over — Overridden [info] (2 children)\n  ├── ama:node:inh8635.example:base-system:tasks:over:base-only — tasks:over:base-only [info] (inherited from ama:agent:inh8635.example:base) (1 children)\n[cut] Showing entries 5-8 of 13 (limit 4); send offset: 8 for the next page.",
   "branch, whole memory, depth 1":
-    "Tree: hrn:mem:MEM\n├── hrn:node:MEM:docs — docs [info] (1 children)\n├── hrn:node:MEM:team:notes — team:notes [info]",
+    "Tree: ama:mem:MEM\n├── ama:node:MEM:docs — docs [info] (1 children)\n├── ama:node:MEM:team:notes — team:notes [info]",
   "branch, whole memory, depth 2":
-    "Tree: hrn:mem:MEM\n├── hrn:node:MEM:docs — docs [info] (1 children)\n  ├── hrn:node:MEM:docs:api — docs:api [info] (1 children)\n  ├── hrn:node:MEM:docs:guide — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── hrn:node:MEM:team:notes — team:notes [info]\n  ├── hrn:node:MEM:team:notes:a — (missing — use amalit_create_parent_node to materialize) (1 children)",
+    "Tree: ama:mem:MEM\n├── ama:node:MEM:docs — docs [info] (1 children)\n  ├── ama:node:MEM:docs:api — docs:api [info] (1 children)\n  ├── ama:node:MEM:docs:guide — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── ama:node:MEM:team:notes — team:notes [info]\n  ├── ama:node:MEM:team:notes:a — (missing — use amalit_create_parent_node to materialize) (1 children)",
   "branch, whole memory, depth 4":
-    "Tree: hrn:mem:MEM\n├── hrn:node:MEM:docs — docs [info] (1 children)\n  ├── hrn:node:MEM:docs:api — docs:api [info] (1 children)\n    ├── hrn:node:MEM:docs:api:v1 — docs:api:v1 [info]\n      ├── hrn:node:MEM:docs:api:v1:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:MEM:docs:guide — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── hrn:node:MEM:docs:guide:intro — docs:guide:intro [info] (1 children)\n      ├── hrn:node:MEM:docs:guide:intro:more — docs:guide:intro:more [info]\n├── hrn:node:MEM:team:notes — team:notes [info]\n  ├── hrn:node:MEM:team:notes:a — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── hrn:node:MEM:team:notes:a:b — team:notes:a:b [info]",
+    "Tree: ama:mem:MEM\n├── ama:node:MEM:docs — docs [info] (1 children)\n  ├── ama:node:MEM:docs:api — docs:api [info] (1 children)\n    ├── ama:node:MEM:docs:api:v1 — docs:api:v1 [info]\n      ├── ama:node:MEM:docs:api:v1:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:MEM:docs:guide — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── ama:node:MEM:docs:guide:intro — docs:guide:intro [info] (1 children)\n      ├── ama:node:MEM:docs:guide:intro:more — docs:guide:intro:more [info]\n├── ama:node:MEM:team:notes — team:notes [info]\n  ├── ama:node:MEM:team:notes:a — (missing — use amalit_create_parent_node to materialize) (1 children)\n    ├── ama:node:MEM:team:notes:a:b — team:notes:a:b [info]",
   "branch, parent docs:api, depth 1":
-    "Tree: docs:api\n├── hrn:node:MEM:docs:api:v1 — docs:api:v1 [info]",
+    "Tree: docs:api\n├── ama:node:MEM:docs:api:v1 — docs:api:v1 [info]",
   "two memories, parent shared, depth 2":
-    "Tree: shared\n├── hrn:node:two8635.example:one:shared:both — shared:both [info]\n  ├── hrn:node:two8635.example:one:shared:both:gap — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── hrn:node:two8635.example:one:shared:job — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:two8635.example:one:shared:job:deep — shared:job:deep [info]\n├── hrn:node:two8635.example:one:shared:one — shared:one [info]\n  ├── hrn:node:two8635.example:one:shared:one:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── hrn:node:two8635.example:one:shared:one-run — shared:one-run [info]\n├── hrn:node:two8635.example:two:shared:both — shared:both [info]\n  ├── hrn:node:two8635.example:two:shared:both:gap — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── hrn:node:two8635.example:two:shared:job — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── hrn:node:two8635.example:two:shared:job:deep — shared:job:deep [info]\n├── hrn:node:two8635.example:two:shared:two — shared:two [info]\n  ├── hrn:node:two8635.example:two:shared:two:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── hrn:node:two8635.example:two:shared:two-run — shared:two-run [info]",
+    "Tree: shared\n├── ama:node:two8635.example:one:shared:both — shared:both [info]\n  ├── ama:node:two8635.example:one:shared:both:gap — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── ama:node:two8635.example:one:shared:job — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:two8635.example:one:shared:job:deep — shared:job:deep [info]\n├── ama:node:two8635.example:one:shared:one — shared:one [info]\n  ├── ama:node:two8635.example:one:shared:one:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── ama:node:two8635.example:one:shared:one-run — shared:one-run [info]\n├── ama:node:two8635.example:two:shared:both — shared:both [info]\n  ├── ama:node:two8635.example:two:shared:both:gap — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── ama:node:two8635.example:two:shared:job — (missing — use amalit_create_parent_node to materialize) (1 children)\n  ├── ama:node:two8635.example:two:shared:job:deep — shared:job:deep [info]\n├── ama:node:two8635.example:two:shared:two — shared:two [info]\n  ├── ama:node:two8635.example:two:shared:two:deep — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── ama:node:two8635.example:two:shared:two-run — shared:two-run [info]",
   "two memories, parent shared, depth 1, runnable":
-    "Tree: shared\n├── hrn:node:two8635.example:one:shared:job — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── hrn:node:two8635.example:one:shared:one-run — shared:one-run [info]\n├── hrn:node:two8635.example:two:shared:job — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── hrn:node:two8635.example:two:shared:two-run — shared:two-run [info]",
+    "Tree: shared\n├── ama:node:two8635.example:one:shared:job — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── ama:node:two8635.example:one:shared:one-run — shared:one-run [info]\n├── ama:node:two8635.example:two:shared:job — (missing — use amalit_create_parent_node to materialize) (1 children)\n├── ama:node:two8635.example:two:shared:two-run — shared:two-run [info]",
 };
 
 function same(label: string, text: string) {

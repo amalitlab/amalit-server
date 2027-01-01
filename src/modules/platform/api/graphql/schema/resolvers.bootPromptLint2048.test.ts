@@ -108,7 +108,7 @@ describe('#2048 S11a source warnings, current state and concealment', () => {
     const before = await db.node.findUniqueOrThrow({ where: { id: prompt.id } });
     await db.node.update({ where: { id: part.id }, data: { deletedAt: new Date() } });
     const retired = await page(prompt.id);
-    expect(retired.items).toEqual([expect.objectContaining({ kind: 'RETIRED_TARGET', targetUrn: `hrn:node:${memoryUrn}:part` })]);
+    expect(retired.items).toEqual([expect.objectContaining({ kind: 'RETIRED_TARGET', targetUrn: `ama:node:${memoryUrn}:part` })]);
     expect(await db.node.findUniqueOrThrow({ where: { id: prompt.id } })).toEqual(before);
     await db.node.update({ where: { id: part.id }, data: { deletedAt: null } });
     expect((await page(prompt.id)).items).toEqual([]);
@@ -117,7 +117,7 @@ describe('#2048 S11a source warnings, current state and concealment', () => {
   it('reports a readable include with no approved revision, not a hidden-target diagnosis', async () => {
     await target();
     const prompt = await source('{{> part approved}}');
-    expect((await page(prompt.id)).items).toEqual([expect.objectContaining({ kind: 'NO_QUALIFYING_REVISION', targetUrn: `hrn:node:${memoryUrn}:part` })]);
+    expect((await page(prompt.id)).items).toEqual([expect.objectContaining({ kind: 'NO_QUALIFYING_REVISION', targetUrn: `ama:node:${memoryUrn}:part` })]);
   });
 
   it('keeps a valid pin and reports a newer approval separately, never RECOMPILE_AVAILABLE for a source', async () => {
@@ -211,7 +211,7 @@ describe('#2048 S11a scope and audience', () => {
     const reader = await db.user.create({ data: { handle: 'lint2048-foreign-manager', roles: [] } });
     await db.orgMember.create({ data: { organizationId: foreignOrgId, userId: reader.id, role: 'ADMIN' } });
     const asReader = await lintSourceWarnings({ workerCredential: null, db, userId: reader.id, roles: [] }, row);
-    expect(asReader).toEqual([expect.objectContaining({ kind: 'RETIRED_TARGET', targetUrn: `hrn:node:${foreignMemoryUrn}:policy` })]);
+    expect(asReader).toEqual([expect.objectContaining({ kind: 'RETIRED_TARGET', targetUrn: `ama:node:${foreignMemoryUrn}:policy` })]);
     const asOutsider = await lintSourceWarnings(ctx(), row);
     expect(asOutsider).toEqual([expect.objectContaining({ kind: 'BROKEN_INCLUDE', targetUrn: null })]);
     expect(retired.deletedAt).not.toBeNull();
@@ -301,7 +301,7 @@ async function callMountedTool(name: string, args: Record<string, unknown>) {
 describe('#2048 S11a actual mounted MCP result text', () => {
   it.each(['create', 'update', 'data', 'replace', 'read'])('%s explicitly serializes lint after the intended operation executes', async op => {
     await target();
-    const urn = `hrn:node:${memoryUrn}:prompt`;
+    const urn = `ama:node:${memoryUrn}:prompt`;
     if (op !== 'create') await source(op === 'replace' ? 'REPLACE_ME' : '{{> part signed}}');
     const [name, args]: [string, Record<string, unknown>] = op === 'create'
       ? ['amalit_create_node', { urn, name: 'Prompt', role: 'boot-prompt', content: '{{> part signed}}' }]
@@ -327,11 +327,11 @@ describe('#2048 S11a replace-text lints every changed boot source or says it did
     const ordinary = Array.from({ length: 121 }, (_, i) => ({ memoryId, loc: `a-ordinary-${String(i).padStart(3, '0')}`, name: `o${i}`, content: 'REPLACE_ME' }));
     await db.node.createMany({ data: ordinary });
     await source('REPLACE_ME', 'z-late-prompt');
-    const text = await callMountedTool('amalit_replace_text', { nodeUrns: [...ordinary.map(n => `hrn:node:${memoryUrn}:${n.loc}`).slice(0, 20), `hrn:node:${memoryUrn}:z-late-prompt`], fields: ['content'], oldText: 'REPLACE_ME', newText: '{{> part signed}}', dryRun: false });
-    expect(text).toContain(`hrn:node:${memoryUrn}:z-late-prompt:`);
+    const text = await callMountedTool('amalit_replace_text', { nodeUrns: [...ordinary.map(n => `ama:node:${memoryUrn}:${n.loc}`).slice(0, 20), `ama:node:${memoryUrn}:z-late-prompt`], fields: ['content'], oldText: 'REPLACE_ME', newText: '{{> part signed}}', dryRun: false });
+    expect(text).toContain(`ama:node:${memoryUrn}:z-late-prompt:`);
     expect(text).toContain('[SIGNING_NOT_CHECKED]');
     expect(text).not.toContain('Lint warnings not checked');
-    const all = await callMountedTool('amalit_replace_text', { nodeUrns: ordinary.map(n => `hrn:node:${memoryUrn}:${n.loc}`), fields: ['content'], oldText: 'REPLACE_ME', newText: 'DONE', dryRun: false });
+    const all = await callMountedTool('amalit_replace_text', { nodeUrns: ordinary.map(n => `ama:node:${memoryUrn}:${n.loc}`), fields: ['content'], oldText: 'REPLACE_ME', newText: 'DONE', dryRun: false });
     expect(all).toContain('Lint warnings not checked for 1 of 101 changed node(s)');
   }, 60_000); // 121 seeded nodes and two mounted MCP sessions: well past the 5s default on a CI runner
 });
@@ -350,10 +350,10 @@ describe('#2048 S11b carried source-lint P3s', () => {
     const part = await db.node.create({ data: { memoryId, loc: 'encrypted-part', name: 'part', ...encryptNodeFieldsWithKey({ content: 'private part' }, key) } });
     const prompt = await db.node.create({ data: { memoryId, loc: 'encrypted-source', name: 'source', role: 'boot-prompt', ...encryptNodeFieldsWithKey({ content: '{{> encrypted-part signed}}' }, key) } });
     expect(await lintWarningPageForNodeId(ctx(), prompt.id)).toBeNull();
-    sessionKeyCache.set('lint2048-encrypted', memoryId, key);
+    sessionKeyCache.set('lint2048-encrypted', memoryId, key, { memoryClass: 'private' });
     try {
       const got = await lintWarningPageForNodeId(ctx(), prompt.id);
-      expect(got).toMatchObject({ total: 1, items: [{ kind: 'SIGNING_NOT_CHECKED', targetUrn: `hrn:node:${memoryUrn}:encrypted-part` }] });
+      expect(got).toMatchObject({ total: 1, items: [{ kind: 'SIGNING_NOT_CHECKED', targetUrn: `ama:node:${memoryUrn}:encrypted-part` }] });
       expect(JSON.stringify(got)).not.toContain('private part');
       expect(part.content).not.toBe('private part');
     } finally { sessionKeyCache.evict('lint2048-encrypted'); }
@@ -385,7 +385,7 @@ describe('#2048 S11b transport and ambiguity controls', () => {
     const session = await db.session.create({ data: { id: generateId(), appId: app.id, workerId: worker.id, agentId: agent.id, type: 'DEVELOPER' } });
     await db.servedPrompt.create({ data: { id: generateId(), kind: 'BIND', sessionId: session.id, appId: app.id, workerId: worker.id, agentId: agent.id, pointerLevel: 'AGENT', compiledNodeId: compiled.id,
       servedRevSeq: 1, provenanceRevSeq: 1, compiledContentHash: sha256Hex('expanded'), provenance: [], variables: {} } });
-    const text = await callMountedTool('amalit_get_node', { urn: `hrn:node:${memoryUrn}:boot:compiled` });
+    const text = await callMountedTool('amalit_get_node', { urn: `ama:node:${memoryUrn}:boot:compiled` });
     expect(text).toContain('[RECOMPILE_AVAILABLE]');
     // No current pointer is needed to lint an immutable record of the open session.
     const got = await (resolvers as any).Worker.promptLintWarnings(worker, {}, { db, userId, roles: [] });
@@ -398,7 +398,7 @@ describe('#2048 S11b transport and ambiguity controls', () => {
     const cleanText = await describeServedWorker(ctx(), worker);
     expect(cleanText).toContain('Served prompt lint (compile revision 1):\nNo lint warnings.');
     await (resolvers.Mutation as any).approveNode(null, { nodeRef: compiled.id }, { db, userId, roles: [] });
-    await db.agent.update({ where: { id: agent.id }, data: { bootPromptNodeId: compiled.id, bootPromptUrn: `hrn:node:${memoryUrn}:boot:compiled` } });
+    await db.agent.update({ where: { id: agent.id }, data: { bootPromptNodeId: compiled.id, bootPromptUrn: `ama:node:${memoryUrn}:boot:compiled` } });
     const bothCleanText = await describeServedWorker(ctx(), worker);
     expect(bothCleanText).toContain('Current prompt lint (compile revision 1):\nNo lint warnings.');
     expect(bothCleanText).toContain('Served prompt lint (compile revision 1):\nNo lint warnings.');

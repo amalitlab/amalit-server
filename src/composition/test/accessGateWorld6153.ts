@@ -45,6 +45,8 @@ export const users: Record<string, string> = {};
 /** `organizationId` and `visibility` are the seeded row's own: a cross-check reads them, never a fixture's name. */
 export const memories: Record<string, { id: string; urn: string; organizationId: string | null; visibility: string | null }> = {};
 export const ids: Record<string, string> = {};
+/** Every memory's id, computed on the first `buildCallerRows` after `seedWorld` (the world is read-only from then on), not once per caller. */
+let allIdsCache: string[] | undefined;
 /** Each caller's credential, resolved into the context the gate receives. */
 export const callers: Record<string, AuthContext> = {};
 
@@ -80,6 +82,7 @@ async function userKey(userId: string): Promise<string> {
 }
 
 export async function seedWorld(): Promise<void> {
+  allIdsCache = undefined;
   await cleanDb(db);
   await upsertPlatformActions(db);
 
@@ -446,7 +449,7 @@ export const byCode = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0); //
  */
 export async function buildCallerRows(callerName: string): Promise<Table> {
   const table: Table = new Map();
-  const allIds = Object.values(memories).map((m) => m.id);
+  const allIds = (allIdsCache ??= Object.values(memories).map((m) => m.id));
   const auth = callers[callerName];
   if (!auth) throw new Error(`buildCallerRows: no caller named ${callerName} in the world`);
   const batch = await filterReadableMemoryIds(db, auth, allIds);

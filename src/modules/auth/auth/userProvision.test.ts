@@ -8,13 +8,23 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { provisionEmailUser, resolveGithubUser, isUniqueViolationOn } from './userProvision.js';
-import { generateUniqueHandle } from '../lib/userHandle.js';
 import { RootNameTakenError, mintPrincipal } from '../lib/principal/mintPrincipal.js';
 
-// Spy on the handle generator (real implementation) so a test can occupy whatever it returned last.
+// Wrap the candidate generator (real implementation) so a test can occupy whatever it yielded last (amalit-server#8924: the
+// sign-up paths take their handle from `handleCandidates` through the claim wrapper).
+let lastHandle = '';
 vi.mock('../lib/userHandle.js', async (orig) => {
   const real = await orig<typeof import('../lib/userHandle.js')>();
-  return { ...real, generateUniqueHandle: vi.fn(real.generateUniqueHandle) };
+  return {
+    ...real,
+    handleCandidates: (...args: Parameters<typeof real.handleCandidates>) =>
+      (async function* () {
+        for await (const c of real.handleCandidates(...args)) {
+          lastHandle = c;
+          yield c;
+        }
+      })(),
+  };
 });
 
 function p2002(target: unknown): Error {
@@ -86,24 +96,31 @@ describe('provisionEmailUser', () => {
   });
 
   it('retries the whole transaction once when the email unique is lost, and the retry is usable', async () => {
-    const winner = await db.user.create({ data: { email: 'lost@442.test', identityProvider: 'EMAIL' } });
-    const { wrapped, calls } = failingFirst([p2002(['email'])]);
+    // The winner appears after this call's read and before its create: the create loses, the retry's read finds the winner.
+    let winnerId = '';
+    const { wrapped, calls } = failingFirst([p2002(['email'])], async () => {
+      winnerId = (await db.user.create({ data: { email: 'lost@442.test', handle: 'lostwin442', identityProvider: 'EMAIL' } })).id;
+    });
     const u = await provisionEmailUser(wrapped, 'lost@442.test');
-    expect(calls.n).toBe(2);
+    expect(calls.n).toBe(2); // the failed create, then the retry reads the winner and gives it its principal in one transaction
+    const winner = { id: winnerId };
     expect(u.id).toBe(winner.id);
     const row = await db.user.findUniqueOrThrow({ where: { id: winner.id } });
     expect(row.principalId).not.toBeNull(); // the principal mint ran in the committed retry
   });
 
   it('accepts the snake-case constraint name as the email unique', async () => {
-    const { wrapped, calls } = failingFirst([p2002('users_email_key')]);
-    await provisionEmailUser(wrapped, 'snake@442.test');
+    const { wrapped, calls } = failingFirst([p2002('users_email_key')], async () => {
+      await db.user.create({ data: { email: 'snake@442.test', handle: 'snakewin442', identityProvider: 'EMAIL' } });
+    });
+    const u = await provisionEmailUser(wrapped, 'snake@442.test');
     expect(calls.n).toBe(2);
+    expect(u.email).toBe('snake@442.test');
   });
 
   it('rethrows a P2002 on another unique, a missing target, and other codes: no retry', async () => {
     for (const err of [
-      p2002(['handle']),
+      p2002(['githubId']), // (the handle unique is retried once now that the email path writes a handle: #8924)
       p2002(undefined),
       Object.assign(new Error('fk'), { code: 'P2003' }),
       new Error('boom'),
@@ -115,6 +132,7 @@ describe('provisionEmailUser', () => {
   });
 
   it('is bounded to one retry', async () => {
+    // No winner exists, so the retry creates again and loses again: the second loss is thrown.
     const second = p2002(['email']);
     const { wrapped, calls } = failingFirst([p2002(['email']), second]);
     await expect(provisionEmailUser(wrapped, 'twice@442.test')).rejects.toBe(second);
@@ -219,8 +237,7 @@ describe('resolveGithubUser', () => {
     // Occupy the handle the helper generated last, in the principal pool, after generation and
     // before the transaction fails (so isHandleTaken sees it taken on every attempt).
     const occupy = (_login: string) => async () => {
-      const last = vi.mocked(generateUniqueHandle).mock.results.at(-1)!.value as Promise<string>;
-      await mintPrincipal(db, { kind: 'user', name: await last });
+      await mintPrincipal(db, { kind: 'user', name: lastHandle });
     };
 
     it.each([['handle'], ['lower(handle)'], ['users_handle_lower_uniq']])(

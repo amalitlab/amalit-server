@@ -102,8 +102,8 @@ describe('#2803 createEdge onto an occupied loc', () => {
     const first = await M.createEdge({}, { sourceRef: aId, targetRef: bId, name: 'routes-to' }, c);
     const auth = { userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` } as never;
     const result = await addEdge({
-      sourceUrn: `${memoryUrn}:n:a`.replace(/^hrn:mem:/, 'hrn:node:'),
-      targetUrn: `${memoryUrn}:n:b`.replace(/^hrn:mem:/, 'hrn:node:'),
+      sourceUrn: `${memoryUrn}:n:a`.replace(/^(?:ama|hrn):mem:/, 'hrn:node:'),
+      targetUrn: `${memoryUrn}:n:b`.replace(/^(?:ama|hrn):mem:/, 'hrn:node:'),
       name: 'routes-to', loc: first.loc, description: 'different', auth,
     });
     expect(JSON.stringify(result)).toContain('[edge_loc_conflict]');

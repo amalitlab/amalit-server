@@ -32,7 +32,8 @@
  */
 import type { Express, Request, Response } from 'express';
 import { McpServer } from '@modelcontextprotocol/server';
-import { publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
+import { publishActor, runInChildActorScope } from '../../shared/lib/requestActor.js';
+import { publishRequestCaller } from '../../modules/core/lib/auth/requestCaller.js';
 import { readRenamedHeader } from '../../shared/lib/renamedRequestNames.js';
 import { registerLegacyTool, type AmalitMcpServer } from '../../shared/mcp/amalitMcpServer.js';
 import { sessionNamesOfRequest } from '../../shared/mcp/sessionNames.js';
@@ -253,7 +254,7 @@ async function dispatch(req: Request, res: Response, slot: InFlightSlot | null):
       auth.sessionBindingRefused = true;
       publishActor({ workerId: null, agentId: null });
     } else {
-      publishUser(auth.userId ?? null);
+      publishRequestCaller(auth); // #6909: the user, and the caller a held personal key may be served to
     }
     auth.requestSession = { sessionId: auth.sessionId, refused: auth.sessionBindingRefused === true };
     noteMcpCaller(auth);

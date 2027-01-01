@@ -9,10 +9,13 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
+import { createTestableMcpServer } from '../../../../../composition/memoryOnly/testable.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
+import { countRateInMemory } from '../../../../auth/test/rateMemoryCounting.js';
+
+countRateInMemory(); // #9614: the write's rate charge takes no transaction, as on a running server
 
 let admin: { id: string };
 let mem: { id: string };

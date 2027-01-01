@@ -10,7 +10,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { isCiphertext, parseDataKey } from '../../../../../shared/lib/crypto.js';
 import { decryptNodeFields, decryptNodeFieldsWithKey, encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
@@ -96,13 +96,13 @@ describe('encryptMemory — passphrase path (spec 041)', () => {
     expect(node.name).toBe('Entry 1'); // plaintext boundary: name stays cleartext
   });
 
-  it('rejects non-private classes and non-owners (typed)', async () => {
-    // personal keeps the owner (chk_personal_visibility_user) and pins the
-    // exact user-facing boundary: personal does NOT encrypt, private does.
+  it('encrypts a personal memory for its owner (#6909) and rejects non-owners (typed)', async () => {
+    // #6909 part 1 (QON A supersedes D-2026-07-06-B): the exact user-facing boundary is now private AND personal encrypt;
+    // the classes with an audience stay refused (encryptedPersonal6909.test.ts).
     await db.memory.update({ where: { id: memoryId }, data: { class: 'personal' } });
     await expect(
-      encryptWithSecret({}, { memoryRef: memoryId, passphrase: 'pw' }, ownerCtx()),
-    ).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+      encryptWithSecret({}, { memoryRef: memoryId, passphrase: 'pw' }, { ...ownerCtx(), signInCredential: true }),
+    ).resolves.toMatchObject({ isEncrypted: true, class: 'personal' });
     await db.memory.update({ where: { id: memoryId }, data: { class: 'private' } });
     await expect(
       encryptWithSecret(

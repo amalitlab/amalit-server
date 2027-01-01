@@ -1,5 +1,5 @@
 import { transportRateIdentity } from '../../../lib/rateLimit/identity.js';
-import { admitRate } from '../../../lib/rateLimit/index.js';
+import { admitRate, admitContactFormRate, admitWaitingListRate } from '../../../lib/rateLimit/index.js';
 // orgMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { GraphQLError } from 'graphql';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
@@ -17,9 +17,7 @@ import { UrnNotQualifiedError, UrnParseError } from '../../../../../shared/lib/u
 import {
   normalizeHandle,
   normalizeHandleOrNull,
-  generateUniqueHandle,
 } from '../../../lib/userHandle.js';
-import { runOwnerRootRenamed } from '../../../lib/hooks/ownerRoot.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
 import { isEmailSenderConfigured, sendContactFormMessage } from '../../../auth/email.js';
 import {
@@ -33,11 +31,14 @@ import {
 import { logOwnerLimitChanges, type OwnerLimitChange } from '../../../lib/ownerLimits/changes.js';
 import { runAfterCommit } from '../../../lib/runAfterCommit.js';
 import { softDeleteOrganizationCore } from '../../../controller/operations/softDeleteOrganization.js';
+import { inRegistryMode, reserveGeneratedHandle, reserveRenameClaim, reserveRootClaim, withClaimedRoot, type RootClaim } from '../../../lib/registry/claimedRoot.js';
+import { RenameRaced } from '../../../lib/registry/renameRefusals.js';
 import { validateOrgRoot } from '../../../lib/org/orgRoot.js';
+import { renameOrganizationRootInTx, rethrowOrgUrnTaken } from '../../../lib/org/renameOrganizationRoot.js';
+import { renameUserHandleInTx } from '../../../lib/user/renameUserHandle.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
 import {
   mintPrincipal,
-  releasePrincipal,
   ensureUserPrincipal,
   RootNameTakenError,
 } from '../../../lib/principal/mintPrincipal.js';
@@ -54,7 +55,6 @@ import { managesOrgOnlyByPlatformRole } from '../../../lib/auth/platformRoleAlon
 import { authorizationDenied } from '../../../lib/auth/authorizationDenied.js';
 import { resolveRequiredOrgRef, resolveRequiredUserRef } from './refArgs.js';
 import { ORG_OWN_INCLUDE } from './orgInclude.js';
-import { isUniqueViolationOn, HANDLE_TARGETS } from '../../../auth/userProvision.js';
 import { withAuthorizedTx } from './authorizedTx.js';
 import { AuthoritySnapshotStale } from '../../../lib/auth/authorityAnchors.js';
 import { assertIssuerInvitationSnapshotFresh, revokeOrgInvitationsByIssuer } from '../../../lib/auth/revokeOrgInvitations.js';
@@ -67,7 +67,10 @@ import { authNeeds } from '../../../needs.js';
 import {
   actConfirmationEnabled,
   confirmActOrStage,
+  confirmDeletionWithoutPasskey,
   deliverConfirmationRefusal,
+  PasskeyNowRequired,
+  passkeyStateChanged,
   type ConfirmationContext,
 } from '../../../lib/actConfirmation/requests.js';
 
@@ -83,11 +86,6 @@ function soleOrgOwnerRefusal(error: SoleOrgOwnerError): GraphQLError {
  * that never got a principal still holds its root here. Its violation is the same fact as the pool's, "that name is
  * held", so it maps to the same `RootNameTakenError` and so the same `CONFLICT`, byte for byte, whoever holds it.
  */
-const ORG_URN_TARGETS = ['urn', 'organizations_urn_key'] as const;
-function rethrowOrgUrnTaken(err: unknown, urn: string): never {
-  if (isUniqueViolationOn(err, ORG_URN_TARGETS)) throw new RootNameTakenError(urn);
-  throw err;
-}
 
 /** #2871: expected org-member refusals are typed so the boundary does not mask them. */
 const orgMemberRefusal = (code: 'CONFLICT' | 'NOT_FOUND', message: string) =>
@@ -172,8 +170,14 @@ export const orgMutations = {
       // ONE transaction so a handle can never diverge from the URNs that embed
       // it (a half-rename would orphan `@<old>:…` App/Agent/Memory URNs).
       const userId = ctx.userId;
-      return ctx.db
-        .$transaction(async (tx) => {
+      // amalit-server#8926: in registry mode a handle change is a claim of the new name with the old name's receipt, offered only on the
+      // server that holds it. The current handle is read under the lock below, so it is read once more BEFORE the transaction to reserve
+      // the new name; the transaction checks that nothing moved in between.
+      const before = newHandle ? await ctx.db.user.findUnique({ where: { id: userId }, select: { handle: true, principalId: true } }) : null;
+      const beforeHandle = normalizeHandleOrNull(before?.handle ?? null);
+      return (async () => {
+        const claim: RootClaim = newHandle && before && newHandle !== beforeHandle ? await reserveRenameClaim(newHandle, before.principalId) : { name: newHandle ?? '', reservation: null };
+        return withClaimedRoot(ctx.db, claim, async (tx) => {
           // Lock the user row FOR UPDATE before reading the current handle, so a
           // concurrent updateMyProfile can't let us read a stale handle and then
           // skip / mis-target the propagation (gemini review, #686 — mirrors the
@@ -200,43 +204,33 @@ export const orgMutations = {
           // propagation uses to skip the entry_node_urn rewrites.
           const oldHandle = normalizeHandleOrNull(current.handle);
           const renaming = !!newHandle && newHandle !== oldHandle;
-          // #692: on a handle change, mint the NEW root's principal first
-          // (fail-safe), tombstone the OLD name, and re-point the user.
-          let principalData: { principalId?: string } = {};
-          if (renaming) {
-            const principal = await mintPrincipal(tx, { kind: 'user', name: newHandle });
-            if (current.principal_id) await releasePrincipal(tx, current.principal_id);
-            principalData = { principalId: principal.id };
+          // A rename that was not reserved (the handle changed between the read and the lock), or one that moved on meanwhile.
+          if (inRegistryMode() && ((renaming && !claim.reservation) || (claim.reservation && (oldHandle !== beforeHandle || (current.principal_id ?? null) !== (before?.principalId ?? null))))) {
+            throw new RenameRaced();
           }
-          // #2868: the pool mint above only sees REGISTERED owners. A User whose
-          // `principal_id` is NULL still holds its handle through the
-          // `users_handle_lower_uniq` functional index, so that collision
-          // surfaces here as P2002 — translate it to the same RootNameTakenError
-          // (and so the same refusal text) a registered owner yields. The
-          // transaction rolls back whole: the mint and the release above leave
-          // no trace, and the unregistered owner's handle is not touched.
+          // #692: a handle change mints the NEW root's principal first, tombstones the OLD name, re-points the user and cascades the URNs
+          // (`renameUserHandleInTx`, amalit-server#8927: the same operation the open-claims job runs).
           let updated;
-          try {
+          let newPrincipalId: string | null = null;
+          if (renaming) {
+            const renamed = await renameUserHandleInTx(tx, {
+              userId,
+              oldHandle,
+              oldPrincipalId: current.principal_id,
+              newHandle,
+              ...(name !== undefined ? { data: { name } } : {}),
+            });
+            updated = renamed.user;
+            newPrincipalId = renamed.newPrincipalId;
+          } else {
             updated = await tx.user.update({
               where: { id: userId },
-              data: {
-                ...(name !== undefined ? { name } : {}),
-                ...handleData,
-                ...principalData,
-              },
+              data: { ...(name !== undefined ? { name } : {}), ...handleData },
             });
-          } catch (err) {
-            if (renaming && newHandle && isUniqueViolationOn(err, HANDLE_TARGETS)) throw new RootNameTakenError(newHandle);
-            throw err;
           }
-          // Propagate only when the handle actually changed — the rewrite is
-          // FK-scoped + idempotent, so this guard is just churn avoidance.
-          if (renaming) {
-            await runOwnerRootRenamed(tx, { owner: { kind: 'user', id: userId }, oldRoot: oldHandle, newRoot: newHandle });
-          }
-          return updated;
-        })
-        .catch(rethrowRootNameErrors);
+          return { value: updated, minted: renaming && newPrincipalId ? { kind: 'user' as const, userId, principalId: newPrincipalId } : null };
+        });
+      })().catch(rethrowRootNameErrors);
     },
 
     updateUserRoles: async (
@@ -436,36 +430,67 @@ export const orgMutations = {
       // #6560 (hrn:node:hadronmemory.com:specs:cor:aut:040, QJR = A): the deletion needs the acting person's passkey
       // confirmation. Judged after every refusal above; the call stages a request and answers with its link, and the
       // completion runs this door again, consuming the confirmation inside the deletion transaction.
+      // amalit-server#9719 (Holger, 2026-12-31; hrn:node:hadronmemory.com:specs:cor:aut:020:03): the one exception, a
+      // person with no live passkey deleting their own account, is deleted in this call with nothing staged; the deletion
+      // transaction judges "no live passkey" again (confirmDeletionWithoutPasskey).
       const terms = { door: 'deleteUser', targetUserId, reason: auditReason ?? null };
       const cctx = ctx as AuthRequest & ConfirmationContext;
+      const actorId = ctx.userId;
+      const failClosed = () => new GraphQLError('The deletion could not be staged for confirmation.', { extensions: { code: 'INTERNAL_SERVER_ERROR' } });
+      const stage = () => withAuthorizedTx(ctx, [{ kind: 'user', id: targetUserId }],
+        async (txCtx) => { if (txCtx.userId !== actorId) throw forbidden(); },
+        async (tx, txCtx) => {
+          // #7225: the sole-owner block is told before any passkey prompt; the deletion judges it again under its locks.
+          // Advisory (#7240): this scan runs without the deletion's locks (the target's memberships and their
+          // organizations, `runDeletionTxn`), so a membership may change after it; the completion re-runs the deletion,
+          // which judges the block again under those locks and refuses SOLE_ORG_OWNER if it appeared since.
+          // By design, a caller that is not a person as themselves but may delete this account (an App key, a worker
+          // session, a run) is answered SOLE_ORG_OWNER here before confirmActOrStage refuses it
+          // PASSKEY_CONFIRMATION_REQUIRED: the gate's off answer is the same refusal, so nothing new is disclosed.
+          const { blockers } = await soleOrgOwnerScan(tx, targetUserId);
+          if (blockers.length > 0) throw soleOrgOwnerRefusal(new SoleOrgOwnerError(blockers));
+          return confirmActOrStage(tx, txCtx, 'ACCOUNT_DELETE', terms);
+        });
+      let withoutPasskey = false;
       if (actConfirmationEnabled() && !cctx.actConfirmation) {
-        const actorId = ctx.userId;
-        const staged = await withAuthorizedTx(ctx, [{ kind: 'user', id: targetUserId }],
-          async (txCtx) => { if (txCtx.userId !== actorId) throw forbidden(); },
-          async (tx, txCtx) => {
-            // #7225: the sole-owner block is told before any passkey prompt; the deletion judges it again under its locks.
-            // Advisory (#7240): this scan runs without the deletion's locks (the target's memberships and their
-            // organizations, `runDeletionTxn`), so a membership may change after it; the completion re-runs the deletion,
-            // which judges the block again under those locks and refuses SOLE_ORG_OWNER if it appeared since.
-            // By design, a caller that is not a person as themselves but may delete this account (an App key, a worker
-            // session, a run) is answered SOLE_ORG_OWNER here before confirmActOrStage refuses it
-            // PASSKEY_CONFIRMATION_REQUIRED: the gate's off answer is the same refusal, so nothing new is disclosed.
-            const { blockers } = await soleOrgOwnerScan(tx, targetUserId);
-            if (blockers.length > 0) throw soleOrgOwnerRefusal(new SoleOrgOwnerError(blockers));
-            return confirmActOrStage(tx, txCtx, 'ACCOUNT_DELETE', terms);
-          });
-        // With the gate on and no completion in the context, staging always refuses. Anything else fails closed: this
-        // branch never reaches the deletion below (#7225 BLIND P2-3).
-        throw staged instanceof GraphQLError ? staged
-          : new GraphQLError('The deletion could not be staged for confirmation.', { extensions: { code: 'INTERNAL_SERVER_ERROR' } });
+        const staged = await stage();
+        if (staged instanceof GraphQLError) throw staged;
+        // #9719: with the gate on and no completion in the context, the gate answers null only for the exception, a
+        // person deleting their own account who has no live passkey. Anything else fails closed: it never reaches the
+        // deletion below (#7225 BLIND P2-3).
+        // amalit-server#9748 (L-F1): this line is more than a repeat of the gate's own target check (mutant M5 survives
+        // the tests for that reason). The switches are read twice, here and again inside the gate, so if they are turned
+        // off in between, the gate answers null for ANY target, an administrator naming another account included. This
+        // line is then the only thing that keeps that call from going on to the deletion with the exception's hook.
+        // What it stops would only equal the switches-off behaviour, so it is not a hole; it stays, to keep the
+        // exception to oneself.
+        // amalit-server#9833: the door reads the switches a third time. Off now, the null is that race: nothing was
+        // deleted, staged or audited, and the call, sent again, is judged afresh, so the answer is the retryable
+        // PASSKEY_STATE_CHANGED (the own-account path's answer, its meaning unchanged). Still on, nothing explains the
+        // null, and the call fails closed with INTERNAL_SERVER_ERROR.
+        if (targetUserId !== actorId) throw actConfirmationEnabled() ? failClosed() : passkeyStateChanged();
+        withoutPasskey = true;
       }
+      const confirm = cctx.actConfirmation
+        ? async (tx: Prisma.TransactionClient) => { await confirmActOrStage(tx, cctx, 'ACCOUNT_DELETE', terms); }
+        : withoutPasskey ? (tx: Prisma.TransactionClient) => confirmDeletionWithoutPasskey(tx, ctx.db, cctx, terms) : undefined;
       try {
         await deleteUserAccount(ctx.db, {
           targetUserId, actorUserId: ctx.userId, reason: auditReason,
-          ...(cctx.actConfirmation ? { confirm: async (tx: Prisma.TransactionClient) => { await confirmActOrStage(tx, cctx, 'ACCOUNT_DELETE', terms); } } : {}),
+          ...(confirm ? { confirm } : {}),
         });
       } catch (error) {
         if (error instanceof SoleOrgOwnerError) throw soleOrgOwnerRefusal(error);
+        // #9719: a passkey appeared before the deletion took its locks; nothing was deleted. Ask for it: stage the
+        // confirmation (or refuse a passkey still cooling off) in a transaction of its own, as for any person with one.
+        // amalit-server#9748 (B-F6): a re-stage that answers null found no live passkey any more (revoked again in
+        // between, or the switches turned off): nothing was deleted or staged. The person's passkeys changed during the
+        // call, so the answer is the retryable PASSKEY_STATE_CHANGED, not INTERNAL_SERVER_ERROR; sent again, the call is
+        // judged afresh.
+        if (error instanceof PasskeyNowRequired) {
+          const staged = await stage();
+          throw staged instanceof GraphQLError ? staged : passkeyStateChanged();
+        }
         throw error;
       }
       return true;
@@ -485,8 +510,10 @@ export const orgMutations = {
       validateOrgRoot(urn);
       // #692: mint the org's principal (cross-kind pool uniqueness) and create
       // the org + owner in ONE transaction, so a name can never be half-claimed.
-      const org = await ctx.db
-        .$transaction(async (tx) => {
+      // amalit-server#8926: on a server that has joined a registry, the URN SLUG (never the display name) is reserved first and confirmed
+      // as the transaction's last statement; on an island this is the transaction as it was.
+      const org = await reserveRootClaim(urn)
+        .then((claim) => withClaimedRoot(ctx.db, claim, async (tx) => {
           const principal = await mintPrincipal(tx, { kind: 'org', name: urn });
           const created = await tx.organization
             .create({
@@ -503,8 +530,8 @@ export const orgMutations = {
               data: { organizationId: created.id, userId: ctx.userId, role: 'OWNER', canInvite: true, createdBy: ctx.userId },
             });
           }
-          return created;
-        })
+          return { value: created, minted: { kind: 'org' as const, principalId: principal.id } };
+        }))
         .catch(rethrowRootNameErrors);
       return ctx.db.organization.findUniqueOrThrow({ where: { id: org.id }, include: ORG_OWN_INCLUDE });
     },
@@ -572,8 +599,14 @@ export const orgMutations = {
       // urn INSIDE the transaction (FOR UPDATE) so a concurrent rename can't make
       // the rewrite source stale, then rewrite the children in the same tx so
       // they commit (or roll back) together.
-      return ctx.db
-        .$transaction(async (tx: Prisma.TransactionClient) => {
+      // amalit-server#8926: in registry mode a rename of the slug is a claim of the new one with the old name's receipt. The old slug is
+      // read under the lock below, so it is read once more BEFORE the transaction to reserve the new name; the transaction checks that
+      // nothing moved in between. The display-name path above makes no registry call.
+      const before = await ctx.db.organization.findUnique({ where: { id: resolvedId }, select: { urn: true, principalId: true } });
+      return (async () => {
+        // No reservation when nothing changes name (an update of the same slug, with other settings): no registry call.
+        const claim: RootClaim = before && before.urn !== urn ? await reserveRenameClaim(urn, before.principalId) : { name: urn, reservation: null };
+        return withClaimedRoot(ctx.db, claim, async (tx: Prisma.TransactionClient) => {
           const [locked] = await tx.$queryRaw<{ urn: string; principal_id: string | null }[]>`
             SELECT urn, principal_id FROM organizations WHERE id = ${resolvedId} FOR UPDATE
           `;
@@ -581,35 +614,32 @@ export const orgMutations = {
           // The root is judged under the lock, with the held root passed in; refused before any write of this transaction.
           validateOrgRoot(urn, oldUrn);
           const renaming = !!oldUrn && oldUrn !== urn;
-          // #692: on a rename, mint the NEW root's principal first (fail-safe —
-          // a taken name rolls back before we touch the old), then tombstone the
-          // OLD name (kept reserved), then re-point the org.
-          let updateData: Prisma.OrganizationUncheckedUpdateInput = data;
-          if (renaming) {
-            const principal = await mintPrincipal(tx, { kind: 'org', name: urn });
-            if (locked?.principal_id) await releasePrincipal(tx, locked.principal_id);
-            updateData = { ...data, principalId: principal.id };
+          // A rename that was not reserved (the organization changed between the read and the lock), or one that moved on meanwhile.
+          if (inRegistryMode() && ((renaming && !claim.reservation) || (claim.reservation && (locked?.urn !== before?.urn || (locked?.principal_id ?? null) !== (before?.principalId ?? null))))) {
+            throw new RenameRaced();
           }
-          const updated = await tx.organization
-            .update({
-              where: { id: resolvedId },
-              data: updateData,
-              include: ORG_OWN_INCLUDE,
-            })
-            .catch((err: unknown) => (renaming ? rethrowOrgUrnTaken(err, urn) : Promise.reject(err)));
+          // #692: a rename mints the NEW root's principal first, tombstones the OLD name, re-points the org and cascades
+          // (`renameOrganizationRootInTx`, amalit-server#8927: the same operation the open-claims job runs).
+          let updated;
+          let newPrincipalId: string | null = null;
           if (renaming) {
-            // The organization's own alias (#1079) and the cascade over its memories, Agents and Apps are recorded by
-            // the hook's handlers, in this transaction; with none registered the hook refuses and the rename rolls back.
-            await runOwnerRootRenamed(tx, {
-              owner: { kind: 'organization', id: resolvedId },
-              oldRoot: oldUrn as string,
-              newRoot: urn,
+            const renamed = await renameOrganizationRootInTx(tx, {
+              organizationId: resolvedId,
+              oldUrn: oldUrn as string,
+              oldPrincipalId: locked?.principal_id ?? null,
+              newUrn: urn,
+              data,
+              include: ORG_OWN_INCLUDE,
               actor: ctx.userId ?? ctx.clientId ?? null,
             });
+            updated = renamed.organization;
+            newPrincipalId = renamed.newPrincipalId;
+          } else {
+            updated = await tx.organization.update({ where: { id: resolvedId }, data, include: ORG_OWN_INCLUDE });
           }
-          return updated;
-        })
-        .catch(rethrowRootNameErrors);
+          return { value: updated, minted: renaming && newPrincipalId ? { kind: 'org' as const, principalId: newPrincipalId } : null };
+        });
+      })().catch(rethrowRootNameErrors);
     },
 
     deleteOrganization: async (_: unknown, { ref }: { ref: string }, ctx: AuthRequest) => {
@@ -1190,8 +1220,13 @@ export const orgMutations = {
       { email, requestedFeatures }: { email: string; requestedFeatures?: string },
       ctx: AuthRequest,
     ) => {
-      await ctx.db.waitingListItem.create({
-        data: { email: email.trim().toLowerCase(), requestedFeatures: requestedFeatures ?? null },
+      await admitWaitingListRate(ctx.db, ctx.limiterIdentity);
+      const address = email.trim().toLowerCase();
+      // A repeated address adds no row and the answer is the same, also for simultaneous calls (#9648): the unique index on
+      // `email` decides, and the insert that loses it (ON CONFLICT DO NOTHING) adds nothing.
+      await ctx.db.waitingListItem.createMany({
+        data: [{ email: address, requestedFeatures: requestedFeatures ?? null }],
+        skipDuplicates: true,
       });
       return true;
     },
@@ -1199,10 +1234,12 @@ export const orgMutations = {
     sendContactMessage: async (
       _: unknown,
       { name, email, message }: { name: string; email: string; message: string },
+      ctx: AuthRequest,
     ) => {
       const contactEmail = process.env.CONTACT_EMAIL?.trim();
       if (!isEmailSenderConfigured() || !contactEmail) throw new Error('Email service not configured');
       // #7110 (Joran, #7153): through the shared sender, so a message the provider refuses is an error, not `true`.
+      await admitContactFormRate(ctx.db, ctx.limiterIdentity);
       await sendContactFormMessage(contactEmail, { name, email, message });
       return true;
     },
@@ -1238,25 +1275,33 @@ export const orgMutations = {
       // (that would leak app-internal PII into a global handle). The seed is
       // gated through normalizeHandleOrNull so an illegal value (a name, an
       // email) normalizes to null → bare random, never sanitized into a handle.
-      const handle_ = await generateUniqueHandle(ctx.db, {
-        seeds: [normalizeHandleOrNull(handle)],
-      });
-      // #692: create the app-user + mint its pool principal in one transaction.
-      return ctx.db
-        .$transaction(async (tx) => {
-          const user = await tx.user.create({
-            data: {
-              externalAppId: ctx.appId,
-              externalId,
-              identityProvider: 'APP',
-              handle: handle_,
-              name: name ?? null,
-              createdBy: ctx.appId,
+      // amalit-server#8925 (S3c): the name is reserved at the registry as well (a supplied handle the registry holds falls back to a
+      // random one, exactly as a local collision does), and the transaction confirms it as its last statement. On an island both are no-ops.
+      // App users are claimed as they are: the supplied handle or the generated one, never a temporary handle (P-26).
+      const seeds = [normalizeHandleOrNull(handle)];
+      return reserveGeneratedHandle(ctx.db, { seeds })
+        // #692: create the app-user + mint its pool principal in one transaction.
+        .then((claim) =>
+          withClaimedRoot(
+            ctx.db,
+            claim,
+            async (tx, claimed) => {
+              const user = await tx.user.create({
+                data: {
+                  externalAppId: ctx.appId,
+                  externalId,
+                  identityProvider: 'APP',
+                  handle: claimed.name,
+                  name: name ?? null,
+                  createdBy: ctx.appId,
+                },
+              });
+              const principalId = await ensureUserPrincipal(tx, user);
+              return { value: user, minted: principalId ? { kind: 'user' as const, userId: user.id, principalId } : null };
             },
-          });
-          await ensureUserPrincipal(tx, user);
-          return user;
-        })
+            { regenerate: () => reserveGeneratedHandle(ctx.db, { seeds }) },
+          ),
+        )
         .catch(rethrowRootNameErrors);
     },
 

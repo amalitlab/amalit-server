@@ -35,7 +35,7 @@ import { ROLE_ORDER } from '../../../../auth/lib/auth/orgRole.js';
 import { liveMembershipsOf } from '../../../../auth/lib/auth/liveMemberships.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { foreignIdentityScopedMemoryFilter } from '../../../lib/auth/memoryOwnership.js';
-import { memberAppSpaceWhere } from '../../../lib/auth/memberAppSpaceCandidates.js';
+import { adminCandidateWhere, memberAppSpaceWhere } from '../../../lib/auth/memberAppSpaceCandidates.js';
 import { isForeignUserHolding, isUserHolding, userHoldingCreatorMayManage, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
@@ -916,7 +916,8 @@ export async function canReadMemoryRecord(
     // #9041 (QGV = A): a user's session of App B does not reach the person's own personal or private memory of App A.
     if (await outsideSessionApp(ctx, memory)) return false;
     if (isStrictOwner(ctx, memory.userId)) return true;
-    if (memory.class === 'personal' && (await (batch
+    // #9906: the rule names a private row only for the App key that reads private memory (its own live conditions), so both classes ask it.
+    if ((memory.class === 'personal' || memory.class === 'private') && (await (batch
       ? (batch.personalAppKeyIds ??= memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx }))
       : memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx, onlyId: memory.id }))).includes(memory.id)) return true;
     // No `as never`: the cast is what let a caller omit the fields this reads.
@@ -980,7 +981,10 @@ export async function canReadMemoryRecord(
   // a Worker/session memory record even when their nodes were concealed.
   if (memory.class === 'app') {
     const ids = await accessible();
-    return ids.includes(memory.id);
+    if (ids.includes(memory.id)) return true;
+    // hadron-internal#130: an organization's ADMIN keeps the record of a Worker's working memory, not its contents.
+    return !!ctx.userId && !!memory.organizationId
+      && await memoryAccessRules().workingMemoryReach.managesRecord({ db: ctx.db, caller: ctx, memoryId: memory.id, organizationId: memory.organizationId });
   }
   // findFirst (not findUnique) so a REVOKED (soft-deleted) membership no longer
   // grants access. A user-owned memory (org NULL) has no membership fast-path
@@ -1312,6 +1316,10 @@ export async function requireMemoryManageAccess(
   // ask (seeing who may read it) as reading it.
   if (!(await credentialReaches(ctx.db, ctx, memory.id, required === 'READER' ? 'read' : 'write'))) throw authorizationDenied();
   if (memory.class === 'personal' || memory.class === 'private') {
+    // hadron-internal#131 (cor:agt:010:01, #1719 R5a): no run reaches a private memory; an Agent's turn in a chat there happens live, in the
+    // owner's own request. Every read and write gate already refuses the run there, so this one does too (a personal memory keeps the run's
+    // authority within its App, cor:acl:040:02).
+    if (memory.class === 'private' && isRunPrincipal(ctx)) throw authorizationDenied();
     if (!ctx.impersonation && ctx.userId && memory.userId === ctx.userId) return;
     throw authorizationDenied();
   }
@@ -1805,14 +1813,11 @@ async function accessibleMemoryIdsBeforeSession(
     const memberArm = memberAppSpaceWhere(ctx);
     const foreign = foreignIdentityScopedMemoryFilter(ctx.userId);
     const all = await ctx.db.memory.findMany({
-      where: {
-        ...scope,
-        deletedAt: null,
-        // #1217 — one predicate shared with MCP browse/task discovery and both
-        // global-search slices. The strict owner of personal/private is userId;
-        // ownerUserId is only authoritative for the other classes.
-        ...(memberArm ? { OR: [{ NOT: foreign }, memberArm] } : { NOT: foreign }),
-      },
+      // #1217 — one predicate shared with MCP browse/task discovery and both global-search slices. The strict owner of
+      // personal/private is userId; ownerUserId is only authoritative for the other classes.
+      // #9051, #9307: the exclusion is a member of `AND`, next to any `AND` that `scope` carries, so a clause of `scope`'s
+      // (an `OR` or an `AND`) is narrowed by this arm, never overwritten.
+      where: adminCandidateWhere(scope, memberArm ? { OR: [{ NOT: foreign }, memberArm] } : { NOT: foreign }),
       select: { id: true },
     });
     const workerIds = (await memoryAccessRules().workingMemoryReach.reach({ db: ctx.db, caller: ctx, onlyIds: asked }))
@@ -1853,7 +1858,7 @@ async function accessibleMemoryIdsBeforeSession(
   // selected an App lost their ORG memories from `findNodes`, while
   // `amalit_get_node` on a node in one still succeeded (MCP's `getMemoryAccess`
   // unions the App fold with `getOrgReadableMemoryIds`). A selection FOCUSES a
-  // request; it never narrows what its driver may read (`cor:acl:020:01`).
+  // request; it never narrows what its driver may read (`cor:acl:020:03`).
   if (ctx.appId && (!ctx.userId || ctx.impersonation)) {
     // #1003: `callerUserId` gates only the App team-space fold — a user-owned
     // App's team space is owner-only, so a co-member must not receive it. A pure
@@ -1935,12 +1940,10 @@ async function accessibleMemoryIdsBeforeSession(
           // node-enumeration set — the NODE CONTENTS, which is strictly worse
           // than the record metadata the list exposed.
           //
-          // Narrowing a shared read gate is normally a decision to escalate
-          // (#1208 is exactly that). This one is not, and the difference is
-          // measured rather than argued: the clause only ever mattered for rows
-          // where the two columns DISAGREE, and production has none (0 of 15
-          // personal user-owned rows). Nobody loses reach; an aligned row still
-          // arrives through the strict-owner clause above.
+          // User-owned Apps routinely have ownerUserId != userId on member
+          // holdings. The App owner owns the tenant namespace, not the member's
+          // private content. Only the strict userId owner arm may admit those
+          // rows, independent of historical production counts.
           // #2044: not an install memory — that kind has its own audience below, so
           // a user-owned App's owner keeps no blanket read once the App is deleted.
           { class: { notIn: ['personal', 'private'] as any }, ownerUserId: ctx.userId, isInstallMemory: false },

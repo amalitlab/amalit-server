@@ -22,6 +22,7 @@ import { makeProdRunDeps, runContext } from '../../modules/platform/jobs/appRunD
 import { amalitCreateNode, amalitUpdateNode } from '../../modules/platform/lib/runner/tools/nodeTools.js';
 import { userlessRunHoldsMemoryWriteGrant } from '../../modules/platform/lib/grants/writeGrant.js';
 import { writeNodeCore } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
+import { RUN_INCLUDE_TAG_POLICY, includesJudgedBy } from '../../modules/core/lib/includes/runWriteTags.js';
 import { runAuthoring } from '../../modules/platform/lib/runner/runAuthoring.js';
 import type { Context } from '../api/graphql/schema/resolvers.js';
 
@@ -317,5 +318,87 @@ describe('#9109 control: a run WITH an on-behalf-of user is judged as before', (
     const bare = await put(w, 'out:q', `Q ${TAG}`);
     expect(await upd(w, 'out:q', { content: `Q again ${TAG}` })).toMatchObject({ ok: true });
     expect(await edgesOf(bare.id)).toEqual([w.b.id]);
+  });
+});
+
+// A caller the run doors never are: it passes the run's policy, but not the stamp the doors put in `data`. Its created row is a page.
+const coreCreate = (w: W, loc: string, content: string, extra: Record<string, unknown> = {}) => {
+  const principal = runContext(db, w.run);
+  return settle(writeNodeCore(
+    { memoryId: w.memory.id, loc, name: loc, nodeType: 'info', content, reason: 'test: a create with the run policy and no stamp', ...extra } as never,
+    principal,
+    'create',
+    { ownerLimit: 'count-only', sizeCeiling: 'check', authoring: runAuthoring(principal, w.run), includeTagPolicy: RUN_INCLUDE_TAG_POLICY },
+  ));
+};
+
+// amalit-server#9287 (follow-ups of #9259): pins that the create wiring and the output door's claim stay tied to the write.
+describe('#9287: the create check is wired through the write core', () => {
+  const count = (w: W, loc: string) => db.node.count({ where: { memoryId: w.memory.id, loc, deletedAt: null } });
+
+  it('refuses a live tag in a created page (not literal), and the node is not made', async () => {
+    const w = await world();
+    const r = await coreCreate(w, 'out:page', `made ${TAG}`);
+    expect(r).toMatchObject({ ok: false, code: 'RUN_INCLUDE_TAG_REFUSED' });
+    expect(await count(w, 'out:page')).toBe(0);
+  });
+
+  it('refuses it for a create onto a tombstone too (the revive is a create), and the row stays deleted', async () => {
+    const w = await world();
+    const dead = await put(w, 'out:dead', 'old', { deletedAt: new Date() });
+    const r = await coreCreate(w, 'out:dead', `made ${TAG}`);
+    expect(r).toMatchObject({ ok: false, code: 'RUN_INCLUDE_TAG_REFUSED' });
+    expect((await row(w, 'out:dead')).deletedAt).not.toBeNull();
+    expect((await row(w, 'out:dead')).content).toBe('old');
+    expect(dead.id).toBe((await row(w, 'out:dead')).id);
+  });
+
+  it('controls: a created page without a tag, and a created node the run stamped with a tag, are accepted', async () => {
+    const w = await world();
+    expect(await coreCreate(w, 'out:plain', 'no tag here')).toMatchObject({ ok: true });
+    expect(await count(w, 'out:plain')).toBe(1);
+    expect(await coreCreate(w, 'out:stamped', `made ${TAG}`, { data: { appRunId: w.run.id } })).toMatchObject({ ok: true });
+    const made = await row(w, 'out:stamped');
+    expect(made.content).toBe(`made ${TAG}`);
+    expect(await edgesOf(made.id)).toEqual([]);
+  });
+});
+
+describe('#9287: a user-backed run\'s created node is judged too', () => {
+  it('amalit_create_node by a run with an on-behalf-of user: the node is stamped, so a tag in it is text and makes no edge', async () => {
+    const w = await world({ withUser: true });
+    expect(await create(w, 'out:new', `made ${TAG} ${HIDDEN}`)).toMatchObject({ ok: true });
+    const made = await row(w, 'out:new');
+    expect(made.content).toBe(`made ${TAG} ${HIDDEN}`);
+    expect(await edgesOf(made.id)).toEqual([]);
+    // Control: the update door of the same run still refuses a tag added to a page (the #9109 control above).
+    await put(w, 'out:p', 'plain');
+    expect((await upd(w, 'out:p', { content: `plain ${TAG}` })).ok).toBe(false);
+  });
+
+  // The door always stamps what it creates, so its created row is literal and a judged and an unjudged create look alike there.
+  // What the door's `includeTagPolicy` buys a user-backed run is the core's judgement of a created page, so pin that: a page created
+  // with the policy and no stamp is refused for this principal as for a userless one (without the policy it would be stored).
+  it('the write core judges a user-backed run\'s created page: a live tag in it is refused, and the node is not made', async () => {
+    const w = await world({ withUser: true });
+    expect(await coreCreate(w, 'out:page', `made ${TAG}`)).toMatchObject({ ok: false, code: 'RUN_INCLUDE_TAG_REFUSED' });
+    expect(await db.node.count({ where: { memoryId: w.memory.id, loc: 'out:page', deletedAt: null } })).toBe(0);
+    expect(await coreCreate(w, 'out:plain', 'no tag here')).toMatchObject({ ok: true });
+  });
+});
+
+describe('#9287: the output door\'s pre-check claims what its write does', () => {
+  it('names one policy for both: the constant the write passes judges its own tags', () => {
+    expect(includesJudgedBy(RUN_INCLUDE_TAG_POLICY)).toBe(true);
+    expect(includesJudgedBy(undefined)).toBe(false);
+  });
+
+  it('a grant-covered page that holds an INCLUDE edge passes the pre-check and the write together (a userless run)', async () => {
+    const w = await world();
+    const page = await put(w, 'out:p', `Mine ${TAG}`);
+    await holdEdge(w, page.id, w.b.id);
+    expect(await output(w, 'out:p', {}, `Rewritten ${TAG}`)).toMatchObject({ ok: true });
+    expect((await row(w, 'out:p')).content).toBe(`Rewritten ${TAG}`);
+    expect(await edgesOf(page.id)).toEqual([w.b.id]);
   });
 });

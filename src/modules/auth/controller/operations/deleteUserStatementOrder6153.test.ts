@@ -9,6 +9,12 @@
  *
  * To record again ON PURPOSE (the deletion's order of locks and writes is being changed, which is a change of
  * behaviour): `AMALIT_RECORD_DELETION_ORDER=1 pnpm vitest run <this file>`, and say why in the pull request.
+ *
+ * Recorded again on purpose once, for amalit-server#6332 A2 (slot ruling, issue comment 8195079814): the one new operation
+ * is `erasePersonChatbotValues`'s delete, right after `erasePersonMemberships`; every other line kept its place.
+ *
+ * Recorded again on purpose a second time, for amalit-server#9839 item 1 (cor:aut:020:05, QASE answer a): the one new operation is
+ * `UserAccessEndNotice.updateMany`, right after the passkey-registration notice's; every other line kept its place.
  */
 import { readRenamedEnv } from '../../../../shared/lib/renamedEnv.js';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -85,9 +91,10 @@ describe('account deletion sends the same operations in the same order as before
     // Two neighbours that differ, swapped: the first of them is named.
     const i = lines.findIndex((line, k) => k >= 10 && line !== lines[k + 1]);
     const swapped = [...lines]; [swapped[i], swapped[i + 1]] = [swapped[i + 1], swapped[i]];
-    expect(() => holdAgainstRecording('plain', swapped)).toThrow(`"plain": operation ${i + 1} differs from the recording (56 sent, 56 recorded)`);
-    expect(() => holdAgainstRecording('plain', lines.slice(0, -1))).toThrow(/operation 56 differs from the recording \(55 sent, 56 recorded\)/);
-    expect(() => holdAgainstRecording('plain', [...lines, 'User.count {}'])).toThrow(/operation 57 differs from the recording \(57 sent, 56 recorded\)/);
+    const n = lines.length;
+    expect(() => holdAgainstRecording('plain', swapped)).toThrow(`"plain": operation ${i + 1} differs from the recording (${n} sent, ${n} recorded)`);
+    expect(() => holdAgainstRecording('plain', lines.slice(0, -1))).toThrow(`operation ${n} differs from the recording (${n - 1} sent, ${n} recorded)`);
+    expect(() => holdAgainstRecording('plain', [...lines, 'User.count {}'])).toThrow(`operation ${n + 1} differs from the recording (${n + 1} sent, ${n} recorded)`);
   });
 
   it('an administrator erasing another person, with a reason (the audit row and the notice)', async () => {

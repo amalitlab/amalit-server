@@ -83,7 +83,7 @@ export async function collectAssetKeysForMemories(
     const isEncrypted = asset.memoryId ? encrypted.get(asset.memoryId) : false;
     const sessionKey =
       isEncrypted && asset.memoryId
-        ? sessionKeyCache.getByMemoryId(asset.memoryId)
+        ? sessionKeyCache.keyForServerWork(asset.memoryId)
         : null;
     try {
       keys.push(decryptStorageKey(asset.storageKey, sessionKey));

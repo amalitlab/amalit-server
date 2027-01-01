@@ -12,6 +12,7 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, TEST_ACTION, type World } from '../../../test/grantFixtures3668.js';
 import { resolveAppInstallation } from '../../../lib/appInstallations.js';
 import { chargeGrantUse, readGrantForUpdate } from '../../../lib/grants/live.js';
@@ -447,7 +448,10 @@ describe('#4210 interleaves: a move racing an uninstall that is in flight', () =
     expect(await db.appAgent.count({ where: { appId: w.appId, agentId: w.agentId } })).toBe(1);
     // cor:acl:140:01: a reinstall writes its grant requests as new pending grants. The shipped request door (createGrant,
     // born pending, #3690/#3711) succeeds for the reinstalled agent; the departed row is never revived or re-stamped.
-    await M.createGrant({}, { input: { appRef: w.appId, action: TEST_ACTION, values: {}, holderKind: 'AGENT', holderRef: w.agentId, reason: 'request after reinstall' } }, ctx());
+    // #9262 (cor:acl:140:02): creation reads the code list's definition, so the request names a shipped action (the synthetic test
+    // action is a table row only, which creation now refuses as unknown); workers.staff takes no values, as the test action did.
+    await upsertPlatformActions(db);
+    await M.createGrant({}, { input: { appRef: w.appId, action: 'workers.staff', values: {}, holderKind: 'AGENT', holderRef: w.agentId, reason: 'request after reinstall' } }, ctx());
     const fresh = await db.$queryRaw<Array<{ activated_at: string | null; holder_departed_at: string | null }>>(Prisma.sql`
       SELECT activated_at, holder_departed_at FROM grants WHERE app_id = ${w.appId} AND agent_id = ${w.agentId} AND id <> ${g}`);
     expect(fresh).toHaveLength(1);

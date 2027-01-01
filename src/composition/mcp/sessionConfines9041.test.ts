@@ -53,15 +53,15 @@ async function appAMemory(memoryClass: 'personal' | 'private') {
   await db.memory.update({ where: { id: mem.id }, data: { appId: appA.id, userMemoryOfAgentId: agent.id } });
   await db.agentSubscription.create({ data: { userId: owner.id, agentId: agent.id, activatedAt: new Date() } });
   const node = await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'sentinel', name: 'sentinel', content: 'cat sentinel' } });
-  const urn = `hrn:node:${mem.urn}:sentinel`;
-  const memUrn = `hrn:mem:${mem.urn}`;
+  const urn = `ama:node:${mem.urn}:sentinel`;
+  const memUrn = `ama:mem:${mem.urn}`;
   // Made as the owner with no session, which is how the memory is written to.
   const none = createTestableMcpServer(userSelecting(appA.id));
   const made = JSON.parse(await none.callToolText('amalit_create_object', { memoryUrn: memUrn, type: 'note', fields: { label: 'object-sentinel' }, key: 'n1' })) as { id: string };
   let commentUrn: string | null = null;
   if (memoryClass === 'personal') {
     const text = await none.callToolText('amalit_create_comment', { targetRef: urn, body: 'comment-sentinel' });
-    commentUrn = /(hrn:node:\S+)/.exec(text)?.[1] ?? null;
+    commentUrn = /(ama:node:\S+)/.exec(text)?.[1] ?? null;
     expect(commentUrn, text).not.toBeNull();
   }
   await none.callToolText('amalit_create_scope', { name: 'lens-9041', memoryUrns: [memUrn], organizationRef: org.id });
@@ -152,7 +152,7 @@ async function ownMemoryWith(label: string, cols: { appId?: string | null; agent
   const mem = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: `${label}-9041`, memoryClass: 'personal' } as never, ownerCtx);
   await db.memory.update({ where: { id: mem.id }, data: { appId: cols.appId ?? null, userMemoryOfAgentId: cols.agentId ?? null } });
   const made = JSON.parse(await createTestableMcpServer(userSelecting(cols.appId ?? appA.id)).callToolText('amalit_create_object', {
-    memoryUrn: `hrn:mem:${mem.urn}`, type: 'note', fields: { label: `${label}-sentinel` }, key: 'n1',
+    memoryUrn: `ama:mem:${mem.urn}`, type: 'note', fields: { label: `${label}-sentinel` }, key: 'n1',
   })) as { id: string };
   expect(made.id, `the ${label} fixture's object was made`).toBeTruthy();
   return { mem, objectId: made.id };
@@ -180,7 +180,7 @@ describe("#9041: the rule's edges (a user's session of App B, App B's call-App r
   it("the memory record itself: Query.memory answers as for one it cannot see to the session of another App, and returns it to its own App's session and to no session", async () => {
     const { mem } = await appAMemory('personal');
     const ctxOf = (appId: string, sessionId?: string): Context => ({ workerCredential: null, db, userId: owner.id, appId, ...(sessionId ? { sessionId } : {}), roles: ['READER'] });
-    const read = async (ctx: Context) => { try { return await resolvers.Query.memory(null, { ref: `hrn:mem:${mem.urn}` } as never, ctx); } catch { return null; } };
+    const read = async (ctx: Context) => { try { return await resolvers.Query.memory(null, { ref: `ama:mem:${mem.urn}` } as never, ctx); } catch { return null; } };
     expect(await read(ctxOf(appB.id, 'bound-9041'))).toBeNull();
     expect((await read(ctxOf(appA.id, 'bound-9041')))?.id).toBe(mem.id);
     expect((await read(ctxOf(appB.id)))?.id).toBe(mem.id);
@@ -285,11 +285,16 @@ describe('#9071: the narrowed list', () => {
   });
 });
 
-/** #9071 item 3: a signing call under an OAuth-scoped credential is confined by the session like any other. */
+/**
+ * #9071 item 3, #9118 item 2: a signing call under an OAuth-scoped credential from a session of another App makes no request.
+ * What this pins is the MCP node gate: it refuses the node before the GraphQL session rule is reached, so the row stays green
+ * with that rule switched off, and nothing in it is specific to OAuth (the credential is only carried through). The GraphQL
+ * session rule is pinned on its own in `sessionConfinesGraphql9120.test.ts`.
+ */
 describe('#9071: signing under an OAuth-scoped credential', () => {
   const oauth: Partial<AuthContext> = { oauthScopes: ['mcp'], oauthClientId: 'client-9071', signInCredential: undefined };
 
-  it('requests a signature with no session, and none from a session of another App', async () => {
+  it('requests a signature with no session; from a session of another App the MCP node gate refuses it before the GraphQL session rule', async () => {
     const { urn } = await appAMemory('personal');
     const refused = await createTestableMcpServer(userSelecting(appB.id, { ...oauth, sessionId: 'bound-9041' })).callToolText('amalit_request_signature', { nodeRef: urn });
     expect(refused).not.toMatch(/Signing request \S+\nState: open/);

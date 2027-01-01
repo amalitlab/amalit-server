@@ -13,6 +13,9 @@ import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootProm
 import { appRunMutations } from '../../modules/platform/api/graphql/schema/resolvers.appRun.js';
 import { mintAppRun } from '../../modules/platform/jobs/appRuns.js';
 import { makeProdRunDeps, runContext } from '../../modules/platform/jobs/appRunDeps.js';
+import { writeNodeCore } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
+import { runAuthoring } from '../../modules/platform/lib/runner/runAuthoring.js';
+import { RUN_WRITTEN_DATA_KEY } from '../../modules/core/lib/includes/spliceIncludes.js';
 import { amalitCreateNode, amalitUpdateNode } from '../../modules/platform/lib/runner/tools/nodeTools.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
@@ -31,7 +34,7 @@ async function world(withUser = true) {
   const agent = await db.agent.create({ data: { name: 'Ro agent', urn: 'plain.test:agent', organizationId: org.id } });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
   await serveAgentBootPrompt(db, agent.id, 'Test boot prompt.');
-  const memory = await db.memory.create({ data: { name: 'Flow', urn: 'plain.test:flow', class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id } as never });
+  const memory = await db.memory.create({ data: { name: 'Flow', urn: 'plain.test:flow', class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id } });
   // The run writes where the App holds a signed memory.write grant (#5404), as the Agent's read-write item reaches it.
   await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: memory.id, role: 'read-write' } });
   const grantor = await createDbRunConsentPrincipal(db, org.id, app.id);
@@ -70,14 +73,14 @@ describe('#9104 (QAJF = yes; cor:dmo:150:04): a run\'s replace keeps an include 
   type Site = (w: W, loc: string, content: string) => Promise<boolean>;
   const viaTool: Site = async (w, loc, content) => (await upd(w, loc, { content })).updated;
   const viaOutput: Site = (w, loc, content) => output(w, loc, {}, content).then(() => true, (e) => {
-    if (!/RUN_INCLUDE_TAG_REFUSED|can't write include tags/.test(String(e?.extensions?.code ?? '') + String(e?.message))) throw e;
+    if (!/RUN_INCLUDE_TAG_REFUSED|can't add an include tag/.test(String(e?.extensions?.code ?? '') + String(e?.message))) throw e;
     return false;
   });
   describe.each([['amalit_update_node', viaTool], ['headless output (replace)', viaOutput]] as const)('%s', (_name, write) => {
     it('keeps a tag whose target the run cannot read: accepted, and the page\'s INCLUDE edge stays', async () => {
       const w = await world();
       const org = await db.organization.create({ data: { name: 'Else', urn: 'else.test' } });
-      const secret = await db.memory.create({ data: { name: 'S', urn: 'else.test:s', class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id } as never });
+      const secret = await db.memory.create({ data: { name: 'S', urn: 'else.test:s', class: 'knowledge', visibility: 'ORGANIZATION', organizationId: org.id } });
       const hidden = await db.node.create({ data: { memoryId: secret.id, loc: 'hidden', name: 'hidden', content: 'H-BODY' } });
       const tag = '{{> hrn:node:else.test:s:hidden}}';
       const page = await put(w, 'out:p', `Mine ${tag}`);
@@ -109,6 +112,7 @@ describe('#9104 (QAJF = yes; cor:dmo:150:04): a run\'s replace keeps an include 
     const w = await world();
     await put(w, 'page', `Hello ${TAG}`);
     const out = await upd(w, 'page', { content: `Hello ${TAG} {{> entry}}` });
+    expect(out.error?.message).toMatch(/^A run can't add an include tag the page did not already hold: /);
     expect(out.error?.message).toMatch(/keep the page's own tags/i);
     expect(out.error?.message).toMatch(/only the ones you added/i);
     expect(amalitUpdateNode.description).toMatch(/keep the page's own include tags/i);
@@ -119,8 +123,8 @@ describe('#9104 (QAJF = yes; cor:dmo:150:04): a run\'s replace keeps an include 
 describe.each([['with an on-behalf-of user', true], ['without one', false]])('a run writes into an existing page %s (#9012, QAJA = refuse)', (_n, withUser) => {
   const mk = async () => {
     const w = await world(withUser);
-    expect(w.run.userId ?? null).toBe(withUser ? w.run.userId : null);
-    if (!withUser) expect(w.run.userId).toBeNull();
+    // #9040: the run is minted with the on-behalf-of user, or without one: say which (it was compared with itself).
+    if (withUser) expect(w.run.userId).toBeTruthy(); else expect(w.run.userId).toBeNull();
     return w;
   };
 
@@ -131,9 +135,12 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
       const w = await mk();
       await put(w, 'page', `Hello ${TAG}`);
       await put(w, 'out:page', 'was', { data: { keep: 1 } });
-      const viaTool = await upd(w, 'page', { content: `new ${TAG} {{> entry}}` }).then((o) => !o.updated, () => true);
-      const viaOutput = await output(w, 'out:page', {}, `now ${TAG}`).then(() => false, () => true);
-      expect([viaTool, viaOutput]).toEqual([true, true]);
+      // #9040: assert WHICH gate answered. The include rules do (RUN_INCLUDE_TAG_REFUSED), not the grant or anything else:
+      // a refusal of any other kind would have passed the old `() => true`.
+      const viaTool = await upd(w, 'page', { content: `new ${TAG} {{> entry}}` });
+      expect(viaTool).toMatchObject({ updated: false, error: { code: 'RUN_INCLUDE_TAG_REFUSED' } });
+      const viaOutput = await output(w, 'out:page', {}, `now ${TAG}`).then(() => null, (e: { extensions?: { code?: string } }) => e);
+      expect(viaOutput?.extensions?.code).toBe('RUN_INCLUDE_TAG_REFUSED');
       expect(await row(w, 'page')).toMatchObject({ content: `Hello ${TAG}` });
       expect((await row(w, 'out:page')).content).toBe('was');
       expect((await upd(w, 'page', { content: 'plain words' })).updated).toBe(true);
@@ -237,7 +244,7 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
     it.skipIf(!withUser)('into an existing page: text without a tag is accepted and the page is NOT stamped or retyped; a tag is refused and nothing is written (delta 1)', async () => {
       const w = await mk();
       await put(w, 'out:page', 'was', { data: { keep: 1 } });
-      await expect(output(w, 'out:page', {}, `now ${TAG}`)).rejects.toThrow(/can't write include tags/);
+      await expect(output(w, 'out:page', {}, `now ${TAG}`)).rejects.toThrow(/can't add an include tag/);
       expect(await row(w, 'out:page')).toMatchObject({ content: 'was', nodeType: 'info' });
       const id = await output(w, 'out:page', {}, 'now plain');
       const r = await db.node.findUniqueOrThrow({ where: { id: id! } });
@@ -251,9 +258,9 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
       await output(w, 'out:log', { mode: 'append' }, 'one more line');
       expect((await row(w, 'out:log')).content).toBe(`Log ${TAG}\n\n---\n\none more line`);
       expect((await read(w.ctx, 'out:log'))?.content).toContain('B-BODY');
-      await expect(output(w, 'out:log', { mode: 'append' }, 'sneaky {{> hrn:node:plain.test:flow:entry}}')).rejects.toThrow(/can't write include tags/);
+      await expect(output(w, 'out:log', { mode: 'append' }, 'sneaky {{> hrn:node:plain.test:flow:entry}}')).rejects.toThrow(/can't add an include tag/);
       await put(w, 'out:fence', 'open\n\n```\ncode');
-      await expect(output(w, 'out:fence', { mode: 'append' }, '```\n\n{{> b}}')).rejects.toThrow(/can't write include tags/);
+      await expect(output(w, 'out:fence', { mode: 'append' }, '```\n\n{{> b}}')).rejects.toThrow(/can't add an include tag/);
       expect((await row(w, 'out:fence')).content).toBe('open\n\n```\ncode');
     });
 
@@ -268,14 +275,14 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
     it.skipIf(!withUser)('append: a second copy of a tag the page already holds is a tag the page did not hold, and is refused', async () => {
       const w = await mk();
       await put(w, 'out:twice', `Log ${TAG}`);
-      await expect(output(w, 'out:twice', { mode: 'append' }, `again ${TAG}`)).rejects.toThrow(/can't write include tags/);
+      await expect(output(w, 'out:twice', { mode: 'append' }, `again ${TAG}`)).rejects.toThrow(/can't add an include tag/);
       expect((await row(w, 'out:twice')).content).toBe(`Log ${TAG}`);
     });
 
     it.each(['reference', 'system'])('into an existing %s node: it keeps its type and data and is not stamped; a tag is refused (moved from #9016)', async (nodeType) => {
       const w = await mk();
       await put(w, 'out:typed', 'was', { nodeType, data: { asset: 'a1' } });
-      if (withUser) await expect(output(w, 'out:typed', {}, `now ${TAG}`)).rejects.toThrow(/can't write include tags/);
+      if (withUser) await expect(output(w, 'out:typed', {}, `now ${TAG}`)).rejects.toThrow(/can't add an include tag/);
       const id = await output(w, 'out:typed', {}, 'now plain');
       const r = await db.node.findUniqueOrThrow({ where: { id: id! } });
       expect(r).toMatchObject({ nodeType, content: 'now plain', data: { asset: 'a1' } });
@@ -302,3 +309,27 @@ describe.each([['with an on-behalf-of user', true], ['without one', false]])('a 
     });
   });
 });
+
+describe('#9040 the writer judges the call\'s own `data` against the stored node', () => {
+  // The tool deletes a stamp it did not earn before it calls the writer (nodeTools.ts), so the tool-level tests never reach the
+  // writer's own judgement. This calls writeNodeCore directly with `includeTagPolicy`: a stamp (`appRunId`) in `data` would make the
+  // plain page literal, which a run cannot do to an existing page (cor:dmo:150:04, QAJA). Whether "a run can do neither to an existing
+  // node" is a decided rule is for Holger to confirm (#9016, Proposed); this pins what the server does today, no more.
+  it('refuses a stamp in `data` on a plain page that holds a tag, and writes nothing', async () => {
+    const w = await world();
+    const page = await put(w, 'plain', `Hello ${TAG}`);
+    const before = await row(w, 'plain');
+    const principal = runContext(db, w.run);
+    const err = await writeNodeCore(
+      { memoryId: w.memory.id, loc: 'plain', data: { [RUN_WRITTEN_DATA_KEY]: w.run.id }, reason: 'pin' } as never,
+      principal,
+      'update',
+      { ownerLimit: 'count-only', sizeCeiling: 'check', authoring: runAuthoring(principal, w.run, null), targetNodeId: page.id, includeTagPolicy: 'no-more' },
+    ).then(() => null, (e: { extensions?: { code?: string } }) => e);
+    expect(err?.extensions?.code).toBe('RUN_INCLUDE_TAG_REFUSED');
+    const after = await row(w, 'plain');
+    expect(after).toMatchObject({ content: `Hello ${TAG}`, nodeType: 'info', data: null });
+    expect(after.revSeq).toBe(before.revSeq);
+  });
+});
+

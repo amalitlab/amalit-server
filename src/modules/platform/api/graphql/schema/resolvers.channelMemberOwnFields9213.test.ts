@@ -5,10 +5,12 @@
  * membership. A writer may still SET another member's notify; `canPost` and `active` stay visible.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
+import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
@@ -32,6 +34,16 @@ const members = async (who: Row) => {
   return (await ChannelF.members(ch, { first: 50 }, ctx(who.id))).items as Record<string, unknown>[];
 };
 const rowOf = async (userId: string) => (await db.channelMember.findFirstOrThrow({ where: { channelId: pc.id, userId } })) as Record<string, unknown>;
+const schema = buildSchema(typeDefs);
+/** A real execution of the public schema: the nullability of the SDL and the field resolvers together (not the resolvers called by hand). */
+const execute = (source: string, c: Context) => graphql({
+  schema, source, contextValue: c,
+  fieldResolver: (parent, args, context, info) => {
+    const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
+    const resolver = fields?.[info.fieldName];
+    return typeof resolver === 'function' ? resolver(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
+  },
+});
 const NULLED = { notify: null, lastSeenSeq: null };
 
 beforeEach(async () => {
@@ -57,7 +69,8 @@ beforeEach(async () => {
 
 describe('#9213 Channel.members: a member read position and notify are the member\'s own', () => {
   beforeEach(async () => {
-    await M.joinChannel({}, { channelRef: pc.id }, ctx(reader.id));
+    // A person who can only read the host memory cannot join; a writer adds them (canPost false).
+    await M.addChannelMember({}, { channelRef: pc.id, userRef: reader.id }, ctx(owner.id));
     await M.joinChannel({}, { channelRef: pc.id }, ctx(writer.id));
     await db.channelMember.updateMany({ where: { userId: reader.id }, data: { lastSeenSeq: 4, notify: 'MENTIONS' } });
   });
@@ -84,6 +97,37 @@ describe('#9213 Channel.members: a member read position and notify are the membe
     expect(theirs).toMatchObject({ canPost: false, active: true });
   });
 
+  const handleOf = async (u: Row) => (await db.user.findUniqueOrThrow({ where: { id: u.id } })).handle;
+  const MEMBERS = (ref: string) => `{ channel(ref: "${ref}") { members(first: 50) { items { user { handle } notify lastSeenSeq canPost active } } } }`;
+
+  it('executed through the schema: another member\'s row is null for both fields and keeps canPost and active; the caller\'s own row shows both', async () => {
+    const r = await execute(MEMBERS(pc.id), ctx(writer.id));
+    // The fields are nullable: a null on one row nulls neither the member nor the page (the old `!` would have).
+    expect(r.errors).toBeUndefined();
+    const [rh, wh] = [await handleOf(reader), await handleOf(writer)];
+    const items = (r.data as any).channel.members.items as Array<{ user: { handle: string } }>;
+    const by = (list: Array<{ user: { handle: string } }>, h: string) => list.find((m) => m.user.handle === h);
+    expect(by(items, rh)).toEqual({ user: { handle: rh }, notify: null, lastSeenSeq: null, canPost: false, active: true });
+    expect(by(items, wh)).toEqual({ user: { handle: wh }, notify: 'ALL', lastSeenSeq: 9, canPost: true, active: true });
+    // And from the other side: the reader sees their own mark, and null on the writer's.
+    const back = (await execute(MEMBERS(pc.id), ctx(reader.id))).data as any;
+    expect(by(back.channel.members.items, rh)).toMatchObject({ notify: 'MENTIONS', lastSeenSeq: 4 });
+    expect(by(back.channel.members.items, wh)).toMatchObject({ notify: null, lastSeenSeq: null });
+  });
+
+  it('an inactive member: the member sees both on their own inactive row, another member sees null, canPost and active stay visible', async () => {
+    await db.channelMember.updateMany({ where: { userId: reader.id }, data: { active: false } });
+    const theirs = (await members(writer)).find((m) => m.userId === reader.id)!;
+    expect(theirs).toMatchObject({ active: false });
+    expect(await view(theirs, ctx(writer.id))).toEqual(NULLED);
+    const mine = (await members(reader)).find((m) => m.userId === reader.id)!;
+    expect(await view(mine, ctx(reader.id))).toEqual({ notify: 'MENTIONS', lastSeenSeq: 4 });
+    const r = await execute(MEMBERS(pc.id), ctx(writer.id));
+    expect(r.errors).toBeUndefined();
+    const rh = await handleOf(reader);
+    expect((r.data as any).channel.members.items.find((m: any) => m.user.handle === rh)).toMatchObject({ active: false, notify: null, lastSeenSeq: null });
+  });
+
   it('a cross-tenant caller who cannot read the host memory sees no membership at all', async () => {
     const ch = await db.channel.findUniqueOrThrow({ where: { id: pc.id } });
     await expect(ChannelF.members(ch, { first: 50 }, ctx(stranger.id))).rejects.toMatchObject({ extensions: { code: 'CHANNEL_NOT_FOUND' } });
@@ -108,32 +152,33 @@ describe('#9213 every mutation answer that returns a membership', () => {
     expect(await view(row, ctx(writer.id))).toEqual({ notify: 'NONE', lastSeenSeq: 9 });
   });
 
+  // Joining needs write access, so the joiner in these cases is the writer.
   it('joinChannel: the joiner sees both on their own row', async () => {
-    const row = await M.joinChannel({}, { channelRef: pc.id }, ctx(reader.id));
-    expect(await view(row, ctx(reader.id))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
+    const row = await M.joinChannel({}, { channelRef: pc.id }, ctx(writer.id));
+    expect(await view(row, ctx(writer.id))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
   });
 
   it('updateChannelMember by a writer SETS another member\'s notify but the answer shows null', async () => {
-    const mine = await M.joinChannel({}, { channelRef: pc.id }, ctx(reader.id));
+    const mine = await M.joinChannel({}, { channelRef: pc.id }, ctx(writer.id));
     const row = await M.updateChannelMember({}, { memberId: mine.id, notify: 'NONE' }, ctx(owner.id));
     expect(await view(row, ctx(owner.id))).toEqual(NULLED);
     expect((await db.channelMember.findUniqueOrThrow({ where: { id: mine.id } })).notify).toBe('NONE');
     // The member then sees what was set on their own row.
-    expect(await view(await rowOf(reader.id), ctx(reader.id))).toMatchObject({ notify: 'NONE' });
+    expect(await view(await rowOf(writer.id), ctx(writer.id))).toMatchObject({ notify: 'NONE' });
   });
 
   it('updateChannelMember by the member: the answer shows their own fields', async () => {
-    const mine = await M.joinChannel({}, { channelRef: pc.id }, ctx(reader.id));
-    const row = await M.updateChannelMember({}, { memberId: mine.id, notify: 'MENTIONS' }, ctx(reader.id));
-    expect(await view(row, ctx(reader.id))).toEqual({ notify: 'MENTIONS', lastSeenSeq: 9 });
+    const mine = await M.joinChannel({}, { channelRef: pc.id }, ctx(writer.id));
+    const row = await M.updateChannelMember({}, { memberId: mine.id, notify: 'MENTIONS' }, ctx(writer.id));
+    expect(await view(row, ctx(writer.id))).toEqual({ notify: 'MENTIONS', lastSeenSeq: 9 });
   });
 
   it('myChannelMembership and myChannels return the caller\'s own rows with both fields', async () => {
-    await M.joinChannel({}, { channelRef: pc.id }, ctx(reader.id));
-    const mine = await Q.myChannelMembership({}, { channelRef: pc.id }, ctx(reader.id));
-    expect(await view(mine, ctx(reader.id))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
-    const page = await Q.myChannels({}, {}, ctx(reader.id));
-    expect(await view(page.items[0], ctx(reader.id))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
+    await M.joinChannel({}, { channelRef: pc.id }, ctx(writer.id));
+    const mine = await Q.myChannelMembership({}, { channelRef: pc.id }, ctx(writer.id));
+    expect(await view(mine, ctx(writer.id))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
+    const page = await Q.myChannels({}, {}, ctx(writer.id));
+    expect(await view(page.items[0], ctx(writer.id))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
   });
 
   it('a Worker\'s own row is the Worker\'s: its holder reading it sees null, the Worker caller sees both', async () => {
@@ -143,14 +188,55 @@ describe('#9213 every mutation answer that returns a membership', () => {
     expect(await view(row, asWorker)).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
   });
 
-  it('LOCAL F1: a Worker caller does not see another Worker\'s row, and a caller with no identity sees nothing', async () => {
-    const other = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: (await db.worker.findUniqueOrThrow({ where: { id: workerA.id } })).agentId, name: 'Bo', slug: 'bo' } });
-    const rowA = await M.addChannelMember({}, { channelRef: pc.id, workerRef: workerA.id }, ctx(owner.id));
-    const rowB = await M.addChannelMember({}, { channelRef: pc.id, workerRef: other.id, notify: 'NONE' }, ctx(owner.id));
-    const asA = { ...ctx(owner.id), workerCredential: { id: generateId(), sessionId: generateId(), workerId: workerA.id } } as unknown as Context;
-    expect(await view(rowA, asA)).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
-    expect(await view(rowB, asA)).toEqual(NULLED);
-    // No caller at all (F2): never the caller's own row.
-    expect(await view(rowA, ctx(undefined))).toEqual(NULLED);
+  const otherWorker = async () => db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: (await db.worker.findUniqueOrThrow({ where: { id: workerA.id } })).agentId, name: 'Bo', slug: 'bo' } });
+  const asWorkerCredential = (workerId: string) => ({ ...ctx(owner.id), workerCredential: { id: generateId(), sessionId: generateId(), workerId } }) as unknown as Context;
+
+  describe('Worker callers and rows', () => {
+    let rowA: Record<string, unknown>, rowB: Record<string, unknown>;
+    beforeEach(async () => {
+      const other = await otherWorker();
+      rowA = await M.addChannelMember({}, { channelRef: pc.id, workerRef: workerA.id }, ctx(owner.id));
+      rowB = await M.addChannelMember({}, { channelRef: pc.id, workerRef: other.id, notify: 'NONE' }, ctx(owner.id));
+    });
+
+    it('a Worker caller sees both fields on its own row', async () => {
+      expect(await view(rowA, asWorkerCredential(workerA.id))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
+    });
+
+    it('a Worker caller sees null for both fields on another Worker\'s row', async () => {
+      expect(await view(rowB, asWorkerCredential(workerA.id))).toEqual(NULLED);
+    });
+
+    it('a caller with no identity sees null for both fields on a Worker\'s row', async () => {
+      expect(await view(rowA, ctx(undefined))).toEqual(NULLED);
+    });
+
+    // #9286: the other way a request becomes a Worker's: a session bound to a Worker, with no worker credential on the request.
+    describe('a request inside a session bound to a Worker (no workerCredential)', () => {
+      const inSession = (sessionId: string) => ({ db, userId: owner.id, roles: ['READER'], workerCredential: null, sessionId }) as unknown as Context;
+      let sessionA: string;
+      beforeEach(async () => {
+        sessionA = generateId();
+        const agentId = (await db.worker.findUniqueOrThrow({ where: { id: workerA.id } })).agentId;
+        await db.session.create({ data: { id: sessionA, appId: app.id, agentId, workerId: workerA.id, userId: owner.id } });
+      });
+
+      it('sees both fields on the bound Worker\'s own row', async () => {
+        expect(await view(rowA, inSession(sessionA))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
+      });
+
+      it('sees null for both fields on another Worker\'s row', async () => {
+        expect(await view(rowB, inSession(sessionA))).toEqual(NULLED);
+      });
+
+      it('a session bound to no Worker is judged as the person: null on a Worker\'s row, both fields on the person\'s own row', async () => {
+        const plain = generateId();
+        await db.session.create({ data: { id: plain, appId: app.id, userId: owner.id } });
+        expect(await view(rowA, inSession(plain))).toEqual(NULLED);
+        // The person's own row: a plain session answered as a Worker would lose it (#9519, P3a of #9480).
+        const own = await M.addChannelMember({}, { channelRef: pc.id, userRef: owner.id }, ctx(owner.id));
+        expect(await view(own, inSession(plain))).toEqual({ notify: 'ALL', lastSeenSeq: 9 });
+      });
+    });
   });
 });

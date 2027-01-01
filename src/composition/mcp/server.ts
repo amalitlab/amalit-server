@@ -1,4 +1,5 @@
 import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
+import { chargeToolClass } from '../rateClassCharge.js';
 import { NO_ACTIVE_APP_HINT } from './appConfigText.js';
 import { emitNodeWriteWarnings, renderTaskWarnings, type TaskWarningsContext } from '../../modules/proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { registerAutomationTeamSnapshotGrantTools } from '../../modules/proj/mcp/automationTeamSnapshotGrantTools.js';
@@ -20,8 +21,10 @@ import {
   parseUrnV2,
   composeUrnV2,
 } from '../../shared/lib/urn.js';
-import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
+import { currentActorAmbiguity, publishActor, publishKeyOwner, runInChildActorScope } from '../../shared/lib/requestActor.js';
+import { publishRequestCaller } from '../../modules/core/lib/auth/requestCaller.js';
 import { installToolServing } from './toolServing.js';
+import { testableOf, type TestableMcpServer } from './testableTools.js';
 import {
   ACTOR_NEUTRAL_TOOLS,
   namedSessionRefusalResult,
@@ -60,6 +63,7 @@ import { registerSecretTools } from '../../modules/platform/mcp/secretTools.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { type AuthContext } from '../../modules/auth/middleware/auth.js';
 import { workerCredentialToolRefusal } from '../workerCredentialSurface.js';
+import { readOnlyKeyToolRefusal } from '../readOnlyKeySurface.js';
 import { resolveNamedSessionOutcome, validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
 import { holdKeyOnNamedSession, saveSessionSelection, type SessionSelectionPatch } from '../../modules/platform/lib/mcpNamedSession.js';
 import { bindCallSessionApp, withCallSessionApp } from '../../shared/lib/callSessionApp.js';
@@ -184,45 +188,7 @@ export type { McpSessionReservation } from './transportRegistry.js';
 // without a circular import. Imported above for the internal MCP uses below;
 // other modules import the symbols straight from ./deploymentInfo.js.
 
-/**
- * Test-only harness — invoke a registered MCP tool by name without
- * spinning up an HTTP transport. Behavioral tests use this to exercise
- * the full closure inside `createMcpServerInstance` (including `auth`
- * binding) while skipping the transport, JSON-RPC framing, and zod
- * validation that the SDK does in production.
- *
- * The SDK's `_registeredTools` is `private` at the type level but is a
- * plain object at runtime. Coupling is deliberately narrow — if the SDK
- * renames the field, this single helper breaks loudly, rather than
- * every behavioral test in the suite.
- */
-export interface TestableMcpServer {
-  callTool(
-    name: string,
-    args?: unknown,
-  ): Promise<{ content: Array<{ type: string; text: string }> }>;
-  callToolText(name: string, args?: unknown): Promise<string>;
-  /**
-   * A registered tool's DESCRIPTION — the prose an LLM reads when choosing the
-   * tool, which is the only part of a tool that can rot with nothing going red
-   * (#1034). Throws on an unregistered name rather than returning undefined, so
-   * a renamed tool fails the assertion loudly instead of vacuously passing.
-   */
-  toolDescription(name: string): string;
-  /** A parameter's registered zod schema — see the implementation (#1301). */
-  toolParamSchema(name: string, param: string): { parse: (v: unknown) => unknown };
-  toolParamDescription(name: string, param: string): string;
-  /**
-   * Every registered tool name (#1141).
-   *
-   * Exists so a test can assert an ABSENCE across the whole manifest rather
-   * than name-by-name: `toolDescription` throws on an unregistered name, which
-   * pins the eleven removed chatbot tools but says nothing about a twelfth one
-   * being added later. A removal that can be undone by writing a new tool with
-   * a new name is not a removal.
-   */
-  toolNames(): string[];
-}
+export type { TestableMcpServer } from './testableTools.js';
 
 /**
  * #1301: the replay check of the governed MCP doors is `core`'s, beside its doors (#7499); tests read it from here.
@@ -259,87 +225,7 @@ export function createTestableMcpServer(
       restoredScopeId: opts?.restoredScopeId,
     },
   );
-  const tools = (server as unknown as {
-    _registeredTools: Record<
-      string,
-      {
-        handler: (
-          args: unknown,
-          extra: unknown,
-        ) => Promise<{ content: Array<{ type: string; text: string }> }>;
-        enabled: boolean;
-        description?: string;
-      }
-    >;
-  })._registeredTools;
-
-  return {
-    async callTool(name: string, args: unknown = {}) {
-      const tool = tools[name];
-      if (!tool) throw new Error(`Tool not registered: ${name}`);
-      if (!tool.enabled) throw new Error(`Tool disabled: ${name}`);
-      return tool.handler(args, {});
-    },
-    toolDescription(name: string) {
-      const tool = tools[name];
-      if (!tool) throw new Error(`Tool not registered: ${name}`);
-      return tool.description ?? '';
-    },
-    toolNames() {
-      return Object.keys(tools);
-    },
-    /**
-     * A single PARAMETER's description (#1100).
-     *
-     * Tool descriptions were already testable; parameter descriptions were not,
-     * and this repo leans on them heavily — `amalit_end_session.summary` read
-     * "Summary of what was accomplished" while being display-only, which is a
-     * footgun no test could see. Reads the registered zod shape rather than the
-     * source text, so it tests what the CLIENT receives.
-     *
-     * Tolerates both shapes the SDK has used: an `inputSchema` ZodObject (has
-     * `.shape`) and a bare raw-shape record. Throws rather than returning ''
-     * for an unknown param — an empty string would make a missing description
-     * indistinguishable from a wrong one, and this exists to catch wrong ones.
-     */
-    toolParamDescription(name: string, param: string) {
-      const tool = tools[name] as unknown as {
-        inputSchema?: { shape?: Record<string, { description?: string }> } & Record<
-          string,
-          unknown
-        >;
-      };
-      if (!tool) throw new Error(`Tool not registered: ${name}`);
-      const schema = tool.inputSchema;
-      const shape = (schema?.shape ?? schema) as
-        | Record<string, { description?: string }>
-        | undefined;
-      const entry = shape?.[param];
-      if (!entry) throw new Error(`Tool "${name}" has no parameter "${param}"`);
-      return entry.description ?? '';
-    },
-    /**
-     * A single parameter's registered zod SCHEMA. `callTool` invokes the
-     * handler directly and skips the SDK's argument parsing, so a test that
-     * needs to know what a tool ACCEPTS (a preprocessed shape such as
-     * comma-separated tags) asks the schema instead (#1301).
-     */
-    toolParamSchema(name: string, param: string): { parse: (v: unknown) => unknown } {
-      const tool = tools[name] as unknown as { inputSchema?: { shape?: Record<string, unknown> } & Record<string, unknown> };
-      if (!tool) throw new Error(`Tool not registered: ${name}`);
-      const shape = (tool.inputSchema?.shape ?? tool.inputSchema) as Record<string, { parse: (v: unknown) => unknown }> | undefined;
-      const entry = shape?.[param];
-      if (!entry) throw new Error(`Tool "${name}" has no parameter "${param}"`);
-      return entry;
-    },
-    async callToolText(name: string, args: unknown = {}) {
-      const result = await this.callTool(name, args);
-      return result.content
-        .filter((c) => c.type === 'text')
-        .map((c) => c.text)
-        .join('\n');
-    },
-  };
+  return testableOf(server);
 }
 
 export function createMcpServerInstance(
@@ -585,7 +471,15 @@ export function createMcpServerInstance(
           judged = await canonicalSessionArgument(judged, 'session');
           if (SESSION_ARGUMENT[toolName]) judged = await canonicalSessionArgument(judged, SESSION_ARGUMENT[toolName]);
         }
-        return workerCredentialToolRefusal(auth, toolName, judged) ?? handler(input, extra);
+        const refused = workerCredentialToolRefusal(auth, toolName, judged);
+        if (refused) return refused;
+        // #9906: the App key that reads private memory calls the tools of one closed list and no other; the refusal runs before anything else reads or writes.
+        const readOnlyRefused = readOnlyKeyToolRefusal(auth, toolName);
+        if (readOnlyRefused) return readOnlyRefused;
+        // #9611: a tool whose row of the rate class table is `charged` charges its class here, once, before the handler. LOG_ONLY: a call
+        // over the limit runs as before; a closed class (CREDENTIALS, OUTBOUND) that cannot read its policy store refuses, a count-only row of a busy class is served. A busy-class row that can refuse (not count-only) and cannot be counted, on an outage of the policy store or with no context, throws and the handler does not run. Any other row is a lookup in memory.
+        await chargeToolClass(auth, db, toolName, { args: input, table: opts.rateTable });
+        return handler(input, extra);
       });
       // #5814 (cor:agt:070:07): every tool call an App key makes is a use of it, answered or refused. This is the one
       // dispatch boundary, outside the error boundary, so a refusal result and a thrown fault both reach it.
@@ -623,7 +517,11 @@ export function createMcpServerInstance(
           if (!addsSession && shape && 'session' in shape) input = await canonicalSessionArgument(input, 'session');
           // #9074: a session this read names in its own `session` argument decides for the call, when the caller holds it.
           const namedRead = !addsSession && shape && 'session' in shape ? (input as Record<string, unknown> | undefined)?.session : undefined;
-          await attachCallSessionApp(typeof namedRead === 'string' && namedRead.length > 0 ? (await validateSessionBinding(db, auth, namedRead))?.sessionId ?? null : null);
+          const namedReadSession = typeof namedRead === 'string' && namedRead.length > 0 ? (await validateSessionBinding(db, auth, namedRead))?.sessionId ?? null : null;
+          await attachCallSessionApp(namedReadSession);
+          // #6909: a read that names a session acts in it, not as the person: it is served no held personal key (fail closed;
+          // the request layer published the caller, `bindPresentedSession`).
+          if (namedReadSession) publishKeyOwner(null);
           if (addsSession && input && typeof input === 'object') {
             const { session: _named, ...rest } = input as Record<string, unknown>;
             input = rest;
@@ -682,7 +580,8 @@ export function createMcpServerInstance(
           if (namedSessionRefused || mcpAppKeyBindingRefused(auth)) return namedSessionRefusal(name);
           // #2176: this tool call's own validated user (auth is the connection's, refreshed per request),
           // published in the call's own scope like its Worker, so a batch sibling cannot overwrite it.
-          publishUser(auth.userId ?? null);
+          // #6909: with it, the caller a held personal key may be served to (none for a bound or refused session).
+          publishRequestCaller(auth);
           input = await canonicalSessionArgument(input, argumentName);
           const named = (input as Record<string, unknown> | undefined)?.[argumentName];
           const humanArgument = EXPLICIT_HUMAN_ARGUMENT[name];
@@ -698,6 +597,8 @@ export function createMcpServerInstance(
           let boundByArgument = false;
           const refusal = await settleCallerSession(name, named, toolOwnsArgument, id => { footerSession = id; boundByArgument = true; });
           if (refusal) return refusal;
+          // #6909: a call bound to a session by its own argument acts in that session, not as the person: no personal key.
+          if (boundByArgument) publishKeyOwner(null);
           // #7757 (ruling QVC, "refuse with a typed error"): a write whose session HEADER names no resolvable session is
           // refused, never credited to nobody. A session named in the call's own argument that resolves answers for the
           // call. The one tool exempted HERE is `amalit_end_session` (its late-metrics path for an ended session). Reads,

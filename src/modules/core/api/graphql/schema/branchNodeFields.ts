@@ -23,6 +23,9 @@ const GUARDED: Record<string, (parent: any, args?: any) => unknown> = {
   memory: () => null,
   outgoingEdges: () => [],
   incomingEdges: () => [],
+  // #9342: a branch-only read lists no edge, so its pages are empty with total 0.
+  outgoingEdgesPage: () => ({ items: [], total: 0, hasMore: false }),
+  incomingEdgesPage: () => ({ items: [], total: 0, hasMore: false }),
   edgeSetSeq: () => null, // hadron-server#6049: the marker of edges a branch-only read never lists
   inheritedFrom: () => null,
   asComment: () => null,

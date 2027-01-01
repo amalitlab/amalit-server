@@ -481,8 +481,22 @@ describe('Mutation.mergeUsers — worker holds (#1050)', () => {
         heldByUserId: other.id, heldAt: new Date(),
       },
     });
+    // hadron-internal#290: who force-released an unheld name moves with the account; another person's record stays.
+    const released = await db.worker.create({
+      data: { ...WORKER_SIGNATURE_DEFAULTS,
+        appId: app.id, agentId: agent.id, name: 'Omar', slug: 'omar', releasedByUserId: source.id,
+      },
+    });
+    const releasedByOther = await db.worker.create({
+      data: { ...WORKER_SIGNATURE_DEFAULTS,
+        appId: app.id, agentId: agent.id, name: 'Pia', slug: 'pia', releasedByUserId: other.id,
+      },
+    });
 
     await merge(source.id, target.id);
+
+    expect((await db.worker.findUniqueOrThrow({ where: { id: released.id } })).releasedByUserId).toBe(target.id);
+    expect((await db.worker.findUniqueOrThrow({ where: { id: releasedByOther.id } })).releasedByUserId).toBe(other.id);
 
     expect((await db.worker.findUniqueOrThrow({ where: { id: held.id } })).heldByUserId)
       .toBe(target.id);

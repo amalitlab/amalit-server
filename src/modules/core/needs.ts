@@ -272,13 +272,14 @@
  * |---|---|---|---|---|
  * | `definitionManagers` | a `system` row | write, read, record | widens | the write gates' arms for a `system` row (MCP `canWriteToMemory`, GraphQL `requireMemoryWriteAccess`), the org-readable set (`getOrgReadableMemoryIds`); and (`definitions`, #6715) where the platform role's shortcut skips an Agent's instructions: the row read gate (`canReadMemoryRow`, point and batch), MCP `canWriteToMemory` and both branches of `requireMemoryWriteAccess` |
  * | `strictOwnerHold` | a personal or private row | read, write | narrows | MCP `canWriteToMemory` and the row read gate (`canReadMemoryRow`, point and batch), after the call's `app_id` is fixed |
+ * | `memberHolding` | an App member holding (`app_member_holding`) | read, write | replaces | MCP `canWriteToMemory` and the row read gate (`canReadMemoryRow`), for a holding reached under the App it is held in (internal#5) |
  * | `installedRow` | an installed row (`isInstallMemoryRow`) | read, write, delete, list | replaces | the row read gate (`canReadMemoryRow`), the MCP access map (`getMemoryAccess`), the GraphQL readable set (`getAccessibleMemoryIds`), both branches of `requireMemoryWriteAccess`, `requireMemoryDeleteAccess`, the `Query.memories` listing, and a write's response (`concealWriteBeyondRead`) |
  * | `appIdReach` | any row | read, write, list, record | widens | the MCP access map (`getMemoryAccess`: the reach, and the `app` rows a participant writes), MCP `canWriteToMemory` for an `app` row, a write refusal's hint (`explainWriteRefusal`), and the GraphQL App-derived set (`appDerivedMemoryIds`, read by `getAccessibleMemoryIds` and so by the record gate) |
- * | `workingMemoryReach` | an `app` row | read, write, list, record | widens | the MCP access map, MCP `canWriteToMemory` (a person-owned row, and an organization's working memory), the row read gate (`canReadMemoryRow`, point and batch: `filterReadableMemoryIds`), the GraphQL App-derived set, and the platform-administrator branch of the GraphQL readable set |
+ * | `workingMemoryReach` | an `app` row | read, write, list, record | widens | (its `managesRecord`, hadron-internal#130: the record gate, after `reach` missed, admits the record to an organization manager, no contents) the MCP access map, MCP `canWriteToMemory` (a person-owned row, and an organization's working memory), the row read gate (`canReadMemoryRow`, point and batch: `filterReadableMemoryIds`), the GraphQL App-derived set, and the platform-administrator branch of the GraphQL readable set |
  * | `personOwnedAppIdMembers` | an `app` row | read, write | widens | the person-owned branch of MCP `canWriteToMemory` (with the write's hold) and of the row read gate, and the `app` rows a participant writes in the MCP access map |
  * | `appIdMemberRecord` | any row | record | widens | the App-member fast path of the record gate (`canReadMemoryRecord`), before its tenant comparison |
  * | `boundSessionReach` | any row | read, write, list, record | replaces | for a caller with an App and a session and no user: the MCP access map (`getMemoryAccess`), MCP `canWriteToMemory`, and the GraphQL readable set (`getAccessibleMemoryIds`, its first branch) |
- * | `sessionCredentialReach` | any row | read, write, list, record (delete is judged as a write) | narrows | for a caller the rule's own `appliesTo` names (a worker session's credential, #1880 S4), after the holder's own gates: the GraphQL readable set (`accessibleMemoryIdsWithin`, its user branch), the record gate (`canReadMemoryRecord`, point and batch, first), the `Query.memories` listing, the MCP access map (`getMemoryAccess`), the MCP row read gate (`canReadMemoryRow`, point and batch), the row write gate (`canWriteToMemoryRow`), and at the entry of `requireMemoryWriteAccess` and `requireMemoryManageAccess`; its `appsReached` (an App, by its owner, hadron-internal#202) narrows the App read gate (`requireAppRead` and `canReadApp`, after the holder's arms); its `agentsReached` (an Agent, by its owner or a live install in an App of that owner, hadron-internal#203) narrows the Agent read predicate (`agentRowReadable`, after its READER arm; PUBLIC unchanged); the Agent and App owner kinds' scope reads (`scope.reads` and `scope.readableWhere`, hadron-internal#210) take the same bounds |
+ * | `sessionCredentialReach` | any row | read, write, list, record (delete is judged as a write) | narrows | for a caller the rule's own `appliesTo` names (a worker session's credential, #1880 S4), after the holder's own gates: the GraphQL readable set (`accessibleMemoryIdsWithin`, its user branch), the record gate (`canReadMemoryRecord`, point and batch, first), the `Query.memories` listing, the MCP access map (`getMemoryAccess`), the MCP row read gate (`canReadMemoryRow`, point and batch), the row write gate (`canWriteToMemoryRow`), and at the entry of `requireMemoryWriteAccess` and `requireMemoryManageAccess`; its `appsReached` (an App, by its owner, hadron-internal#202) narrows the App read gate (`requireAppRead` and `canReadApp`, after the holder's arms); its `agentsReached` (an Agent, by its owner or a live install in an App of that owner, hadron-internal#203) narrows the Agent read predicate (`agentRowReadable`, after its READER arm; PUBLIC unchanged); the Agent and App owner kinds' scope reads (`scope.reads` and `scope.readableWhere`, hadron-internal#210) take the same bounds, and its `organizationReached` bounds the organization arm of `canReadScope` and `readableScopesWhere` (hadron-internal#213) |
  * | `readGrantReach` | any row | read, list, record | widens | the row read gate (`canReadMemoryRow`, point and batch), the GraphQL readable set and record gate (`canReadMemoryRecord`), the App key's `Query.memories` listing, and the branch detail of GraphQL `nodeBranchScopes` and of MCP's branch read (`core/mcp/branchRead.ts`, which `readProjection.ts` asks inside its read transaction); and, advisory (no gate: its answer decides no read or write), `reachesAnyone`, asked by the task-visibility warning (`taskMemoryCoversTargetReaders`): a yes makes the warning say containment is unproven |
  * | `runWriteGrant` | any row | write | widens | MCP `canWriteToMemory`, for a write that names its destination (core's `opts.destination &&` guard stays in front of it) |
  * | `ownAppIdMemory` | an `app` row | read, list | widens | the row read gate (point and batch, after its own pre-check `mayBe`), and the App key's `Query.memories` listing |
@@ -362,10 +363,11 @@
  * |---|---|---|---|---|
  * | `memoryEncryptedOnPromotion` | `linkMemoryToUser` promotes an anonymous memory with a key: after `core` encrypted every live node, before it mints the new URN | the promotion's transaction | the user row `FOR SHARE`, the memory row `FOR UPDATE`, every live node of the memory `FOR UPDATE` (in id order) | `platform` (the state and the stored answers of the memory's chats) |
  * | `memoryNodeEncrypted` | `encryptMemory` converts one node: after `core` sealed the node's reconciliation snapshot, before it encrypts the node's own fields | that node's conversion transaction | the memory row `FOR SHARE` (its authority and key checked again), the node row `FOR UPDATE` | `platform` (the same, for a chat whose root is this node) |
+ * | `memoryRowsEncrypted` | Either door, once: `encryptMemory` after its node and history passes (the flag flipped), before `memoryEncryptionHeldBack`; the promotion right after `memoryEncryptedOnPromotion` answered | its own transaction at `encryptMemory`; the promotion's transaction | at `encryptMemory` the memory row `FOR SHARE` (its authority and key checked again); at the promotion, the promotion's locks | `platform` (the chatbot's saved values kept with the memory or its chats are sealed under the key; answers only how many it held back, which `core` answers as `ENCRYPTION_INCOMPLETE`; #6332 A4, issue comments 8188195945 and 8188217037) |
  * | `memoryEncryptionHeldBack` | Either door ends with rows a module above held back: `encryptMemory` after all its passes and its history passes (after the bare history refusal, which wins); the promotion right after `memoryEncryptedOnPromotion` answered | none at `encryptMemory`; at the promotion it runs inside the promotion's transaction | at the promotion, the promotion's locks | `platform` (the content-free `ENCRYPTION_INCOMPLETE` of #3575) |
  * | `beforeMemoryVisibilityChange` | `updateMemory` names a visibility: after the class guards of the visibility, before the `maxRevCount` guard and before the transaction | the request's client | nothing | `platform` (a PUBLIC Agent of the memory's own tenant that refers to it) |
  * | `memoryVisibilityChanged` | `updateMemory` named a visibility: in its transaction, right after `core` wrote the memory row | the update's transaction | the memory row `FOR UPDATE` | `platform` (the same check again, then the Agent references the new visibility no longer justifies) |
- * | `afterMemorySoftDeleted` (#8736) | A door of `core`'s wrote a memory's tombstone: `deleteMemory` in its transaction right after, only when this call wrote it (a repeat delete asks nothing); `mergeMemories` right after it tombstones the source, every time | that door's transaction | the memory row `FOR UPDATE` | `platform` (hard-deletes the Agents' links to the memory; `deleteAgent` calls the same function itself for the Agent's system memory, under its own locks) |
+ * | `afterMemorySoftDeleted` (#8736) | A door of `core`'s wrote a memory's tombstone: `deleteMemory` in its transaction right after, only when this call wrote it (a repeat delete asks nothing); `mergeMemories` right after it tombstones the source, every time | that door's transaction | the memory row `FOR UPDATE` | `platform` (hard-deletes the Agents' links to the memory; `deleteAgent` calls the same function itself for the Agent's system memory, under its own locks; and the rows it keeps with the memory that its Channels' moves did not take, #6332 A5) |
  *
  * **Why these are slots of their own and not members of `beforeMemoryReconfigured`.** That slot's filler "takes no
  * lock of its own and writes nothing", runs before the write and is asked once, in the flip transaction of a first
@@ -418,7 +420,7 @@
  * | `softDeleteAll` | `deleteMemory`, in its transaction, after the memory row `FOR UPDATE` and before the tombstone, only on the call that will write it | that transaction | the memory structure key, the memory row `FOR UPDATE` | each live Channel's row, tombstoned with `actor` at `at`; an App's default link to it cleared. It takes each Channel's `<loc>:messages` path lock (the key a post takes), in `loc` order, so no post lands after the tombstone. It answers the chat root ids, and `core` tombstones those nodes |
  * | `live` | `mergeMemories` (preflight, then again inside each Channel move) and `memoryTransfer` (its count) | the caller's client | nothing, or the merge's two structure keys | nothing |
  * | `personMemberOtherThan` | `mergeMemories` into a `private` target, and `memoryTransfer` into a `private` class: does a live Channel of this memory have a person member (not removed) other than `userId`? | the caller's client | as above | nothing |
- * | `rehome` | `mergeMemories`'s Channel phase, in the transaction that has just relocated the Channel's live subtree | that transaction | both structure keys, the subtree's loc keys, both memory rows, the subtree's node rows | the Channel row's `memoryId` (same id; members, read state and register rows key on the Channel and stay) |
+ * | `rehome` | `mergeMemories`'s Channel phase, in the transaction that has just relocated the Channel's live subtree | that transaction | both structure keys, the subtree's loc keys, both memory rows, the subtree's node rows | the Channel row's `memoryId` (same id; members, read state and register rows key on the Channel and stay), and the rows `platform` keeps with the memory the Channel leaves, for that Channel (#6332 A5: they move with it) |
  * | `copyForClone` | `cloneMemory`, in its transaction, after the nodes are copied | that transaction | the source's structure key | a new Channel row for each live source Channel whose chat root was copied, at the copied root, with no members and no read state |
  *
  * **Why a record, and why required.** The five answers are one module's view of one table, and a merge needs three of
@@ -1020,7 +1022,7 @@ export type AccessEffect = 'widens' | 'narrows' | 'replaces';
  * The rows a rule is about, by `core`'s columns: a `system` row, a personal or private row (a strict owner's), an
  * installed row (`class = 'system'` and `is_install_memory`, `isInstallMemoryRow`), an `app` row, or any row.
  */
-export type AccessKind = 'system-row' | 'strict-owner-row' | 'installed-row' | 'app-row' | 'any-row';
+export type AccessKind = 'system-row' | 'strict-owner-row' | 'member-holding-row' | 'installed-row' | 'app-row' | 'any-row';
 /** What the gate decides when it asks: read a memory's content, open its record, write it, delete it, list its record. */
 export type AccessOperation = 'read' | 'record' | 'write' | 'delete' | 'list';
 
@@ -1194,6 +1196,18 @@ export interface MemoryAccessRules {
     batch(ask: AccessAsk & { appId: string; userId: string; rows: readonly StrictOwnerHoldRow[] }): Promise<StrictOwnerHoldBatch>;
   };
   /**
+   * An App member's canonical holding (internal#5), reached by its owner under the `app_id` it is held in. REPLACES: for a
+   * holding reached under its own App the rule's answer is the gate's answer, and nothing after it runs. The holding names no Agent whose authority it rests on
+   * (its `user_memory_of_agent_id` is provenance), so the answer is the App's current one: see `licensed`.
+   */
+  memberHolding: AccessRuleKey<'member-holding-row', readonly ['read', 'write'], 'replaces'> & {
+    /**
+     * Does the owner still hold the App's licence? True when at least one Agent the owner actively subscribes to is
+     * installed in the App with a live licence. A record that cannot tell answers no (the narrower answer).
+     */
+    licensed(ask: AccessAsk & { appId: string; userId: string }): Promise<boolean>;
+  };
+  /**
    * What a caller may do with an installed row. REPLACES: for a row `isInstallMemoryRow` selects, the answer is the
    * gate's answer and no other check runs (no platform role, no owner arm); the sets name the installed rows the gate's
    * own queries leave out.
@@ -1235,6 +1249,12 @@ export interface MemoryAccessRules {
   workingMemoryReach: AccessRuleKey<'app-row', readonly ['read', 'write', 'list', 'record'], 'widens'> & {
     /** The caller's working memories (those in `onlyIds`, when given). */
     reach(ask: AccessAsk & { caller: WorkingMemoryCaller; onlyIds?: readonly string[] }): Promise<readonly string[]>;
+    /**
+     * hadron-internal#130: whether the caller manages the organization that owns this working memory's App, and so sees the
+     * RECORD of the memory (its name, owner and settings) without reaching what is inside it. The record gate asks it after
+     * `reach` missed; the memory's contents stay with `reach`.
+     */
+    managesRecord(ask: AccessAsk & { caller: WorkingMemoryCaller; memoryId: string; organizationId: string }): Promise<boolean>;
   };
   /**
    * Whether the caller is a member of the person-owned App whose team space an `app` row is (not its owner). WIDENS: a
@@ -1291,6 +1311,12 @@ export interface MemoryAccessRules {
      * `appliesTo`, and only for an Agent the holder's own gate admitted that is not PUBLIC. NARROWS like `allows`.
      */
     agentsReached(ask: AccessAsk & { caller: AuthContext; agents: readonly CredentialReachAgent[] }): Promise<ReadonlySet<string>>;
+    /**
+     * hadron-internal#213: the organization that owns the credential's own App, the only organization whose scopes the
+     * credential may read (an organization-owned scope, point and list); `null` for a person-owned App, and for a credential
+     * or App that is gone (fails closed). Asked only where `appliesTo`. NARROWS: the holder must still be a member.
+     */
+    organizationReached(ask: AccessAsk & { caller: AuthContext }): Promise<string | null>;
   };
   /**
    * What an App's signed `memory.read` grants let a pure App key or a userless run read. WIDENS: a memory in the reach
@@ -1764,6 +1790,8 @@ export interface CoreNeeds {
   memoryEncryptedOnPromotion: (tx: Prisma.TransactionClient, promotion: MemoryPromotionEncryption) => Promise<ReadonlySet<string>>;
   /** In one node's conversion transaction: seal or clear the module's rows of that node. */
   memoryNodeEncrypted: (tx: Prisma.TransactionClient, node: MemoryNodeEncryption) => Promise<NodeEncryptionOutcome>;
+  /** In the door's transaction, once, after the flag flipped: seal the module's rows of the memory that belong to no node; answers how many it held back (a count, never a row). */
+  memoryRowsEncrypted: (tx: Prisma.TransactionClient, rows: MemoryPromotionEncryption) => Promise<number>;
   /** An encryption leaves held-back rows: the filler throws its refusal (if it returns, `core` throws its own error). Reads and writes nothing. */
   memoryEncryptionHeldBack: (report: MemoryEncryptionHeldBack) => void;
   /** Before the update's transaction, on the request's client: the filler throws its refusal or returns. Writes nothing. */
@@ -1829,6 +1857,7 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   // What a module above writes inside `core`'s memory doors.
   memoryEncryptedOnPromotion: { required: true },
   memoryNodeEncrypted: { required: true },
+  memoryRowsEncrypted: { required: true },
   memoryEncryptionHeldBack: { required: true },
   beforeMemoryVisibilityChange: { required: true },
   memoryVisibilityChanged: { required: true },

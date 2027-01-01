@@ -60,7 +60,7 @@ it('5: a counter-only append on a stripped root does not rewrite the root', asyn
 });
 it('6: encrypted root: first keyed write scrubs the mirror, raw data carries no plaintext, reads change nothing', async () => {
   const info = { id: root.memoryId, isEncrypted: true }, key = generateDataKey();
-  sessionKeyCache.set(generateId(), root.memoryId, key);
+  sessionKeyCache.set(generateId(), root.memoryId, key, { memoryClass: 'private' });
   await db.memory.update({ where: { id: root.memoryId }, data: { isEncrypted: true } });
   await db.node.update({ where: { id: root.id }, data: { data: encryptNodeFields({ data: { scope: 'private', title: 'T', conversationName: 'secret-conv', stageName: 'secret-stage' } }, info).data! } });
   await db.chatRootEngineState.update({ where: { chatRootNodeId: root.id }, data: { state: encryptNodeFields({ data: { conversationName: 'secret-conv', stageName: 'secret-stage' } }, info).data as never } });
@@ -75,7 +75,7 @@ it('6: encrypted root: first keyed write scrubs the mirror, raw data carries no 
 });
 it('7: later engine-only turns after the first scrub leave the encrypted root ciphertext untouched', async () => {
   const info = { id: root.memoryId, isEncrypted: true }, key = generateDataKey();
-  sessionKeyCache.set(generateId(), root.memoryId, key);
+  sessionKeyCache.set(generateId(), root.memoryId, key, { memoryClass: 'private' });
   await db.memory.update({ where: { id: root.memoryId }, data: { isEncrypted: true } });
   await db.node.update({ where: { id: root.id }, data: { data: encryptNodeFields({ data: { scope: 'private', title: 'T' } }, info).data! } });
   await db.chatRootEngineState.update({ where: { chatRootNodeId: root.id }, data: { state: encryptNodeFields({ data: { conversationName: 'c', stageName: 's' } }, info).data as never } });

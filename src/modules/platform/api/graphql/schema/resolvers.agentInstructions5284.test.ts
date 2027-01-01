@@ -495,7 +495,7 @@ describe('#5284 nothing logged, surfaces agree', () => {
 
   it('GraphQL and MCP return the same tasks in the same order, and MCP renders the body on a match', async () => {
     const srv = createTestableMcpServer({ ...ctx(admin.id), clientId: `user:${admin.id}` } as never);
-    const urnOf = async (t: T) => `hrn:node:${(await db.memory.findUniqueOrThrow({ where: { id: t.memoryId } })).urn}:${t.loc}`;
+    const urnOf = async (t: T) => `ama:node:${(await db.memory.findUniqueOrThrow({ where: { id: t.memoryId } })).urn}:${t.loc}`;
     const r = await ask({ a: coder.id, ph: 'deploy or review' });
     const text = await srv.callToolText('amalit_get_instructions', { agentRef: coder.id, phrase: 'deploy or review' });
     const order = await Promise.all(r.candidates.map((c: any) => urnOf([deploy, review].find((t) => t.id === c.node.id)!)));

@@ -93,6 +93,6 @@ describe('hadron-internal#139: end to end, as a stranger', () => {
     expect(line).toMatch(/subscribers: Ada Worker\b/);
     expect(line).not.toContain('Ada Author');
     expect(line).not.toMatch(/\bnull\b/);
-    expect(line).toMatch(new RegExp(`owner hrn:user:${escapeRegExp(author.handle)}\\b`));
+    expect(line).toMatch(new RegExp(`owner ama:user:${escapeRegExp(author.handle)}\\b`));
   });
 });

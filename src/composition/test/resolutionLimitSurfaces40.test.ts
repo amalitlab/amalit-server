@@ -30,7 +30,7 @@ let memoryId: string;
 let memoryUrn: string;
 let reader: { id: string };
 const ctx = (): Context => ({ workerCredential: null, db, userId: reader.id, roles: [] });
-const urn = (loc: string) => `hrn:node:${memoryUrn}:${loc}`;
+const urn = (loc: string) => `ama:node:${memoryUrn}:${loc}`;
 const mk = (loc: string, content: string | null, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content, ...extra } });
 const mcp = () => createTestableMcpServer({ workerCredential: null, userId: reader.id, roles: [], clientId: `user:${reader.id}` });

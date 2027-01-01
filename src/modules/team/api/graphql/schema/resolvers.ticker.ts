@@ -111,7 +111,7 @@ import { nextFreeTickerSlug } from '../../../lib/tickers/tickerSlug.js';
 import { TickerNotFoundError, composeTickerUrn, resolveTickerRef } from '../../../lib/tickers/tickerRef.js';
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { canSeeUserPersonalFieldsMany } from '../../../../auth/lib/auth/userVisibility.js';
-import { userUrn } from '../../../../auth/lib/userHandle.js';
+import { personUrn } from '../../../../auth/lib/userHandle.js';
 import {
   GeneratedAgentNotInstalledError, GeneratedNameTooLongError, GeneratedTickerLimitError, GeneratedTickerNameTakenError,
   applyAgentTickerTemplates,
@@ -223,6 +223,10 @@ export function checkAlarmReasons(list: unknown): string[] {
   return ALARM_REASONS.filter((k) => out.has(k));
 }
 
+/** #9339: `eventOwnTasksOnly` is meaningful only for `assignment:matched` as the ticker's one event code. */
+const OWN_TASKS_ONLY_NEEDS = 'eventOwnTasksOnly needs eventReasons of exactly assignment:matched.';
+const ownTasksOnlyAllowed = (eventReasons: readonly string[]): boolean => eventReasons.length === 1 && eventReasons[0] === 'assignment:matched';
+
 /** #6311: event reasons are exact `task:<type>` / `assignment:<type>` strings from {@link EVENT_REASONS}; nothing is normalized. */
 export function checkEventReasons(list: unknown): string[] {
   if (!Array.isArray(list)) throw badInput('eventReasons must be a list.');
@@ -288,8 +292,9 @@ async function checkChannels(ctx: Context, refs: unknown): Promise<string[]> {
   // an id and a URN. The ticker stores the resolved ids, so the column is unchanged.
   const resolved = await Promise.all(uniqueRefs.map((r) => resolveChannelRefId(ctx.db, r)));
   const unique = [...new Set(resolved.filter((id): id is string => id !== null))];
+  // #8890: a team Channel only; a chatbot chat is the same single refusal (no oracle).
   const rows = await ctx.db.channel.findMany({
-    where: { id: { in: unique }, deletedAt: null },
+    where: { id: { in: unique }, deletedAt: null, kind: 'CHAT' },
     select: { id: true, memoryId: true },
   });
   const accessible = await getAccessibleMemoryIds(ctx);
@@ -386,6 +391,8 @@ type TickerInput = {
   eventTag?: string | null;
   /** #6311: limit the event codes to tasks whose assignee holds this role. */
   eventAssigneeRole?: string | null;
+  /** #9339: with `eventReasons` of exactly `assignment:matched`, wake a subscriber only for a task it owns that the matcher gave to another worker. */
+  eventOwnTasksOnly?: boolean | null;
   enabled?: boolean | null;
 };
 type TickerPatch = Partial<TickerInput> & { clearQuietHours?: boolean | null; clearChannels?: boolean | null; clearEventTag?: boolean | null; clearEventAssigneeRole?: boolean | null };
@@ -564,10 +571,10 @@ function readTickerEntry(ctx: Context, appId: string, code: string): Promise<Reg
 }
 
 /** #3321: what an edit can change on a ticker; an edit leaving these as they were is a no-op and writes no record. */
-const tickerTerms = (t: Pick<TickerRow, 'name' | 'cadenceSeconds' | 'anchorAt' | 'quietHours' | 'channelIds' | 'relevance' | 'reasons' | 'eventReasons' | 'eventTag' | 'eventAssigneeRole' | 'enabled'>) => ({
+const tickerTerms = (t: Pick<TickerRow, 'name' | 'cadenceSeconds' | 'anchorAt' | 'quietHours' | 'channelIds' | 'relevance' | 'reasons' | 'eventReasons' | 'eventTag' | 'eventAssigneeRole' | 'eventOwnTasksOnly' | 'enabled'>) => ({
   name: t.name, cadenceSeconds: t.cadenceSeconds, anchorAt: t.anchorAt, quietHours: t.quietHours,
   channelIds: t.channelIds, relevance: t.relevance, reasons: t.reasons, eventReasons: t.eventReasons, eventTag: t.eventTag,
-  eventAssigneeRole: t.eventAssigneeRole, enabled: t.enabled,
+  eventAssigneeRole: t.eventAssigneeRole, eventOwnTasksOnly: t.eventOwnTasksOnly, enabled: t.enabled,
 });
 
 const crudMutations = {
@@ -584,6 +591,8 @@ const crudMutations = {
     if ((eventTag !== null || eventAssigneeRole !== null) && eventReasons.length === 0) {
       throw badInput('eventTag and eventAssigneeRole limit eventReasons: name at least one event reason with them.');
     }
+    const eventOwnTasksOnly = input.eventOwnTasksOnly === true;
+    if (eventOwnTasksOnly && !ownTasksOnlyAllowed(eventReasons)) throw badInput(OWN_TASKS_ONLY_NEEDS);
     const reasons = combineReasons(input, undefined, eventReasons.length);
     const anchorAt = input.anchorAt == null ? new Date() : parseDate(input.anchorAt, 'anchorAt');
     const ticker = await writeInApp(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, fresh) => {
@@ -604,7 +613,7 @@ const crudMutations = {
         data: {
           appId: fresh.id, name, slug, tickCode: tickCodeOfSlug(slug), cadenceSeconds: cadence, anchorAt,
           quietHours: quiet ?? Prisma.DbNull, channelIds, relevance,
-          reasons, eventReasons, eventTag, eventAssigneeRole, eventSince: eventReasons.length > 0 ? new Date() : null,
+          reasons, eventReasons, eventTag, eventAssigneeRole, eventOwnTasksOnly, eventSince: eventReasons.length > 0 ? new Date() : null,
           enabled: input.enabled ?? true,
           // The owner is whoever made the call, never an argument (cor:agt:080:18).
           ownerWorkerId: actor.kind === 'worker' ? actor.workerId : null,
@@ -652,6 +661,8 @@ const crudMutations = {
       if ((tagAfter !== null || roleAfter !== null) && eventsAfter.length === 0) {
         throw badInput('eventTag and eventAssigneeRole limit eventReasons: name at least one event reason with them.');
       }
+      const ownAfter = input.eventOwnTasksOnly ?? t.eventOwnTasksOnly;
+      if (ownAfter && !ownTasksOnlyAllowed(eventsAfter)) throw badInput(OWN_TASKS_ONLY_NEEDS);
       const reasons = reasonsGiven ? combineReasons(input, t.reasons, eventsAfter.length) : undefined;
       const settings = await tx.app.findUniqueOrThrow({ where: { id: fresh.id }, select: SETTINGS_SELECT });
       let cadence: number | undefined;
@@ -665,7 +676,9 @@ const crudMutations = {
         // (a different exact tag, a different role), so it widens too. Roles compare case-insensitively, as they match.
         || (eventsAfter.length > 0 && (
           (t.eventTag !== null && tagAfter !== t.eventTag)
-          || (t.eventAssigneeRole !== null && roleAfter?.toLowerCase() !== t.eventAssigneeRole.toLowerCase())));
+          || (t.eventAssigneeRole !== null && roleAfter?.toLowerCase() !== t.eventAssigneeRole.toLowerCase())
+          // #9339: dropping "only my own tasks" admits every task.
+          || (t.eventOwnTasksOnly && !ownAfter)));
       const faster = cadence !== undefined && cadence < t.cadenceSeconds;
       const wider = (relevance === 'ALL' && t.relevance !== 'ALL') || (reasons !== undefined && (['every-tick', 'live-check'] as const).some((r) => reasons.includes(r) && !t.reasons.includes(r))) || (reasons !== undefined && reasons.some((r) => isAlarmReason(r) && !t.reasons.includes(r)))
         // #6311: a new event code, or a filter dropped, wakes subscribers for more than they agreed to.
@@ -688,6 +701,7 @@ const crudMutations = {
           ...(widensEvents ? { eventSince: new Date() } : {}),
           ...(tagAfter !== t.eventTag ? { eventTag: tagAfter } : {}),
           ...(roleAfter !== t.eventAssigneeRole ? { eventAssigneeRole: roleAfter } : {}),
+          ...(ownAfter !== t.eventOwnTasksOnly ? { eventOwnTasksOnly: ownAfter } : {}),
           ...(input.enabled != null ? { enabled: input.enabled } : {}),
           // #2429: any accepted edit of a generated ticker, even a no-op, takes it out of the miscast repair's bookkeeping.
           ...(t.generatedForWorkerId !== null ? { editedAt: new Date() } : {}),
@@ -1365,14 +1379,16 @@ async function actorRef(ctx: Context, workerId: string | null, userId: string | 
     return { id: w.id, name: w.name, handle: null, urn };
   }
   if (userId) {
-    const u = await ctx.db.user.findUnique({ where: { id: userId }, select: { id: true, name: true, handle: true } });
+    const u = await ctx.db.user.findUnique({ where: { id: userId }, select: { id: true, name: true, handle: true, deletedAt: true, mergedInto: { select: { sourceUserId: true } } } });
     if (!u) return null;
     // hadron-internal#139 (cor:acl:070:01): a person's name is the person's, a platform admin's and a co-member's; null for
     // anyone else, with no handle in its place (the field is TickerActorRef.name, nullable).
     const nameVisible = await canSeeUserPersonalFieldsMany(ctx, [u.id]);
-    // #5319: a person is addressed as hrn:user:<handle> (cor:urn:010:01). userUrn is null for a person with no handle
+    // #5319: a person is addressed as hrn:user:<handle> (cor:urn:010:01). personUrn is null for a person with no handle
     // (or a legacy handle that is not URN-legal), so a URN that does not resolve is never emitted.
-    return { id: u.id, name: nameVisible.has(u.id) ? (u.name ?? u.handle) : null, handle: u.handle, urn: userUrn(u.handle) };
+    // #9817: an erased or merged-away person has no URN and no name, never the tombstone handle in the name's place.
+    const tombstone = !!(u.deletedAt || u.mergedInto);
+    return { id: u.id, name: nameVisible.has(u.id) && !tombstone ? (u.name ?? u.handle) : null, handle: u.handle, urn: personUrn(u) };
   }
   return null;
 }

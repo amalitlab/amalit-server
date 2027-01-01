@@ -26,6 +26,8 @@ function chatTx(opts: { state?: unknown; roots?: string[]; answers?: Array<{ id:
       findUnique: async ({ where }: { where: { chatRootNodeId: string } }) => (opts.state === undefined ? null : { chatRootNodeId: where.chatRootNodeId, state: opts.state }),
       update: async ({ where }: { where: { chatRootNodeId: string } }) => { writes.push(`state ${where.chatRootNodeId}`); return {}; },
     },
+    // #8890: a chat's Worker member carries its state too; these fixtures' chats have no Channel, so no member.
+    channelMember: { findMany: async () => [] },
     chatTurn: {
       findMany: async (args: { distinct?: unknown }) => (args.distinct ? (opts.roots ?? []).map((chatRootNodeId) => ({ chatRootNodeId })) : (opts.answers ?? [])),
     },

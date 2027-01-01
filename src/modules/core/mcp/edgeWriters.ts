@@ -7,7 +7,7 @@
  * (`describeEdgeUpdate`). server.ts imports and re-exports what it used to export; this module never imports ./server.js.
  */
 
-import { linkKey, liveOutgoingLinks, reverseEdgeWarning, reverseEdgeWarnings, type NewLink, type ReverseEdgeAdvice, type ReverseEdgeWarning } from '../lib/reverseEdgeWarning.js';
+import { linkKey, liveOutgoingLinks, reverseEdgeWarning, reverseEdgeWarnings, type WrittenLink, type ReverseEdgeAdvice, type ReverseEdgeWarning } from '../lib/reverseEdgeWarning.js';
 import { edgeQueries, edgeMemoriesReadable } from '../api/graphql/schema/resolvers.query.edge.js';
 import { getAccessibleMemoryIds as getGraphqlReadableMemoryIds, withoutRequestCaches, type Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { settleEdgeSetMark } from '../lib/edgeSetMark.js';
@@ -27,7 +27,7 @@ import { findUnstorableText, unstorableTextMessage } from '../../../shared/lib/u
 import { canReadMemory, canWriteToMemory, EXPLICIT_REF, explainWriteRefusal, getAccessibleMemoryIds } from './access-control.js';
 import { NodeNotFoundError } from '../../../shared/lib/entityRef/errors.js';
 import { isId } from '../../../shared/lib/entityRef/shape.js';
-import { assertIncludesWritable, syncDerivedIncludesEdges } from '../lib/includes/writeIncludes.js';
+import { assertIncludesWritable, syncDerivedIncludesEdges, writtenRowOptions } from '../lib/includes/writeIncludes.js';
 import { nodeFragmentRefusal } from '../lib/splitNodeUrnTolerant.js';
 import { Prisma } from '../../../generated/prisma/index.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
@@ -420,7 +420,7 @@ export async function addEdge(args: {
  * #6948: the reverse-link lookup behind the MCP caller's read gate, the one amalit_create_edge uses (GraphQL-readable
  * memories, the explicit-ref memory read, then edgeQueries.edge per link). Post-commit only; never fails the write.
  */
-export function mcpReverseEdgeWarnings(auth: AuthContext, links: NewLink[]): Promise<ReverseEdgeAdvice[]> {
+export function mcpReverseEdgeWarnings(auth: AuthContext, links: WrittenLink[]): Promise<ReverseEdgeAdvice[]> {
   return reverseEdgeWarnings(db, links,
     tx => getGraphqlReadableMemoryIds(withoutRequestCaches({ db, ...auth } as Context, tx)),
     async (tx, id, memoryId) => {
@@ -539,7 +539,7 @@ export async function applyIncludesInTransaction(
   // write locked and revalidated, before its update (null for a create).
   const readable = plaintextContent?.includes('{{>') ? await getAccessibleMemoryIds(db, auth) : null;
   // #9105: called after the row is written, so a literal result keeps its tags as text.
-  const stored = { storedPlaintext, rowIsWritten: true as const };
+  const stored = writtenRowOptions(storedPlaintext);
   const tags = await assertIncludesWritable(tx, node, plaintextContent, readable, undefined, stored);
   await syncDerivedIncludesEdges(tx, node, tags, readable, stored);
 }
@@ -554,7 +554,7 @@ export async function replaceOutgoingEdgesInTransaction(
     createdBy: string | null;
   },
   /** #6948: filled with the links this replacement wrote, each with what the set already held of it. */
-  newLinks?: NewLink[],
+  writtenLinks?: WrittenLink[],
 ): Promise<string | null> {
   const source = {
     id: args.sourceNodeId,
@@ -572,7 +572,7 @@ export async function replaceOutgoingEdgesInTransaction(
   if (missing) return 'Edge target not found';
 
   // #6948: the set as it stood before this replacement, read before the delete.
-  const before = newLinks ? await liveOutgoingLinks(tx, args.sourceNodeId) : null;
+  const before = writtenLinks ? await liveOutgoingLinks(tx, args.sourceNodeId) : null;
   const locs = args.resolved.map((e) => e.loc ?? deriveEdgeLoc(args.sourceLoc, e.name, e.targetLoc, e.type));
   // Derived INCLUDE edges (#2040) belong to the content writer.
   await tx.edge.deleteMany({ where: { sourceId: args.sourceNodeId, governedKind: null } });
@@ -601,10 +601,10 @@ export async function replaceOutgoingEdgesInTransaction(
       throw new EdgeLocConflictError('[edge_loc_conflict] An edge loc is already occupied; give each edge a name or a loc of its own.');
     }
   }
-  if (newLinks && before) {
-    newLinks.length = 0;
+  if (writtenLinks && before) {
+    writtenLinks.length = 0;
     args.resolved.forEach((e, i) => {
-      newLinks.push({
+      writtenLinks.push({
         sourceId: args.sourceNodeId, targetId: e.targetNodeId, name: e.name, memoryId: args.sourceMemoryId, loc: locs[i]!,
         heldIn: before.get(linkKey(e.targetNodeId, e.name)),
       });
@@ -627,7 +627,7 @@ export async function addOutgoingEdgesInTransaction(
    * #6948: filled with the links this call added (an item reported `unchanged` is not one), each with what
    * `existedBefore` holds of it (the source's set as the call found it, before any removal it made).
    */
-  newLinks?: { out: NewLink[]; existedBefore: Map<string, string[]> },
+  writtenLinks?: { out: WrittenLink[]; existedBefore: Map<string, string[]> },
 ): Promise<{ error: string } | { added: number; unchanged: number }> {
   const source = { id: args.sourceNodeId, loc: args.sourceLoc, memoryId: args.sourceMemoryId };
   const targets = args.resolved.map((edge) => ({ id: edge.targetNodeId, loc: edge.targetLoc, memoryId: edge.targetMemoryId }));
@@ -657,10 +657,10 @@ export async function addOutgoingEdgesInTransaction(
     });
     if (count === 1) {
       added += 1;
-      if (newLinks) {
-        newLinks.out.push({
+      if (writtenLinks) {
+        writtenLinks.out.push({
           sourceId: args.sourceNodeId, targetId: e.targetNodeId, name: e.name, memoryId: args.sourceMemoryId, loc,
-          heldIn: newLinks.existedBefore.get(linkKey(e.targetNodeId, e.name)),
+          heldIn: writtenLinks.existedBefore.get(linkKey(e.targetNodeId, e.name)),
         });
       }
       continue;

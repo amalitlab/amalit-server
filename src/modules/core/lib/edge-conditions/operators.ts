@@ -7,6 +7,8 @@
  * operator subset rationale.
  */
 
+import { VALUE_WORDS } from '../valueWords.js';
+
 /**
  * The 16 operators allowed in v1. Any other JSONLogic operator (cat,
  * substr, min, max, map, reduce, filter, if, log, etc.) is rejected at
@@ -36,7 +38,10 @@ export const VALID_SCOPE_PREFIXES: readonly string[] = [
   'chat.',
   'agent.',
   'message.data.',
-] as const;
+  // #6332 A3: the chatbot's saved values, read only in a chat's turn: derived from the four words themselves
+  // (`../valueWords.ts`), so a word the reader knows is always a scope the validator accepts, and the reverse.
+  ...[...VALUE_WORDS].map(word => `${word}.`),
+];
 
 /**
  * Time builtins. Referenced as `{"var": "now()"}` and `{"var": "today()"}`.

@@ -82,7 +82,7 @@ describe('#7902 2: amalit_find_nodes shows an inherited hit\'s edge only where t
     expect(await canReadMemory(db, userAuth(reader), hidden.id)).toBe(false);
     expect(await canReadMemory(db, userAuth(reader), shown.id)).toBe(true);
 
-    const out = await mcp(userAuth(reader)).callToolText('amalit_find_nodes', { query: '*', memoryUrn: `hrn:mem:${backend.memUrn}`, brief: true });
+    const out = await mcp(userAuth(reader)).callToolText('amalit_find_nodes', { query: '*', memoryUrn: `ama:mem:${backend.memUrn}`, brief: true });
     const hit = out.split('\n\n').find((block) => block.includes('tasks:inherited7902'));
     expect(hit, out).toContain('Inherited from');
     expect(hit).toContain('far-shown');
@@ -120,7 +120,7 @@ describe('#7902 3: amalit_move_node refuses a source memory the caller writes bu
     expect(await canWriteToMemory(db, userAuth(writer.id), system.id)).toBe(true);
     expect(await canReadMemory(db, userAuth(writer.id), system.id)).toBe(false);
 
-    const result = await mcp(userAuth(writer.id)).callTool('amalit_move_node', { urn: `hrn:node:${system.urn}:secret`, targetUrn: `hrn:node:${dest.urn}:taken` });
+    const result = await mcp(userAuth(writer.id)).callTool('amalit_move_node', { urn: `ama:node:${system.urn}:secret`, targetUrn: `ama:node:${dest.urn}:taken` });
     expect(result).toMatchObject({ isError: true, content: [{ type: 'text', text: 'Source memory not found.' }] });
     expect(definitionAsks).toBe(0);
     expect(await db.node.findUnique({ where: { id: moved.id }, select: { memoryId: true, loc: true, deletedAt: true } })).toEqual({ memoryId: system.id, loc: 'secret', deletedAt: null });
@@ -168,7 +168,7 @@ describe('#8164 item 4: amalit_move_node judges the source again inside the tran
     expect(await canWriteToMemory(db, userAuth(writer.id), system.id)).toBe(true);
     expect(await canReadMemory(db, userAuth(writer.id), system.id)).toBe(true);
 
-    const result = await mcp(userAuth(writer.id)).callTool('amalit_move_node', { urn: `hrn:node:${system.urn}:secret`, targetUrn: `hrn:node:${dest.urn}:taken` });
+    const result = await mcp(userAuth(writer.id)).callTool('amalit_move_node', { urn: `ama:node:${system.urn}:secret`, targetUrn: `ama:node:${dest.urn}:taken` });
     expect(waits).toBe(1);
     expect(reads).toBe(false);
     expect(result).toMatchObject({ isError: true, content: [{ type: 'text', text: 'Source memory not found.' }] });
@@ -186,7 +186,7 @@ describe('#7902 4: amalit_list_memories with no registered context kind is a fau
     const app = await db.app.create({ data: { id: generateId(), name: 'a', urn: `${owner.handle}:app`, ownerUserId: owner.id } });
     await createDbAppMember(db, app.id, owner.id, 'member');
     const auth = userAuth(owner.id, { appId: app.id });
-    expect(await mcp(auth).callToolText('amalit_list_memories', {})).toContain(`hrn:app:${app.urn}`);
+    expect(await mcp(auth).callToolText('amalit_list_memories', {})).toContain(`ama:app:${app.urn}`);
 
     coreNeeds.provide('ownerKinds', 'platform', () => ownerKinds().filter((k) => k.column !== 'appId'));
     const result = await mcp(auth).callTool('amalit_list_memories', {}) as { isError?: boolean; content: Array<{ text: string }> };

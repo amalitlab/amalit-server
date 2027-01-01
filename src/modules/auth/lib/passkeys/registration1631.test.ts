@@ -41,7 +41,7 @@ async function freshSignIn(userId = ana, cookie = SIGN_IN_COOKIE, method: 'githu
 }
 
 const bindFirst = (ceremonyId: string, over: { ceremonyCookie?: string; signInCookie?: string } = {}) =>
-  bindFirstRegistration(db, { ceremonyId, ceremonyNonceHash: h(over.ceremonyCookie ?? CEREMONY_COOKIE), signInBrowserHash: h(over.signInCookie ?? SIGN_IN_COOKIE) });
+  bindFirstRegistration(db, { ceremonyId, ceremonyNonceHash: h(over.ceremonyCookie ?? CEREMONY_COOKIE), signInBrowserHash: h(over.signInCookie ?? SIGN_IN_COOKIE), rpId: RP });
 
 function vouchBody(key: SoftPasskey, ceremonyId: string, over: { counter?: number; uv?: boolean; type?: string; origin?: string; challenge?: Buffer } = {}) {
   const a = key.assert({ payload: Buffer.alloc(0), rawChallenge: over.challenge ?? Buffer.from(ceremonyId, 'base64url'), origin: over.origin ?? ORIGIN, rpId: RP, counter: over.counter ?? 1, uv: over.uv, type: over.type });
@@ -150,6 +150,11 @@ describe('first passkey: binding at the options step', () => {
   it('refuses a deleted user', async () => {
     await freshSignIn();
     await db.user.update({ where: { id: ana }, data: { deletedAt: new Date() } });
+    expect(await bindFirst(await ceremony())).toBeNull();
+  });
+  it('amalit-server#9738: refuses a person suspended on this server', async () => {
+    await freshSignIn();
+    await db.user.update({ where: { id: ana }, data: { localSuspendedAt: new Date() } });
     expect(await bindFirst(await ceremony())).toBeNull();
   });
 });

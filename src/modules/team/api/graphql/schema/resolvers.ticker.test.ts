@@ -129,8 +129,8 @@ describe('tickers — create, read, URN, slug', () => {
     expect(t).toMatchObject({ name: 'Engineering', slug: 'engineering', cadenceSeconds: 600, relevance: 'ALL', enabled: true });
     expect(t.ownerUserId).toBe(member.id);
     expect(t.createdBy).toBe(member.id);
-    expect(await F.Ticker.urn(t, {}, ctx(member.id))).toBe(`hrn:ticker:${org.urn}:team:engineering`);
-    expect(await Q.ticker({}, { ref: `hrn:ticker:${org.urn}:team:engineering` }, ctx(member.id))).toMatchObject({ id: t.id });
+    expect(await F.Ticker.urn(t, {}, ctx(member.id))).toBe(`ama:ticker:${org.urn}:team:engineering`);
+    expect(await Q.ticker({}, { ref: `ama:ticker:${org.urn}:team:engineering` }, ctx(member.id))).toMatchObject({ id: t.id });
     expect(await Q.ticker({}, { ref: t.id }, ctx(member.id))).toMatchObject({ id: t.id });
   });
 
@@ -176,7 +176,7 @@ describe('tickers — create, read, URN, slug', () => {
     // The deleted ticker is no longer listed or readable by the public query, but its
     // permanent slug still resolves as an identity (history).
     expect(await Q.ticker({}, { ref: first.id }, ctx(member.id))).toBeNull();
-    expect((await resolveTickerRef(db, `hrn:ticker:${org.urn}:team:engineering`)).id).toBe(first.id);
+    expect((await resolveTickerRef(db, `ama:ticker:${org.urn}:team:engineering`)).id).toBe(first.id);
     expect((await Q.tickers({}, { appRef: app.id }, ctx(member.id))).map((t: any) => t.id).sort()).toEqual([again.id, third.id].sort());
   });
 
@@ -707,7 +707,7 @@ describe('over the wire (SDL and resolvers agree)', () => {
     );
     expect(created.errors).toBeUndefined();
     const t = (created.data as any).createTicker;
-    expect(t).toMatchObject({ urn: `hrn:ticker:${org.urn}:team:wire`, slug: 'wire', relevance: 'MENTIONS', channels: [] });
+    expect(t).toMatchObject({ urn: `ama:ticker:${org.urn}:team:wire`, slug: 'wire', relevance: 'MENTIONS', channels: [] });
     expect(t.owner.id).toBe(member.id);
 
     const sub = await run(

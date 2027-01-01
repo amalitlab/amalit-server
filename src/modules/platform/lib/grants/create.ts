@@ -49,7 +49,7 @@ import { autoDeleteLimitRefusal } from '../secrets/autoDelete.js';
 import { personTakesPartInApp } from './personHolder.js';
 import { isModelReadableKind } from '../secrets.js';
 import { ACT_TEXT_TYPE, DESCRIBED_ACT_ACTION, isActText } from './actText.js';
-import { CLOSED_VALUE_PARAMETER_TYPES } from './actions.js';
+import { CLOSED_VALUE_PARAMETER_TYPES, registeredDefinition } from './actions.js';
 import { grantTermsBytes, GrantTermsError, type GrantHolderKind } from './terms.js';
 import { grantStateSql } from './state.js';
 import { MEMORY_READ_ACTION, READ_GRANT_TARGET_SELECT, isWellFormedLoc, memoryReadGrantOptionsEnabled, memoryReadTargetRefusal } from './readGrant.js';
@@ -207,7 +207,7 @@ const SECRET_REVEAL_ACTION = 'secret.reveal';
 interface ActionRow { name: string; parameters: unknown; max_uses: number | null }
 interface WorkerRow { id: string; app_id: string; agent_id: string; retired_at: Date | null }
 
-/** The declared parameter names of an action row (the closed list S1b seeds), or null if the row is malformed. */
+/** The declared parameter names of an action's definition (the closed list S1b seeds), or null if it is malformed. */
 function declaredParameters(parameters: unknown): Array<{ name: string; type: string; refusesWildcard: boolean; optional: boolean }> | null {
   if (!Array.isArray(parameters)) return null;
   const out: Array<{ name: string; type: string; refusesWildcard: boolean; optional: boolean }> = [];
@@ -352,10 +352,13 @@ async function writePendingGrant(tx: Prisma.TransactionClient, args: CreateGrant
     throw new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED');
   }
 
-  // The action: a registered row (no free-text stand-in). Its declared parameters are the values' whole boundary.
-  const actions = await tx.$queryRaw<ActionRow[]>`SELECT name, parameters, max_uses FROM actions WHERE name = ${args.action}`;
-  const action = actions[0];
-  if (!action) throw new GrantCreateRefusal('GRANT_ACTION_UNKNOWN');
+  // The action: a registered one (no free-text stand-in). Its declared parameters are the values' whole boundary.
+  // #9262 (QAAI = A, cor:acl:140:02): read as the code list defines it, and only while its stored row holds the same meaning
+  // (`registeredDefinition`), as the issuer gate and the ceremony's sentence read it. A name the code does not know, or a row that
+  // differs (a rolling deploy's lag), is the one unknown-action refusal, never a grant built from a second definition.
+  const definition = await registeredDefinition(tx, args.action);
+  if (!definition) throw new GrantCreateRefusal('GRANT_ACTION_UNKNOWN');
+  const action: ActionRow = { name: definition.name, parameters: definition.parameters, max_uses: definition.maxUses ?? null };
   const declared = declaredParameters(action.parameters);
   if (!declared) throw new GrantCreateRefusal('GRANT_VALUES_INVALID', 'action parameters unreadable');
 

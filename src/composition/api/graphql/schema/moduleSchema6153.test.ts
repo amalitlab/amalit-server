@@ -48,7 +48,11 @@ function fieldLines(type: GraphQLNamedType): Map<string, string> {
 
 /** The fields the whole schema has on auth's own types and auth's endpoint has not: each points to a module above. */
 const UPWARD_FIELDS: Record<string, string[]> = {
-  Organization: ['agentOrgGrants', 'agents', 'apps', 'exchangeConnections', 'memories', 'subscriptions'],
+  // #9342: and their pages.
+  Organization: [
+    'agentOrgGrants', 'agentOrgGrantsPage', 'agents', 'agentsPage', 'apps', 'appsPage', 'exchangeConnections', 'memories', 'memoriesPage',
+    'subscriptions', 'subscriptionsPage',
+  ],
   User: ['appMemberships'],
 };
 
@@ -59,7 +63,7 @@ describe('the manifest', () => {
     expect(auth.typeDefs).toBe(authTypeDefs);
     expect(moduleGraphqlPath(moduleManifests.auth)).toBe('/auth/v1/graphql');
     expect(modules).toContain(moduleManifests.auth);
-    expect(moduleGraphqlPaths(modules)).toEqual(['/auth/v1/graphql', '/core/v1/graphql']); // core's since amalit-server#6898 PR 3
+    expect(moduleGraphqlPaths(modules)).toEqual(['/auth/v1/graphql', '/core/v1/graphql', '/fed/v1/graphql']); // core's since amalit-server#6898 PR 3; fed's since amalit-server#8931
   });
 
   it('a module with no part of the API has no path', () => {
@@ -77,11 +81,11 @@ describe('the manifest', () => {
 });
 
 describe("auth's own schema", () => {
-  it('stands alone: 21 queries, 28 mutations, 54 types of its own', () => {
-    expect(Object.keys(own.getQueryType()!.getFields())).toHaveLength(21);
+  it('stands alone: 22 queries, 28 mutations, 58 types of its own', () => {
+    expect(Object.keys(own.getQueryType()!.getFields())).toHaveLength(22);
     expect(Object.keys(own.getMutationType()!.getFields())).toHaveLength(28);
     const builtIn = new Set(['String', 'Int', 'Float', 'Boolean', 'ID', 'Query', 'Mutation']);
-    expect(namedTypes(own).filter((type) => !builtIn.has(type.name))).toHaveLength(54);
+    expect(namedTypes(own).filter((type) => !builtIn.has(type.name))).toHaveLength(58); // #9342: OrganizationMembersPage; #8926: RenameServer; #9563: RenameServerState
   });
 
   it('is a part of the whole schema: every type it has, the whole schema has, and every field reads the same', () => {
@@ -155,11 +159,12 @@ describe('one resolver for a field, at both endpoints', () => {
       ImpersonationInfo: ['actorUser'],
       ImpersonationSession: ['adminUser', 'isActive', 'organization', 'targetUser'],
       OrgMember: ['role'],
-      Organization: ['hasGithubAppPrivateKey', 'members', 'urn'],
+      Organization: ['hasGithubAppPrivateKey', 'members', 'membersPage', 'renameServer', 'urn'],
       PublicOrganization: ['publicAgents', 'publicAgentsPage', 'publicMemories', 'publicMemoriesPage', 'urn'],
+      RenameServer: ['state'],
       User: [
         'appleId', 'email', 'externalAppId', 'externalId', 'githubId', 'googleId', 'identityProvider', 'linkedAt',
-        'maxReferrals', 'name', 'organizationMemberships', 'organizationMembershipsWithheld', 'policy', 'roles',
+        'maxReferrals', 'name', 'organizationMemberships', 'organizationMembershipsWithheld', 'policy', 'renameServer', 'roles',
         'sharedOrganizations', 'urn',
       ],
     };

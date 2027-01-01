@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { countTree, tiesOf } from './check-boundaries.mjs';
-import { ALLOWED, FOLDERS, HELPER_DIR_RE, MOCK_LOOKBACK, OWNER_BASES, READ_METHODS, WRITE_METHODS, buildReport, folderOf, importsOf, isTest, modelsOf, renderMarkdown, resolveImport, tableAccessScanner, walk, withoutCommentLines } from './report-boundaries.mjs';
+import { ALLOWED, FOLDERS, HELPER_DIR_RE, MOCK_LOOKBACK, OWNER_BASES, READ_METHODS, WRITE_METHODS, buildReport, folderOf, importsOf, isTest, memoryOnlyClosureOf, modelsOf, renderMarkdown, resolveImport, tableAccessScanner, walk, withoutCommentLines } from './report-boundaries.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..', '..');
@@ -595,6 +595,8 @@ describe('#6867 module boundary report: tests that import the composition', () =
         total: 5,
         heldFolders: ['auth', 'core'],
         perFolder: { shared: 0, auth: 1, core: 3, specs: 0, platform: 1, proj: 0, team: 0, chatbot: 0, analytics: 0, fed: 0, billing: 0, 'tools/gh': 0 },
+        // #9491: this tree has no memory-only server, so nothing is free
+        memoryOnlyClosure: { compositionFiles: [], escapes: [] },
       });
       expect(r.perFolder.core.tests).toBe(6);
       expect(r.perFolder.composition.tests).toBe(1);
@@ -734,6 +736,59 @@ describe('#6867 module boundary report: tests that import the composition', () =
 
 // #7729: `spawnSync` and `execFileSync` block the event loop, so a case's own limit cannot interrupt a child that hangs: every
 // call here carries its own `timeout` and SIGKILL, and the per-case limit is named as in check-boundaries.test.ts.
+describe('#9491 (A1 of #9490) the memory-only composition is free for the tests of auth and core', () => {
+  const TREE_9491 = {
+    'src/shared/lib/db.ts': 'export const db = 1;\n',
+    'src/modules/core/lib/node.ts': 'export const node = 1;\n',
+    'src/composition/server.ts': "import { node } from '../modules/core/lib/node.js';\nexport const server = node;\n",
+    'src/composition/lib/serve.ts': "import { db } from '../../shared/lib/db.js';\nexport const serve = db;\n",
+    'src/composition/memoryOnly/server.ts': "import { node } from '../../modules/core/lib/node.js';\nimport { serve } from '../lib/serve.js';\nexport const memoryOnly = [node, serve];\n",
+    'src/modules/core/lib/free.test.ts': "import { memoryOnly } from '../../../composition/memoryOnly/server.js';\nexport const t = memoryOnly;\n",
+    'src/modules/core/lib/closure.test.ts': "import { serve } from '../../../composition/lib/serve.js';\nexport const t = serve;\n",
+    'src/modules/core/lib/whole.test.ts': "import { server } from '../../../composition/server.js';\nexport const t = server;\n",
+    // a test of a folder the check does not hold is counted as before: the free closure is for auth and core alone
+    'src/modules/platform/lib/app.test.ts': "import { memoryOnly } from '../../../composition/memoryOnly/server.js';\nexport const t = memoryOnly;\n",
+  };
+
+  it('counts, as the check does, only the auth and core tests that reach a composition file outside the memory-only closure', () => {
+    const root = fixture(TREE_9491);
+    try {
+      const r = buildReport(root);
+      expect(r.testComposition.perFolder.core).toBe(1);
+      expect(r.testComposition.perFolder.platform).toBe(1);
+      expect(r.testComposition.memoryOnlyClosure).toEqual({ compositionFiles: ['src/composition/lib/serve.ts', 'src/composition/memoryOnly/server.ts'], escapes: [] });
+      expect(countTree(root).testComposition.held.core).toBe(1);
+      expect(renderMarkdown(r)).toContain("The memory-only server's closure (2 composition files) is free for the tests of `auth` and `core` (#9491).");
+      expect(renderMarkdown(r)).not.toContain('The closure reaches');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('says in the markdown, naming each edge, when the closure escapes, as the check fails on it (#9507 blind F6)', () => {
+    const root = fixture({ ...TREE_9491, 'src/modules/platform/lib/app.ts': 'export const app = 1;\n', 'src/composition/lib/serve.ts': "import { app } from '../../modules/platform/lib/app.js';\nexport const serve = app;\n" });
+    try {
+      const text = renderMarkdown(buildReport(root));
+      expect(text).toContain('**The closure has 1 import edge(s) to a file outside `shared`, `auth`, `core` and the composition, so the boundary check fails');
+      expect(text).toContain('- `src/composition/lib/serve.ts -> src/modules/platform/lib/app.ts`');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('on the real tree, the memory-only closure reaches no module above core', () => {
+    const all: string[] = [];
+    walk(REPO_ROOT, 'src', all);
+    const files = new Set(all);
+    const importedBy = (path: string) => importsOf(readFileSync(join(REPO_ROOT, path), 'utf8')).map(({ spec }) => resolveImport(path, spec, files)).filter((to): to is string => Boolean(to));
+    const { compositionFiles, escapes } = memoryOnlyClosureOf(all, importedBy);
+    expect(escapes).toEqual([]);
+    expect(compositionFiles).toContain('src/composition/memoryOnly/server.ts');
+    expect(compositionFiles).not.toContain('src/composition/server.ts');
+    expect(compositionFiles).not.toContain('src/composition/api/graphql/schema/resolvers.ts');
+  });
+});
+
 describe('this file bounds its children (#7729)', () => {
   const source = readFileSync(fileURLToPath(import.meta.url), 'utf8');
   it('every child process carries its own timeout and SIGKILL', () => {

@@ -150,7 +150,7 @@ describe('#1016 — amalit_whoami recovers the session id', () => {
     const out = await createTestableMcpServer(hybridAuth()).callToolText('amalit_whoami', {});
     expect(out).toContain(session.id);
     expect(out).toContain('Iris');
-    expect(out).toContain(`hrn:worker:${org.urn}:team:iris`);
+    expect(out).toContain(`ama:worker:${org.urn}:team:iris`);
     expect(out).toContain('Team App');
     expect(out).toContain('Ship the roster read');
     // …and tells the model what the id is FOR, which is the point.

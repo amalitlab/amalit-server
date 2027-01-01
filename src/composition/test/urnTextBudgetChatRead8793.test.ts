@@ -80,7 +80,7 @@ describe('#8793: a team-chat page charges what the client sent, not once per mes
     const full = await read(LIST_PAGE_MAX, used + 1);
     expect(full.errors).toBeUndefined();
     expect(full.urns).toHaveLength(LIST_PAGE_MAX);
-    for (const urn of full.urns) expect(urn).toMatch(new RegExp(`^hrn:node:${memoryUrn.replace(/\./g, '\\.')}:chats:team:messages:b\\d+$`));
+    for (const urn of full.urns) expect(urn).toMatch(new RegExp(`^ama:node:${memoryUrn.replace(/\./g, '\\.')}:chats:team:messages:b\\d+$`));
     expect(warn.mock.calls.filter((c) => /safeUrnEmit|needs repair/.test(c.map(String).join(' ')))).toEqual([]);
   });
 });

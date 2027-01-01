@@ -305,8 +305,9 @@ export function registerTeamChatTools(
         ? await resolveChannelRefId(db, args.channel)
         : app.defaultChannelId;
       if (!channelId) return refusalResult('[channel_not_found] No matching Channel.');
+      // #8890: a team Channel only (a chatbot chat is the same "no match").
       const selectedChannel = await db.channel.findFirst({
-        where: { id: channelId, deletedAt: null },
+        where: { id: channelId, deletedAt: null, kind: 'CHAT' },
         select: { id: true, name: true, loc: true, lastSeq: true },
       });
       if (!selectedChannel) return refusalResult('[channel_not_found] No matching Channel.');

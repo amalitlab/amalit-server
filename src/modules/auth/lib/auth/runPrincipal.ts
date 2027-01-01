@@ -25,6 +25,16 @@ export function isUserlessRunPrincipal(auth: { clientId?: string | null; userId?
   return isRunPrincipal(auth) && !auth.userId && !!auth.appId && !auth.sessionId && !auth.impersonation;
 }
 
+/**
+ * hadron-internal#287 (cor:acl:020:03, cor:agt:010:01): the one App this credential's participation is scoped to, or
+ * undefined for a caller acting as a person. An App key and a run are scoped to their App, with or without a person behind
+ * them. An active-App selection and a session binding are not: they focus a request and do not narrow what it reads.
+ * Tell these apart here, by credential; `appId` and `userId` are set on all of them.
+ */
+export function credentialAppId(auth: { appId?: string | null; appKeyId?: string | null; clientId?: string | null }): string | undefined {
+  return auth.appId && (auth.appKeyId || isRunPrincipal(auth)) ? auth.appId : undefined;
+}
+
 /** One definition of the authority carried by a headless activation or setup. */
 /**
  * #5077: a run of an App a person owns has no organization; its principal then carries none, as that App's key does

@@ -99,7 +99,7 @@ describe('#430 edge writes mirror their source node', () => {
 
   it('never exports an encrypted source, even with a warm session key (R206)', async () => {
     const key = generateDataKey();
-    sessionKeyCache.set('edge-mirror-encrypted', memoryId, key);
+    sessionKeyCache.set('edge-mirror-encrypted', memoryId, key, { memoryClass: 'private' });
     await db.memory.update({
       where: { id: memoryId },
       data: { class: 'private', userId: context.userId, isEncrypted: true },

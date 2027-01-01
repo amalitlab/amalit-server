@@ -93,20 +93,20 @@ describe('#6744 encrypted history and never-started proof', () => {
   it('keeps a readable encrypted reference to the worker', async () => {
     const worker = await cast();
     const key = await encrypted({ authorWorkerId: worker.id });
-    sessionKeyCache.set('6744-readable', otherMemoryId, key);
+    sessionKeyCache.set('6744-readable', otherMemoryId, key, { memoryClass: 'private' });
     await refused(worker.id);
   });
   it('treats a wrong resident key as unreadable for a provably never-started worker', async () => {
     const worker = await cast();
     await encrypted({ authorWorkerId: 'someone-else' });
-    sessionKeyCache.set('6744-wrong-key', otherMemoryId, generateDataKey());
+    sessionKeyCache.set('6744-wrong-key', otherMemoryId, generateDataKey(), { memoryClass: 'private' });
     await allowed(worker.id);
   });
   it('refuses a started worker with ciphertext that a resident wrong key cannot decrypt', async () => {
     const worker = await cast();
     await db.session.create({ data: { id: generateId(), appId, agentId, workerId: worker.id, endedAt: new Date() } });
     await encrypted({ authorWorkerId: 'someone-else' });
-    sessionKeyCache.set('6744-started-wrong-key', otherMemoryId, generateDataKey());
+    sessionKeyCache.set('6744-started-wrong-key', otherMemoryId, generateDataKey(), { memoryClass: 'private' });
     await refused(worker.id);
   });
   it.each([
@@ -396,7 +396,7 @@ describe('#1162 never-referenced repair', () => {
     const data = encryptNodeFieldsWithKey({ data: { authorWorkerId: worker.id } }, key).data;
     await db.node.create({ data: { memoryId: otherMemoryId, loc: 'legacy-cipher', name: 'Legacy', data: data as never } });
     await expect(remove(worker.id)).rejects.toMatchObject({ extensions: { code: 'WORKER_IN_USE' } });
-    sessionKeyCache.set('legacy-test-key', otherMemoryId, key);
+    sessionKeyCache.set('legacy-test-key', otherMemoryId, key, { memoryClass: 'private' });
     await expect(remove(worker.id)).rejects.toMatchObject({ extensions: { code: 'WORKER_IN_USE' } });
   });
 
@@ -406,7 +406,7 @@ describe('#1162 never-referenced repair', () => {
     const key = generateDataKey();
     const data = encryptNodeFieldsWithKey({ data: { authorWorkerId: other.id } }, key).data;
     await db.node.create({ data: { memoryId: otherMemoryId, loc: 'other-cipher', name: 'Other', data: data as never } });
-    sessionKeyCache.set('other-test-key', otherMemoryId, key);
+    sessionKeyCache.set('other-test-key', otherMemoryId, key, { memoryClass: 'private' });
     expect(await remove(worker.id)).toBe(true);
   });
 
@@ -419,7 +419,7 @@ describe('#1162 never-referenced repair', () => {
       // loc-scope-ok: the fixture App and class scope this chat root.
       where: { loc: 'chats:team', memory: { appId: other.id, class: 'app' } },
     });
-    sessionKeyCache.set('repair-cipher-key', root.memoryId, generateDataKey());
+    sessionKeyCache.set('repair-cipher-key', root.memoryId, generateDataKey(), { memoryClass: 'private' });
     await db.memory.update({ where: { id: root.memoryId }, data: { isEncrypted: true } });
     const worker = await cast();
     const session = await M.startSession({}, { input: { id: generateId(), appRef: appId, workerRef: worker.id, tool: 'test' } }, ctx);

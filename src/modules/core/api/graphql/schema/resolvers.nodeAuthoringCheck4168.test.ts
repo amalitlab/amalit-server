@@ -27,7 +27,7 @@ let configId: string;
 let taskId: string; // the author task, revision 4
 let otherTaskId: string;
 let nodeId: string;
-const TASK_URN = 'hrn:node:ac-org:mem:author-task';
+const TASK_URN = 'ama:node:ac-org:mem:author-task';
 
 const person = (userId: string, extra: Partial<Context> = {}): Context => ({ db, roles: [], userId, ...extra }) as Context;
 const addRule = (role: string, data: Record<string, unknown> = {}) =>

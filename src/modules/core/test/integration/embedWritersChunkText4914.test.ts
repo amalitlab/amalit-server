@@ -17,7 +17,7 @@ import { generateDataKey, isCiphertext, parseDataKey } from '../../../../shared/
 import { resetEmbeddingClientForTests, setEmbeddingClientForTests } from '../../lib/embedding/index.js';
 import { sessionKeyCache } from '../../lib/sessionKeyCache.js';
 import { embeddingDispatcher } from '../../jobs/embedNodes.js';
-import { resolvers, type Context as GqlContext } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context as GqlContext } from '../../../../composition/memoryOnly/resolvers.js';
 
 const DIM = 768;
 const CHUNK = { chunkTokens: 16, chunkOverlap: 4 };
@@ -72,7 +72,7 @@ async function embedInto(embeddingSource: 'abstract' | 'contentChunks' | 'both')
     ctx,
   );
   expect(updated.vectorIndexEncryptedAckAt, 'the risk is acknowledged').not.toBeNull();
-  sessionKeyCache.set('embed4914', memory.id, parseDataKey(generateDataKey().raw.toString('base64')));
+  sessionKeyCache.set('embed4914', memory.id, parseDataKey(generateDataKey().raw.toString('base64')), { memoryClass: 'private' });
   // The dispatcher (one per process) admits a fresh prompt only when no sweep is due; a refused prompt is dropped, not
   // queued. No timer makes one due here: the worker loop starts with the server (src/server.ts), which this file never builds, so only writes and their jobs nudge it.
   await idle();

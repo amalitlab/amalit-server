@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 import { computeApprovalHash } from '../approvalHash.js';
 import { BROKEN_INCLUDE_NOTICE, chargeRequestServed } from './resolveNodeContent.js';
 import { renderBudgeted } from './budgetedWriter.js';

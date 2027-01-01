@@ -69,7 +69,7 @@ export type ResetFixture = {
   bind: (w: { id: string }, startedAt?: Date) => Promise<{ id: string }>;
   /** A key for another host of the same App, with `host:operate` for `hostId`. */
   hostKey: (hostId: string) => Promise<{ id: string }>;
-  register: (k: { id: string }, opts?: { capabilities?: string[] | null; workers?: string[]; pollIntervalSeconds?: number }) => Promise<unknown>;
+  register: (k: { id: string }, opts?: { capabilities?: string[] | null; workers?: string[]; pollIntervalSeconds?: number; optedIn?: boolean }) => Promise<unknown>;
   /** A task assigned to Kit and started by Kit (the `task.started` event names Kit). */
   startedTask: (opts?: { close?: boolean; assignee?: { id: string } }) => Promise<{ id: string }>;
   finish: (taskId: string, w?: { id: string }) => Promise<unknown>;
@@ -91,7 +91,8 @@ export async function setUpResetFixture(): Promise<ResetFixture> {
     db.user.create({ data: { githubId: k * 1_000_000 + n, githubUsername: `cr-${name}-${n}`, roles: ['READER'] }, select: { id: true } });
   const manager = await u(81, 'manager');
   const holder = await u(82, 'holder');
-  await db.orgMember.create({ data: { organizationId: org.id, userId: manager.id, role: 'ADMIN' } });
+  // An OWNER, the owner of the organization's Worker memories: an ADMIN reads none of them (hadron-internal#130).
+  await db.orgMember.create({ data: { organizationId: org.id, userId: manager.id, role: 'OWNER' } });
   const agent = await M.createAgent({}, { orgRef: org.id, name: 'Team Agent', resetContextAfterTask: true }, ctx(manager.id));
   const agentId = agent.id as string;
   const app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `${org.urn}:team` }, select: { id: true } });
@@ -114,7 +115,7 @@ export async function setUpResetFixture(): Promise<ResetFixture> {
     return key;
   };
   const orca1 = await hostKey('orca1');
-  const register: ResetFixture['register'] = (k, opts = {}) =>
+  const registerOnce = (k: { id: string }, opts: { capabilities?: string[] | null; workers?: string[]; pollIntervalSeconds?: number } = {}) =>
     M.registerHost({}, {
       input: {
         appRef: app.id, label: 'Orca', pollIntervalSeconds: opts.pollIntervalSeconds ?? 600,
@@ -122,6 +123,14 @@ export async function setUpResetFixture(): Promise<ResetFixture> {
         capabilities: opts.capabilities === undefined ? ['worker.reset-context'] : opts.capabilities,
       },
     }, keyCtx(k));
+  // #9333: a host carries the reset capability only while its opt-in is on (off by default). The fixture opts a host in
+  // (`optedIn: false` leaves it off) and registers again, so its stored capabilities are the ones the test names.
+  const register: ResetFixture['register'] = async (k, opts = {}) => {
+    const first = await registerOnce(k, opts);
+    if (opts.optedIn === false) return first;
+    const turnedOn = await db.hostRegistration.updateMany({ where: { appId: app.id, resetContextEnabled: false }, data: { resetContextEnabled: true } });
+    return turnedOn.count > 0 ? registerOnce(k, opts) : first;
+  };
   await register(orca1);
   const bind = (w: { id: string }, startedAt = new Date(Date.now() - MIN)) =>
     db.session.create({ data: { id: generateId(), appId: app.id, workerId: w.id, agentId, userId: holder.id, startedAt, updatedAt: startedAt }, select: { id: true } });

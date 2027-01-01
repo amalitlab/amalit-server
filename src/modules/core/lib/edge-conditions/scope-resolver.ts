@@ -21,6 +21,7 @@
  */
 
 import type { EncryptedMemoryError, EvaluationError } from './errors.js';
+import { pathValueWordRefs, readValueWords, VALUE_WORDS, type ValueWordsReader } from '../valueWords.js';
 
 /**
  * A handle to one memory layer's read access. The memory cascade walks
@@ -50,6 +51,8 @@ export interface ScopeReadCtx {
   agent: Readonly<Record<string, unknown>>;
   messageData?: Readonly<Record<string, unknown>>;
   clock: () => Date;
+  /** #6332 A3: the turn's saved values for the four words; absent, they read empty. */
+  valueWords?: ValueWordsReader;
 }
 
 export type PreResolveResult =
@@ -73,6 +76,17 @@ export async function preResolveVariables(
   if (ctx.chat) bag.chat = ctx.chat;
   bag.agent = ctx.agent;
   bag.message = { data: ctx.messageData ?? {} };
+
+  // #6332 A3: the four words read the turn's saved values only, for the names the condition gives (`valueWords.ts`).
+  const valueRefs = pathValueWordRefs(refs);
+  if (valueRefs.length > 0) {
+    // A value that cannot be read (locked, malformed, a seal that does not open) is absent, as a value never saved is:
+    // the reader leaves it out and logs it. So a negation (`!user.x`, `missing`) is taken on such a value as on a missing
+    // one: the chatbot cannot tell them apart, and the operators find the row by its log. A failure of the read itself (the database) is not a condition's answer and
+    // is thrown on purpose: the turn fails loudly rather than routing as though nothing were saved.
+    const words = await readValueWords(ctx.valueWords, valueRefs);
+    for (const word of VALUE_WORDS) bag[word] = words[word as keyof typeof words];
+  }
 
   // Time builtins — snapshot once at evaluation start.
   if (refs.has('now()') || refs.has('today()')) {

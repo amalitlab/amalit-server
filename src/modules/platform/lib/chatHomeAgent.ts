@@ -85,9 +85,18 @@ export async function resolveChatHomeAgent(
   // reach and licence checks on the result are unchanged. Read only while the home still carries an App: every home
   // startChat accepts does, and a home that lost its App (the erasure detach, #4105) keeps today's answer, which
   // routes nothing once the pointer is cleared.
-  const recorded = chatRootId && memory.appId
-    ? (await db.chatRootCounter.findUnique({ where: { chatRootNodeId: chatRootId }, select: { agentId: true } }))?.agentId ?? null
+  // #8890 (#6382 C6a): the chat's seated Worker comes first: its Agent is the chat's. A chat with no Channel yet (before its
+  // first turn adopts it), or one whose Channel seats no Worker, resolves as before.
+  const seated = chatRootId
+    ? (await db.channelMember.findFirst({
+      where: SEATED_WORKER_MEMBER(chatRootId),
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { worker: { select: { agentId: true } } },
+    }))?.worker?.agentId ?? null
     : null;
+  const recorded = seated ?? (chatRootId && memory.appId
+    ? (await db.chatRootCounter.findUnique({ where: { chatRootNodeId: chatRootId }, select: { agentId: true } }))?.agentId ?? null
+    : null);
   const pointer = recorded ?? memory.sharedMemoryOfAgentId ?? memory.userMemoryOfAgentId;
   let agent: any | null = null;
   let deletedAgentId: string | null = null;
@@ -161,6 +170,10 @@ export async function legacyChatHomeAgents(
  * `agentId`. Licence and install reach are NOT part of the choice (cor:acl:030:01, history survives a lapse).
  */
 export function chatChosenByAgentWhere(agentId: string, legacyMemoryIds: readonly string[]): Prisma.NodeWhereInput {
+  // #8890: no seat arm. A chat's seat is always the Agent this choice names: `startChat` seats a Worker of the Agent it
+  // records, and adopt-on-touch seats the Agent `resolveChatHomeAgent` answers before any seat exists, which is this order.
+  // So the turn (seat first) and the list agree, and the list keeps main's join count: a seat arm doubled the work the
+  // planner and JIT do on `myChats` (measured on #9206), with no row it would change.
   const recordedWins: Prisma.NodeWhereInput = {
     chatRootCounter: { is: { agentId: { not: null } } },
     memory: { appId: { not: null } },
@@ -178,4 +191,9 @@ export function chatChosenByAgentWhere(agentId: string, legacyMemoryIds: readonl
       },
     ],
   };
+}
+
+/** #8890: the live Worker member of a chat's own Channel (its seat). */
+function SEATED_WORKER_MEMBER(chatRootId: string): Prisma.ChannelMemberWhereInput {
+  return { channel: { chatRootNodeId: chatRootId, kind: 'AGENT_CHAT' }, workerId: { not: null }, removedAt: null };
 }

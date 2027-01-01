@@ -138,7 +138,7 @@ describe('#5019 an encrypted memory is measured in plaintext', () => {
     const dataKey = Buffer.alloc(32, 7).toString('base64');
     mem = (await db.memory.create({ data: { id: generateId(), name: 'p', urn: 'nc5019-u:p', class: 'private', userId: u, ownerUserId: u, vectorIndexEnabled: false } })).id;
     await encryptWithSecret(null, { memoryRef: mem, dataKey }, { db, userId: u, roles: ['READER'] } as Context);
-    sessionKeyCache.set('nc5019', mem, parseDataKey(dataKey));
+    sessionKeyCache.set('nc5019', mem, parseDataKey(dataKey), { memoryClass: 'private' });
     ok(await create({ content: a(1000) }));
     refusedAt(await create({ loc: 'n2', content: a(1001) }));
     const n = await db.node.findFirstOrThrow({ where: { memoryId: mem, loc: 'n' } });
@@ -161,7 +161,7 @@ describe('#5432 restoreNodeRevision in an encrypted memory', () => {
     const dataKey = Buffer.alloc(32, 7).toString('base64');
     mem = (await db.memory.create({ data: { id: generateId(), name: 'p', urn: 'nc5019-u:p', class: 'private', userId: u, ownerUserId: u, vectorIndexEnabled: false } })).id;
     await encryptWithSecret(null, { memoryRef: mem, dataKey }, { db, userId: u, roles: ['READER'] } as Context);
-    sessionKeyCache.set('nc5019', mem, parseDataKey(dataKey));
+    sessionKeyCache.set('nc5019', mem, parseDataKey(dataKey), { memoryClass: 'private' });
     cap('');
     const restorable = async (loc: string, bytes: number) => {
       ok(await create({ loc, content: a(bytes) }));

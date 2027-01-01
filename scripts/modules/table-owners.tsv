@@ -183,6 +183,9 @@ AppKeyScope	app_key_scopes	platform	ruled	the list gives "API keys" to auth, whi
 AppKeyWakeRead	app_key_wake_reads	team	listed	
 UserDeletionAudit	user_deletion_audits	auth	follows	
 UserDeletionNotice	user_deletion_notices	auth	follows	
+UserAccessEndAudit	user_access_end_audits	auth	follows	
+UserAccessEndNotice	user_access_end_notices	auth	follows	
+UserSuspensionNotice	user_suspension_notices	auth	follows	
 WorkerReferenceFence	worker_reference_fences	platform	listed	
 ServedPrompt	served_prompts	platform	listed	
 AgentPurgeAudit	agent_purge_audits	platform	listed	
@@ -215,6 +218,17 @@ ChatTurn	chat_turns	platform	listed
 AccountLogin	account_logins	team	listed	
 HostLapsedEpisode	host_lapsed_episodes	platform	ruled	the host-lapsed alarm's episode, opened by the event log's writer in platform (#6366); moves with it (#6880)
 InstalledModule	installed_modules	auth	ruled	#6899: the record of installed modules; auth is the lowest module that is always present, and shared holds no table (gate, 2026-12-21)
+AppMemberSplitRun	app_member_split_runs	platform	listed	
 MemoryRemoteImagesAudit	memory_remote_images_audits	core	follows	
 ChannelMember	channel_members	platform	follows	a participant's membership of a Channel; the Channel and its rules are platform (#8885)
+ChatbotValue	chatbot_values	platform	follows	a value the chatbot saved, under an App and a Channel; the Channel and the chatbot are platform (#6332)
 TriggerDetachment	trigger_detachments	platform	follows	the operator's record of a trigger switched off after its Memory was transferred away (#267); the triggers are platform
+RegistryState	registry_state	fed	follows	the one row of what this server last heard from the registry (amalit-server#8922)
+RegistryGoneName	registry_gone_names	fed	follows	names of deleted accounts this server held at the registry (amalit-server#8938)
+RegistryReceipt	registry_receipts	fed	follows	a principal's receipt and chain of hops (amalit-server#8922)
+RegistryClaim	registry_claims	fed	follows	open claims of a name; holds the reservation token (amalit-server#8922)
+RegistryPendingLink	registry_pending_links	fed	follows	links being accepted, until they expire (amalit-server#8922)
+RegistryUsedLinkId	registry_used_link_ids	fed	follows	link ids already used, until they expire (amalit-server#8922)
+RegistryRefusedLink	registry_refused_links	fed	follows	refused link attempts (amalit-server#8922)
+RegistryLinkTarget	registry_link_targets	fed	follows	the servers an account asked links to (amalit-server#8922)
+AppQuestionDeciderAudit	app_question_decider_audits	platform	listed	the recorded changes of an App's default question deciders (amalit-server#9576)

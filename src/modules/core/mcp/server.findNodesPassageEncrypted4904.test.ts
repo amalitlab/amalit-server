@@ -9,7 +9,7 @@ import { cleanDb, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { setEmbeddingClientForTests, resetEmbeddingClientForTests, type EmbeddingClient } from '../lib/embedding/index.js';
 import { embedNode } from '../jobs/embedNodes.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
+import { createTestableMcpServer } from '../../../composition/memoryOnly/testable.js';
 
 const DIM = 768;
 const stub: EmbeddingClient = {

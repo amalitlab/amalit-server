@@ -84,8 +84,8 @@ beforeEach(async () => {
   v = (await db.node.create({ data: { id: generateId(), memoryId, loc: 'validate-v', name: 'V', isRunnable: true, content: 'check' } })).id;
   w = (await db.node.create({ data: { id: generateId(), memoryId, loc: 'validate-w', name: 'W', isRunnable: true, content: 'check' } })).id;
   await db.$executeRaw`UPDATE nodes SET rev_seq = 5 WHERE id = ${v}`;
-  vUrn = 'hrn:node:vt-org:mem:validate-v';
-  wUrn = 'hrn:node:vt-org:mem:validate-w';
+  vUrn = 'ama:node:vt-org:mem:validate-v';
+  wUrn = 'ama:node:vt-org:mem:validate-w';
   configId = (await db.memoryConfig.create({ data: { id: generateId(), memoryId } })).id;
   await addRule('guide', { validationTaskId: v, validationTaskRequired: true });
   nodeId = (await M.createNode({}, { input: { memoryRef: memoryId, loc: 'doc', name: 'Doc', content: 'body', role: 'guide' } }, person(leo))).id;
@@ -274,7 +274,7 @@ describe('#3659 the recorder\'s predicate, not the fold', () => {
     nodeId = (await db.node.create({ data: { id: generateId(), memoryId: scratch, loc: 'doc', name: 'Doc', content: 'body', role: 'guide' } })).id;
     const key = { db, appId: app.id, appKeyId: appKey.id, sessionId: session.id, roles: [] } as unknown as Context;
     expect(await getAccessibleMemoryIds(key)).not.toContain(publicMemoryId); // the fold would call V unreadable
-    expect(await read(key)).toEqual({ state: 'READY', tasks: [entry(task, 'hrn:node:vt-org:pub:pub-validate', 1)] });
+    expect(await read(key)).toEqual({ state: 'READY', tasks: [entry(task, 'ama:node:vt-org:pub:pub-validate', 1)] });
     expect((await record(key, task, 1)).replayed).toBe(false);
   });
 });

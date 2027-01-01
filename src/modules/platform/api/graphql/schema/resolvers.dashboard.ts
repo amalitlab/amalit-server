@@ -26,9 +26,10 @@
  *     `create/update/delete` CRUD per conventions:crud-mutation-naming.
  */
 import { GraphQLError } from 'graphql';
-import { Prisma } from '../../../../../generated/prisma/index.js';
+import { Prisma, type DashboardWidgetType } from '../../../../../generated/prisma/index.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
-import { type Context, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { lockDashboardLayouts } from '../../../../../shared/lib/dashboardLayoutLock.js';
@@ -124,7 +125,7 @@ function readUsageActivityConfig(config: unknown): {
  * AND for presets (#806) — registering a provider is what makes a type placeable
  * and preset-able, so neither surface can name a widget that cannot be rendered.
  */
-const WIDGET_DATA_PROVIDERS = new Map<
+export const WIDGET_DATA_PROVIDERS = new Map<
   string,
   (ctx: Context, config: unknown) => Promise<Record<string, unknown>>
 >([
@@ -304,6 +305,30 @@ async function requireOwnPreset(ctx: Context, userId: string, presetRef: string)
   return preset;
 }
 
+/**
+ * Runs the providers of these placements (all of them have one), in the order given. Run at most once per DISTINCT
+ * (type, config): duplicate placements of the same configured widget are common (and now genuinely useful), and a provider can
+ * be expensive: USAGE_ACTIVITY runs an aggregation query. Keyed on the serialized config, so a key-order difference just
+ * misses the dedupe rather than conflating two configs. A placement without a provider is skipped.
+ */
+function runWidgetProviders(ctx: Context, widgets: Array<{ id: string; type: string; config: unknown }>) {
+  const inFlight = new Map<string, Promise<Record<string, unknown>>>();
+  const runnable = widgets.filter((w) => WIDGET_DATA_PROVIDERS.has(w.type));
+  // Promise.all preserves array order, so the result stays in position order.
+  return Promise.all(
+    runnable.map(async (w) => {
+      const key = `${w.type}\0${JSON.stringify(w.config ?? null)}`;
+      let pending = inFlight.get(key);
+      if (!pending) {
+        // Non-null: `runnable` is filtered on `.has()`.
+        pending = WIDGET_DATA_PROVIDERS.get(w.type)!(ctx, w.config ?? null);
+        inFlight.set(key, pending);
+      }
+      return { widgetId: w.id, type: w.type, data: await pending };
+    }),
+  );
+}
+
 export const dashboardQueries = {
   /** The caller's placed widgets, ordered by position. Empty for a non-user caller. */
   dashboardWidgets: async (_: unknown, __: unknown, ctx: Context) => {
@@ -345,27 +370,26 @@ export const dashboardQueries = {
       select: { id: true, type: true, config: true },
     });
 
-    // Run at most once per DISTINCT (type, config): duplicate placements of the
-    // same configured widget are common (and now genuinely useful), and a
-    // provider can be expensive — USAGE_ACTIVITY runs an aggregation query.
-    // Keyed on the serialized config, so a key-order difference just misses the
-    // dedupe rather than conflating two configs.
-    const inFlight = new Map<string, Promise<Record<string, unknown>>>();
-    const runnable = widgets.filter((w) => WIDGET_DATA_PROVIDERS.has(w.type));
+    return runWidgetProviders(ctx, widgets);
+  },
 
-    // Promise.all preserves array order, so the result stays in position order.
-    return Promise.all(
-      runnable.map(async (w) => {
-        const key = `${w.type}\0${JSON.stringify(w.config ?? null)}`;
-        let pending = inFlight.get(key);
-        if (!pending) {
-          // Non-null: `runnable` is filtered on `.has()`.
-          pending = WIDGET_DATA_PROVIDERS.get(w.type)!(ctx, w.config ?? null);
-          inFlight.set(key, pending);
-        }
-        return { widgetId: w.id, type: w.type, data: await pending };
+  /**
+   * #9341 (#2213 S5, cor:api:120:04): `dashboardWidgetData` as a page. The widgets that have a provider are paged FIRST (the
+   * filter is in the row query, for the page and the total alike), and only the page's providers run, once per distinct type and
+   * configuration on the page, so the page bounds the work as well as the answer. A placement whose type has no provider is in
+   * neither the rows nor the total. The same identity scope (#876) and the same `position, id` order. Count and rows are one snapshot.
+   */
+  dashboardWidgetDataPage: async (_: unknown, args: { limit?: number | null; offset?: number | null }, ctx: Context) => {
+    if (!ctx.userId || ctx.impersonation) return { items: [], total: 0, hasMore: false };
+    const where = { userId: ctx.userId, type: { in: [...WIDGET_DATA_PROVIDERS.keys()] as DashboardWidgetType[] } };
+    const { take, skip } = pageArgs(args);
+    const [total, widgets] = await ctx.db.$transaction([
+      ctx.db.dashboardWidget.count({ where }),
+      ctx.db.dashboardWidget.findMany({
+        where, orderBy: [{ position: 'asc' }, { id: 'asc' }], take, skip, select: { id: true, type: true, config: true },
       }),
-    );
+    ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    return pageEnvelope(await runWidgetProviders(ctx, widgets), total, skip);
   },
 
   /**

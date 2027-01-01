@@ -259,9 +259,9 @@ describe('#6899 PR 5: the work, through /mcp', () => {
   async function work(base: string, label: string): Promise<Record<string, string>> {
     const created = await toolAnswer(base, tokens.key, 'amalit_create_memory', { name: `${label} Memory`, memoryClass: 'private' });
     expect(created, JSON.stringify(created)).toMatchObject({ isError: false });
-    const memoryUrn = (created as { text: string }).text.match(/hrn:mem:[^\s"`)\],]+/)?.[0];
+    const memoryUrn = (created as { text: string }).text.match(/ama:mem:[^\s"`)\],]+/)?.[0];
     expect(memoryUrn, (created as { text: string }).text).toBeTruthy();
-    const nodeUrn = `${memoryUrn!.replace('hrn:mem:', 'hrn:node:')}:first`;
+    const nodeUrn = `${memoryUrn!.replace('ama:mem:', 'ama:node:')}:first`;
     const node = await toolAnswer(base, tokens.key, 'amalit_create_node', { urn: nodeUrn, name: 'Quokka field notes', content: 'The quokka smiles at the mcp test.' });
     expect(node, JSON.stringify(node)).toMatchObject({ isError: false });
     const edit = await toolAnswer(base, tokens.key, 'amalit_update_node', { urn: nodeUrn, content: 'The quokka smiles at the mcp test, twice.' });
@@ -403,7 +403,7 @@ describe('#6899 PR 5: a refused request has the full server\'s answer', () => {
       ['amalit_list_memories', {}],
       ['amalit_find_nodes', { query: 'quokka' }],
       ['amalit_create_memory', { name: 'Under A Header', memoryClass: 'private' }],
-      ['amalit_create_node', { urn: 'hrn:node:none.example:none:x', name: 'x' }],
+      ['amalit_create_node', { urn: 'ama:node:none.example:none:x', name: 'x' }],
     ] as const) {
       const answer = await same(tokens.key, call(name, args), { headers: sessionNamed });
       expect(answer.text, name).toContain('[session_not_bound]');
@@ -415,10 +415,10 @@ describe('#6899 PR 5: a refused request has the full server\'s answer', () => {
   it('a session named in a tool\'s own argument: the full server\'s wording, writes nothing', async () => {
     for (const [name, args] of [
       ['amalit_create_memory', { name: 'Under An Argument', memoryClass: 'private', session: 'not-yours' }],
-      ['amalit_update_node', { urn: 'hrn:node:none.example:none:x', content: 'x', session: 'not-yours' }],
+      ['amalit_update_node', { urn: 'ama:node:none.example:none:x', content: 'x', session: 'not-yours' }],
       ['amalit_list_memories', { session: 'not-yours' }],
       // A tool that declares `session` itself: the request layer refuses the name before the tool judges it.
-      ['amalit_record_content_validation', { nodeRef: 'hrn:node:none.example:none:x', nodeRevision: 1, validationTaskRef: 'hrn:node:none.example:none:t', validationTaskRevision: 1, outcome: 'PASS', session: 'not-yours' }],
+      ['amalit_record_content_validation', { nodeRef: 'ama:node:none.example:none:x', nodeRevision: 1, validationTaskRef: 'ama:node:none.example:none:t', validationTaskRevision: 1, outcome: 'PASS', session: 'not-yours' }],
     ] as const) {
       const answer = await same(tokens.key, call(name, args));
       expect(answer.text, name).toContain(`[session_not_bound] ${name}: the named session is not one of your open sessions`);
@@ -447,8 +447,8 @@ describe('#6899 PR 5: a refused request has the full server\'s answer', () => {
 
   it('a node the caller may not read answers as one that does not exist, on both servers', async () => {
     const memory = await db.memory.findFirst({ where: { name: 'Mcp Mo Memory' } });
-    const bare = memory!.urn!.replace(/^hrn:mem:/, '');
-    const urn = `hrn:node:${bare}:first`;
+    const bare = memory!.urn!.replace(/^ama:mem:/, '');
+    const urn = `ama:node:${bare}:first`;
     const foreign = await toolAnswer(on.url, tokens.other, 'amalit_get_node', { urn });
     const foreignOnFull = await toolAnswer(fullUrl, tokens.other, 'amalit_get_node', { urn });
     const missing = await toolAnswer(on.url, tokens.other, 'amalit_get_node', { urn: urn.replace(':first', ':nothing-here') });
@@ -473,7 +473,7 @@ describe('#6899 PR 5: the host\'s eight answers', () => {
   it('sessionBinding: none (no session is the caller\'s); holdKeyOnNamedSession: false', async () => {
     const host = memoryOnlyMcpHost(server, auth);
     expect(await host.sessionBinding('a-session')).toBeNull();
-    expect(await host.holdKeyOnNamedSession(db, 'a-session', 'a-memory', {} as never)).toBe(false);
+    expect(await host.holdKeyOnNamedSession(db, 'a-session', 'a-memory', {} as never, { memoryClass: 'private' })).toBe(false);
   });
 
   it('keyHolderOf: the refusal, never a holder, for either tool', () => {
@@ -491,7 +491,7 @@ describe('#6899 PR 5: the host\'s eight answers', () => {
 
   it('eventCodeEntry: null for every refusal, because the register it would read is an Agent\'s and there is none', async () => {
     const host = memoryOnlyMcpHost(server, auth);
-    expect(await host.eventCodeEntry('hrn:eventcode:m6899.example:agent:code')).toBeNull();
+    expect(await host.eventCodeEntry('ama:eventcode:m6899.example:agent:code')).toBeNull();
     expect(await host.eventCodeEntry('not a urn')).toBeNull();
     // `core` does not own that register: an event code is an Agent's, and `agents` is `platform`'s table, which this server never writes.
   });
@@ -527,8 +527,8 @@ describe('#6899 PR 5: what the run left', () => {
     // Only this server's calls run here: the work through /mcp, the refusals, a session named, a read of every kind of list.
     const made = await toolAnswer(on.url, tokens.key, 'amalit_create_memory', { name: 'Mcp Tables Memory', memoryClass: 'private' });
     expect(made).toMatchObject({ isError: false });
-    const urn = (made as { text: string }).text.match(/hrn:mem:[^\s"`)\],]+/)![0];
-    await toolAnswer(on.url, tokens.key, 'amalit_create_node', { urn: `${urn.replace('hrn:mem:', 'hrn:node:')}:t`, name: 'T', content: 'tables' });
+    const urn = (made as { text: string }).text.match(/ama:mem:[^\s"`)\],]+/)![0];
+    await toolAnswer(on.url, tokens.key, 'amalit_create_node', { urn: `${urn.replace('ama:mem:', 'ama:node:')}:t`, name: 'T', content: 'tables' });
     await toolAnswer(on.url, tokens.key, 'amalit_find_nodes', { query: 'tables', memoryUrn: urn });
     await toolAnswer(on.url, tokens.key, 'amalit_list_scopes');
     await toolAnswer(on.url, tokens.key, 'amalit_create_memory', { name: 'Mcp Tables Refused', memoryClass: 'private' }, { 'x-hadron-session': 'nope' });

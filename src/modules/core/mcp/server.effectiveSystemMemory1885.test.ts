@@ -17,6 +17,9 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
+import { countRateInMemory } from '../../auth/test/rateMemoryCounting.js';
+
+countRateInMemory(); // #9614: the write's rate charge takes no transaction, as on a running server
 
 // Every node id a signature status is loaded for, so a pin can say an
 // inherited node loads none (#1891 x #1902), not only that none is printed.
@@ -40,8 +43,8 @@ let backend: { id: string; urn: string; mem: string; memUrn: string };
 
 const auth = (): AuthContext => ({ workerCredential: null, userId: reader, roles: ['READER'], clientId: `user:${reader}` });
 const call = (tool: string, params: Record<string, unknown>) => createTestableMcpServer(auth()).callToolText(tool, params);
-const childUrn = (loc: string) => `hrn:node:${backend.memUrn}:${loc}`;
-const baseUrn = (loc: string) => `hrn:node:${engineer.memUrn}:${loc}`;
+const childUrn = (loc: string) => `ama:node:${backend.memUrn}:${loc}`;
+const baseUrn = (loc: string) => `ama:node:${engineer.memUrn}:${loc}`;
 
 async function agent(slug: string, base?: { id: string }) {
   const memUrn = `${org.urn}:${slug}-system`;
@@ -82,7 +85,7 @@ describe('amalit_get_node through the child', () => {
     const out = await call('amalit_get_node', { urn: childUrn('processes:release') });
     expect(out).toContain('EngRelease body');
     expect(out).toContain(baseUrn('processes:release'));
-    expect(out).toContain(`Inherited from: hrn:agent:${engineer.urn}`);
+    expect(out).toContain(`Inherited from: ama:agent:${engineer.urn}`);
     // The stage edge leads to engineer's overridden tasks:open-pr: never shown;
     // it resolves through the child to the child's own node (#1893).
     expect(out).toContain(`Related:\n  - ${childUrn('tasks:open-pr')}`);
@@ -106,7 +109,7 @@ describe('amalit_get_nodes matches the single read', () => {
       refs: [childUrn('processes:release'), childUrn('tasks:open-pr'), childUrn('prompts:boot'), baseUrn('tasks:open-pr')],
     });
     expect(out).toContain('EngRelease body');
-    expect(out).toContain(`Inherited from: hrn:agent:${engineer.urn}`);
+    expect(out).toContain(`Inherited from: ama:agent:${engineer.urn}`);
     expect(out).toContain('BackOpenPr body');
     expect(out).not.toContain('EngOpenPr body');
     expect(out).not.toContain('EngBoot body');
@@ -114,7 +117,7 @@ describe('amalit_get_nodes matches the single read', () => {
   });
 
   it('a prefix read of the child\'s tasks is its effective tasks', async () => {
-    const out = await call('amalit_get_nodes', { memoryUrn: `hrn:mem:${backend.memUrn}`, locPrefix: 'tasks:' });
+    const out = await call('amalit_get_nodes', { memoryUrn: `ama:mem:${backend.memUrn}`, locPrefix: 'tasks:' });
     expect(out).toContain('BackOpenPr body');
     expect(out).toContain('EngShip body');
     expect(out).not.toContain('EngOpenPr body');
@@ -123,8 +126,8 @@ describe('amalit_get_nodes matches the single read', () => {
 
 describe('amalit_list_nodes and amalit_find_nodes over the child', () => {
   it('lists the effective tree, inherited rows under their own URN and marked', async () => {
-    const out = await call('amalit_list_nodes', { memoryUrn: `hrn:mem:${backend.memUrn}`, depth: 3 });
-    expect(out).toContain(`${baseUrn('processes:release')} — EngRelease [info] (inherited from hrn:agent:${engineer.urn})`);
+    const out = await call('amalit_list_nodes', { memoryUrn: `ama:mem:${backend.memUrn}`, depth: 3 });
+    expect(out).toContain(`${baseUrn('processes:release')} — EngRelease [info] (inherited from ama:agent:${engineer.urn})`);
     expect(out).toContain(`${baseUrn('tasks:ship')} — EngShip [info] (inherited`);
     expect(out).toContain(`${childUrn('tasks:open-pr')} — BackOpenPr`);
     expect(out).not.toContain('EngOpenPr');
@@ -132,10 +135,10 @@ describe('amalit_list_nodes and amalit_find_nodes over the child', () => {
   });
 
   it('finds runnable tasks across the effective memory', async () => {
-    const out = await call('amalit_find_nodes', { query: '*', memoryUrn: `hrn:mem:${backend.memUrn}`, isRunnable: true });
+    const out = await call('amalit_find_nodes', { query: '*', memoryUrn: `ama:mem:${backend.memUrn}`, isRunnable: true });
     expect(out).toContain('BackOpenPr');
     expect(out).toContain('EngShip');
-    expect(out).toContain(`Inherited from: hrn:agent:${engineer.urn}`);
+    expect(out).toContain(`Inherited from: ama:agent:${engineer.urn}`);
     expect(out).not.toContain('EngOpenPr');
   });
 });
@@ -172,7 +175,7 @@ describe('P2-2 (Diego, #1891) — an inherited node\'s validation shows state on
     for (const out of [
       await call('amalit_get_node', { urn: childUrn('processes:release') }),
       await call('amalit_get_nodes', { refs: [childUrn('processes:release')] }),
-      await call('amalit_get_nodes', { memoryUrn: `hrn:mem:${backend.memUrn}`, locPrefix: 'processes:' }),
+      await call('amalit_get_nodes', { memoryUrn: `ama:mem:${backend.memUrn}`, locPrefix: 'processes:' }),
     ]) {
       expect(out).toContain('EngRelease body');
       const line = out.split('\n').find((l) => l.startsWith('Validation:'))!;
@@ -292,7 +295,7 @@ it.each(['refs', 'prefix'] as const)('#2774 withholds inherited bodies when inhe
   try {
     const output = await call('amalit_get_nodes', {
       ...(form === 'refs' ? { refs: [childUrn('processes:release')] }
-        : { memoryUrn: `hrn:mem:${backend.memUrn}`, locPrefix: 'processes:release' }),
+        : { memoryUrn: `ama:mem:${backend.memUrn}`, locPrefix: 'processes:release' }),
       contentScope: 'all', raw: true,
     });
     expect(race.changed(), output).toBe(true);

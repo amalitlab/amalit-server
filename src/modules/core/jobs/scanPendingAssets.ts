@@ -106,7 +106,7 @@ export async function runAssetScanSweep(
     // WITHOUT burning a scan attempt — so the row rotates behind other
     // due work instead of re-heading the batch every run.
     const sessionKey = asset.memory?.isEncrypted
-      ? sessionKeyCache.getByMemoryId(asset.memory.id)
+      ? sessionKeyCache.keyForServerWork(asset.memory.id)
       : null;
     let plainStorageKey: string;
     try {

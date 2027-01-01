@@ -28,8 +28,8 @@ it('resolves one register entry through each woken role chain, never the reader 
   for (const w of [a, b]) await db.tickerSubscription.create({ data: { tickerId: t.id, workerId: w.id } });
   const out = await due();
   expect(out.wakes).toHaveLength(2);
-  expect(action(out, a.id)).toEqual({ code: 'tick.shared', state: 'MAPPED', taskLoc: tickTaskLoc2733, taskUrn: 'hrn:node:' + f.roleA.memory.urn + ':' + tickTaskLoc2733 });
-  expect(action(out, b.id)).toEqual({ code: 'tick.shared', state: 'MAPPED', taskLoc: tickTaskLoc2733, taskUrn: 'hrn:node:' + f.base.memory.urn + ':' + tickTaskLoc2733 });
+  expect(action(out, a.id)).toEqual({ code: 'tick.shared', state: 'MAPPED', taskLoc: tickTaskLoc2733, taskUrn: 'ama:node:' + f.roleA.memory.urn + ':' + tickTaskLoc2733 });
+  expect(action(out, b.id)).toEqual({ code: 'tick.shared', state: 'MAPPED', taskLoc: tickTaskLoc2733, taskUrn: 'ama:node:' + f.base.memory.urn + ':' + tickTaskLoc2733 });
 });
 
 it('stores the issued answer even when the next read has the same wake identity', async () => {
@@ -86,7 +86,7 @@ it('never falls through an unreadable nearest role task to a readable base', asy
   const { w } = await subscribed();
   const out = await due();
   expect(action(out, w.id)).toEqual({ code: 'tick.shared', state: 'UNRESOLVED', taskLoc: tickTaskLoc2733 });
-  expect(JSON.stringify(out)).not.toContain('hrn:node:' + f.base.memory.urn);
+  expect(JSON.stringify(out)).not.toContain('ama:node:' + f.base.memory.urn);
 });
 
 it('re-gates stored mapped answers for a manager who cannot read the task', async () => {
@@ -156,13 +156,13 @@ it.each([['UNKNOWN', { code: 'tick.shared', state: 'UNKNOWN' as const }], ['none
 
 it('the MAPPED, UNMAPPED and UNRESOLVED texts are unchanged (#4999)', () => {
   const t = (action: object) => renderTickText({ reasons: [{ kind: 'TICK' as const, tickerId: 'a', k: 1, action }], channels: [], unread: 0, unreadMentions: 0, exempt: false } as never, new Map([['a', { name: 'Shared' }]]));
-  expect(t({ code: 'tick.shared', state: 'MAPPED', taskUrn: 'hrn:node:example.org:role:tasks:on-tick' })).toBe('tick Shared: run hrn:node:example.org:role:tasks:on-tick');
+  expect(t({ code: 'tick.shared', state: 'MAPPED', taskUrn: 'ama:node:example.org:role:tasks:on-tick' })).toBe('tick Shared: run ama:node:example.org:role:tasks:on-tick');
   expect(t({ code: 'tick.shared', state: 'UNMAPPED' })).toBe('tick Shared: no task is mapped for tick.shared');
   expect(t({ code: 'tick.shared', state: 'UNRESOLVED', taskLoc: 'tasks:x' })).toBe('tick Shared: no task found at tasks:x for tick.shared');
 });
 
 it('formats in ticker-name order, deduplicates tasks and flattens control characters', () => {
-  const taskUrn = 'hrn:node:example.org:role:tasks:on-tick';
+  const taskUrn = 'ama:node:example.org:role:tasks:on-tick';
   const wake = { reasons: [
     { kind: 'TICK' as const, tickerId: 'b', k: 1, action: { code: 'tick.b', state: 'MAPPED' as const, taskUrn } },
     { kind: 'TICK' as const, tickerId: 'a', k: 1, action: { code: 'tick.a', state: 'MAPPED' as const, taskUrn } },

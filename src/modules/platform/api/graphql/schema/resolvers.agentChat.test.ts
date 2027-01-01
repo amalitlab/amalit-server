@@ -590,7 +590,7 @@ describe('chatHistory', () => {
     const legacyHome = (await chatNodeByLocOrThrow(db, start.chatId)).memoryId;
     await db.memory.update({
       where: { id: legacyHome },
-      data: { class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION', userMemoryOfAgentId: noAppAgent.id },
+      data: { appMemberHolding: false, class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION', userMemoryOfAgentId: noAppAgent.id },
     });
 
     // Verify the holding memory is class='knowledge' — this is the case
@@ -1878,7 +1878,7 @@ it('3501: encrypted startChat stores ciphertext root and state at birth, with no
   const memory = await db.memory.findFirstOrThrow({ where: { userMemoryOfAgentId: agent.id, createdBy: adminUser.id } });
   const key = generateDataKey();
   await db.memory.update({ where: { id: memory.id }, data: { isEncrypted: true } });
-  sessionKeyCache.set(generateId(), memory.id, key);
+  sessionKeyCache.set(generateId(), memory.id, key, { memoryClass: 'private' });
   try {
     const result = await resolvers.Mutation.startChat({}, { agentRef: agent.id, appRef: researchApp.id }, userCtx(adminUser.id));
     const root = await db.node.findUniqueOrThrow({ where: { loc_memoryId: { memoryId: memory.id, loc: result.chatId } } });

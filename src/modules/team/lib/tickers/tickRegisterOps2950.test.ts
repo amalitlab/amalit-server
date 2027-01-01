@@ -168,7 +168,7 @@ it.each(['member', 'outside'] as const)('a task read for a holder who may read i
   await db.appAgent.delete({ where: { appId_agentId: { appId: f.app.id, agentId: f.roleA.id } } });
   const { byMember, byOutside } = await twoHolders(first);
   const out = await due();
-  const urn = 'hrn:node:' + f.roleA.memory.urn + ':' + tickTaskLoc2733;
+  const urn = 'ama:node:' + f.roleA.memory.urn + ':' + tickTaskLoc2733;
   expect(tick(out, byMember.id).action).toEqual({ code: 'tick.shared', state: 'MAPPED', taskLoc: tickTaskLoc2733, taskUrn: urn });
   // Worker-side unreadable nearest task: UNRESOLVED with the loc, never the URN, never a farther task.
   expect(tick(out, byOutside.id).action).toEqual({ code: 'tick.shared', state: 'UNRESOLVED', taskLoc: tickTaskLoc2733 });
@@ -188,7 +188,7 @@ it.each(['member', 'outside'] as const)('a task located in an inherited base the
   await db.appAgent.delete({ where: { appId_agentId: { appId: f.app.id, agentId: f.base.id } } });
   const { byMember, byOutside } = await twoHolders(first);
   const out = await due();
-  const urn = 'hrn:node:' + f.base.memory.urn + ':' + tickTaskLoc2733;
+  const urn = 'ama:node:' + f.base.memory.urn + ':' + tickTaskLoc2733;
   expect(tick(out, byMember.id).action).toEqual({ code: 'tick.shared', state: 'MAPPED', taskLoc: tickTaskLoc2733, taskUrn: urn });
   expect(tick(out, byOutside.id).action).toEqual({ code: 'tick.shared', state: 'UNRESOLVED', taskLoc: tickTaskLoc2733 });
   const memberStored = JSON.stringify((await db.appWakeReservation.findUniqueOrThrow({ where: { workerId: byMember.id } })).wake);

@@ -65,7 +65,7 @@ async function rig() {
   const memory = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:pc-shared`, name: 'pc shared', class: 'app', appId: app.id } });
   const node = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'notes:secret', name: 'PerCallSecret', content: 'only a current member reads this' } });
   const token = await signJwt({ sub: member.id, githubId: member.githubId!, githubUsername: member.githubUsername!, roles: ['READER'] });
-  return { org, owner, member, app, memory, token, nodeId: node.id, nodeUrn: `hrn:node:${memory.urn}:notes:secret` };
+  return { org, owner, member, app, memory, token, nodeId: node.id, nodeUrn: `ama:node:${memory.urn}:notes:secret` };
 }
 
 
@@ -78,7 +78,7 @@ async function base(tag: string) {
   const mem = async (o: { id: string; urn: string }, extra: Record<string, unknown>) => {
     const m = await db.memory.create({ data: { id: generateId(), organizationId: o.id, urn: `${o.urn}:m-${generateId().slice(-6)}`, name: 'm', ...extra } as never });
     await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'n', name: 'N', content: 'x' } });
-    return { m, nodeUrn: `hrn:node:${m.urn}:n` };
+    return { m, nodeUrn: `ama:node:${m.urn}:n` };
   };
   return { s, org, user, token, mem };
 }
@@ -88,7 +88,7 @@ const scenarios: Scenario[] = [
     const r = await rig();
     const app2 = await db.app.create({ data: { id: generateId(), organizationId: r.org.id, name: 'PC2', urn: `${r.org.urn}:pc2` } });
     await db.appMember.create({ data: { appId: app2.id, userId: r.member.id, role: 'member' } });
-    return { token: r.token, nodeUrn: r.nodeUrn, selectApp: `hrn:app:${r.app.urn}`, revoke: () => leave(r) }; } },
+    return { token: r.token, nodeUrn: r.nodeUrn, selectApp: `ama:app:${r.app.urn}`, revoke: () => leave(r) }; } },
   { name: 'an App member removed by the App\'s manager (not a self-leave)', setup: async () => {
     const r = await rig();
     return { token: r.token, nodeUrn: r.nodeUrn, revoke: () => (resolvers.Mutation as Record<string, (...a: unknown[]) => Promise<unknown>>).removeAppMember!(
@@ -132,7 +132,7 @@ describe('an open MCP session judges each read as the caller is now (#275)', () 
   it('every read tool, not one: get_nodes, find_nodes, list_nodes and search answer the open session as a new one', async () => {
     const r = await rig();
     const sid = await open(r.token);
-    const memoryUrn = `hrn:mem:${r.memory.urn}`;
+    const memoryUrn = `ama:mem:${r.memory.urn}`;
     const reads: Array<[string, Record<string, unknown>]> = [
       ['amalit_get_node', { urn: r.nodeUrn }],
       ['amalit_get_nodes', { refs: [r.nodeUrn] }],
@@ -176,8 +176,8 @@ describe('an open MCP session judges each read as the caller is now (#275)', () 
         await db.appMember.create({ data: { appId: app2.id, userId: r.member.id, role: 'member' } });
       }
       const sid = await open(r.token);
-      if (select) expect(await call(r.token, sid, 'amalit_set_active_app', { app: `hrn:app:${r.app.urn}` })).toContain('Active App set to');
-      const write = (n: string) => ['amalit_create_node', { urn: `hrn:node:${r.memory.urn}:notes:${n}`, name: n, content: 'x' }] as const;
+      if (select) expect(await call(r.token, sid, 'amalit_set_active_app', { app: `ama:app:${r.app.urn}` })).toContain('Active App set to');
+      const write = (n: string) => ['amalit_create_node', { urn: `ama:node:${r.memory.urn}:notes:${n}`, name: n, content: 'x' }] as const;
       expect(await call(r.token, sid, ...write('w1'))).toContain(`notes:w1`);
       await leave(r);
       const fresh = await call(r.token, await open(r.token), ...write('w2'));
@@ -198,11 +198,11 @@ describe('an open MCP session judges each read as the caller is now (#275)', () 
     const r = await rig();
     const clientId = `per-call-${generateId().slice(-6)}`;
     const sid = await open(r.token, clientId);
-    expect(await call(r.token, sid, 'amalit_set_active_app', { app: `hrn:app:${r.app.urn}` }, clientId)).toContain('Active App set to');
+    expect(await call(r.token, sid, 'amalit_set_active_app', { app: `ama:app:${r.app.urn}` }, clientId)).toContain('Active App set to');
     await leave(r);
     const reopened = await open(r.token, clientId);
     expect(await call(r.token, reopened, 'amalit_get_node', { urn: r.nodeUrn }, clientId)).toBe(REFUSED);
-    expect(await call(r.token, reopened, 'amalit_set_active_app', { app: `hrn:app:${r.app.urn}` }, clientId)).not.toContain('Active App set to');
+    expect(await call(r.token, reopened, 'amalit_set_active_app', { app: `ama:app:${r.app.urn}` }, clientId)).not.toContain('Active App set to');
   });
 
   it('a store that cannot answer the re-judgment fails the call closed: 503, and the tool does not run', async () => {
@@ -215,7 +215,7 @@ describe('an open MCP session judges each read as the caller is now (#275)', () 
       return real(...a);
     }) as never);
     const before = await db.node.count();
-    const res = await mcp(r.token, { method: 'tools/call', params: { name: 'amalit_create_node', arguments: { urn: `hrn:node:${r.memory.urn}:notes:down`, name: 'down', content: 'x' } } }, sid);
+    const res = await mcp(r.token, { method: 'tools/call', params: { name: 'amalit_create_node', arguments: { urn: `ama:node:${r.memory.urn}:notes:down`, name: 'down', content: 'x' } } }, sid);
     expect(res.status).toBe(503);
     expect(res.text).not.toContain('PerCallSecret');
     spy.mockRestore();

@@ -107,6 +107,7 @@ import { requirePersonAsThemselves, requirePersonOnlyAct } from '../../../../aut
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { ensureProjectZero } from '../../../lib/projNeedsCalls.js';
 import { isId as isEntityId } from '../../../../../shared/lib/entityRef/shape.js';
+import { removeValuesOfDeletedApp } from '../../../lib/chatDeletionValues.js';
 
 /**
  * #3474 (cor:acl:040:07 S7): an App's policy link is exactly `{ allow: string[] }`, or null, or left out. `parsePolicyLink`
@@ -548,7 +549,7 @@ export const appMutations = {
       // malformed request, not a personal-create signal — reject it so a client
       // bug can't silently bypass org resolution + the ADMIN gate.
       if (orgRef !== undefined && orgRef !== null && orgRef.trim() === '') {
-        throw new GraphQLError('orgRef must be a non-empty organization ID or URN — omit it entirely to create a personal App.', { extensions: { code: 'BAD_USER_INPUT' } });
+        throw new GraphQLError('orgRef must be a non-empty organization ID, slug or URN — omit it entirely to create a personal App.', { extensions: { code: 'BAD_USER_INPUT' } });
       }
       // The legacy AI arguments are validated BEFORE any write (#1389 review):
       // refusing them after the App, its memory and its Channel exist would
@@ -1385,6 +1386,9 @@ export const appMutations = {
           // #3690: an App that HOLDS a grant (another App's grantee) is a holder that went: those grants end here, after the apps FOR
           // UPDATE lock. Its OWN grants allow nothing already (the live check reads `apps.deleted_at`) and cascade at the reclaim.
           if (deleted.count > 0) await endHeldGrants(tx, 'app', resolvedId, 'APP_DELETED');
+          // #6332 A4 (acceptance 14): every value the App's chatbots saved goes for good, in this transaction (a soft delete fires no
+          // foreign key). Unconditional, so a repeated delete leaves none either.
+          await removeValuesOfDeletedApp(tx, resolvedId);
           if (deleted.count > 0) {
             const actor = secretActorOf(ctx);
             const secrets = await tx.secret.findMany({ where: { ownerType: 'app', ownerId: resolvedId }, select: { id: true, name: true } });

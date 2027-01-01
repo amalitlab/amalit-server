@@ -9,10 +9,13 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { cleanDb, createDbOrgAndGraph, createDbNode } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { deriveEdgeLoc } from '../../../lib/edgeLoc.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
+import { createTestableMcpServer } from '../../../../../composition/memoryOnly/testable.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { findLiveNodesByLoc, findHeldEdgeLocs } from '../../../lib/nodeSubtreeMove.js';
+import { countRateInMemory } from '../../../../auth/test/rateMemoryCounting.js';
+
+countRateInMemory(); // #9614: the write's rate charge takes no transaction, as on a running server
 
 const M = resolvers.Mutation as any;
 const MESSAGE = 'The move ran out of time and was rolled back, so nothing was moved. Move it in smaller parts.';
@@ -21,7 +24,7 @@ let dest: { id: string; urn: string };
 let userId: string;
 const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
 const auth = (): AuthContext => ({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` });
-const nodeUrn = (memory: { urn: string }, loc: string) => `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:${loc}`;
+const nodeUrn = (memory: { urn: string }, loc: string) => `hrn:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:${loc}`;
 const pad = (n: number) => Array.from({ length: n }, (_, i) => `absent-${i}`);
 
 // Two tests here seed tens of thousands of rows, and clearing them outlasts the 10 s default hook timeout on a CI

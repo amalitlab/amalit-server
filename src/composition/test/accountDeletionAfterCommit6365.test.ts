@@ -142,6 +142,7 @@ describe('the slots of `auth`', () => {
       releasePersonHoldsAndSessions: ['platform'],
       erasePersonConnections: ['platform'],
       erasePersonMemberships: ['platform'],
+      erasePersonChatbotValues: ['platform'],
       deleteOwnerSecrets: ['platform'],
       detachOwnerFromLedger: ['billing'],
       endPersonGrants: ['platform'],
@@ -153,12 +154,14 @@ describe('the slots of `auth`', () => {
       workerSessionCredentialLiveInTx: ['platform'],
       registryMode: ['fed'],
       erasePersonRegistryRows: ['fed'],
+      registrySourceUnlinked: ['fed'],
       reserveRoot: ['fed'],
       confirmRootInTx: ['fed'],
       reportRoot: ['fed'],
       releaseRoot: ['fed'],
       rootHolderServer: ['fed'],
       registryFeedSilent: ['fed'],
+      registryRowsWithoutSettings: ['fed'],
       accountLinkedServers: ['fed'],
     });
   });

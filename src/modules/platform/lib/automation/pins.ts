@@ -1,6 +1,7 @@
 /** #1719 R5b interim consent artifact. Replace this mechanism with signed
  * compiled automation; never remove the exact-automation execution gate. */
 import { splitNodeUrn } from '../../../../shared/lib/urn.js';
+import { memoryAtStoredAddress } from '../../../core/lib/entityRef/storedMemoryAddress.js';
 import { storedIncludeTags } from '../../../core/lib/includes/writeIncludes.js';
 import { isRoutingName, routingNameOf } from '../runner/selectNextEdge.js';
 import { executionIdentities, configSelection, aiIdentity, mcpIdentity, haIdentity, type ExecutionSelection, type ExecutionIdentities } from './identities.js';
@@ -13,7 +14,7 @@ import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { NodeNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { resolveNodeRef } from '../../../core/lib/entityRef/nodeRef.js';
 import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
-import { inEmittedScheme } from '../../../../shared/lib/urnScheme.js';
+import { inPinScheme } from '../../../../shared/lib/urnScheme.js';
 import { type OwnerRef, isOwnedBy, orgIdOf, requireOwnerRefOf } from '../../../auth/lib/owner.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
@@ -151,7 +152,7 @@ export async function captureAutomationPin(db: DbClient, appId: string, userId: 
     // Routing targets and instruction partials are definitions; document
     // and dot-reference inputs are mutable data, authorized at their read boundary.
     const { outgoingEdges, ...rowState } = node;
-    nodes[id] = { urn: emitNodeUrnV2(node.memory.urn, node.loc), hash: definitionHash(format, rowState), state: json(stripAddresses(format, rowState)) };
+    nodes[id] = { urn: inPinScheme(emitNodeUrnV2(node.memory.urn, node.loc)), hash: definitionHash(format, rowState), state: json(stripAddresses(format, rowState)) };
     // Include tombstones in the edge fingerprint: add/delete/revive must not
     // erase evidence of a post-adoption graph edit.
     if (flow) {
@@ -175,20 +176,27 @@ export async function captureAutomationPin(db: DbClient, appId: string, userId: 
       let urn: string;
       if (tag.kind === 'urn') {
         const parts = splitNodeUrn(tag.target);
-        // Keyed under the scheme the server writes (hadron-server#4534): an `ama:` and an `hrn:` tag for one partial are
+        // Keyed under the scheme a pin keeps, `hrn:` (hadron-server#4534, #7852): an `ama:` and an `hrn:` tag for one partial are
         // one entry, and the key a pin hashes for it is the one every stored pin holds.
-        urn = inEmittedScheme(tag.target);
-        const mem = await db.memory.findUnique({
+        urn = inPinScheme(tag.target);
+        let mem = await db.memory.findUnique({
           where: { urn: parts.memoryUrn },
           select: { id: true, organizationId: true, ownerUserId: true, isEncrypted: true, deletedAt: true },
         });
+        // #9897: an address that no memory holds may be the one a memory had before a rename: it is followed through the alias map (the live address
+        // wins, an ambiguous one names nothing). The include is then judged on the memory it leads to, by the rules below, so an include that exists
+        // is not recorded as absent by the rename; one that is absent keeps its entry, keyed by `urn`, the text as stored. An alias gives no access.
+        if (!mem) {
+          const aliased = await memoryAtStoredAddress(db, parts.memoryUrn);
+          mem = aliased && { id: aliased.id, organizationId: aliased.organizationId, ownerUserId: aliased.ownerUserId, isEncrypted: aliased.isEncrypted, deletedAt: null };
+        }
         // #5077: `isOwnedBy`, so another person's memory (two null organizations) is recorded as absent, never followed.
         if (mem && !mem.deletedAt && !mem.isEncrypted && isOwnedBy(mem, tenant) && await canReadMemory(db, principal, mem.id)) {
           targetMemoryId = mem.id;
           loc = parts.loc;
         }
       } else {
-        urn = emitNodeUrnV2(node.memory.urn, loc);
+        urn = inPinScheme(emitNodeUrnV2(node.memory.urn, loc));
       }
       if (partialRefs.has(urn)) continue;
       partialRefs.add(urn);

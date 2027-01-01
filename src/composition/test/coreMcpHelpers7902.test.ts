@@ -21,11 +21,11 @@ import { EVENT_CODE_REF_RE, RETIRED_ACTION_REF_RE } from '../../modules/core/mcp
 import type { SearchScopeResolution } from '../../modules/core/lib/scopes.js';
 
 const REFS: Array<[label: string, ref: string, federated: boolean]> = [
-  ['a node URN at an instance', 'hrn:node:acme.example:notes:intro@other.example', true],
-  ['an event code URN at an instance', 'hrn:eventcode:acme.example:agent:deploy@other.example', true],
+  ['a node URN at an instance', 'ama:node:acme.example:notes:intro@other.example', true],
+  ['an event code URN at an instance', 'ama:eventcode:acme.example:agent:deploy@other.example', true],
   ['a malformed ref with an @', 'not a urn @ all', false],
-  ['a plain node URN', 'hrn:node:acme.example:notes:intro', false],
-  ['a plain event code URN', 'hrn:eventcode:acme.example:agent:deploy', false],
+  ['a plain node URN', 'ama:node:acme.example:notes:intro', false],
+  ['a plain event code URN', 'ama:eventcode:acme.example:agent:deploy', false],
   ['a non-URN ref', 'notes:intro', false],
 ];
 
@@ -40,7 +40,7 @@ describe('#7902 item 7: federatedRefResult answers as fed\'s federationRefusalOf
 
   // #8164 item 6: parity with `urnRefusalResult` alone cannot notice both drifting together; the text itself is pinned once.
   it('a node URN at an instance: the full literal answer', () => {
-    expect(federatedRefResult('hrn:node:acme.example:notes:intro@other.example')).toEqual({
+    expect(federatedRefResult('ama:node:acme.example:notes:intro@other.example')).toEqual({
       isError: true,
       content: [{
         type: 'text',
@@ -53,15 +53,15 @@ describe('#7902 item 7: federatedRefResult answers as fed\'s federationRefusalOf
 describe('#7902 item 7: federationRefusalResult', () => {
   it('answers the URN library\'s federation refusal, and nothing else', () => {
     let federated: unknown;
-    try { parseUrn('hrn:node:acme.example:notes:intro@other.example'); } catch (e) { federated = e; }
+    try { parseUrn('ama:node:acme.example:notes:intro@other.example'); } catch (e) { federated = e; }
     expect(federated).toBeInstanceOf(UrnParseError);
     expect(federationRefusalResult(federated)).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/^\[federation_not_supported\] /) }] });
     let plain: unknown;
-    try { parseUrn('hrn:node:'); } catch (e) { plain = e; }
+    try { parseUrn('ama:node:'); } catch (e) { plain = e; }
     expect(plain).toBeInstanceOf(UrnParseError);
     expect(federationRefusalResult(plain)).toBeNull();
     expect(federationRefusalResult(new Error('other'))).toBeNull();
-    expect(federationRefusalResult('hrn:node:acme.example:notes:intro@other.example')).toBeNull();
+    expect(federationRefusalResult('ama:node:acme.example:notes:intro@other.example')).toBeNull();
   });
 });
 
@@ -90,9 +90,9 @@ describe('#7902 item 7: scopeNoteLine', () => {
     ({ kind: 'scope', source: 'call', label: 'Team', ownerUrn: null, memoryIds: [], droppedCount: 0, ...over }) as SearchScopeResolution;
   it.each([
     [r({}), 'scope: scope "Team" (via call).'],
-    [r({ ownerUrn: 'hrn:app:acme.example:app' }), 'scope: scope "Team" (owned by hrn:app:acme.example:app) (via call).'],
-    [r({ kind: 'app', source: 'active-app', label: 'acme.example:app' }), 'scope: app hrn:app:acme.example:app — its attached memories (via active-app).'],
-    [r({ kind: 'global', source: 'active-org', label: 'acme.example' }), 'scope: global — organization hrn:org:acme.example (via active-org).'],
+    [r({ ownerUrn: 'ama:app:acme.example:app' }), 'scope: scope "Team" (owned by ama:app:acme.example:app) (via call).'],
+    [r({ kind: 'app', source: 'active-app', label: 'acme.example:app' }), 'scope: app ama:app:acme.example:app — its attached memories (via active-app).'],
+    [r({ kind: 'global', source: 'active-org', label: 'acme.example' }), 'scope: global — organization ama:org:acme.example (via active-org).'],
     [r({ kind: 'user-owned', source: 'session', label: '' }), 'scope: your user-owned memories (no organization) (via session).'],
   ])('%o', (resolution, start) => {
     const line = scopeNoteLine(resolution);
@@ -108,9 +108,9 @@ describe('#7902 item 7: scopeNoteLine', () => {
 
 describe('#7902 item 7: the register spellings of a node read', () => {
   it.each([
-    ['hrn:eventcode:acme.example:agent:deploy', true, false],
-    ['hrn:action:acme.example:agent:deploy', false, true],
-    ['hrn:node:acme.example:notes:intro', false, false],
+    ['ama:eventcode:acme.example:agent:deploy', true, false],
+    ['ama:action:acme.example:agent:deploy', false, true],
+    ['ama:node:acme.example:notes:intro', false, false],
     ['eventcode:acme.example:agent:deploy', false, false],
   ])('%s', (ref, eventCode, retired) => {
     expect(EVENT_CODE_REF_RE.test(ref)).toBe(eventCode);

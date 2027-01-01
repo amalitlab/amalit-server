@@ -273,6 +273,10 @@ describe('#2064 full-scope §10 (Riana) — response and discovery boundaries', 
     const platform = await f.user('platform-outsider-3');
     await db.user.update({ where: { id: platform.id }, data: { roles: ['ADMIN'] } });
     const ctx = ctxOf(platform.id, { roles: ['ADMIN'] });
+    // #9342: a live edge in both directions, so the empty pages below prove the concealment and not an absence of edges.
+    const far = await db.node.create({ data: { id: generateId(), memoryId: node.memoryId, loc: 'prompts:far', name: 'prompts:far' } as never });
+    await db.edge.create({ data: { id: generateId(), memoryId: node.memoryId, sourceId: node.id, targetId: far.id, loc: 'e9342out' } as never });
+    await db.edge.create({ data: { id: generateId(), memoryId: node.memoryId, sourceId: far.id, targetId: node.id, loc: 'e9342in' } as never });
     const { ApolloServer } = await import('@apollo/server');
     const { typeDefs } = await import('../../../../../composition/api/graphql/schema/typeDefs.js');
     const server = new ApolloServer({ typeDefs, resolvers });
@@ -280,7 +284,7 @@ describe('#2064 full-scope §10 (Riana) — response and discovery boundaries', 
     try {
       const result = await server.executeOperation(
         { query: `mutation($i:UpdateNodeInput!){updateNode(input:$i){id memoryId loc name revision description abstract tags content data
-          storedBytes revisionBytes memory{id} outgoingEdges{id} incomingEdges{id} asset{id} signingRequests{id} signingRequestsPage{items{id} total hasMore nextCursor} commentSummary{comments openThreads oldestOpenThreadAt}
+          storedBytes revisionBytes memory{id} outgoingEdges{id} incomingEdges{id} outgoingEdgesPage{items{id} total hasMore} incomingEdgesPage{items{id} total hasMore} asset{id} signingRequests{id} signingRequestsPage{items{id} total hasMore nextCursor} commentSummary{comments openThreads oldestOpenThreadAt}
           approvalStatus{state approval{revision}} authorship{__typename} createdByWorker{id} updatedByAgent{id} updatedByUser{handle}
           contentValidation{state} signatureStatus{state signatures{id}}}}`, variables: { i: { install: f.install, loc: 'prompts:lane', description: 'only-this' } } },
         { contextValue: ctx },
@@ -297,7 +301,8 @@ describe('#2064 full-scope §10 (Riana) — response and discovery boundaries', 
       expect(out.storedBytes).toBeNull(); // #5018 §10: the size of content the reader cannot read
       expect(out.revisionBytes).toBeNull();
       expect(out).toMatchObject({ description: null, abstract: null, tags: [], content: null, data: null, memory: null,
-        outgoingEdges: [], incomingEdges: [], asset: null, signingRequests: [], signingRequestsPage: { items: [], total: 0, hasMore: false, nextCursor: null }, authorship: null, createdByWorker: null, updatedByAgent: null,
+        outgoingEdges: [], incomingEdges: [], asset: null, signingRequests: [], signingRequestsPage: { items: [], total: 0, hasMore: false, nextCursor: null },
+        outgoingEdgesPage: { items: [], total: 0, hasMore: false }, incomingEdgesPage: { items: [], total: 0, hasMore: false }, authorship: null, createdByWorker: null, updatedByAgent: null,
         // Ruth's #2064 merge condition: #2189's updatedByUser re-reads the last editor by node id, so it is concealed too.
         updatedByUser: null });
       expect(out.commentSummary).toEqual({ comments: 0, openThreads: 0, oldestOpenThreadAt: null });

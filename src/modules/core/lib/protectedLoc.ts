@@ -74,6 +74,13 @@ export interface ProtectedLoc {
   /** The Channel row's id. Nullable only because a second source may return null again. */
   channelId: string | null;
   /**
+   * #8890: the chat root the Channel stands on. A chatbot chat's own surface exempts exactly the Channel of the chat root it
+   * writes ({@link assertLocWritable}'s `ownsChannelRoot`), never another Channel on the path.
+   */
+  chatRootNodeId: string | null;
+  /** #8890: a chatbot chat's Channel (`AGENT_CHAT`), not a team Channel. */
+  chatbot: boolean;
+  /**
    * Is the owning Channel still live? #1226 — a TOMBSTONED Channel keeps its
    * address RESERVED but stops blocking cleanup; see `CLEANUP_OPS`.
    */
@@ -96,16 +103,19 @@ export async function protectedLocsIn(db: ChannelReader, memoryId: string): Prom
   return channels.map(toProtectedLoc);
 }
 
-const CHANNEL_SELECT = { id: true, loc: true, name: true, deletedAt: true } as const;
+const CHANNEL_SELECT = { id: true, loc: true, name: true, deletedAt: true, kind: true, chatRootNodeId: true } as const;
 
-function toProtectedLoc(r: { id: string; loc: string; name: string; deletedAt: Date | null }): ProtectedLoc {
+function toProtectedLoc(r: { id: string; loc: string; name: string; deletedAt: Date | null; kind: string; chatRootNodeId: string }): ProtectedLoc {
   return {
     loc: r.loc,
     name: r.name,
     source: 'channel',
     channelId: r.id,
+    chatRootNodeId: r.chatRootNodeId,
+    chatbot: r.kind === 'AGENT_CHAT',
     live: r.deletedAt === null,
-    owner: 'createTeamChatMessage / `amalit team chat post`',
+    // #8890: a chatbot chat's messages are written by its turns, a team Channel's by its posts.
+    owner: r.kind === 'AGENT_CHAT' ? 'sendChatMessage / `amalit chat send`' : 'createTeamChatMessage / `amalit team chat post`',
   };
 }
 
@@ -265,6 +275,10 @@ export function protectedHoldsRow(entry: ProtectedLoc, loc: string, op: string):
  * it gets the rule of its author's memory.
  */
 export function protectedCoversForOp(entry: ProtectedLoc, loc: string, op: string): boolean {
+  // #8890: a deleted chat (`deleteChat`) stays restorable from the trash, as it was before it had a Channel: its deleted
+  // Channel does not hold the generic restore of its own rows. Every other op stays held, so nothing can occupy the address
+  // meanwhile; the chat's next turn makes the Channel live again with it (`withChatRootLock`). A team Channel is unchanged.
+  if (!entry.live && entry.chatbot && op === 'restore') return false;
   return releasesDeadChannelDescendants(entry, op)
     ? deadReservationCovers(entry, loc)
     : protectedLocCovers(entry, loc);
@@ -334,11 +348,17 @@ export async function assertLocWritable(
    * generic writer does — and nothing is skipped.
    */
   owns?: ProtectedSource,
+  /**
+   * #8890: the chat root whose own Channel this caller writes (a chatbot chat's turn): that one Channel's entry is skipped,
+   * every other entry (a team Channel on the path included) still refuses. Judged on the rows read here, under the caller's
+   * lock, so a Channel a concurrent transaction gave the same root is the caller's too.
+   */
+  ownsChannelRoot?: string,
 ): Promise<void> {
   const list = Array.isArray(locs) ? locs : [locs];
   if (list.length === 0) return;
   const all = await protectedLocsCovering(db, memoryId, list);
-  const protectedLocs = owns ? all.filter((p) => p.source !== owns) : all;
+  const protectedLocs = all.filter((p) => !(owns && p.source === owns) && !(ownsChannelRoot && p.chatRootNodeId === ownsChannelRoot));
   if (protectedLocs.length === 0) return;
   // #1226: a tombstoned Channel does not block cleanup of what it ORPHANED —
   // but it still reserves its own address and the path to it, because a hard

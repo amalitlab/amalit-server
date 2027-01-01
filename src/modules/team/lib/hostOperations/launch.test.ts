@@ -7,6 +7,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature
  * Scenarios of cor:agt:070:05 and :08.
  */
 
+import { LAUNCH_STATE_REFUSALS } from '../../../platform/api/graphql/schema/resolvers.mutation.session.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { randomBytes } from 'node:crypto';
@@ -325,6 +326,16 @@ describe('Holger #10775: anything that changed between issue and redemption refu
   it('the hold was released', async () => {
     const { opId, grant } = await collectedStart();
     await db.worker.update({ where: { id: kit.id }, data: { heldByUserId: null, heldAt: null } });
+    await expectRefused(opId, grant, 'LAUNCH_REFUSED');
+    expect((await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).heldByUserId).toBeNull();
+  });
+
+  it('hadron-internal#290: WORKER_RELEASED_BY_CALLER is a launch state refusal (it fails the start with its reason); the locked hold check refuses a launch first, so the entry is the second line', async () => {
+    expect(Object.keys(LAUNCH_STATE_REFUSALS)).toContain('WORKER_RELEASED_BY_CALLER');
+    expect(LAUNCH_STATE_REFUSALS.WORKER_RELEASED_BY_CALLER).toBeTruthy();
+    // And a launch for a name its holder's own record bars is a failed start, never a claim.
+    const { opId, grant } = await collectedStart();
+    await db.worker.update({ where: { id: kit.id }, data: { heldByUserId: null, heldAt: null, releasedByUserId: holder.id } });
     await expectRefused(opId, grant, 'LAUNCH_REFUSED');
     expect((await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).heldByUserId).toBeNull();
   });

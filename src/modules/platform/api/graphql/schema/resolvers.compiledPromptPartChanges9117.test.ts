@@ -36,8 +36,9 @@ async function revise(id: string, content: string) {
 
 /** A memory of an organisation the admin is no member of. */
 async function hiddenMemory() {
-  const org = (await db.organization.create({ data: { id: generateId(), name: 'other', urn: 'other' } })).id;
-  return db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'hidden', urn: 'other:hidden', organizationId: org } });
+  const slug = `other-${generateId()}`;
+  const org = (await db.organization.create({ data: { id: generateId(), name: slug, urn: slug } })).id;
+  return db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'hidden', urn: `${slug}:hidden`, organizationId: org } });
 }
 type Record9117 = Awaited<ReturnType<typeof db.compiledPromptRevision.findFirstOrThrow>>;
 /** Records are immutable, so a damaged or oversized one is a later revision's. */
@@ -51,6 +52,8 @@ async function laterRecord(nodeId: string, revNo: number, shape: (row: Record911
 /** The first record's parts with its include repeated until there are `count`. */
 const sized = (count: number) => (row: Record9117) => {
   const { occurrences } = row.provenance as { occurrences: Array<Record<string, unknown>> };
+  // The fixture compiles to three parts (the source and its two includes); `occurrences[1]` is the repeated include. A changed fixture fails here, not as an undefined spread.
+  expect(occurrences).toHaveLength(3);
   return { occurrenceCount: count, provenance: { version: 1, occurrences: Array.from({ length: count }, (_, order) =>
     ({ ...(order === 0 ? occurrences[0] : occurrences[1]), order })) } };
 };
@@ -133,8 +136,7 @@ describe('compiledPromptPartChanges (#9117)', () => {
   it('an include the caller cannot read is unknown, and the prompt is not unchanged', async () => {
     const f = await fixture();
     const { nodeId } = await f.compile();
-    const other = (await db.organization.create({ data: { id: generateId(), name: 'other', urn: 'other' } })).id;
-    const hidden = await db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'hidden', urn: 'other:hidden', organizationId: other } });
+    const hidden = await hiddenMemory();
     await db.node.update({ where: { id: f.rule.id }, data: { memoryId: hidden.id } });
     const answer = await one(f.admin, nodeId);
     expect(answer.change).toBe('UNKNOWN');
@@ -377,6 +379,16 @@ describe('compiledPromptPartChanges (#9117)', () => {
     const elsewhere = await db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'elsewhere', urn: 'pc-org:elsewhere', organizationId: orgId } });
     await db.nodeRevision.updateMany({ where: { nodeId: f.pinned.id, revNo: 1 }, data: { memoryId: elsewhere.id } });
     await expect(f.compile()).rejects.toMatchObject({ extensions: { code: 'BOOT_PROMPT_INCLUDE_UNAVAILABLE' } });
+    expect(changes(await one(f.admin, nodeId))[f.pinned.id]).toBe('CHANGED');
+  });
+
+  it('a pin whose snapshot is stored without its text is changed, never unchanged', async () => {
+    const f = await fixture();
+    const { nodeId } = await f.compile();
+    await revise(f.pinned.id, 'pinned moved on');
+    expect(changes(await one(f.admin, nodeId))[f.pinned.id]).toBe('UNCHANGED');
+    // The snapshot the pin names is still there, in the node's own memory, but holds no text: the compile cannot serve it.
+    await db.nodeRevision.updateMany({ where: { nodeId: f.pinned.id, revNo: 1 }, data: { content: null } });
     expect(changes(await one(f.admin, nodeId))[f.pinned.id]).toBe('CHANGED');
   });
 

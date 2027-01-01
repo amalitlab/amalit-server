@@ -56,7 +56,7 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: org.id, userId: target.id, role: 'CONTRIBUTOR' } });
 });
 
-const URN = 'hrn:org:org-179';
+const URN = 'ama:org:org-179';
 const CLOSED = (o: typeof org) => ({ id: o.id, urn: URN, name: 'Org 179', policy: null, githubInstallationId: null, githubAppId: null });
 const OPEN = (o: typeof org) => ({ id: o.id, urn: URN, name: 'Org 179', policy: { note: 'x' }, githubInstallationId: 1790, githubAppId: 'gh-179' });
 
@@ -111,19 +111,27 @@ describe('ImpersonationSession.organization, per producer (cor:acl:110:02 S3)', 
     type T = { kind: string; ofType?: T };
     const fields = (await ask(asUser(admin), '{ __type(name: "Organization") { fields { name args { name } type { kind ofType { kind ofType { kind ofType { kind } } } } } } }')).data.__type.fields as Array<{ name: string; args: unknown[]; type: T }>;
     const kinds = (t?: T): string[] => (t ? [t.kind, ...kinds(t.ofType)] : []);
-    const read = async (as: Context, f: { name: string; type: T }) => {
-      const sub = kinds(f.type).some((k) => k === 'OBJECT' || k === 'INTERFACE' || k === 'UNION') ? ' { __typename }' : '';
+    // #9342: a page of a list (`<list>Page`, its only arguments the page's limit and offset) is read as its total and rows.
+    const isPage = (f: { name: string; args: unknown[] }) => f.name.endsWith('Page') && f.args.length > 0;
+    const read = async (as: Context, f: { name: string; args: unknown[]; type: T }) => {
+      const sub = isPage(f) ? ' { total items { __typename } }'
+        : kinds(f.type).some((k) => k === 'OBJECT' || k === 'INTERFACE' || k === 'UNION') ? ' { __typename }' : '';
       return ask(as, `query($r: ID!) { impersonationSession(ref: $r) { organization { ${f.name}${sub} } } }`, { r: sessionId });
     };
     const CLOSED_SCALARS = new Set(['id', 'urn', 'name', 'createdAt', 'updatedAt', 'listedOnMarketplace']);
     // Not seeded here: each is closed by default for a closed organization (closedByDefault) and has its own pins (App access gate, exchange connections).
-    const UNSEEDED = new Set(['apps', 'exchangeConnections']);
+    // `renameServer` (amalit-server#8926) is null on an island and on the holder, so there is nothing to seed; its own pins are in orgAndRenameClaims.test.ts.
+    const UNSEEDED = new Set(['apps', 'appsPage', 'exchangeConnections', 'renameServer']);
     // #8588: `members` is no exception any more: the roster for the member, empty for the former member, like every other list.
     const names = fields.map((f) => f.name);
     expect(names.length).toBeGreaterThan(10);
     for (const u of UNSEEDED) expect(names, u).toContain(u);
-    for (const f of fields) expect(f.args, `${f.name} takes arguments: supply them here`).toEqual([]);
-    const emptyOf = (v: unknown) => v === null || v === false || (Array.isArray(v) && v.length === 0);
+    for (const f of fields) {
+      if (isPage(f)) expect(f.args, `${f.name}: a page takes its size arguments only`).toEqual([{ name: 'limit' }, { name: 'offset' }]);
+      else expect(f.args, `${f.name} takes arguments: supply them here`).toEqual([]);
+    }
+    const emptyOf = (v: unknown) => v === null || v === false || (Array.isArray(v) && v.length === 0)
+      || (typeof v === 'object' && (v as { total?: number }).total === 0 && ((v as { items?: unknown[] }).items ?? []).length === 0);
     const memberCtx = asUser(admin);
     const asMember = new Map<string, unknown>();
     for (const f of fields) {

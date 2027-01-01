@@ -133,10 +133,15 @@ export const RULES: Readonly<Record<string, Rule>> = {
   }),
   // #8885: a member is a person or a Worker of a kept Channel; a row whose person or Worker is gone goes with it.
   channel_members: need({ channel_id: 'channels', 'user_id?': 'full_users', 'worker_id?': 'workers' }),
+  // #6332: a chatbot's saved value stays with its App, its chat and kept memory; a value about a person stays only with that
+  // person's own data (a stub keeps nothing personal).
+  chatbot_values: need({ app_id: 'apps', 'channel_id?': 'channels', 'memory_id?': 'memories', 'user_id?': 'full_users' }),
 
   // Organizations and people
   org_members: need({ organization_id: 'organizations', user_id: 'full_users' }),
   app_members: need({ app_id: 'apps', user_id: 'full_users' }),
+  // internal#5: the completion ledger of the offline member split; it follows the person whose holdings it moved.
+  app_member_split_runs: sql('t.owner_user_id IN ({full_users})'),
   principals: sql(
     "t.kind = 'platform' OR t.id IN (SELECT principal_id FROM organizations WHERE id IN ({organizations})) ",
     'OR t.id IN (SELECT principal_id FROM users WHERE id IN ({full_users}))',
@@ -305,6 +310,15 @@ export const RULES: Readonly<Record<string, Rule>> = {
   secret_read_clients: 'none',
   secret_change_requests: 'none',
   stamp_signing_keys: 'none',
+  // What a server holds of its registry (amalit-server#8922) belongs to the server the copy came from.
+  registry_state: 'none',
+  registry_receipts: 'none',
+  registry_gone_names: 'none',
+  registry_claims: 'none',
+  registry_pending_links: 'none',
+  registry_used_link_ids: 'none',
+  registry_refused_links: 'none',
+  registry_link_targets: 'none',
   exchange_connections: 'none',
   connection_flows: 'none',
   connection_grants: 'none',
@@ -362,9 +376,13 @@ export const RULES: Readonly<Record<string, Rule>> = {
   user_merge_consents: 'none',
   user_deletion_audits: 'none',
   user_deletion_notices: 'none',
+  user_access_end_audits: 'none',
+  user_access_end_notices: 'none',
+  user_suspension_notices: 'none',
   agent_purge_audits: 'none',
   agent_clone_audits: 'none',
   rate_limit_policy_audits: 'none',
+  app_question_decider_audits: 'none', // #9576: the record of an App's default question deciders; a kept App starts its own
   rate_limit_buckets: 'none',
   rate_limit_manifests: 'none',
   quota_counters: 'none',

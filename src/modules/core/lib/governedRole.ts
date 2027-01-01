@@ -375,14 +375,33 @@ export interface GovernedState {
   isRunnable?: boolean | null;
 }
 
+/** #4676 F3: the modes of a node write (the one definition; `mayChangeGovernance` and the node writer both take it). */
+export type NodeWriteMode = 'create' | 'update' | 'upsert';
+
 /**
  * #1213 S2: input-driven participation in the bounded memory handshake, not an authorization decision.
  * Evaluate after role normalization and kind-generated signals, before any loc/node locks. Explicit null/false
  * clearing participates; omitted signals on an ordinary update preserve state and need no new governance key.
  * GovernedState and the completeness pin must grow together whenever another field can produce governance.
  */
-export function mayChangeGovernance(mode: string, input: GovernedState, ownsKind?: GovernedKind): boolean {
+export function mayChangeGovernance(mode: NodeWriteMode, input: GovernedState, ownsKind?: GovernedKind): boolean {
   return mode !== 'update' || ownsKind !== undefined || input.role !== undefined || input.isRunnable !== undefined;
+}
+
+
+/**
+ * #4676 F4 (cor:acl:130:02, #1213 S2): the ONE definition of a write's coordination set, the memories whose structure keys the write takes
+ * together: its own memory and the memory of every inline-edge endpoint, each once. The outer preflight (`nodeWriteCoordinationMemories`,
+ * before the caller's loc locks) and the writer (`writeNodeCoreRaw`, inside) both build the set here, so a later change to what counts as a
+ * member cannot reach one and miss the other.
+ */
+export function coordinationSetOf(memoryId: string, endpointMemoryIds: Iterable<string>): string[] {
+  return [...new Set([memoryId, ...endpointMemoryIds])];
+}
+
+/** #4676 F4: the members of `needed` that the caller's `declared` set does not hold (empty: the write stays inside its declared set). */
+export function outsideCoordinationSet(declared: readonly string[], needed: readonly string[]): string[] {
+  return needed.filter((id) => !declared.includes(id));
 }
 
 /**

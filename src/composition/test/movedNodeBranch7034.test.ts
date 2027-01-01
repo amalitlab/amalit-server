@@ -39,7 +39,7 @@ async function oldAddress(old: OldMemory, nodeId: string) {
     if (old === 'read by branch') await activeGrant({ memory: m.id, branch: 'elsewhere' });
   }
   await db.urnAlias.create({ data: { id: generateId(), urn: `${oldMemoryUrn}:was-here`, entityType: 'NODE' as const, entityId: nodeId, reason: 'RENAME' as const } });
-  return { oldUrn: `hrn:node:${oldMemoryUrn}:was-here`, missingUrn: `hrn:node:${oldMemoryUrn}:never-existed`, oldMemoryUrn };
+  return { oldUrn: `ama:node:${oldMemoryUrn}:was-here`, missingUrn: `ama:node:${oldMemoryUrn}:never-existed`, oldMemoryUrn };
 }
 
 /** The moved node `docs:api` of memory X, with a parent, a child, an edge out to and a link in from nodes outside the branch. */
@@ -58,7 +58,7 @@ async function world(old: OldMemory, setupGrant: (xId: string) => Promise<unknow
   return {
     ...old_,
     xId: x.id,
-    currentUrn: `hrn:node:${x.urn}:docs:api`,
+    currentUrn: `ama:node:${x.urn}:docs:api`,
     movedId: moved.id,
     outsideNames: [secret.id, other.id, 'n-other:secret', 'SECRET7034'],
   };
@@ -150,7 +150,7 @@ describe('#7034 amalit_get_node: a moved node inside a branch grant, by its old 
     const w = await world('gone', inBranch);
     const foreignMemory = await alicesMemory(); // no grant: the key cannot read it
     const foreign = await mk(foreignMemory.id, 'docs', 'foreign marker7034');
-    await db.urnAlias.create({ data: { id: generateId(), urn: w.oldUrn.replace('hrn:node:', ''), entityType: 'NODE' as const, entityId: foreign.id, reason: 'RENAME' as const } });
+    await db.urnAlias.create({ data: { id: generateId(), urn: w.oldUrn.replace('ama:node:', ''), entityType: 'NODE' as const, entityId: foreign.id, reason: 'RENAME' as const } });
     // The door refuses with the ambiguity error, which names neither claimant's content.
     const refusal = await get(w.oldUrn).then(() => null, (e: Error) => e);
     expect(refusal?.message).toMatch(/AMBIGUOUS_LEGACY_URN/);

@@ -9,6 +9,7 @@
  * exists (§8.5 / §12 item 7).
  */
 
+import { chatChannelRefusal } from '../../../lib/chatChannel.js';
 import { GraphQLError } from 'graphql';
 import type { Channel, Prisma } from '../../../../../generated/prisma/index.js';
 import {
@@ -34,6 +35,7 @@ import { lockPathForCreateUnder } from '../../../../core/lib/nodeSubtreeLock.js'
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
+import { removeValuesOfDeletedChat } from '../../../lib/chatDeletionValues.js';
 
 /**
  * A Channel row as a field resolver may receive it: the `channels` page
@@ -56,13 +58,20 @@ async function readableChannel(ctx: Context, ref: string): Promise<Channel | nul
 
 async function writableChannel(ctx: Context, ref: string): Promise<Channel> {
   const row = await readableChannel(ctx, ref);
-  if (!row) throw new GraphQLError('No match for channelRef.', { extensions: { code: 'NOT_FOUND' } });
+  const noMatch = () => new GraphQLError('No match for channelRef.', { extensions: { code: 'NOT_FOUND' } });
+  if (!row) throw noMatch();
   await requireMemoryWriteAccess(ctx, row.memoryId);
+  // #8890 (plan 5.1): a chatbot chat is changed only through its own surface (`deleteChat`, its turns).
+  if (row.kind !== 'CHAT') throw await chatChannelRefusal(ctx.db, row.id, ctx.userId, noMatch);
   return row;
 }
 
 export const channelQueries = {
-  channel: async (_: unknown, { ref }: { ref: string }, ctx: Context) => readableChannel(ctx, ref),
+  // #8890: a team Channel only; a chatbot chat reads through `chatHistory`.
+  channel: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
+    const row = await readableChannel(ctx, ref);
+    return row?.kind === 'CHAT' ? row : null;
+  },
 
   channels: async (
     _: unknown,
@@ -206,6 +215,8 @@ export const channelMutations = {
         data: { deletedAt: now, deletedBy: ctx.userId ?? null },
       });
       await tx.app.updateMany({ where: { defaultChannelId: row.id }, data: { defaultChannelId: null } });
+      // #6332 A4 (item 12): the values the chat saved for itself go for good with it.
+      await removeValuesOfDeletedChat(tx, row.id);
     });
     return true;
   },

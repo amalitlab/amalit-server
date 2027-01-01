@@ -155,7 +155,8 @@ async function waitingOnly(db: DbClient, appId: string, statuses: Map<string, Wo
     const open = tasks.filter((t) => t.assigneeWorkerId === workerId);
     if (open.length === 0 || !open.every((t) => t.blocked || waitingInEffect(t, now))) continue;
     // #8679: a check, or a post through the worker's own live session (`last_responded_at`, written only for that post), answers.
-    const check = await db.channelMember.aggregate({ where: { workerId }, _max: { lastCheckedAt: true, lastRespondedAt: true } });
+    // #8890: a team Channel's check or post; a chatbot chat's seat answers no team wake.
+    const check = await db.channelMember.aggregate({ where: { workerId, channel: { kind: 'CHAT' } }, _max: { lastCheckedAt: true, lastRespondedAt: true } });
     const since = new Date(Math.max(check._max.lastCheckedAt?.getTime() ?? 0, check._max.lastRespondedAt?.getTime() ?? 0, status.resumedAt?.getTime() ?? 0));
     const unanswered = await db.workerWakeAck.findFirst({
       where: { workerId, ackedAt: { gt: since, lt: new Date(now.getTime() - OVERDUE_SLACK_MS) } },

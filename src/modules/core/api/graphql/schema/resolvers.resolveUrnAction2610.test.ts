@@ -1,5 +1,5 @@
 /**
- * Pins for hadron-server#2610 — the `hrn:eventcode:<root>:<agent-slug>:<code>`
+ * Pins for hadron-server#2610 — the `ama:eventcode:<root>:<agent-slug>:<code>`
  * URN kind on Query.resolveUrn (the CHECKED contract: Vera's Proposed cor:urn:010:01
  * amendment, issue comment 6447611964; Patrick's live-code attach; Xenophon's gate
  * receipt 2026-10-27). Written red-first against the contract while the lib built;
@@ -48,7 +48,7 @@ let childAgent: { id: string; urn: string };
 let childMemoryId: string;
 
 const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
-const actionUrn = (agentUrn: string, code: string) => `hrn:eventcode:${agentUrn}:${code}`;
+const actionUrn = (agentUrn: string, code: string) => `ama:eventcode:${agentUrn}:${code}`;
 const resolve = (c: Context, urn: string) => resolvers.Query.resolveUrn({}, { urn }, c);
 
 async function node(memoryId: string, loc: string, extra: Record<string, unknown> = {}) {

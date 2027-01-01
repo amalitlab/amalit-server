@@ -11,6 +11,7 @@
  * | `auth.erasePersonOwnedData` | `core`'s own part of `platform`'s filler: collect the file keys of the person's memories, delete the memories; return the purge of the files | `platform`'s filler deletes the person's Apps, runs and Agents first, and calls `core` for the memories. A filler that did nothing would report the person erased and keep their memories |
  * | `auth.erasePersonMemberships` | `core`'s own part again: the person's memory shares and memberships, then their configuration templates | as above: `platform`'s filler calls these two of `core` between its own tables |
  * | `auth.ownerLedgerSnapshotFresh`, `detachOwnerFromLedger` (the credit ledger, `billing`), `releasePersonHoldsAndSessions`, `erasePersonConnections`, `deleteOwnerSecrets`, `endPersonGrants`, `removeOrganizationChatTools`, `removeOrganizationAgentMemoryLinks`, `endDepartedMemberGrants`, `personAccessReduced` (`platform`) | nothing to do | the tables they write belong to modules this server lacks, and are empty: the record of installed modules (`auth/lib/installedModules.ts`) refuses this server on a database that a server with those modules has used |
+ * | `auth.erasePersonChatbotValues` | `{ removed: 0 }` | no `platform`, so no table of chatbot values to erase from (amalit-server#6332) |
  * | `auth.checkWorkerSessionCredential` | not live, reason `unknown` (the answer `auth/needs.ts` names for a server without worker sessions) | there are no worker sessions; the credential is refused as any unknown key is |
  * | `auth.workerSessionCredentialLiveInTx` | `false` | it is asked only for a credential the token step accepted, which never happens here; `false` refuses, never admits |
  * | `core.beforeMemoryRemoved`, `core.beforeMemoryReconfigured` | nothing | nothing holds a memory: the question logs are `platform`'s |
@@ -44,6 +45,7 @@ import {
   memoryOnlyEncryptedOnPromotion,
   memoryOnlyEncryptionHeldBack,
   memoryOnlyNodeEncrypted,
+  memoryOnlyRowsEncrypted,
   memoryOnlyVisibilityChanged,
   memoryOnlyChannelsOfMemory,
 } from '../memoryOnlyMemoryChanges.js';
@@ -105,11 +107,12 @@ export function provideMemoryOnlyAnswers(parts: MemoryOnlyParts): void {
   // `auth`, deleting an owner, in the order of a person's erasure (`auth/needs.ts`).
   authNeeds.provide('ownerLedgerSnapshotFresh', p, nothingToDo);
   // No `fed` here, so no registry rows (amalit-server#8921). The optional registry slots keep their island defaults.
-  authNeeds.provide('erasePersonRegistryRows', p, nothingToDo);
+  authNeeds.provide('erasePersonRegistryRows', p, async () => ({ linkedServers: [], hadReceipt: false }));
   authNeeds.provide('erasePersonOwnedData', p, memoryOnlyErasePersonOwnedData(parts.erasure));
   authNeeds.provide('releasePersonHoldsAndSessions', p, nothingToDo);
   authNeeds.provide('erasePersonConnections', p, nothingAfterCommit);
   authNeeds.provide('erasePersonMemberships', p, memoryOnlyErasePersonMemberships(parts.erasure));
+  authNeeds.provide('erasePersonChatbotValues', p, async () => ({ removed: 0 }));
   authNeeds.provide('deleteOwnerSecrets', p, nothingToDo);
   authNeeds.provide('detachOwnerFromLedger', p, nothingToDo);
   authNeeds.provide('endPersonGrants', p, nothingToDo);
@@ -132,6 +135,7 @@ export function provideMemoryOnlyAnswers(parts: MemoryOnlyParts): void {
   coreNeeds.provide('memoryGitFields', p, memoryOnlyGitFields);
   coreNeeds.provide('memoryEncryptedOnPromotion', p, memoryOnlyEncryptedOnPromotion);
   coreNeeds.provide('memoryNodeEncrypted', p, memoryOnlyNodeEncrypted);
+  coreNeeds.provide('memoryRowsEncrypted', p, memoryOnlyRowsEncrypted);
   coreNeeds.provide('memoryEncryptionHeldBack', p, memoryOnlyEncryptionHeldBack);
   coreNeeds.provide('beforeMemoryVisibilityChange', p, memoryOnlyBeforeVisibilityChange);
   coreNeeds.provide('memoryVisibilityChanged', p, memoryOnlyVisibilityChanged);

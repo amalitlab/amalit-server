@@ -6,7 +6,7 @@
  *      v1 double-colon row (never the stored spelling);
  *   3  an unset or malformed origin is null; no localhost guess;
  *   4  a stored value whose emission throws (the raw bare value is served as `urn`) is null, not a link;
- *   4b an unrenderable stored value that itself starts with `hrn:` (the raw fallback looks canonical) is null too;
+ *   4b an unrenderable stored value that itself starts with `ama:` (the raw fallback looks canonical) is null too;
  *   5  a urn holding a character a link cannot carry is null; an empty or missing urn is null, never an empty string;
  *   6  through the GraphQL executor, a member reads each kind's link and an outsider gets no row (the existing read gate answers first; the field reads nothing itself).
  */
@@ -46,7 +46,7 @@ describe.each(KINDS)('#2309 %s.portalUrl', (kind) => {
     ['a v1 double-colon row', 'acme.com::dev'],
   ])('is <origin>/app/u/<the urn field> for %s, never the stored spelling', (_label, stored) => {
     const urn = field(kind, 'urn')({ urn: stored }) as string;
-    expect(urn.startsWith('hrn:')).toBe(true);
+    expect(urn.startsWith('ama:')).toBe(true);
     expect(field(kind, 'portalUrl')({ urn: stored })).toBe(`${ORIGIN}/app/u/${urn}`);
     expect(field(kind, 'portalUrl')({ urn: stored })).not.toContain(`/app/u/${stored}`);
   });
@@ -62,7 +62,7 @@ describe.each(KINDS)('#2309 %s.portalUrl', (kind) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       const stored = 'acme.com:::';
-      expect((field(kind, 'urn')({ urn: stored }) as string).startsWith('hrn:')).toBe(false); // the fixture is the distinct condition
+      expect((field(kind, 'urn')({ urn: stored }) as string).startsWith('ama:')).toBe(false); // the fixture is the distinct condition
       expect(field(kind, 'portalUrl')({ urn: stored })).toBeNull();
     } finally { warn.mockRestore(); }
   });
@@ -70,7 +70,7 @@ describe.each(KINDS)('#2309 %s.portalUrl', (kind) => {
   it('is null when the unrenderable stored value itself starts with hrn: (the raw fallback looks canonical)', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
-      for (const stored of ['hrn:app:acme.com:::', 'hrn:mem:acme.com:::', 'hrn:agent:acme.com:::']) {
+      for (const stored of ['ama:app:acme.com:::', 'ama:mem:acme.com:::', 'ama:agent:acme.com:::']) {
         // The fixture is the distinct condition: the urn field serves the raw value, which starts with the canonical prefix.
         expect(field(kind, 'urn')({ urn: stored })).toBe(stored);
         expect(field(kind, 'portalUrl')({ urn: stored }), stored).toBeNull();
@@ -117,7 +117,7 @@ describe('#2309 read gate, through the GraphQL executor', () => {
         const seen = await run(query, ref, member.id);
         expect(seen.errors, kind).toBeUndefined();
         const row = seen.data![q]!;
-        expect(row.urn.startsWith('hrn:'), kind).toBe(true);
+        expect(row.urn.startsWith('ama:'), kind).toBe(true);
         expect(row.portalUrl, kind).toBe(`${ORIGIN}/app/u/${row.urn}`);
         // Selecting portalUrl ALONE (no urn in the selection) still yields the link, because the
         // parent row carries urn whatever the selection is (the urn field itself is `String!` and throws on a parent without it).

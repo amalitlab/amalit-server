@@ -217,7 +217,7 @@ describe('#1300/#1307 — edges for a global-READER org OWNER, over HTTP', () =>
     });
 
     it('an outsider learns nothing about existence: an existing ref answers exactly like a missing one', async () => {
-      const missingNode = `hrn:node:${memUrn.replace(/^hrn:mem:/, '')}:n:nope`;
+      const missingNode = `hrn:node:${memUrn.replace(/^(?:ama|hrn):mem:/, '')}:n:nope`;
       const missingEdge = 'hrn:edge:nowhere.example:m:n:rel:n';
       const k = key.outsider!;
       // The message and `extensions.ref` echo the ref the caller SENT, so that part differs by

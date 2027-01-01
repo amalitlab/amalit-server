@@ -3,21 +3,31 @@
  * is the first import of every stand-alone script (through `composition/hooks.ts`), so it loads no client, job or
  * resolver.
  *
- * `fed` holds no tables yet, so every slot but `registryMode` answers as an island does. The later slices of the
- * registry epic (amalitlab/amalit-registry#1, Part C) replace those answers.
+ * The later slices of the registry epic (amalitlab/amalit-registry#1, Part C) replace the answers that are still an island's.
  */
 import { authNeeds } from '../auth/needs.js';
-import { activeRegistryConfig } from './lib/registryConfig.js';
+import { erasePersonRegistryRows } from './lib/erasePersonRegistryRows.js';
+import { registrySourceUnlinked } from './lib/registrySourceUnlinked.js';
+import { activeRegistryConfig } from '../../shared/lib/registryConfig.js';
+import { provideRootClaimSlots } from './lib/rootClaims.js';
+import { FEED_SILENCE_SECONDS, registryStateAges } from './lib/registryState.js';
+import { registryRowsWithoutSettings } from './lib/registryBootCheck.js';
 
 export function fillFedSlots(): void {
   authNeeds.provide('registryMode', 'fed', () => (activeRegistryConfig() ? 'registry' : 'island'));
-  // Does not look at the settings: a server that lost them still holds what it recorded while it had them.
-  authNeeds.provide('erasePersonRegistryRows', 'fed', async () => {});
-  authNeeds.provide('reserveRoot', 'fed', async () => null);
-  authNeeds.provide('confirmRootInTx', 'fed', async () => {});
-  authNeeds.provide('reportRoot', 'fed', async () => {});
-  authNeeds.provide('releaseRoot', 'fed', async () => {});
-  authNeeds.provide('rootHolderServer', 'fed', async () => null);
-  authNeeds.provide('registryFeedSilent', 'fed', async () => false);
+  // Neither looks at whether the server has joined: a server that lost its settings still holds what it recorded.
+  authNeeds.provide('erasePersonRegistryRows', 'fed', erasePersonRegistryRows);
+  authNeeds.provide('registrySourceUnlinked', 'fed', registrySourceUnlinked);
+  // amalit-server#8924: the four slots through which a sign-up claims its name. Each does nothing for a null reservation, and `auth`
+  // asks `reserveRoot` only when `registryMode` answers registry.
+  provideRootClaimSlots();
+  // amalit-server#8929: no word for 15 minutes (or never). Reads the database only: no registry call.
+  authNeeds.provide('registryFeedSilent', 'fed', async (db) => {
+    if (!activeRegistryConfig()) return false;
+    const { wordAgeSeconds } = await registryStateAges(db);
+    return wordAgeSeconds === null || wordAgeSeconds > FEED_SILENCE_SECONDS;
+  });
   authNeeds.provide('accountLinkedServers', 'fed', async () => []);
+  // amalit-server#8925: a host script that writes a name asks this first.
+  authNeeds.provide('registryRowsWithoutSettings', 'fed', (db) => registryRowsWithoutSettings(db));
 }

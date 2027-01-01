@@ -15,6 +15,7 @@ import { Client } from 'pg';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
+import { EXPIRY_MARGIN_SECONDS, EXPIRY_WAIT_BUDGET_MS } from '../../../../shared/test/expiryWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
 import { DB_NOW, dbNowPlus, dropTestActions, insertGrant, seedWorld, type World } from '../grantFixtures3668.js';
@@ -132,15 +133,10 @@ async function waitPastExpiry(grantId: string): Promise<void> {
   }
   throw new Error('the grant never expired');
 }
-/**
- * The own budget of a test that waits out a 4 s DB-clock expiry (#9229): the 4 s is the setup margin the wait note above
- * protects, so it stays, and the 5 s default would leave the work either side of the wait only about 1 s.
- */
-const EXPIRY_WAIT_BUDGET_MS = 15_000;
 
 describe('the activation arm refuses on its own, whatever path writes', () => {
   it('a grant past its expiry by the DB clock', async () => {
-    const { g, s } = await signed({ expires_at: dbNowPlus('4 seconds') });
+    const { g, s } = await signed({ expires_at: dbNowPlus(`${EXPIRY_MARGIN_SECONDS} seconds`) });
     await waitPastExpiry(g);
     await refused(activate(g, s), /append-only|activat/);
     const [row] = await query<{ activated_at: Date | null }>('SELECT activated_at FROM grants WHERE id = $1', g);

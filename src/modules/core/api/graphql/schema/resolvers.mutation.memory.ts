@@ -1,7 +1,8 @@
 import { isUndeletableSystemMemory, requireMemoryDeleteAccess, undeletableSystemMemoryError } from './resolvers.memoryDeleteAccess.js';
 import {
-  askBeforeVisibilityChange, encryptAboveForNode, encryptAboveOnPromotion, refuseHeldBackEncryption, visibilityChangedInTransaction,
+  askBeforeVisibilityChange, encryptAboveForNode, encryptAboveOnPromotion, encryptAboveRows, refuseHeldBackEncryption, visibilityChangedInTransaction,
 } from '../../../lib/memoryChangeHooks.js';
+import { findUnsplitAppMemberHolding, lockAppMemberHolding, lockAppMemberHoldingUser } from '../../../lib/appMemberHolding.js';
 // memoryMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
 import { ownerLimitCaller } from '../../../../auth/lib/ownerLimits/nodes.js';
@@ -17,7 +18,8 @@ import { mintMemoryUrnV2 } from '../../../lib/mintMemoryUrnV2.js';
 import { isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../lib/derivedSlug.js';
 import { isUniqueViolationOn } from '../../../../auth/auth/userProvision.js';
 import { memoryTakenAmong } from '../../../lib/memorySlugProbes.js';
-import { generateUniqueHandle, ensureUserHandle, userHandleRoot } from '../../../../auth/lib/userHandle.js';
+import { ensureUserHandle, userHandleRoot } from '../../../../auth/lib/userHandle.js';
+import { reserveGeneratedHandle, withClaimedRoot } from '../../../../auth/lib/registry/claimedRoot.js';
 import { ensureUserPrincipal } from '../../../../auth/lib/principal/mintPrincipal.js';
 import {
   ensureCurrentNodeRevisionInTransaction,
@@ -39,6 +41,7 @@ import {
   MemoryNotFoundForShareError,
   MemoryShareGranteeMissingError,
   CrossOrgShareNotAllowedError,
+  EncryptedMemoryNotShareableError,
 } from '../../../controller/operations/createMemoryShare.js';
 import { cloneMemoryGraph } from '../../../controller/operations/cloneMemory.js';
 import { OWN_READ_REFUSAL, readsInOwnRight, requireOwnRead } from '../../../lib/auth/ownRead.js';
@@ -86,6 +89,7 @@ import {
 } from '../../../../../shared/lib/requestOperationKey.js';
 import { getRequestKey, requestKeyStorage, takeRequestFirstEncryption } from '../../../lib/requestKeys.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
+import { actsAsThemselves } from '../../../lib/auth/granteeShareAccess.js';
 import {
   generateKdfSalt,
   deriveDataKeyFromPassphrase,
@@ -134,7 +138,7 @@ import { PendingEdgeCountRepairs } from '../../../lib/pendingEdgePromotion.js';
 import { assertMemoryMayBeReconfigured } from '../../../lib/memoryReconfiguration.js';
 import { type InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { validateMemorySchema, MemorySchemaError } from '../../../lib/memorySchema.js';
-import { assertMemoryGitFieldsMayBeStored } from '../../../lib/memoryGitFields.js';
+import { assertMemoryGitFieldsMayBeStored, hasGitMirrorBinding } from '../../../lib/memoryGitFields.js';
 import {
   ALL_NODE_MERGE_FIELDS,
   type NodeMergeField,
@@ -358,6 +362,19 @@ async function requireOwnCloneClaim(ctx: Context, client: Context['db'] | Prisma
 /** A memory slug a client may not supply: one that starts with a scheme or a URN type word, or holds a `::` separator. */
 const PREFIXED_OR_HIERARCHICAL_SLUG = new RegExp(`^(?:${ANY_SCHEME_PATTERN}|memory|agent|app|node|org):|::`);
 
+
+/** #6909 (cor:sec:040:02): the classes that may be encrypted. QON A supersedes D-2026-07-06-B's private-only rule. */
+const isEncryptableClass = (memoryClass: string): boolean => memoryClass === 'private' || memoryClass === 'personal';
+/** #6909: only the owner acting as themselves encrypts a `personal` memory (the caller its key is served to). */
+const PERSONAL_ENCRYPT_REFUSAL = 'Only the owner, signed in as themselves, may encrypt a personal memory.';
+const ENCRYPTABLE_CLASS_REFUSAL = "Only class='private' or class='personal' memories support encryption (cor:sec:040:02).";
+
+/** #6909: no Git mirror binding is attached to an encrypted `personal` memory (it would never be cleaned). */
+const encryptedMirrorRefusal = () => new GraphQLError(
+  'An encrypted personal memory takes no Git mirror binding: the mirror would hold its content in plaintext.',
+  { extensions: { code: 'BAD_USER_INPUT', reason: 'MEMORY_ENCRYPTED' } },
+);
+
 export const memoryMutations = {
     mergeMemories: async (
       _: unknown,
@@ -516,6 +533,7 @@ export const memoryMutations = {
         throw withPartialMerge(e, {
           applied: true,
           relocated: merged.relocatedCount,
+          channelsMoved: merged.channelsMovedCount,
           folded: merged.foldedCount,
           edgesMoved: merged.edgesMovedCount,
           edgesDropped: merged.edgesDroppedCount,
@@ -1174,6 +1192,11 @@ export const memoryMutations = {
         // concurrent attach and log creation cannot both succeed. #6153: the
         // module that holds such a memory answers, through `core`'s register.
         if (source != null) await assertMemoryMayBeReconfigured(tx, id, 'git-mirror');
+        // #6909 (Riana's plan condition 3): the reciprocal of encryptMemory's mirror refusal, under the same row lock, so an
+        // encryption and a binding never both succeed on a `personal` memory.
+        if ((source != null || readBranch != null || writeBranch != null) && lockedMemory.class === 'personal' && lockedMemory.isEncrypted) {
+          throw encryptedMirrorRefusal();
+        }
         if (newUrn !== undefined && newUrn !== lockedRow?.urn) {
           // #2822 (QIH = A, hrn:node:hadronmemory.com:specs:cor:dmo:010:04): a rename takes over the address of a soft-deleted
           // memory exactly as create, clone and move do (same predicate, same authority, same #1468 refusal for a held
@@ -1855,12 +1878,16 @@ export const memoryMutations = {
       await concealUnreadableDenial(ctx, id, ref, () => requireMemoryManageAccess(ctx, memory));
       const encrypted = encryptToken(token);
       return ctx.db.$transaction(async (tx) => {
-        // A transfer must not land between the manage gate and the token write.
+        // A transfer must not land between the manage gate and the token write. #9384: and an encryption, which takes this
+        // lock too: the class and `isEncrypted` below are read after it, so a token and an encryption never both land on a
+        // personal memory, in either order (`encryptedPersonalHardening9384.test.ts`, (c)).
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${id} FOR UPDATE`;
         const current = await tx.memory.findUniqueOrThrow({ where: { id } });
         if (current.deletedAt) throw new MemoryNotFoundError(ref);
         const txCtx = withoutRequestCaches(ctx, tx);
         await concealUnreadableDenial(txCtx, id, ref, () => requireMemoryManageAccess(txCtx, current));
+        // #6909: a token is part of a mirror binding (`hasGitMirrorBinding`): none on an encrypted `personal` memory.
+        if (current.class === 'personal' && current.isEncrypted) throw encryptedMirrorRefusal();
         return tx.memory.update({
           where: { id },
           data: {
@@ -2123,20 +2150,27 @@ export const memoryMutations = {
         // Handle is NOT NULL (spec 047). This magic-link-provisioned app
         // end-user gets a RANDOM handle — addressed by (externalAppId,
         // externalId), not by handle.
-        const appUserHandle = await generateUniqueHandle(ctx.db);
-        user = await ctx.db.$transaction(async (tx) => {
-          const u = await tx.user.create({
-            data: {
-              externalAppId: ctx.appId,
-              externalId: externalUserId,
-              identityProvider: 'APP',
-              handle: appUserHandle,
-              createdBy: ctx.appId,
-            },
-          });
-          await ensureUserPrincipal(tx, u); // #692: pool principal
-          return u;
-        });
+        // amalit-server#8925 (S3c): the random handle is reserved at the registry too, and the transaction confirms it as its last
+        // statement (a no-op on an island). App users are claimed as they are (P-26): no temporary handle.
+        const appUserClaim = await reserveGeneratedHandle(ctx.db, {});
+        user = await withClaimedRoot(
+          ctx.db,
+          appUserClaim,
+          async (tx, claimed) => {
+            const u = await tx.user.create({
+              data: {
+                externalAppId: ctx.appId,
+                externalId: externalUserId,
+                identityProvider: 'APP',
+                handle: claimed.name,
+                createdBy: ctx.appId,
+              },
+            });
+            const principalId = await ensureUserPrincipal(tx, u); // #692: pool principal
+            return { value: u, minted: principalId ? { kind: 'user' as const, userId: u.id, principalId } : null };
+          },
+          { regenerate: () => reserveGeneratedHandle(ctx.db, {}) },
+        );
       }
 
       // Rewrite the URN from anon → user
@@ -2176,6 +2210,19 @@ export const memoryMutations = {
         // inheriting Prisma's five-second default. This is not a node limit
         // or an end-to-end latency guarantee (completion runs after commit).
         const rootedUnderUser = await ctx.db.$transaction(async (tx) => {
+          // Same user then pair fence as first-use provisioning and offline
+          // split: exactly one canonical result may claim this owner/App.
+          await lockAppMemberHoldingUser(tx, user.id);
+          await lockAppMemberHolding(tx, ctx.appId!, user.id);
+          const canonical=await tx.memory.findFirst({where:{appId:ctx.appId,userId:user.id,appMemberHolding:true,deletedAt:null},select:{id:true}});
+          if(canonical)throw new GraphQLError('The member already has a canonical holding.',{extensions:{code:'APP_MEMBER_HOLDING_EXISTS'}});
+          // #8859 D2 (QAPM = B): an unmarked App-scoped holding of this user waits for the offline split, as `startChat` does. Judged
+          // under the user lock the split takes, before the first write of the promotion.
+          if (await findUnsplitAppMemberHolding(tx, user.id)) {
+            throw new GraphQLError('The member holding requires an operator-reviewed split before use.', {
+              extensions: { code: 'APP_MEMBER_HOLDING_MIGRATION_REQUIRED' },
+            });
+          }
           // #5671: the user row first (the handle rename locks the user, then its memories). Held to commit, so the
           // handle the URN is minted under cannot be renamed, nor the user deleted, underneath the claim.
           const [owner] = await tx.$queryRaw<Array<{ handle: string; principal_id: string | null }>>`
@@ -2253,6 +2300,14 @@ export const memoryMutations = {
               scanFinished: true, progressCommitted: false,
             });
           }
+          // #6332 A4 (`memoryRowsEncrypted`): the rows of the modules above that belong to no node are sealed in this same
+          // transaction. One held back refuses the whole promotion with the content-free ENCRYPTION_INCOMPLETE (a count is
+          // all that is answered), and the throw rolls everything back.
+          if ((await encryptAboveRows(tx, resolvedMemoryId, key)) > 0) {
+            throw new GraphQLError('Encryption of the memory is incomplete; retry completion.', {
+              extensions: { code: 'ENCRYPTION_INCOMPLETE', memoryId: resolvedMemoryId },
+            });
+          }
           // #5671 (hrn:node:hadronmemory.com:specs:cor:urn:010:01): a user's private memory is addressed under the
           // user's handle. A stored handle that cannot be a root keeps the organization's, so no sign-up is refused.
           const userRoot = await userHandleRoot(tx, { handle: owner.handle, principalId: owner.principal_id });
@@ -2283,6 +2338,7 @@ export const memoryMutations = {
             UPDATE memories SET urn = ${newUrn}, created_by = ${user.id},
               anonymous_expires_at = NULL, is_encrypted = true,
               key_verifier = ${makeKeyVerifier(key)}, class = 'private', user_id = ${user.id},
+              app_member_holding = true,
               updated_by = ${ctx.appId}, updated_at = (clock_timestamp() AT TIME ZONE 'UTC')
             WHERE id = ${resolvedMemoryId} AND is_encrypted = false AND key_verifier IS NULL
               AND urn = ${memory.urn} AND user_id IS NULL
@@ -2392,19 +2448,21 @@ export const memoryMutations = {
             extensions: { code: 'FORBIDDEN' },
           });
         }
+        // #6909 (cor:sec:040:02): a `personal` memory's key is served only to its owner acting as themselves, so only they
+        // encrypt it: an App key carrying the owner's session, a run, a Worker session or an impersonation is refused,
+        // as it would be refused the key it set.
+        if (memory.class === 'personal' && !actsAsThemselves(ctx)) {
+          throw new GraphQLError(PERSONAL_ENCRYPT_REFUSAL, { extensions: { code: 'FORBIDDEN' } });
+        }
       });
-      // Class gate (D-2026-07-06-B, #516 resolved): 'private' is the ONLY
-      // encryptable class — no exceptions. Tier 2.5's SECRET-mode memories are
-      // now born class='private' (resolvers.mutation.session.ts) and the anon→
-      // registered encrypted promotion lands 'private' (linkMemoryToUser), so
-      // the pre-041 'personal' grandfather is retired and the platform has ONE
-      // answer to "which classes encrypt?".
-      const classAllowed = memory.class === 'private';
-      if (!classAllowed) {
-        throw new GraphQLError(
-          "Only class='private' memories support encryption (D-2026-07-06-B).",
-          { extensions: { code: 'BAD_USER_INPUT', memoryClass: memory.class } },
-        );
+      // Class gate (cor:sec:040:02): only `private` and `personal` encrypt. #6909 part 1: Holger's QON A (2026-12-16,
+      // D-2026-12-16-R8) SUPERSEDES D-2026-07-06-B's "'private' is the ONLY encryptable class": a `personal` memory may be
+      // encrypted again. Do not restore the private-only rule from the old decision. The classes with an audience
+      // (`knowledge`, `group`, `app`, `system`) stay refused. Session start with a key and `linkMemoryToUser` still birth
+      // `private`, and the owning App's completion (`appCompletionOnly`) stays `private`-only: it finishes only what an
+      // App itself birthed encrypted.
+      if (!isEncryptableClass(memory.class)) {
+        throw new GraphQLError(ENCRYPTABLE_CLASS_REFUSAL, { extensions: { code: 'BAD_USER_INPUT', memoryClass: memory.class } });
       }
       // #1434: an encryption interrupted after the flip, or completed before
       // historical revisions were included, may leave plaintext rows behind.
@@ -2499,9 +2557,29 @@ export const memoryMutations = {
               });
             }
           });
-          if (current.class !== 'private') {
-            throw new GraphQLError("Only class='private' memories support encryption (D-2026-07-06-B).", {
-              extensions: { code: 'BAD_USER_INPUT', memoryClass: current.class },
+          if (!isEncryptableClass(current.class)) {
+            throw new GraphQLError(ENCRYPTABLE_CLASS_REFUSAL, { extensions: { code: 'BAD_USER_INPUT', memoryClass: current.class } });
+          }
+          // #6909: the first gate judged the class read before this lock; a transfer that made the memory `personal` since
+          // is seen here, so only the owner acting as themselves sets a personal memory's key.
+          if (current.class === 'personal' && !actsAsThemselves(ctx)) {
+            throw new GraphQLError(PERSONAL_ENCRYPT_REFUSAL, { extensions: { code: 'FORBIDDEN' } });
+          }
+          // #6909 part 1 (QAMG, confirmed 2026-12-28): no share reaches an encrypted memory until the first kind of
+          // encrypted share is built. Judged under this row's FOR UPDATE, which conflicts with the FOR SHARE the share doors
+          // hold while they write, so a share and an encryption never both succeed, in either order. Any share row counts,
+          // an ended one too: its owner can renew it.
+          if (await tx.memoryShare.count({ where: { memoryId: resolvedMemoryId } }) > 0) {
+            throw new GraphQLError('Remove the shares of this memory before encrypting it: an encrypted memory is not shared yet.', {
+              extensions: { code: 'MEMORY_HAS_SHARES' },
+            });
+          }
+          // #6909 (Riana's plan review, P2-4 and condition 3): a Git mirror keeps the plaintext it already pushed, and every
+          // Git path refuses an encrypted memory, so nothing would ever remove it. A `personal` memory is not encrypted
+          // while it has a mirror binding; judged under this lock, which the binding's writer (`updateMemory`) also takes.
+          if (current.class === 'personal' && hasGitMirrorBinding(current)) {
+            throw new GraphQLError('Remove the Git mirror binding of this memory before encrypting it: the mirror keeps what it already pushed.', {
+              extensions: { code: 'MEMORY_HAS_GIT_MIRROR' },
             });
           }
           // #1641 §5.4 (Q5) — reciprocal to createQuestionLog's refusal: a
@@ -2540,8 +2618,12 @@ export const memoryMutations = {
                 current.class === 'private' && current.isEncrypted))) {
             throw new GraphQLError('Only the memory owner may encrypt it.', { extensions: { code: 'FORBIDDEN' } });
           }
+          // #6909: a completion of a memory encrypted while `private` converts nothing once a transfer made it `personal`.
+          if (current.class === 'personal' && !actsAsThemselves(ctx)) {
+            throw new GraphQLError(PERSONAL_ENCRYPT_REFUSAL, { extensions: { code: 'FORBIDDEN' } });
+          }
         });
-        if (!current || current.class !== 'private' || !current.isEncrypted || !current.keyVerifier ||
+        if (!current || !isEncryptableClass(current.class) || !current.isEncrypted || !current.keyVerifier ||
             !verifyDataKey(current.keyVerifier, key)) {
           throw new GraphQLError('Memory encryption state changed; retry with its current key.', {
             extensions: { code: 'BAD_UNLOCK_INPUT', memoryId: resolvedMemoryId },
@@ -2754,6 +2836,20 @@ export const memoryMutations = {
           extensions: { code: 'ENCRYPTION_INCOMPLETE', memoryId: resolvedMemoryId },
         });
       }
+      // #6332 A4 (`memoryRowsEncrypted`, issue comments 8188195945 and 8188217037): asked once, after the flag flipped and
+      // the passes above, before the held-back refusal, under the memory row FOR SHARE with authority and key checked again.
+      // A turn that read the flag unset committed before the flip and is sealed here; a turn after it seals its own write.
+      // A row it held back keeps the encryption from completing: the existing content-free ENCRYPTION_INCOMPLETE, a count
+      // only behind it, never a key, a value or a row id. Its sealing commits, so a retry finds only what is still left.
+      const heldBackRows = await ctx.db.$transaction(async (tx) => {
+        await lockConversionMemory(tx);
+        return encryptAboveRows(tx, resolvedMemoryId, key);
+      });
+      if (heldBackRows > 0) {
+        throw new GraphQLError('Encryption of the memory is incomplete; retry completion.', {
+          extensions: { code: 'ENCRYPTION_INCOMPLETE', memoryId: resolvedMemoryId },
+        });
+      }
       // #3575: never Memory success while a blocked engine row is known to remain. The bounded work above has committed;
       // completion (and the approvals it ends) waits for a state with no unauthenticated envelope. Existing errors
       // (authority, wrong key, database, history convergence) keep their own precedence: they are thrown above.
@@ -2825,6 +2921,7 @@ export const memoryMutations = {
       } catch (e: unknown) {
         if (
           e instanceof InvalidMemoryClassForShareError ||
+          e instanceof EncryptedMemoryNotShareableError ||
           e instanceof MemoryNotFoundForShareError ||
           e instanceof MemoryShareGranteeMissingError ||
           e instanceof CrossOrgShareNotAllowedError
@@ -3004,7 +3101,7 @@ export const memoryMutations = {
         return { memoryShare };
       } catch (e: unknown) {
         if (e instanceof ShareEndTimeNotInFutureError) throw new GraphQLError(e.message, { extensions: { code: 'BAD_USER_INPUT' } });
-        if (e instanceof MemoryShareNotFoundError) {
+        if (e instanceof MemoryShareNotFoundError || e instanceof EncryptedMemoryNotShareableError) {
           throw new GraphQLError(e.message, {
             extensions: { code: e.name },
           });

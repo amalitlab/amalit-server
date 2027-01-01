@@ -31,7 +31,7 @@ import { isMemoryReadableCached } from '../../../core/api/graphql/schema/resolve
 import { withAuthorizedTx } from '../../../auth/api/graphql/schema/authorizedTx.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../auth/lib/auth/authorityAnchors.js';
 import { consumeCeremony, decideCeremonyAssertion, verifyCeremonyAssertion } from '../../../auth/lib/passkeys/ceremony.js';
-import { PLATFORM_ACTIONS } from '../grants/actions.js';
+import { registeredDefinition } from '../grants/actions.js';
 import { GraphQLError } from 'graphql';
 import * as issuers from '../grants/issuers.js';
 import { issuerRuleOrgs, lockIssuerRuleRows, readsSecret, sameIssuerInputs } from './issuerRuleRows.js';
@@ -356,7 +356,9 @@ export async function holderName(tx: Prisma.TransactionClient, h: { kind: string
  * sentence and offers no signing (a person never signs terms they could not read).
  */
 export async function summaryFor(ctx: Context, tx: Prisma.TransactionClient, g: GrantRow, appUrn: string): Promise<string | null> {
-  const action = PLATFORM_ACTIONS.find((a) => a.name === g.action);
+  // #9262 (QAAI = A): the sentence is written from the code list's definition, while the stored row holds the same meaning, as grant
+  // creation and the issuer gate read it. A lagging row gives no sentence, so nothing is signed against a second definition.
+  const action = await registeredDefinition(tx, g.action);
   if (!action || !g.action_values || typeof g.action_values !== 'object' || Array.isArray(g.action_values)) return null;
   const values = g.action_values as Record<string, unknown>;
   const refs: Record<string, { urn: string }> = {};
@@ -388,7 +390,7 @@ export async function summaryFor(ctx: Context, tx: Prisma.TransactionClient, g: 
     }
     if (p.type === 'worker-ref') {
       // #4855: each worker the grant names shows as its canonical worker URN (the App's root and slug, the worker's stored slug). A worker
-      // that is gone or of another App makes the sentence unsignable, never a guess. Retired workers still resolve (a name is never freed).
+      // that is gone or of another App makes the sentence unsignable, never a guess. Retired workers still resolve (retirement keeps the slug and URN).
       const value = values[p.name];
       let app: ReturnType<typeof parseUrnV2>;
       try { app = parseUrnV2(appUrn); } catch { return null; }

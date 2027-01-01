@@ -37,7 +37,7 @@ import type { PrismaClient } from '../../generated/prisma/index.js';
 import { assertRequiredNeedsFilled } from '../../shared/lib/needs.js';
 import { assertProductionAddresses } from '../../shared/lib/ownAddresses.js';
 import { activeRegistryConfig, assertProductionRegistryConfig } from '../../shared/lib/registryConfig.js';
-import { publishUser } from '../../shared/lib/requestActor.js';
+import { publishRequestCaller } from '../../modules/core/lib/auth/requestCaller.js';
 import { readRenamedHeader } from '../../shared/lib/renamedRequestNames.js';
 import { slowRequestMs } from '../../shared/lib/telemetry/requestLine.js';
 import { logDetail } from '../../shared/lib/telemetry/jobLine.js';
@@ -48,10 +48,11 @@ import { authModule } from '../../modules/auth/module.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { assertProductionSigningSecret } from '../../modules/auth/auth/signingSecret.js';
 import { applyTrustProxy } from '../../modules/auth/auth/trustedProxies.js';
-import { assertRateReadiness, checkRateConfiguration } from '../../modules/auth/lib/rateLimit/index.js';
+import { assertRateReadiness, checkRateConfiguration, startServerRateMemoryCounting } from '../../modules/auth/lib/rateLimit/index.js';
 import { recordInstalledModules } from '../../modules/auth/lib/installedModules.js';
 import { loadOwnerDefaultLimits } from '../../modules/auth/lib/ownerLimits/defaults.js';
 import { impersonationReadOnlyPlugin } from '../../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
+import { readOnlyKeyPlugin } from '../../modules/auth/api/graphql/readOnlyKeyPlugin.js';
 import { staleSessionHeaderPlugin } from '../../modules/auth/api/graphql/staleSessionHeaderPlugin.js';
 import { signedOutRefDoorsPlugin } from '../../modules/auth/api/graphql/signedOutRefDoorsPlugin.js';
 import { billingOnlyPlugin } from '../../modules/auth/api/graphql/billingOnlyPlugin.js';
@@ -90,7 +91,7 @@ export const memoryOnlySessionStep: SessionStep = {
     const header = readRenamedHeader(req, 'session');
     const named = Array.isArray(header) ? header[0] : header;
     if (named) auth.sessionBindingRefused = true;
-    publishUser(auth.userId ?? null);
+    publishRequestCaller(auth); // #6909: the user, and the caller a held personal key may be served to
   },
   isRefusal: (_error: unknown): _error is GraphQLError => false,
 };
@@ -112,6 +113,8 @@ export async function createMemoryOnlyServer({ readiness }: { readiness?: Readin
   // D-2026-12-05-005: before the first write of the start and before any route or job.
   await recordInstalledModules(db, MEMORY_ONLY_MODULE_NAMES);
   await assertRateReadiness(db);
+  // #9622: the busy classes are counted in memory while LOG_ONLY; the stop writes what memory holds after the requests drain.
+  const stopRateMemory = await startServerRateMemoryCounting(db);
 
   mountRequestFrame(app, { modules: MEMORY_ONLY_MODULES });
 
@@ -146,7 +149,7 @@ export async function createMemoryOnlyServer({ readiness }: { readiness?: Readin
   const graphqlFrame: GraphqlFrame = {
     admission,
     urnTextBudget,
-    plugins: () => [sentryApolloPlugin, impersonationReadOnlyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission, tables), memoryPressurePlugin(), requestTelemetryPlugin],
+    plugins: () => [sentryApolloPlugin, impersonationReadOnlyPlugin, readOnlyKeyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission, tables), memoryPressurePlugin(), requestTelemetryPlugin],
     sessionStep: memoryOnlySessionStep,
   };
   // QUA A: the module endpoints only, never the whole-schema path.
@@ -169,6 +172,7 @@ export async function createMemoryOnlyServer({ readiness }: { readiness?: Readin
   // No responder of a module above: `platform`'s superseded-session refusal cannot occur without sessions.
   mountFaultTail(app);
 
+  app.locals.stopRateMemory = stopRateMemory;
   app.locals.stopEmbeddingWorker = (): Promise<EmbeddingStopOutcomes> => Promise.all([
     settleStep(stopEmbeddingWorkerOutcome(db)), settleStep(stopEmbeddingPublisherOutcome()),
   ]).then(([worker, publisher]) => ({ worker, publisher }));

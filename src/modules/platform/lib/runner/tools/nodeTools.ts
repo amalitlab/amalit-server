@@ -16,8 +16,8 @@ import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mut
 import type { AuthoredWith } from '../../../../core/lib/authoringAttestation.js';
 import { refuseNulInClaimTask } from '../../../../core/lib/taskUsed.js';
 import { RUN_WRITTEN_DATA_KEY } from '../../../../core/lib/includes/spliceIncludes.js';
-import { runAuthoring, runReadsNode } from '../runAuthoring.js';
-import type { AuthContext } from '../../../../auth/middleware/auth.js';
+import { RUN_INCLUDE_TAG_POLICY } from '../../../../core/lib/includes/runWriteTags.js';
+import { runAuthoring, runGateAuth, runReadsNode } from '../runAuthoring.js';
 import { splitNodeUrn, normalizeUrnForLookup, legacyMemoryUrnToCanonical } from '../../../../../shared/lib/urn.js';
 import { resolveFlowMemory, loadFlowNode } from '../loadFlowNode.js';
 import { createRefusalToolError } from './refusalToolError.js';
@@ -79,16 +79,6 @@ function runStampedData(data: unknown, runId: string): Record<string, unknown> {
     throw new Error(`amalit_create_node: "data" must be a plain object (got ${Array.isArray(data) ? 'array' : typeof data}).`);
   }
   return { ...(data as Record<string, unknown>), [RUN_WRITTEN_DATA_KEY]: runId };
-}
-
-function principalAuth(ctx: RunToolContext): AuthContext {
-  return {
-    workerCredential: null,
-    clientId: ctx.principal.clientId,
-    userId: ctx.principal.userId,
-    appId: ctx.principal.appId,
-    organizationId: ctx.principal.organizationId,
-  };
 }
 
 export const amalitReadNode: RunToolDef = {
@@ -173,6 +163,10 @@ export const amalitCreateNode: RunToolDef = {
     // create gate rejects live-loc collisions (NodeLocConflictError) and
     // resurrects soft-deleted ones — duplicating the check here would run
     // before its auth and leak node existence in unwritable memories.
+    // #9040: a create onto a soft-deleted loc is therefore the run creating a node: the revived row is the run's, stamped
+    // literal below (`data`), so an include tag in it is text, never live. That is by design, covered by the literal-node exception
+    // of cor:dmo:150:03 ("the nodes an agent run creates"); no row of that spec says it separately. Who may create at that loc,
+    // a tombstone of a person's page included, is decided by the write gate in writeNodeCore, not by this rule.
     try {
       const written = await writeNodeCore(
         {
@@ -190,7 +184,7 @@ export const amalitCreateNode: RunToolDef = {
         { ownerLimit: 'refuse', sizeCeiling: 'check', authoring: runToolAuthoring(ctx, args),
           // #9109: the created node is judged as written (stamped, so literal: its tags are text, #9105); the policy also lets a
           // userless run's grant reach the include rules instead of refusing every `{{>`.
-          includeTagPolicy: 'no-more' },
+          includeTagPolicy: RUN_INCLUDE_TAG_POLICY },
       );
       return { created: true, urn, id: written.id };
     } catch (err) {
@@ -222,7 +216,7 @@ export const amalitUpdateNode: RunToolDef = {
   cost: 1,
   execute: async (ctx, args) => {
     const urn = String(args.urn ?? '');
-    const { memory, loc, node } = await loadFlowNode(ctx.db, urn, requireOwnerRefOf(ctx.run), principalAuth(ctx));
+    const { memory, loc, node } = await loadFlowNode(ctx.db, urn, requireOwnerRefOf(ctx.run), runGateAuth(ctx.principal));
     const fields = pickWriteFields(args);
     if (fields.data !== undefined) {
       // The model controls this input — validate before spreading (PR-545
@@ -257,7 +251,7 @@ export const amalitUpdateNode: RunToolDef = {
         'update',
         { ownerLimit: 'count-only', sizeCeiling: 'check', authoring: runToolAuthoring(ctx, args), targetNodeId: node.id,
           // #9012/#9104 (QAJF = yes): a run's replace keeps the page's own tags; one it adds is refused unless the node is literal.
-          includeTagPolicy: 'no-more' },
+          includeTagPolicy: RUN_INCLUDE_TAG_POLICY },
       );
       return { updated: true, urn, id: written.id };
     } catch (err) {

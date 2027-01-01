@@ -30,6 +30,7 @@ import { resolveAppIdentifier, resolveUserAppsWithMeta } from '../../modules/aut
 import { APP_SELECTION_ERROR_CODES, appSelectionError } from '../../modules/platform/mcp/app-selection-errors.js';
 import { mcpLog } from './mcp-log.js';
 import { refusalResult } from '../../modules/core/mcp/toolError.js';
+import { cutLineOf, listOffsetRefusal, MCP_LIST_PAGE_SHAPE, pageOfList, pastEndLine } from '../../modules/core/lib/mcpListPage.js';
 import { scopeNoteLine } from '../../modules/core/mcp/searchScopeNote.js';
 import { textResult } from '../../shared/mcp/textResult.js';
 import { SHAPE_HADRON_SET_ACTIVE_MEMORY, SHAPE_HADRON_SET_ACTIVE_SCOPE } from '../../modules/core/mcp/coreToolShapes.js';
@@ -163,7 +164,7 @@ export function registerActiveMemoryTool(
       if (parsed.type !== 'memory' && parsed.type !== 'unknown') {
         const prefix = parsed.type === 'loc' ? 'loc:' : urnPrefix(parsed.type);
         return textResult(
-          `Expected a memory URN, got '${prefix}'. Pass 'hadronmemory.com:dev' or 'hrn:mem:hadronmemory.com:dev'.`,
+          `Expected a memory URN, got '${prefix}'. Pass 'hadronmemory.com:dev' or 'ama:mem:hadronmemory.com:dev'.`,
         );
       }
 
@@ -312,8 +313,11 @@ export function registerServerAppOrgTools(
   server.tool(
     'amalit_list_apps',
     LIST_APPS_DESCRIPTION,
-    {},
-    async () => {
+    MCP_LIST_PAGE_SHAPE,
+    async ({ limit, offset }) => {
+      // #9340 (cor:api:120:04): an offset past the shared bound is refused before any read.
+      const pastBound = listOffsetRefusal(offset);
+      if (pastBound) return refusalResult(pastBound);
       // Auth gate first; only then mark the session "engaged" so an
       // unauthenticated call can't flip the flag and influence a later
       // re-authed request.
@@ -329,6 +333,9 @@ export function registerServerAppOrgTools(
           select: { id: true, urn: true, name: true },
         });
         if (!app) return textResult('No accessible apps.');
+        // #9340: the App key's list is its one App; a page past it says so.
+        const keyPage = pageOfList([app], limit, offset);
+        if (keyPage.pastEnd) return textResult(pastEndLine(keyPage, 'apps'));
         return textResult(
           `1 accessible app:\n\n- **${safeEmitEntityUrnV2('app', app.urn)}** — ${app.name} (via App Key)`,
         );
@@ -349,18 +356,24 @@ export function registerServerAppOrgTools(
           'No accessible apps. Ask an App owner to add you, or visit the Amalit portal to create one.',
         );
       }
-      const lines = apps.map(
+      // #9340: one filtered list (the person's Apps, narrowed for a worker session) feeds the total and the page; the
+      // order is the membership date, then the App id (`resolveUserAppsWithMeta`), so a walk of the offsets shows every App once.
+      const page = pageOfList(apps, limit, offset);
+      if (page.pastEnd) return textResult(pastEndLine(page, 'apps'));
+      const lines = page.rows.map(
         (a) => `- **${safeEmitEntityUrnV2('app', a.urn)}** — ${a.name} (role: ${a.role})`,
       );
       const header =
-        apps.length === 1
+        page.total === 1
           ? `1 accessible app:`
-          : `${apps.length} accessible apps:`;
+          : `${page.total} accessible apps:`;
+      // The "only one App" line follows the total, never the page.
       const trailer =
-        apps.length === 1
+        page.total === 1
           ? `\n\n(You only have one App, so amalit_set_active_app isn't required — it's already the active one by default.)`
           : '';
-      return textResult(`${header}\n\n${lines.join('\n')}${trailer}`);
+      const note = cutLineOf(page);
+      return textResult(`${header}\n\n${lines.join('\n')}${note ? `\n${note}` : ''}${trailer}`);
     },
   );
 

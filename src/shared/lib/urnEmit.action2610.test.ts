@@ -16,11 +16,11 @@ describe('#2610 emitEventCodeUrnV2', () => {
     const mod: any = await import('./urnEmit.js');
     expect(typeof mod.emitEventCodeUrnV2).toBe('function');
     expect(mod.emitEventCodeUrnV2('acme.example:team-agent', 'task.finish.open-children')).toBe(
-      'hrn:eventcode:acme.example:team-agent:task.finish.open-children',
+      'ama:eventcode:acme.example:team-agent:task.finish.open-children',
     );
     // a stored urn carrying a legacy `@` sigil still composes (bareAtoms strips it)
     expect(mod.emitEventCodeUrnV2('@acme.example:team-agent', 'alarm.ack')).toBe(
-      'hrn:eventcode:acme.example:team-agent:alarm.ack',
+      'ama:eventcode:acme.example:team-agent:alarm.ack',
     );
   });
 

@@ -238,7 +238,7 @@ describe('#1326 content provenance reads', () => {
       data: { role: 'ADMIN' },
     });
     const cloned = await resolvers.Mutation.cloneNode(
-      {}, { sourceRef: nodeId, targetUrn: 'hrn:node:provenance-own:mem:clone' },
+      {}, { sourceRef: nodeId, targetUrn: 'ama:node:provenance-own:mem:clone' },
       { db, userId: readerId, roles: ['ADMIN'] } as Context,
     );
     expect(cloned).toMatchObject({ data: { raw: 'edited' }, authorshipKind: null, authoredByTask: null });
@@ -288,8 +288,8 @@ describe('#1326 content provenance reads', () => {
     try {
       const authors = await Promise.all(parents.map((parent) => typeResolvers.Node.authorship(parent, null, context)));
       expect(authors.map((author) => author?.taskRef)).toEqual([
-        'hrn:node:provenance-other:mem:author-task',
-        'hrn:node:provenance-other:mem:second-task',
+        'ama:node:provenance-other:mem:author-task',
+        'ama:node:provenance-other:mem:second-task',
       ]);
       expect(taskLoads.mock.calls.filter(([args]) =>
         typeof args?.where?.id === 'object' && 'in' in args.where.id && args.where.deletedAt === null &&
@@ -325,7 +325,7 @@ describe('#1326 content provenance reads', () => {
     expect(visible).toMatchObject({ kind: 'TASK', taskRef: null, taskRevision: null, human: null, authoredAt: at });
     const admin = { db, roles: ['ADMIN'], userId: readerId } as Context;
     expect(await typeResolvers.NodeRevision.authorship(revision, null, admin)).toMatchObject({
-      kind: 'TASK', taskRef: 'hrn:node:provenance-other:mem:author-task', taskRevision: 4,
+      kind: 'TASK', taskRef: 'ama:node:provenance-other:mem:author-task', taskRevision: 4,
     });
     expect(revision.editedBy).toBe(readerId);
   });
@@ -342,7 +342,7 @@ describe('#1326 content provenance reads', () => {
     const node = await db.node.findUniqueOrThrow({ where: { id: nodeId } });
     expect(await typeResolvers.Node.authorship(node, null, reader())).toMatchObject({
       kind: 'HUMAN', taskRef: null, taskRevision: null,
-      human: { handle: 'provenance-reader', urn: 'hrn:user:provenance-reader' },
+      human: { handle: 'provenance-reader', urn: 'ama:user:provenance-reader' },
     });
   });
 
@@ -399,8 +399,8 @@ describe('#1326 content provenance reads', () => {
       const context = { db, userId: readerId, roles: ['ADMIN'] } as Context;
       const states = await Promise.all(parents.map((parent) => typeResolvers.Node.contentValidation(parent, null, context)));
       expect(states).toEqual([
-        expect.objectContaining({ state: 'PASS', latestReport: expect.objectContaining({ nodeRevision: 1, validationTaskRef: 'hrn:node:provenance-other:mem:author-task' }) }),
-        expect.objectContaining({ state: 'PASS', latestReport: expect.objectContaining({ nodeRevision: 2, validationTaskRef: 'hrn:node:provenance-other:mem:author-task' }) }),
+        expect.objectContaining({ state: 'PASS', latestReport: expect.objectContaining({ nodeRevision: 1, validationTaskRef: 'ama:node:provenance-other:mem:author-task' }) }),
+        expect.objectContaining({ state: 'PASS', latestReport: expect.objectContaining({ nodeRevision: 2, validationTaskRef: 'ama:node:provenance-other:mem:author-task' }) }),
       ]);
       expect(rawQueries.mock.calls.filter(([query]) => JSON.stringify(query).includes('node_content_validation_reports'))).toHaveLength(1);
       expect(taskLoads.mock.calls.filter(([args]) => typeof args?.where?.id === 'object' && 'in' in args.where.id)).toHaveLength(1);

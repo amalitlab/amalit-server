@@ -122,7 +122,7 @@ for (const home of ['personal', 'knowledge'] as const) {
         await foreignHome();
         const started = await start('private', pinned);
         const root = await chatNodeByLocOrThrow(db, started.chatId);
-        if (home === 'knowledge') await db.memory.update({ where: { id: root.memoryId }, data: { class: 'knowledge', userId: null, organizationId: null, ownerUserId: userId, visibility: 'ORGANIZATION' } });
+        if (home === 'knowledge') await db.memory.update({ where: { id: root.memoryId }, data: { appMemberHolding: false, class: 'knowledge', userId: null, organizationId: null, ownerUserId: userId, visibility: 'ORGANIZATION' } });
         await loseLicence(loss);
         const seen = await observeDefinitionReads<any>(() => M.sendChatMessage({}, { chatId: started.chatId, userMessage: 'after loss' }, ctx()));
         expect(seen.value.systemMessage, 'an unlicensed Agent definition must not re-enter an App-reached chat').toBe('');
@@ -134,7 +134,7 @@ for (const home of ['personal', 'knowledge'] as const) {
         await foreignHome();
         const started = await start('private', pinned);
         const root = await chatNodeByLocOrThrow(db, started.chatId);
-        if (home === 'knowledge') await db.memory.update({ where: { id: root.memoryId }, data: { class: 'knowledge', userId: null, organizationId: null, ownerUserId: userId, visibility: 'ORGANIZATION' } });
+        if (home === 'knowledge') await db.memory.update({ where: { id: root.memoryId }, data: { appMemberHolding: false, class: 'knowledge', userId: null, organizationId: null, ownerUserId: userId, visibility: 'ORGANIZATION' } });
         await loseLicence(loss);
         const seen = await observeDefinitionReads<any>(() => M.processChatResponse({}, { chatId: started.chatId, toolResponse: { message: 'done', next_stage: null, goal_reached: true } }, ctx()));
         expect(seen.value.conversationHandoff, 'an unlicensed Agent must not evaluate on-complete edges').toBeNull();
@@ -148,7 +148,7 @@ for (const home of ['personal', 'knowledge'] as const) {
         await foreignHome();
         const started = await start('private', pinned);
         const root = await chatNodeByLocOrThrow(db, started.chatId);
-        if (home === 'knowledge') await db.memory.update({ where: { id: root.memoryId }, data: { class: 'knowledge', userId: null, organizationId: null, ownerUserId: userId, visibility: 'ORGANIZATION' } });
+        if (home === 'knowledge') await db.memory.update({ where: { id: root.memoryId }, data: { appMemberHolding: false, class: 'knowledge', userId: null, organizationId: null, ownerUserId: userId, visibility: 'ORGANIZATION' } });
         await loseLicence(loss);
         const seen = await observeDefinitionReads<any>(() => M.processChatResponse({}, { chatId: started.chatId, toolResponse: { message: 'done', next_stage: 'step' } }, ctx()));
         expect(seen.value.conversationHandoff).toBeNull();
@@ -160,7 +160,7 @@ for (const home of ['personal', 'knowledge'] as const) {
         await foreignHome();
         const started = await start('private', pinned);
         const root = await chatNodeByLocOrThrow(db, started.chatId);
-        if (home === 'knowledge') await db.memory.update({ where: { id: root.memoryId }, data: { class: 'knowledge', userId: null, organizationId: null, ownerUserId: userId, visibility: 'ORGANIZATION' } });
+        if (home === 'knowledge') await db.memory.update({ where: { id: root.memoryId }, data: { appMemberHolding: false, class: 'knowledge', userId: null, organizationId: null, ownerUserId: userId, visibility: 'ORGANIZATION' } });
         await loseLicence(loss);
         // With no licensed script the stage list is unreadable: #4077 rejects the distinct name.
         // This pin isolates definition reads; the S2 suite also pins the rejection result.
@@ -213,14 +213,14 @@ describe('#4043 controls', () => {
   it('the database refuses an app-class chat home without appId', async () => {
     const started = await start('shared');
     const root = await chatNodeByLocOrThrow(db, started.chatId);
-    await expect(db.memory.update({ where: { id: root.memoryId }, data: { appId: null } })).rejects.toThrow('chk_memory_class_app_id');
+    await expect(db.memory.update({ where: { id: root.memoryId }, data: { appMemberHolding: false, appId: null } })).rejects.toThrow('chk_memory_class_app_id');
     expect((await db.memory.findUniqueOrThrow({ where: { id: root.memoryId } })).appId).toBe(appId);
   });
 
   it('an App-less personal home remains unchanged after its old App loses the install', async () => {
     const started = await start();
     const root = await chatNodeByLocOrThrow(db, started.chatId);
-    await db.memory.update({ where: { id: root.memoryId }, data: { appId: null } });
+    await db.memory.update({ where: { id: root.memoryId }, data: { appMemberHolding: false, appId: null } });
     await loseLicence('uninstall');
     const sent = await M.sendChatMessage({}, { chatId: started.chatId, userMessage: 'standalone' }, ctx());
     expect(sent.systemMessage).toContain('LICENSED STAGE');

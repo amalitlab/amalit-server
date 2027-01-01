@@ -11,7 +11,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 let memoryId: string;
 let ownerId: string;
@@ -115,7 +115,7 @@ describe('#1300 — an org OWNER with default platform roles', () => {
       const t = `${Date.now()}-${Math.floor(Math.random() * 1e5)}`;
       const stranger = await db.user.create({ data: { id: generateId(), githubId: 13003, githubUsername: `or-${t}` } });
       const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
-      const missingNode = `hrn:node:${mem.urn.replace(/^hrn:mem:/, '')}:n:nope`;
+      const missingNode = `hrn:node:${mem.urn.replace(/^(?:ama|hrn):mem:/, '')}:n:nope`;
       const missingEdge = 'hrn:edge:nowhere.example:m:n:rel:n';
       for (const who of [
         { db, roles: ['READER'], userId: stranger.id, clientId: `user:${stranger.id}` } as Context,
@@ -134,7 +134,7 @@ describe('#1300 — an org OWNER with default platform roles', () => {
       const t = `${Date.now()}-${Math.floor(Math.random() * 1e5)}`;
       const stranger = await db.user.create({ data: { id: generateId(), githubId: 13005, githubUsername: `po-${t}` } });
       const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
-      const missing = (loc: string) => `hrn:node:${mem.urn.replace(/^hrn:mem:/, '')}:${loc}`;
+      const missing = (loc: string) => `hrn:node:${mem.urn.replace(/^(?:ama|hrn):mem:/, '')}:${loc}`;
       for (const who of [
         { db, roles: ['READER'], userId: stranger.id, clientId: `user:${stranger.id}` } as Context,
         { db, roles: [] } as unknown as Context,

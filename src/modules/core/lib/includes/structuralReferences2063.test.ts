@@ -147,7 +147,7 @@ describe('structural references (#2063 R1)', () => {
 
   it('F/H: capture uses supplied plaintext even for sealed sources; retention never asks for a key', async () => {
     await db.memory.update({ where: { id: memory.id }, data: { isEncrypted: true } });
-    sessionKeyCache.set('retention2063-sealed', memory.id, generateDataKey());
+    sessionKeyCache.set('retention2063-sealed', memory.id, generateDataKey(), { memoryClass: 'private' });
     const sealed = encryptNodeFields({ content: '{{> target rev=3}} {{> target approved}}' }, { id: memory.id, isEncrypted: true });
     await db.node.update({ where: { id: source.id }, data: { content: sealed.content } });
     sessionKeyCache.clear();

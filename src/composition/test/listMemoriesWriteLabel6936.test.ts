@@ -61,7 +61,7 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: acme.id, userId: pat.id, role: 'READER' } });
 });
 
-const urnOf = async (id: string) => `hrn:mem:${(await db.memory.findUniqueOrThrow({ where: { id }, select: { urn: true } })).urn}`;
+const urnOf = async (id: string) => `ama:mem:${(await db.memory.findUniqueOrThrow({ where: { id }, select: { urn: true } })).urn}`;
 type Label = 'read-write' | 'read-only' | 'absent';
 
 /** The label a caller is shown for a memory: the trimmed line's trailing level, or absent when it is not listed. */
@@ -232,10 +232,11 @@ describe('#6936 amalit_list_memories: every label says what a write would do, fo
     });
 
     // Worker rows of an organization App. `writes` is what the caller does with every one of them: the holder and a manager write
-    // them, a participant who holds none does not, a platform ADMIN does.
+    // them, an organization ADMIN or a participant who holds none does not, a platform ADMIN does.
     const orgCases: Array<[string, () => User, boolean]> = [
       ['the holder of the Workers (org CONTRIBUTOR)', () => contributor, true],
-      ['an organization ADMIN who holds none (reaches them as the App\'s manager)', () => admin, true],
+      ['an organization OWNER who holds none (reaches them as their owner)', () => owner, true],
+      ['an organization ADMIN who holds none (hadron-internal#130: the role reaches no Worker\'s memory)', () => admin, false],
       ['a platform ADMIN who holds none', () => pat, true],
       ['an App member who holds none', () => appMember, false],
       ['an organization READER who holds none', () => reader, false],
@@ -282,7 +283,9 @@ describe('#6936 amalit_list_memories: every label says what a write would do, fo
     // token (no credential) writes all of it. The rows he loses are the point: a batch that ignored the narrowing would admit them.
     it('a worker credential that narrows: the same number of statements for 2 and for 32 rows, the narrowed rows refused, as the one-row gate answers', async () => {
       const away = await db.organization.create({ data: { id: generateId(), name: 'Away', urn: `away-${generateId().toLowerCase()}.example` } });
-      await db.orgMember.create({ data: { organizationId: away.id, userId: admin.id, role: 'ADMIN' } });
+      // An OWNER of both: the owner of an organization's Worker memories (hadron-internal#130), which an ADMIN is not.
+      await db.orgMember.create({ data: { organizationId: away.id, userId: admin.id, role: 'OWNER' } });
+      await db.orgMember.updateMany({ where: { organizationId: acme.id, userId: admin.id }, data: { role: 'OWNER' } });
       const [ownMemory] = await workingMemories(1, { appId: teamAppId, holder: admin });
       const ownWorker = await db.worker.findFirstOrThrow({ where: { memoryId: ownMemory } });
       const session = await db.session.create({ data: { id: generateId(), appId: teamAppId, workerId: ownWorker.id, agentId: agentR.id, userId: admin.id } });

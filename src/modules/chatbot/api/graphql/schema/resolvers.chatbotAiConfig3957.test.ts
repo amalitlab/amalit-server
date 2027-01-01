@@ -393,7 +393,7 @@ describe('the chat path', () => {
     await db.appAgent.create({ data: { appId: app.id, agentId: chatAgent.id } });
     const { chatId } = await start({ scope: 'private' });
     const legacyHome = (await chatNodeByLocOrThrow(db, chatId)).memoryId;
-    await db.memory.update({ where: { id: legacyHome }, data: { class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
+    await db.memory.update({ where: { id: legacyHome }, data: { appMemberHolding: false, class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
     await db.appAgent.deleteMany({ where: { agentId: chatAgent.id } });
     expect((await db.memory.findUniqueOrThrow({ where: { id: legacyHome } })).appId).toBeNull();
     const sends = await Promise.all(spellings.map(id => refusal(id, () => M.sendChatMessage(null, { chatId, userMessage: 'x', aiConfigChoice: id }, asMember()))));
@@ -409,7 +409,7 @@ describe('the chat path', () => {
     const node = await chatNodeByLocOrThrow(db, chatId);
     expect((await db.memory.findUniqueOrThrow({ where: { id: node.memoryId } })).appId).toBe(app.id); // admin's own private chat of this App
     const key = generateDataKey();
-    sessionKeyCache.set(generateId(), node.memoryId, key);
+    sessionKeyCache.set(generateId(), node.memoryId, key, { memoryClass: 'private' });
     await db.memory.update({ where: { id: node.memoryId }, data: { isEncrypted: true } });
     await db.node.update({ where: { id: node.id }, data: { data: encryptNodeFields({ data: node.data }, { id: node.memoryId, isEncrypted: true }).data! as never } });
     expect(JSON.stringify((await chatNodeByLocOrThrow(db, chatId)).data)).not.toContain(claude.id); // really ciphertext at rest

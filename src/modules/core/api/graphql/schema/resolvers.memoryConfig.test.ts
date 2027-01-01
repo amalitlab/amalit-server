@@ -83,14 +83,14 @@ beforeEach(async () => {
     select: { id: true, urn: true },
   });
   const t = await db.node.create({ data: { id: generateId(), memoryId: kb.id, loc: 'tasks:author', name: 'Author', isRunnable: true } });
-  task = { id: t.id, urn: 'hrn:node:acme.com:kb:tasks:author' };
+  task = { id: t.id, urn: 'ama:node:acme.com:kb:tasks:author' };
   const p = await db.node.create({ data: { id: generateId(), memoryId: kb.id, loc: 'guide', name: 'Guide' } });
-  plainNode = { id: p.id, urn: 'hrn:node:acme.com:kb:guide' };
+  plainNode = { id: p.id, urn: 'ama:node:acme.com:kb:guide' };
   const foreignMem = await db.memory.create({
     data: { id: generateId(), organizationId: otherOrg.id, urn: 'other.com:secret', name: 'secret', class: 'knowledge', visibility: 'ORGANIZATION' },
   });
   const ft = await db.node.create({ data: { id: generateId(), memoryId: foreignMem.id, loc: 'tasks:x', name: 'X', isRunnable: true } });
-  foreignTask = { id: ft.id, urn: 'hrn:node:other.com:secret:tasks:x' };
+  foreignTask = { id: ft.id, urn: 'ama:node:other.com:secret:tasks:x' };
 });
 
 describe('T1 — initialization: a config exists for every memory without a row', () => {
@@ -221,7 +221,7 @@ describe('T5 — references: accepted as a URN, stored as an id, returned as a U
     const rule = (await gql(as(orgAdmin), CREATE, { m: kb.id, i: { role: 'spec', authorTaskRef: task.urn } })).data!.createNodeRoleRule.rule;
     await db.node.update({ where: { id: task.id }, data: { loc: 'tasks:renamed' } });
     const cfg = await gql(as(orgAdmin), CONFIG, { m: kb.id });
-    expect(cfg.data!.memoryConfig.rules[0]).toMatchObject({ id: rule.id, authorTask: 'hrn:node:acme.com:kb:tasks:renamed', authorTaskState: 'OK' });
+    expect(cfg.data!.memoryConfig.rules[0]).toMatchObject({ id: rule.id, authorTask: 'ama:node:acme.com:kb:tasks:renamed', authorTaskState: 'OK' });
   });
 
   it('validateBy needs a configured validation task', async () => {
@@ -538,7 +538,7 @@ describe('#1360 review — gates, concurrency, audit, and unaddressable referenc
     });
     const r = await creating!;
     expect(r.errors).toBeUndefined();
-    expect(r.data!.createNodeRoleRule.rule).toMatchObject({ authorTask: 'hrn:node:acme.com:kb2:tasks:author', authorTaskState: 'OK' });
+    expect(r.data!.createNodeRoleRule.rule).toMatchObject({ authorTask: 'ama:node:acme.com:kb2:tasks:author', authorTaskState: 'OK' });
   });
 
   it('each concurrent update returns its OWN write', async () => {

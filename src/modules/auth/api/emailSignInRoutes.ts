@@ -14,14 +14,16 @@ import { setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 import { buildAuthRateAdmission } from '../auth/authRate.js';
 import { AUTH_COOKIE_NAME } from '../auth/cookieName.js';
 import { verifiedLoginEvidence } from '../auth/loginEvidence.js';
-import { sendMagicLink, signJwt, validateEmailSendRequest, verifyMagicLink } from '../auth/index.js';
+import { readMagicLink, sendMagicLink, signJwt, useMagicLink, validateEmailSendRequest } from '../auth/index.js';
 import { PORTAL_REVIEW_CODE_TEMPLATE } from '../auth/email-entry.template.js';
 import { buildAuthorizeCsrfProtection, renderTemplate } from '../auth/oauth.js';
 import { isReviewDemoActive, isReviewDemoEmail, reviewDemoUserFor } from '../auth/reviewDemo.js';
 import { requireSignupBotCheck } from '../auth/turnstile.js';
 import { issueLoginCode } from '../auth/authHandoff.js';
 import { isServerLocalPath } from '../auth/server-local-path.js';
-import { provisionEmailUser } from '../auth/userProvision.js';
+import { RegistryUnavailable } from '../lib/registry/registryUnavailable.js';
+import { AccountSuspended, assertMayStartSignIn } from '../lib/registry/signInGate.js';
+import { MagicLinkSpentError, provisionEmailUser } from '../auth/userProvision.js';
 import type { EmailSendLimits } from './emailSendLimits.js';
 
 /**
@@ -145,6 +147,8 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
         res.status(400).json({ error: 'Sign-in failed' });
         return;
       }
+      // amalit-server#8929: the code is proven; a suspended account may not start a sign-in on a server that blocks.
+      if (await answerIfSuspended(res, user.id)) return;
       const callbackUrl = portalCallbackUrl();
       callbackUrl.searchParams.set('code', await issueLoginCode({
         login: await verifiedLoginEvidence(db, 'email'),
@@ -191,7 +195,9 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
       // #627 / spec 048: `isNew` derived from user-creation time (see the GitHub
       // callback). Captured before the upsert.
       const startedAt = Date.now();
-      const result = await verifyMagicLink(token, db);
+      // amalit-server#8924: read here, spent by `provisionEmailUser` (inside the creating transaction for a new account), so a
+      // sign-up the registry refuses leaves the link unspent.
+      const result = await readMagicLink(token, db);
       if (!result) {
         res.status(400).json({ error: 'Invalid or expired token' });
         return;
@@ -200,8 +206,7 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
       // that skipped the clientState requirement — carries no binding hash.
       // Refuse it rather than mint an UNBOUND, transferable handoff code (which
       // would leave the email fixation gap open for still-valid legacy tokens).
-      // Fail closed: the user re-requests and gets a bound link. verifyMagicLink
-      // has already consumed the token, so there's nothing to clean up.
+      // Fail closed: the user re-requests and gets a bound link. the refusal below spends the token, so a refused one cannot be retried.
       //
       // #804 Option-C exemption: a token minted via /oauth/authorize/email
       // carries NO clientStateHash by design — the magic link opens out-of-band
@@ -215,12 +220,21 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
       // appending return_to to a portal link cannot bypass the #505 binding.
       const isOptionC = !result.clientStateHash && returnTo !== undefined;
       if (!result.clientStateHash && !isOptionC) {
+        await useMagicLink(token, db); // the refusal spends the link, as it did when the read spent it
         res.status(400).json({ error: 'Invalid or expired token' });
         return;
       }
 
       // Upsert user by email (+ pool principal, #692; one retry on a lost email-unique race, #442).
-      const user = await provisionEmailUser(db, result.email);
+      let user;
+      try {
+        user = await provisionEmailUser(db, result.email, { spend: (d) => useMagicLink(token, d) });
+      } catch (err) {
+        // Another request spent the link between the read and the use: the same answer as an expired one.
+        if (!(err instanceof MagicLinkSpentError)) throw err;
+        res.status(400).json({ error: 'Invalid or expired token' });
+        return;
+      }
 
       // #627 / spec 048: no workspace provisioned at signup; `isNew` is an
       // onboarding hint only.
@@ -239,11 +253,14 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
       // standard code+PKCE dance. Cookie maxAge derived from the JWT exp so
       // both expire together (see the GitHub callback for the full
       // rationale). Option-C honors return_to regardless of isNew.
+      // amalit-server#8929: the link is proven (and spent); a suspended account may not start a sign-in on a server that blocks.
+      if (await answerIfSuspended(res, user.id)) return;
       const login = await verifiedLoginEvidence(db, 'email');
       if (isOptionC) {
         const jwt = await signJwt({
           login,
           sub: user.id,
+          ae: user.accessEpoch,
           roles: user.roles,
           ...(user.email ? { email: user.email } : {}),
         });
@@ -286,8 +303,25 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
       callbackUrl.searchParams.set('code', code);
       res.redirect(callbackUrl.toString());
     } catch (err) {
+      // amalit-server#8924: the registry is down and this sign-up needed it. Nothing was created and the link is unspent.
+      if (err instanceof RegistryUnavailable) {
+        res.status(503).json({ error: err.message, code: 'REGISTRY_UNAVAILABLE' });
+        return;
+      }
       Sentry.captureException(err);
       respondInternalFault(res, 'auth/email/verify', err);
     }
   });
+}
+
+/** Answers 403 `ACCOUNT_SUSPENDED` and returns true when the account is suspended and this server blocks (amalit-server#8929); false otherwise. */
+async function answerIfSuspended(res: express.Response, userId: string): Promise<boolean> {
+  try {
+    await assertMayStartSignIn(db, userId);
+    return false;
+  } catch (err) {
+    if (!(err instanceof AccountSuspended)) throw err;
+    res.status(403).json({ error: 'This account is suspended.', code: 'ACCOUNT_SUSPENDED' });
+    return true;
+  }
 }

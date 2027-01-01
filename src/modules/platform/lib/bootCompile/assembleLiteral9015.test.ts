@@ -138,6 +138,8 @@ describe('#9015: the boot-prompt compile refuses an included literal node that h
     // A tag that takes a single character of a body's edge (Ruth P3-1).
     await put('parts:brace', '} tail', { nodeType: 'record' });
     expect(await at('A {{{worker.name}}{{> parts:brace}}')).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:19');
+    // #9101 item 3: a body that begins on the LAST brace of a section's closing tag overlaps it (`closeEnd + 2`; `+ 1` would not).
+    expect(await at('{{#x}}y{{/x}{{> parts:brace}}')).toBe('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE@1:13');
     // Control: a body right after a tag and right before one does not overlap it (Anita F3).
     expect((await assembleBootPrompt(db, await input('{{worker.name}}{{> parts:plain}}{{worker.name}}'))).text).toBe(
       '{{worker.name}}plain{{worker.name}}',

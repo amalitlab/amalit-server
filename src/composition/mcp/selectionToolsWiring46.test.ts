@@ -9,6 +9,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { createTestableMcpServer } from './server.js';
+import { activeAppByMcpSession } from './transportRegistry.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 
 let user: { id: string };
@@ -44,7 +45,7 @@ describe('#46 slice 1: the accessors reach the connection state', () => {
     const srv = unscoped();
     expect(await srv.callToolText('amalit_server_info')).not.toContain('(via selection)');
     expect(await srv.callToolText('amalit_set_active_org', { org: orgB.urn })).toContain('Active organization set to');
-    expect(await srv.callToolText('amalit_server_info')).toContain(`active organization: hrn:org:${orgB.urn} (via selection)`);
+    expect(await srv.callToolText('amalit_server_info')).toContain(`active organization: ama:org:${orgB.urn} (via selection)`);
     expect(await srv.callToolText('amalit_set_active_org', { clear: true })).toContain('selection cleared');
     expect(await srv.callToolText('amalit_server_info')).not.toContain('(via selection)');
   });
@@ -57,31 +58,65 @@ describe('#46 slice 1: the accessors reach the connection state', () => {
     const after = await srv.callToolText('amalit_find_nodes', { query: '*' });
     expect(after).toContain('(via active-app)');
     expect(after).not.toContain('(via session)');
-    expect(after).toContain(`hrn:node:${mem.urn}:alpha`);
+    expect(after).toContain(`ama:node:${mem.urn}:alpha`);
   });
 
-  it('amalit_set_active_scope is what amalit_find_nodes reads next on the same connection, clear drops it, and no organization is selected by it', async () => {
+  it('amalit_set_active_scope is what amalit_find_nodes reads next on the same connection, and clear drops it alone', async () => {
     const other = await db.memory.create({ data: { id: generateId(), organizationId: orgA.id, urn: `${orgA.urn}:o`, name: 'o', class: 'knowledge', visibility: 'ORGANIZATION' }, select: { id: true, urn: true } });
     await db.node.create({ data: { id: generateId(), memoryId: other.id, loc: 'alpha', name: 'alpha', nodeType: 'info', content: 'alpha content' } });
-    const srv = appScoped();
-    await srv.callToolText('amalit_create_scope', { name: 'lens', memoryUrns: [`hrn:mem:${other.urn}`] });
-    expect(await srv.callToolText('amalit_set_active_scope', { scope: 'lens' })).toContain('Active scope set to "lens"');
+    await appScoped().callToolText('amalit_create_scope', { name: 'lens', memoryUrns: [`ama:mem:${other.urn}`] });
+    const lens = await db.scope.findFirstOrThrow({ where: { name: 'lens' }, select: { id: true } });
+    // No App: an org-owned active App outranks the organization selection, so `(via selection)` could never show (#9070).
+    const srv = unscoped();
+    await srv.callToolText('amalit_set_active_memory', { memoryUrn: `ama:mem:${mem.urn}` });
+    expect(await srv.callToolText('amalit_set_active_scope', { scope: lens.id })).toContain('Active scope set');
     const set = await srv.callToolText('amalit_find_nodes', { query: '*' });
-    expect(set).toContain('scope: scope "lens"');
     expect(set).toContain('(via session)');
-    expect(set).toContain(`hrn:node:${other.urn}:alpha`);
-    expect(set).not.toContain(`hrn:node:${mem.urn}:alpha`);
-    // The scope setter did not write the organization selection.
+    expect(set).toContain(`ama:node:${other.urn}:alpha`);
+    expect(set).not.toContain(`ama:node:${mem.urn}:alpha`);
+    // The scope setter did not write the organization selection; the control shows the label can appear here.
     expect(await srv.callToolText('amalit_server_info')).not.toContain('(via selection)');
+    await srv.callToolText('amalit_set_active_org', { org: orgA.urn });
+    expect(await srv.callToolText('amalit_server_info')).toContain('(via selection)');
     expect(await srv.callToolText('amalit_set_active_scope', { clear: true })).toContain('Active scope cleared');
-    expect(await srv.callToolText('amalit_find_nodes', { query: '*' })).toContain('(via active-app)');
+    expect(await srv.callToolText('amalit_find_nodes', { query: '*' })).not.toContain('(via session)');
+    expect(await srv.callToolText('amalit_server_info')).toContain(`ama:org:${orgA.urn} (via selection)`);
+    expect(await srv.callToolText('amalit_whoami')).toContain(`active memory: ama:mem:${mem.urn}`);
+  });
+
+  it('clearing the organization leaves the active memory and scope alone', async () => {
+    await appScoped().callToolText('amalit_create_scope', { name: 'lens', memoryUrns: [`ama:mem:${mem.urn}`] });
+    const lens = await db.scope.findFirstOrThrow({ where: { name: 'lens' }, select: { id: true } });
+    const srv = unscoped();
+    await srv.callToolText('amalit_set_active_memory', { memoryUrn: `ama:mem:${mem.urn}` });
+    await srv.callToolText('amalit_set_active_scope', { scope: lens.id });
+    await srv.callToolText('amalit_set_active_org', { org: orgA.urn });
+    expect(await srv.callToolText('amalit_set_active_org', { clear: true })).toContain('selection cleared');
+    expect(await srv.callToolText('amalit_find_nodes', { query: '*' })).toContain('(via session)');
+    expect(await srv.callToolText('amalit_whoami')).toContain(`active memory: ama:mem:${mem.urn}`);
+  });
+
+  it('a selection made on one connection does not reach another', async () => {
+    await appScoped().callToolText('amalit_create_scope', { name: 'lens', memoryUrns: [`ama:mem:${mem.urn}`] });
+    const lens = await db.scope.findFirstOrThrow({ where: { name: 'lens' }, select: { id: true } });
+    const one = unscoped();
+    const two = unscoped();
+    await one.callToolText('amalit_set_active_org', { org: orgB.urn });
+    await one.callToolText('amalit_set_active_memory', { memoryUrn: `ama:mem:${mem.urn}` });
+    await one.callToolText('amalit_set_active_scope', { scope: lens.id });
+    expect(await two.callToolText('amalit_server_info')).not.toContain('(via selection)');
+    expect(await two.callToolText('amalit_whoami')).toContain('active memory: none');
+    expect(await two.callToolText('amalit_find_nodes', { query: '*' })).not.toContain('(via session)');
+    expect(await one.callToolText('amalit_server_info')).toContain('(via selection)');
+    expect(await one.callToolText('amalit_whoami')).toContain(`active memory: ama:mem:${mem.urn}`);
+    expect(await one.callToolText('amalit_find_nodes', { query: '*' })).toContain('(via session)');
   });
 
   it('amalit_set_active_memory is what amalit_whoami reads next on the same connection', async () => {
     const srv = unscoped();
     expect(await srv.callToolText('amalit_whoami')).toContain('active memory: none');
-    expect(await srv.callToolText('amalit_set_active_memory', { memoryUrn: `hrn:mem:${mem.urn}` })).toContain('Active memory set to');
-    expect(await srv.callToolText('amalit_whoami')).toContain(`active memory: hrn:mem:${mem.urn}`);
+    expect(await srv.callToolText('amalit_set_active_memory', { memoryUrn: `ama:mem:${mem.urn}` })).toContain('Active memory set to');
+    expect(await srv.callToolText('amalit_whoami')).toContain(`active memory: ama:mem:${mem.urn}`);
   });
 
   it('listing the Apps marks the connection engaged: an unresolved multi-App call then asks for a selection, not a legacy fallback', async () => {
@@ -96,5 +131,56 @@ describe('#46 slice 1: the accessors reach the connection state', () => {
       expect(out, tool[0]).toContain('no_active_app');
       expect(out, tool[0]).not.toContain('multiple_apps_resolved');
     }
+  });
+
+  /** Two Apps, so that a plain start on an unselected connection tells an engaged connection from a legacy one. */
+  const secondApp = async () => {
+    const second = await db.app.create({ data: { id: generateId(), organizationId: orgB.id, name: 'App2', urn: `${orgB.urn}:app` }, select: { id: true } });
+    await db.appMember.create({ data: { appId: second.id, userId: user.id, role: 'owner' } });
+  };
+  const connection = () => {
+    const auth = base();
+    const sessionId = `sw-${generateId()}`;
+    const open = (as: AuthContext = auth) => createTestableMcpServer(as, { sessionId, cachedAppResolution: MULTI });
+    return { auth, sessionId, open, srv: open() };
+  };
+
+  it('a successful amalit_set_active_app marks the connection engaged', async () => {
+    await secondApp();
+    const { auth, sessionId, srv } = connection();
+    expect(await srv.callToolText('amalit_set_active_app', { app: app.urn })).toContain('Active App set to');
+    // Drop the selection again, so the next start has to say what kind of connection this is.
+    activeAppByMcpSession.delete(sessionId);
+    delete auth.appId;
+    delete auth.organizationId;
+    expect(await srv.callToolText('amalit_start_session', { description: 'x' })).toContain('no_active_app');
+  });
+
+  it.each([
+    ['amalit_set_active_org', () => ({ org: orgA.urn }), 'Active organization set'],
+    ['amalit_set_active_memory', () => ({ memoryUrn: `ama:mem:${mem.urn}` }), 'Active memory set'],
+    ['amalit_whoami', () => ({}), 'active memory:'],
+  ] as const)('%s does not mark the connection engaged: only the App tools do', async (tool, args, answer) => {
+    await secondApp();
+    const { srv } = connection();
+    expect(await srv.callToolText(tool, args())).toContain(answer);
+    expect(await srv.callToolText('amalit_start_session', { description: 'x' })).toContain('multiple_apps_resolved');
+  });
+
+  // #9082: `agent` and `workerRef` skip the App-scope check, so only the restore at the start of the tool brings the
+  // selection back onto a later request of the same connection.
+  it.each([
+    ['an Agent that does not exist', { agent: 'no-such-agent' }, 'AGENT_NOT_FOUND'],
+    ['a worker that does not exist', { workerRef: 'no-such-worker' }, 'Error'],
+  ])('a start refused for %s leaves the selected App as it was', async (_label, args, refusal) => {
+    await secondApp();
+    const { open, srv } = connection();
+    await srv.callToolText('amalit_set_active_app', { app: app.urn });
+    const later = base();
+    const next = open(later);
+    expect(await next.callToolText('amalit_start_session', { description: 'x', ...args })).toContain(refusal);
+    expect(later.appId).toBe(app.id);
+    expect(await next.callToolText('amalit_server_info')).toContain(`active organization: ama:org:${orgA.urn} (via `);
+    expect(await db.session.count()).toBe(0);
   });
 });

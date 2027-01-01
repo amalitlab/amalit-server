@@ -6,22 +6,28 @@
 -- after a registered recovery, a registration only after a claim. `epoch` never goes negative.
 ALTER TABLE context_resets DROP CONSTRAINT IF EXISTS chk_context_resets_shape;
 ALTER TABLE context_resets ADD CONSTRAINT chk_context_resets_shape CHECK (
-  phase IN ('requested', 'claimed', 'checkpointed', 'stop-granted', 'agent-stopped', 'relaunched', 'done', 'refused', 'failed') AND
+  phase IN ('requested', 'claimed', 'checkpointed', 'stop-granted', 'agent-stopped', 'relaunched', 'cleared', 'done', 'refused', 'failed') AND
   ((phase IN ('refused', 'failed')) = (reason IS NOT NULL)) AND
   (reason IS NULL OR reason IN (
     'DIRTY_TREE', 'UNPUSHED_HEAD', 'BUSY', 'DRAFT_OR_MENU', 'TWO_AGENTS', 'SESSION_CHANGED', 'OTHER_WORK', 'UNAVAILABLE',
     'PAUSED', 'SETTING_OFF', 'NOT_IDLE', 'PROCESS_CHANGED', 'NO_RECOVERY_REF',
     'CHECKPOINT_FAILED', 'STAGING_FAILED', 'CLAIM_LAPSED', 'RELAUNCH_UNVERIFIED', 'RELAUNCH_BLOCKED', 'HOST_UNSUPPORTED',
-    'HOST_LOST', 'REPORT_TIMEOUT', 'SESSION_ENDED', 'WORKER_GONE', 'CANCELLED_BY_CLEAR')) AND
+    'HOST_LOST', 'REPORT_TIMEOUT', 'SESSION_ENDED', 'WORKER_GONE', 'CANCELLED_BY_CLEAR',
+    'CLEAR_NOT_STARTED', 'CLEAR_UNVERIFIED', 'RECOVERY_NOT_STARTED')) AND
   ((phase IN ('done', 'refused', 'failed')) = (ended_at IS NOT NULL)) AND
   epoch >= 0 AND
   (stop_lease_ms IS NULL OR stop_lease_ms > 0) AND
   ((stop_granted_at IS NULL) = (stop_lease_ms IS NULL)) AND
-  (phase NOT IN ('claimed', 'checkpointed', 'stop-granted', 'agent-stopped', 'relaunched', 'done') OR claimed_at IS NOT NULL) AND
-  (phase NOT IN ('checkpointed', 'stop-granted', 'agent-stopped', 'relaunched', 'done') OR recovery_registered_at IS NOT NULL) AND
-  (phase NOT IN ('stop-granted', 'agent-stopped', 'relaunched', 'done') OR stop_granted_at IS NOT NULL) AND
-  (phase NOT IN ('agent-stopped', 'relaunched', 'done') OR agent_stopped_at IS NOT NULL) AND
-  (phase NOT IN ('relaunched', 'done') OR relaunched_at IS NOT NULL) AND
+  (phase NOT IN ('claimed', 'checkpointed', 'stop-granted', 'agent-stopped', 'relaunched', 'cleared', 'done') OR claimed_at IS NOT NULL) AND
+  -- #9333: a reset that cleared in the same process may carry no recovery (no checkpoint is required), so `done` and
+  -- `cleared` no longer imply a registration, a stop grant, a stop or a relaunch; `done` implies one of the two endings.
+  (phase NOT IN ('checkpointed', 'stop-granted', 'agent-stopped', 'relaunched') OR recovery_registered_at IS NOT NULL) AND
+  (phase NOT IN ('stop-granted', 'agent-stopped', 'relaunched') OR stop_granted_at IS NOT NULL) AND
+  (phase NOT IN ('agent-stopped', 'relaunched') OR agent_stopped_at IS NOT NULL) AND
+  (phase <> 'relaunched' OR relaunched_at IS NOT NULL) AND
+  (phase <> 'cleared' OR cleared_at IS NOT NULL) AND
+  (phase <> 'done' OR relaunched_at IS NOT NULL OR cleared_at IS NOT NULL) AND
+  (cleared_at IS NULL OR (claimed_at IS NOT NULL AND relaunched_at IS NULL AND agent_stopped_at IS NULL AND stop_granted_at IS NULL)) AND
   ((recovery_ref IS NULL) = (recovery_registered_at IS NULL)) AND
   (agent_stopped_at IS NULL OR stop_granted_at IS NOT NULL) AND
   (stop_granted_at IS NULL OR recovery_registered_at IS NOT NULL) AND
@@ -50,7 +56,7 @@ CREATE TRIGGER trg_context_resets_same_app
 -- What was requested never changes, a phase only moves forward, and an ended reset stays ended. The epoch never moves
 -- back. Rows are removed only with their App or worker (the cascades).
 CREATE OR REPLACE FUNCTION context_reset_forward_only() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE
   rank_old int;
   rank_new int;
@@ -72,8 +78,8 @@ BEGIN
   IF NEW.epoch < OLD.epoch THEN
     RAISE EXCEPTION 'A context reset''s epoch never moves back' USING ERRCODE = '23514';
   END IF;
-  rank_old := array_position(ARRAY['requested', 'claimed', 'checkpointed', 'stop-granted', 'agent-stopped', 'relaunched', 'done'], OLD.phase);
-  rank_new := array_position(ARRAY['requested', 'claimed', 'checkpointed', 'stop-granted', 'agent-stopped', 'relaunched', 'done'], NEW.phase);
+  rank_old := array_position(ARRAY['requested', 'claimed', 'checkpointed', 'stop-granted', 'agent-stopped', 'relaunched', 'cleared', 'done'], OLD.phase);
+  rank_new := array_position(ARRAY['requested', 'claimed', 'checkpointed', 'stop-granted', 'agent-stopped', 'relaunched', 'cleared', 'done'], NEW.phase);
   IF rank_old IS NOT NULL AND rank_new IS NOT NULL AND rank_new < rank_old THEN
     RAISE EXCEPTION 'A context reset''s phase only moves forward (was %, now %)', OLD.phase, NEW.phase USING ERRCODE = '23514';
   END IF;

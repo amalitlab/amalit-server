@@ -30,7 +30,7 @@ import { GraphQLError } from 'graphql';
 import { generateId } from '../../../shared/lib/id.js';
 import { currentActor } from '../../../shared/lib/requestActor.js';
 import { listUnfilteredAppInstallations, lockAppInstallation, resolveUnfilteredAppInstallation, type AppInstallation } from './appInstallations.js';
-import { appendWorkerRetiredEvent, eventActor, type EventActor } from './agentTasks/events.js';
+import { appendInstallWorkerEvent, appendWorkerRetiredEvent, eventActor, type EventActor } from './agentTasks/events.js';
 import type { ActInstruction } from '../../core/lib/auth/actInstruction.js';
 import { endHeldGrants } from './grants/departure.js';
 import { lockAppReportsTo, writeReportsTo } from './workerReportsTo.js';
@@ -178,6 +178,13 @@ export async function reconcileInstallWorkers(
         select: { id: true },
       });
       out.created = id;
+    }
+    // #9318: one event per Worker made or revived, in this transaction (none when the act rolls back). A Worker made for a pair
+    // that had Workers before (all retired for good) is made by a reinstall; one for a pair that never had one, by an install.
+    const actor = eventActor(args.byUserId);
+    for (const workerId of out.revived) await appendInstallWorkerEvent(tx, { appId, actor, workerId, agentId, via: 'revive', at: now });
+    if (out.created) {
+      await appendInstallWorkerEvent(tx, { appId, actor, workerId: out.created, agentId, via: workers.length ? 'reinstall' : 'install', at: now });
     }
     // #8881 (QAHI = A): a Worker made or revived here takes the App's current pointer (source APP), or none when the App has none;
     // a revived customised (OWN) Worker keeps its own. Under the pair lock, so an App-level write is either seen or sees them.

@@ -2,13 +2,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph, createDbNode } from '../../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 const M = resolvers.Mutation as any;
 let memory: { id: string; urn: string };
 let userId: string;
 const context = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
-const urn = (loc: string) => `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:${loc}`;
+const urn = (loc: string) => `ama:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:${loc}`;
 beforeEach(async () => {
   await cleanDb(db);
   userId = (await db.user.create({ data: { githubId: 3580, githubUsername: 'plan3580', roles: ['ADMIN'] } })).id;

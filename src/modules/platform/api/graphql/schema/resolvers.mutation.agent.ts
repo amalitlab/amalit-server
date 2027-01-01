@@ -810,10 +810,10 @@ export const agentMutations = {
       // string is a common "unset" sentinel elsewhere in this file). Omit orgId
       // entirely to create a personal agent. (Copilot review, #682.)
       if (orgId !== undefined && orgId !== null && orgId.trim() === '') {
-        throw new GraphQLError('orgRef must be a non-empty organization ID or URN — omit it entirely to create a personal agent.', { extensions: { code: 'BAD_USER_INPUT' } });
+        throw new GraphQLError('orgRef must be a non-empty organization ID, slug or URN — omit it entirely to create a personal agent.', { extensions: { code: 'BAD_USER_INPUT' } });
       }
       if (orgId) {
-        // 007-entity-id-or-urn: orgId may be ID, bare URN, or prefixed URN.
+        // 007-entity-id-or-urn: orgId may be ID, slug, bare URN, or prefixed URN.
         const { id } = await resolveOrgRef(ctx.db, orgId);
         await requireOrgRole(ctx, id, 'ADMIN');
         // hadron-internal#144 (QUR A; cor:dmo:050:13): creating an organization's Agent at PUBLIC is the change to PUBLIC
@@ -2023,6 +2023,9 @@ export const agentMutations = {
           WHERE user_id = ${resolvedUserId}
             AND user_memory_of_agent_id = ${resolvedAgentId}
             AND class IN ('personal', 'private')
+            -- Canonical identity belongs to the App/user, across Agents. A
+            -- single Agent revocation must not delete another Agent's holding.
+            AND app_member_holding = false
             AND deleted_at IS NULL
           LIMIT 1
           FOR UPDATE`;

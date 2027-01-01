@@ -480,6 +480,13 @@ ALTER TABLE principals
   ADD CONSTRAINT chk_principals_name_lower
   CHECK (name = lower(name));
 
+-- amalit-server#8926 (QAIL): only a released principal carries a release reason (rename | deletion | displacement); a takeover clears it.
+ALTER TABLE principals
+  DROP CONSTRAINT IF EXISTS chk_principals_release_reason;
+ALTER TABLE principals
+  ADD CONSTRAINT chk_principals_release_reason
+  CHECK (release_reason IS NULL OR (status = 'released' AND release_reason IN ('rename', 'deletion', 'displacement')));
+
 -- ─── cor:api:090 (findNodes) + cor:rag:010:02: lexical FTS substrate ─────
 -- STORED generated tsvector (weighted A/B/C/D = name/alias > loc/tags >
 -- description/abstract > content/data) + GIN index. Prisma models neither.
@@ -878,6 +885,11 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- src/modules/proj/lib/agentTasks/stallWaiting6207.test.ts).
 \ir agent-task-waiting-invariants.sql
 
+-- #9338: the App's optional wait before a queued task goes up a model tier (0 to 10080 minutes, null = none). Built validated
+-- here; migration 20261229110000_agent_task_escalation_wait carries the same text with the CHECK NOT VALID, and 20261229110100
+-- validates it (pinned by src/modules/proj/lib/agentTasks/escalationWait9338.test.ts).
+\ir agent-task-escalation-wait-invariants.sql
+
 -- #6834: an edge's type is never blank. Built validated here; migration 20261222120000_edge_type_not_blank carries the same text
 -- with both CHECKs NOT VALID and 20261222120100 validates them (pinned by src/composition/test/edgeTypeCheck6834.test.ts).
 \ir edge-type-invariants.sql
@@ -1080,6 +1092,8 @@ CREATE TRIGGER agent_purge_audits_immutable
 
 -- #1162: newly introduced typed Worker/session references fence hard deletion.
 \ir worker-reference-invariants.sql
+
+\ir app-member-holding-invariants.sql
 
 -- #4222: host worker assignments and the App's setup-source switch. One source, shared verbatim with migration
 -- 20261115140000_host_worker_assignments (pinned by src/api/graphql/schema/resolvers.hostAssignment4222.test.ts). After
@@ -1313,6 +1327,15 @@ COMMIT;
 -- One source, shared verbatim with migration 20261228180000_channel_member_register. After channel-member-marks-invariants.sql.
 \ir channel-member-register-invariants.sql
 
+-- amalit-server#9212: who paused a Channel member (the trigger that clears the record on an active row). One source, shared verbatim
+-- with migration 20261229170000_channel_member_paused_by_9212.
+\ir channel-member-pause-invariants.sql
+
+-- amalit-server#6332 Slice A (A1): the chatbot's saved values (the place rules, the key charset, one value per place, the
+-- Worker fence). One source, shared verbatim with migration 20261229150000_chatbot_values. After
+-- worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir chatbot-value-invariants.sql
+
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql
 \ir account-login-invariants.sql
@@ -1365,6 +1388,22 @@ ALTER TABLE "act_confirmation_requests" ADD CONSTRAINT "chk_act_confirmation_req
 
 -- hadron-internal#267: the trigger detachment record's kind, re-attach pair and one-open-row index.
 \ir trigger-detachment-invariants.sql
+
+-- amalit-server#8922: registry storage checks. One source, shared verbatim with migration 20261229040000_registry_storage.
+\ir registry-invariants.sql
+
+-- amalit-server#8923: an address change empties the email-verified stamp. One source, shared verbatim with migration
+-- 20261229050000_email_verified_stamp.
+\ir registry-stamp-invariants.sql
+
+-- #9576: the App's default question deciders (CHECK) and the move of the logs' lists. One source, shared verbatim with migration
+-- 20261230170000_app_question_default_deciders_9576.
+\ir question-app-deciders-invariants.sql
+
+-- amalit-server#9637: End access's audit (CHECK, append-only trigger) and the access number's floor. One source, shared verbatim
+-- with migration 20261231090000_user_access_end.
+\ir user-access-end-invariants.sql
+\ir user-access-epoch-invariants.sql
 
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql

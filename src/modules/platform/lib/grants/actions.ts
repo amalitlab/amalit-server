@@ -247,7 +247,84 @@ export const PLATFORM_ACTIONS: readonly ActionDefinition[] = [
  */
 export const RUN_UNREACHED_ACTIONS: ReadonlySet<string> = new Set(PLATFORM_ACTIONS.filter((a) => a.reachesRuns === false).map((a) => a.name));
 
-export interface UpsertResult { inserted: number; updated: number; unchanged: number }
+/** #9262: the upsert inserts a new name and leaves an unchanged one; it never updates a row (a changed meaning is refused). */
+export interface UpsertResult { inserted: number; unchanged: number }
+
+/**
+ * #9262 (QAAI = A, hrn:node:hadronmemory.com:specs:cor:acl:140:02): the parts of an action's meaning the `actions` table stores, by their
+ * code names, in column order. Every column the deploy writes counts, the summary template and the limits included: the template is the
+ * sentence a signer reads before signing, so a change to it is a change of meaning. The code-only parts (`reach`, `reachesRuns`,
+ * `listParameters`) are not stored, so no stored-versus-code comparison sees them: the checked-in record `platformActionMeanings.json` and
+ * its test (actionMeaningSnapshot9262.test.ts) guard those.
+ */
+export const STORED_MEANING_FIELDS = ['source', 'parameters', 'tool', 'enforcement', 'issuerRule', 'summaryTemplate', 'maxUses', 'lifetimeSeconds'] as const;
+export type StoredMeaningField = (typeof STORED_MEANING_FIELDS)[number];
+export interface MeaningChange { action: string; field: StoredMeaningField }
+
+/**
+ * #9262: a definition in the code list differs from the stored row of the same name. Thrown by {@link upsertPlatformActions} before
+ * anything is written. Names each action and field, and nothing else: no value, no grant, no connection detail.
+ */
+export class ActionMeaningChangedError extends Error {
+  override readonly name = 'ActionMeaningChangedError';
+  constructor(readonly changes: readonly MeaningChange[]) {
+    super(`the deploy refuses to change a registered action's meaning: ${changes.map((c) => `${c.action} ${c.field}`).join(', ')}. `
+      + 'A change of meaning is a new action with a new name, and the old one stays as it is (cor:acl:140:02). Nothing was written. '
+      + 'If the code changed, ship the change under a new name. If the stored row was changed outside a deploy, the code is the source: '
+      + 'restoring the row to it is a recorded decision and a production write with its own register grant.');
+  }
+}
+
+/**
+ * #9262: which stored fields of `a`'s row differ from the definition, or null when no row has its name. Compared in SQL, as the stored
+ * values are (`parameters` as jsonb, so key order and spacing are no change). Reads one row and writes nothing.
+ */
+export async function storedMeaningChanges(db: PrismaClient | Prisma.TransactionClient, a: ActionDefinition): Promise<StoredMeaningField[] | null> {
+  const rows = await db.$queryRaw<Array<Record<StoredMeaningField, boolean>>>(Prisma.sql`
+    SELECT source IS DISTINCT FROM ${a.source}::text AS "source",
+           parameters IS DISTINCT FROM ${JSON.stringify(a.parameters)}::jsonb AS "parameters",
+           tool IS DISTINCT FROM ${a.tool}::text AS "tool",
+           enforcement IS DISTINCT FROM ${a.enforcement}::text AS "enforcement",
+           issuer_rule IS DISTINCT FROM ${a.issuerRule}::text AS "issuerRule",
+           summary_template IS DISTINCT FROM ${a.summaryTemplate}::text AS "summaryTemplate",
+           max_uses IS DISTINCT FROM ${a.maxUses ?? null}::int AS "maxUses",
+           lifetime_seconds IS DISTINCT FROM ${a.lifetimeSeconds ?? null}::int AS "lifetimeSeconds"
+      FROM actions WHERE name = ${a.name}`);
+  if (rows.length === 0) return null;
+  return STORED_MEANING_FIELDS.filter((f) => rows[0][f]);
+}
+
+/**
+ * #9262 (QAAI = A): THE definition of a registered action, as grant creation (create.ts), the issuer gate (`requireActionIssuer`) and
+ * the signing ceremony's sentence (`summaryFor`) read it. The code list is the source of truth and the `actions` table a copy the deploy
+ * writes, which may lag it in a rolling deploy. The answer is the code list's definition, and only when the stored row of that name exists
+ * and holds the same meaning; otherwise null, which each of the three treats as an unknown action. So the three never read two
+ * definitions at once: a name the serving code does not know (an older pod, a newer action) and a row that differs are refused alike.
+ */
+export async function registeredDefinition(db: PrismaClient | Prisma.TransactionClient, name: string): Promise<ActionDefinition | null> {
+  const a = PLATFORM_ACTIONS.find((x) => x.name === name);
+  if (!a) return null;
+  const changes = await storedMeaningChanges(db, a);
+  return changes !== null && changes.length === 0 ? a : null;
+}
+
+/** #9262: the drift of the stored rows from a list: each listed action missing from the table, and each whose stored meaning differs. */
+export interface ActionDrift { checked: number; missing: string[]; changed: Array<{ action: string; fields: StoredMeaningField[] }> }
+
+/**
+ * #9262: compares every listed definition with its stored row, read only. Names actions and fields only; reads no grant. A row the list
+ * does not name is not compared (the deploy never deletes, and a grant may name it).
+ */
+export async function actionDrift(db: PrismaClient | Prisma.TransactionClient, list: readonly ActionDefinition[] = PLATFORM_ACTIONS): Promise<ActionDrift> {
+  const drift: ActionDrift = { checked: 0, missing: [], changed: [] };
+  for (const a of list) {
+    drift.checked++;
+    const changes = await storedMeaningChanges(db, a);
+    if (changes === null) drift.missing.push(a.name);
+    else if (changes.length > 0) drift.changed.push({ action: a.name, fields: changes });
+  }
+  return drift;
+}
 
 function validate(list: readonly ActionDefinition[]): void {
   const seen = new Set<string>();
@@ -298,30 +375,40 @@ function validate(list: readonly ActionDefinition[]): void {
 }
 
 /**
- * Insert what is missing, update what differs, leave the rest untouched (an unchanged row writes no new tuple version and
- * keeps its `updated_at`). Rows absent from `list` are never touched. All definitions are validated before the first write.
+ * amalit-server#9392: the deploy's write is one transaction of about two round trips per listed action (the insert, then the
+ * comparison), so it grows with the list. Prisma's default interactive-transaction timeout (5 s) is a limit a slow database or a
+ * longer list would meet at boot, as a stop of the deploy with no refusal to read. A minute is far above the work and still a bound.
+ */
+export const UPSERT_TRANSACTION_TIMEOUT_MS = 60_000;
+
+/**
+ * The deploy-time writer (#3668), since #9262 (QAAI = A, cor:acl:140:02) insert-only: a new name is inserted, an unchanged one is left
+ * untouched (no new tuple version, the same `updated_at`), and an existing name whose stored meaning differs from its definition is
+ * REFUSED with {@link ActionMeaningChangedError}, which names every such action and field. Rows absent from `list` are never touched.
+ * All definitions are validated before the first write, and one transaction does the rest: the inserts first, then every listed action
+ * is compared, so a refusal rolls the inserts back and the deploy writes nothing. A concurrent deploy inserting the same name waits on
+ * the name's unique index and is then compared like any stored row.
  */
 export async function upsertPlatformActions(
   client: PrismaClient | Prisma.TransactionClient, list: readonly ActionDefinition[] = PLATFORM_ACTIONS,
 ): Promise<UpsertResult> {
   validate(list);
-  const result: UpsertResult = { inserted: 0, updated: 0, unchanged: 0 };
-  for (const a of list) {
-    const rows = await client.$queryRaw<Array<{ inserted: boolean }>>(Prisma.sql`
-      INSERT INTO actions (name, source, parameters, tool, enforcement, issuer_rule, summary_template, max_uses, lifetime_seconds, created_at, updated_at)
-      VALUES (${a.name}, ${a.source}, ${JSON.stringify(a.parameters)}::jsonb, ${a.tool}, ${a.enforcement}, ${a.issuerRule}, ${a.summaryTemplate},
-              ${a.maxUses ?? null}::int, ${a.lifetimeSeconds ?? null}::int,
-              (clock_timestamp() AT TIME ZONE 'UTC'), (clock_timestamp() AT TIME ZONE 'UTC'))
-      ON CONFLICT (name) DO UPDATE SET
-        source = EXCLUDED.source, parameters = EXCLUDED.parameters, tool = EXCLUDED.tool, enforcement = EXCLUDED.enforcement,
-        issuer_rule = EXCLUDED.issuer_rule, summary_template = EXCLUDED.summary_template,
-        max_uses = EXCLUDED.max_uses, lifetime_seconds = EXCLUDED.lifetime_seconds, updated_at = (clock_timestamp() AT TIME ZONE 'UTC')
-      WHERE (actions.source, actions.parameters, actions.tool, actions.enforcement, actions.issuer_rule, actions.summary_template, actions.max_uses, actions.lifetime_seconds)
-        IS DISTINCT FROM (EXCLUDED.source, EXCLUDED.parameters, EXCLUDED.tool, EXCLUDED.enforcement, EXCLUDED.issuer_rule, EXCLUDED.summary_template, EXCLUDED.max_uses, EXCLUDED.lifetime_seconds)
-      RETURNING (xmax = 0) AS inserted`);
-    if (rows.length === 0) result.unchanged++;
-    else if (rows[0].inserted) result.inserted++;
-    else result.updated++;
-  }
-  return result;
+  const run = async (tx: Prisma.TransactionClient): Promise<UpsertResult> => {
+    let inserted = 0;
+    for (const a of list) {
+      inserted += await tx.$executeRaw(Prisma.sql`
+        INSERT INTO actions (name, source, parameters, tool, enforcement, issuer_rule, summary_template, max_uses, lifetime_seconds, created_at, updated_at)
+        VALUES (${a.name}, ${a.source}, ${JSON.stringify(a.parameters)}::jsonb, ${a.tool}, ${a.enforcement}, ${a.issuerRule}, ${a.summaryTemplate},
+                ${a.maxUses ?? null}::int, ${a.lifetimeSeconds ?? null}::int,
+                (clock_timestamp() AT TIME ZONE 'UTC'), (clock_timestamp() AT TIME ZONE 'UTC'))
+        ON CONFLICT (name) DO NOTHING`);
+    }
+    const drift = await actionDrift(tx, list);
+    // Every listed name has a row now (inserted here, or already there), so `missing` is empty; a changed one refuses the whole deploy.
+    if (drift.missing.length > 0) throw new Error(`action ${drift.missing[0]}: not stored after the insert`);
+    const changes = drift.changed.flatMap((c) => c.fields.map((field) => ({ action: c.action, field })));
+    if (changes.length > 0) throw new ActionMeaningChangedError(changes);
+    return { inserted, unchanged: list.length - inserted };
+  };
+  return '$transaction' in client ? client.$transaction(run, { timeout: UPSERT_TRANSACTION_TIMEOUT_MS }) : run(client);
 }

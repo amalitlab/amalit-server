@@ -173,7 +173,10 @@ describe('#3575 encryptMemory continues past an unauthenticated engine envelope,
     const { encryptChatEngineStateWithKey } = await import('../../lib/chatRootEngineState.js');
     const failing = { chatRootEngineState: { findUnique: async () => { throw new Error('injected engine read failure'); } } };
     await expect(encryptChatEngineStateWithKey(failing as never, generateId(), generateDataKey())).rejects.toThrow('injected engine read failure');
-    const failingWrite = { chatRootEngineState: { findUnique: async () => ({ state: { conversationName: 'x' } }), update: async () => { throw new Error('injected engine write failure'); } } };
+    const failingWrite = {
+      chatRootEngineState: { findUnique: async () => ({ state: { conversationName: 'x' } }), update: async () => { throw new Error('injected engine write failure'); } },
+      channelMember: { findMany: async () => [] }, // #8890: no Channel member carries this chat's state
+    };
     await expect(encryptChatEngineStateWithKey(failingWrite as never, generateId(), generateDataKey())).rejects.toThrow('injected engine write failure');
   });
 });

@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 import { sessionKeyCache } from '../sessionKeyCache.js';
 import { generateDataKey } from '../../../../shared/lib/crypto.js';
 import { encryptNodeFields } from '../nodeCrypto.js';
@@ -23,12 +23,12 @@ let sealedUrn: string;
 let writer: { id: string };
 const as = (): Context => ({ workerCredential: null, db, userId: writer.id, roles: [] });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
-const urn = (loc: string) => `hrn:node:${memoryUrn}:${loc}`;
+const urn = (loc: string) => `ama:node:${memoryUrn}:${loc}`;
 const COPY = 'cp.example:copy';
 /** Stored directly, as text a guarded write could not produce today. */
 const seed = (loc: string, content: string, mem = memoryId) =>
   db.node.create({ data: { id: generateId(), memoryId: mem, loc, name: loc, content } });
-const clone = () => M.cloneMemory(null, { ref: memoryId, targetUrn: `hrn:mem:${COPY}` }, as());
+const clone = () => M.cloneMemory(null, { ref: memoryId, targetUrn: `ama:mem:${COPY}` }, as());
 const refusal = async (p: Promise<unknown>) => {
   try { await p; return { code: 'NO_ERROR', tag: undefined as unknown }; } catch (e: any) {
     return { code: String(e.extensions?.code ?? e.message), tag: e.extensions?.tag };
@@ -60,14 +60,14 @@ beforeEach(async () => {
     data: { name: 'sealed', urn: 'cp.example:sealed', organizationId: org.id, class: 'knowledge', visibility: 'ORGANIZATION', isEncrypted: true },
   });
   sealedUrn = sealed.urn;
-  sessionKeyCache.set('cp-seed', sealed.id, generateDataKey());
+  sessionKeyCache.set('cp-seed', sealed.id, generateDataKey(), { memoryClass: 'private' });
   await seed('vault', encryptNodeFields({ content: 'SEALED' }, { id: sealed.id, isEncrypted: true }).content!, sealed.id);
   sessionKeyCache.clear();
 });
 
 describe('clone: the copier can read every copied target (cor:dmo:150:04)', () => {
   it('a tag to a memory the copier cannot read refuses the whole clone, naming the tag, with no residue', async () => {
-    const tag = `{{> hrn:node:${foreignUrn}:secret}}`;
+    const tag = `{{> ama:node:${foreignUrn}:secret}}`;
     await seed('a', `x ${tag}`);
     const r = await refusal(clone());
     expect(r).toEqual({ code: 'INCLUDE_TARGET_UNAVAILABLE', tag });
@@ -88,7 +88,7 @@ describe('clone: the copier can read every copied target (cor:dmo:150:04)', () =
   });
 
   it('an encrypted target the copier may read passes with no session key', async () => {
-    await seed('a', `{{> hrn:node:${sealedUrn}:vault}}`);
+    await seed('a', `{{> ama:node:${sealedUrn}:vault}}`);
     expect((await refusal(clone())).code).toBe('NO_ERROR');
   });
 });
@@ -137,7 +137,7 @@ describe('extract: copied tags resolve where they land (cor:dmo:150:04, :06)', (
   const EX = (slug: string) => `cp.example:${slug}`;
   const extract = async (slug: string, move = false) => {
     const parent = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'sub' } });
-    return M.extractParentNodeToMemory(null, { parentRef: parent.id, targetUrn: `hrn:mem:${EX(slug)}`, move }, as());
+    return M.extractParentNodeToMemory(null, { parentRef: parent.id, targetUrn: `ama:mem:${EX(slug)}`, move }, as());
   };
   const exEdges = async (slug: string) => (await db.edge.findMany({
     where: { memory: { urn: EX(slug) }, governedKind: 'INCLUDE' }, include: { source: true, target: true },
@@ -174,7 +174,7 @@ describe('extract: copied tags resolve where they land (cor:dmo:150:04, :06)', (
   });
 
   it('a URN tag to a memory the copier cannot read refuses the extract, naming the tag (Ruth, #2241 P3)', async () => {
-    const tag = `{{> hrn:node:${foreignUrn}:secret}}`;
+    const tag = `{{> ama:node:${foreignUrn}:secret}}`;
     await seed('sub:a', `x ${tag}`);
     expect(await refusal(extract('sub', true))).toEqual({ code: 'INCLUDE_TARGET_UNAVAILABLE', tag });
     expect(await db.memory.count({ where: { urn: EX('sub') } })).toBe(0);
@@ -197,10 +197,10 @@ describe('extract: copied tags resolve where they land (cor:dmo:150:04, :06)', (
 
 describe('extract rebinds include tags that name a copied node (R180, cor:api:160:01)', () => {
   const EX = 'cp.example:ex';
-  const exUrn = (loc: string) => `hrn:node:${EX}:${loc}`;
+  const exUrn = (loc: string) => `ama:node:${EX}:${loc}`;
   const extract = async (move = false) => {
     const parent = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'sub' } });
-    return M.extractParentNodeToMemory(null, { parentRef: parent.id, targetUrn: `hrn:mem:${EX}`, move }, as());
+    return M.extractParentNodeToMemory(null, { parentRef: parent.id, targetUrn: `ama:mem:${EX}`, move }, as());
   };
   // loc-scope-ok: scoped to the extracted memory by its URN.
   const exNode = (loc: string) => db.node.findFirstOrThrow({ where: { memory: { urn: EX }, loc } });
@@ -229,7 +229,7 @@ describe('extract rebinds include tags that name a copied node (R180, cor:api:16
   });
 
   it('preserves legacy v1 bytes, but refuses writing them into an extract (#2251, R78)', async () => {
-    const v1 = `{{> ${urn('sub:b').replace(/^(hrn:node:[^:]+):([^:]+):/, '$1::$2::')}}}`;
+    const v1 = `{{> ${urn('sub:b').replace(/^(ama:node:[^:]+):([^:]+):/, '$1::$2::')}}}`;
     expect(v1).toContain('::');
     expect(rebindIncludeTags(v1, new Map([['sub:b', 'ex:b']]), memoryUrn, EX)).toBe(v1);
     await seed('sub:a', v1);
@@ -242,7 +242,7 @@ describe('extract rebinds include tags that name a copied node (R180, cor:api:16
   it('a URN tag to ANOTHER memory whose loc equals a copied node\'s source loc is never retargeted to the copy (Ruth, #2253 P3-1)', async () => {
     const fm = await db.memory.findFirstOrThrow({ where: { urn: foreignUrn } });
     await seed('sub:b', 'FOREIGN_B', fm.id);
-    const tag = `{{> hrn:node:${foreignUrn}:sub:b}}`;
+    const tag = `{{> ama:node:${foreignUrn}:sub:b}}`;
     await seed('sub:a', tag);
     expect(await refusal(extract())).toEqual({ code: 'INCLUDE_TARGET_UNAVAILABLE', tag });
     expect(await db.memory.count({ where: { urn: EX } })).toBe(0);

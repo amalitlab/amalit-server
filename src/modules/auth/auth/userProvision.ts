@@ -16,10 +16,15 @@
  * real write (profile fields) that a swallow would have skipped.
  */
 
-import type { PrismaClient } from '../../../generated/prisma/client.js';
-import { generateUniqueHandle, isHandleTaken } from '../lib/userHandle.js';
+import type { Prisma, PrismaClient } from '../../../generated/prisma/client.js';
+import { isHandleTaken } from '../lib/userHandle.js';
 import { ensureUserPrincipal, RootNameTakenError } from '../lib/principal/mintPrincipal.js';
 import { recordSignIn } from '../lib/signIns/records.js';
+import { reserveGeneratedHandle, withClaimedRoot, type MintedRoot, type RootClaim } from '../lib/registry/claimedRoot.js';
+import { authNeeds } from '../needs.js';
+
+/** A server that has joined a registry mints a principal only for the account it creates (amalit-server#8924, `cor:aut:030:04`). */
+const isIsland = () => authNeeds.use('registryMode')() === 'island';
 
 /** `meta.target` spellings for each identity unique (the engine emits either mapping). */
 const EMAIL_TARGETS = ['email', 'users_email_key'];
@@ -40,26 +45,101 @@ export function isUniqueViolationOn(err: unknown, targets: readonly string[]): b
   return names.some((n) => typeof n === 'string' && targets.includes(n));
 }
 
-/** The verified-email user, created on first contact. One retry on an email-unique race. */
-export async function provisionEmailUser(db: PrismaClient, email: string) {
-  for (let attempt = 0; ; attempt++) {
+/** The magic link was spent by another request before this one could use it: nothing was created. */
+export class MagicLinkSpentError extends Error {
+  constructor() {
+    super('the sign-in link was already used');
+    this.name = 'MagicLinkSpentError';
+  }
+}
+
+/**
+ * #9666: the email-verified stamp matched no row: the account's address changed between the sign-in's read and its stamp. The
+ * transaction rolls back (the use of the link with it), and `provisionEmailUser` starts over once: the new read finds whoever holds
+ * the address now (or nobody, and creates the account).
+ */
+export class EmailStampRaceError extends Error {
+  constructor(userId: string) {
+    super(`the email-verified stamp matched no row for user ${userId}: the address changed during the sign-in`);
+    this.name = 'EmailStampRaceError';
+  }
+}
+
+/**
+ * #8923 (D-2026-12-25-003): the one writer of the stamp. The person completed a sign-in email this server mailed to this
+ * address; no provider or App sign-in comes here.
+ */
+async function stampEmailCodeVerified(tx: Prisma.TransactionClient, userId: string, email: string) {
+  const stamped = await tx.$executeRaw`UPDATE users SET email_code_verified_at = (now() AT TIME ZONE 'UTC') WHERE id = ${userId} AND email = ${email}`;
+  // #9595: the `email =` condition ties the stamp to the address the person proved. A row that no longer matches (the address
+  // changed after it was read) is not stamped, and that must not pass as a sign-in that was: the error rolls the whole transaction
+  // back, the use of the link included, and the person may try again with the same link inside its lifetime.
+  if (stamped !== 1) throw new EmailStampRaceError(userId);
+}
+
+/**
+ * The verified-email user, created on first contact.
+ *
+ * amalit-server#8924: only a NEW account claims a name. A user that exists is returned with no claim (and, on a server that has
+ * joined a registry, no principal is minted for it and nobody is called); for a new one the handle is generated, reserved at the
+ * registry and written with the user (so no row takes the database's default handle), in the claim wrapper's transaction.
+ *
+ * `spend` records the use of the sign-in link. A path that creates no user records it before anything else; the create path
+ * records it INSIDE the creating transaction, so a failed claim (`REGISTRY_UNAVAILABLE`, or anything else) rolls the use back and the
+ * person may try again with the same link inside its lifetime. A `spend` that answers false throws `MagicLinkSpentError`, so one link
+ * creates at most one user. One retry on a lost email-unique race (#442), one on a handle collision, one on an address that changed
+ * before the stamp (#9666, `EmailStampRaceError`); a second of any of them, and every other error, is thrown.
+ */
+export async function provisionEmailUser(
+  db: PrismaClient,
+  email: string,
+  opts: { spend?: (db: PrismaClient | Prisma.TransactionClient) => Promise<boolean> } = {},
+) {
+  let retriedHandle = false;
+  let retriedEmail = false;
+  let retriedStamp = false;
+  for (;;) {
     try {
-      // #692: the pool principal is minted in the same tx (idempotent on the update branch).
-      return await db.$transaction(async (tx) => {
-        const u = await tx.user.upsert({
-          where: { email },
-          create: { email, identityProvider: 'EMAIL', roles: ['READER'] },
-          update: {},
+      const existing = await db.user.findUnique({ where: { email } });
+      if (existing) {
+        // The use of the link is inside the transaction (amalit-server#9393), as it is inside the creating one: a write that
+        // fails rolls the use back, so the person may try again with the same link.
+        await db.$transaction(async (tx) => {
+          if (opts.spend && !(await opts.spend(tx))) throw new MagicLinkSpentError();
+          // #692: an island gives a user that has none its principal; a joined server leaves that to the backfill (S3c, S6).
+          if (isIsland()) await ensureUserPrincipal(tx, existing);
+          await stampEmailCodeVerified(tx, existing.id, email);
         });
-        await ensureUserPrincipal(tx, u);
-        return u;
-      });
+        return existing;
+      }
+      const claim = await reserveGeneratedHandle(db);
+      return await withClaimedRoot(db, claim, async (tx, claimed) => {
+        if (opts.spend && !(await opts.spend(tx))) throw new MagicLinkSpentError();
+        const u = await tx.user.create({ data: { email, handle: claimed.name, identityProvider: 'EMAIL', roles: ['READER'] } });
+        const principalId = await ensureUserPrincipal(tx, u);
+        await stampEmailCodeVerified(tx, u.id, email);
+        return { value: u, minted: principalId ? { kind: 'user' as const, userId: u.id, principalId } : null };
+      }, { regenerate: () => reserveGeneratedHandle(db) });
     } catch (err) {
-      if (attempt < 1 && isUniqueViolationOn(err, EMAIL_TARGETS)) continue;
+      if (!retriedEmail && isUniqueViolationOn(err, EMAIL_TARGETS)) {
+        retriedEmail = true;
+        continue;
+      }
+      if (!retriedHandle && (err instanceof RootNameTakenError || isUniqueViolationOn(err, HANDLE_TARGETS))) {
+        retriedHandle = true;
+        continue;
+      }
+      if (!retriedStamp && err instanceof EmailStampRaceError) {
+        retriedStamp = true;
+        continue;
+      }
       throw err;
     }
   }
 }
+
+/** Internal: the account the GitHub sign-in read was gone before its transaction; the sign-in starts over (and now creates). */
+class ClaimRaceError extends Error {}
 
 export interface ProvisionGithubProfile {
   id: number;
@@ -99,11 +179,24 @@ export async function resolveGithubUser(db: PrismaClient, ghUser: ProvisionGithu
   let retriedPool = false;
   let retriedHandle = false;
   let retriedGithubId = false;
+  let retriedClaimRace = false;
   for (;;) {
-    const ghHandle = await generateUniqueHandle(db, { seeds: [ghUser.login, ghUser.name] });
+    // amalit-server#8924: only case 3 claims a name. Cases 1 and 2 (an existing account) are read first, outside the transaction, so
+    // they reserve nothing and call nobody (they sign in with the registry down). A row that appears between this read and the
+    // transaction takes the update branch there, mints nothing, and the reservation is released.
+    const known = await db.user.findUnique({ where: { githubId: ghUser.id }, select: { id: true, deletedAt: true } });
+    if (known?.deletedAt) throw new GithubAccountDeletedError();
+    const byLogin = known
+      ? null
+      : await db.user.findFirst({ where: { githubUsername: ghUser.login, githubId: null, deletedAt: null }, select: { id: true } });
+    const claim: RootClaim = known || byLogin
+      ? { name: '', reservation: null }
+      : await reserveGeneratedHandle(db, { seeds: [ghUser.login, ghUser.name] });
+    let ghHandle = claim.name;
     try {
       // #692: the pool principal is minted in the same tx (a no-op for a user that has one).
-      return await db.$transaction(async (tx) => {
+      return await withClaimedRoot(db, claim, async (tx, claimed) => {
+        ghHandle = claimed.name;
         const byId = await tx.user.findUnique({ where: { githubId: ghUser.id } });
         if (byId?.deletedAt) throw new GithubAccountDeletedError();
         let account = byId;
@@ -122,16 +215,25 @@ export async function resolveGithubUser(db: PrismaClient, ghUser: ProvisionGithu
           data: { githubUsername: null },
         });
         const profile = { githubUsername: ghUser.login, name: ghUser.name, avatarUrl: ghUser.avatar_url };
+        // The read above found an account that is gone now: no name was claimed for a new one, so go round again.
+        if (!account && !claimed.name) throw new ClaimRaceError();
         const user = account
           ? await tx.user.update({ where: { id: account.id }, data: { ...profile, githubId: ghUser.id } })
           : await tx.user.create({
-              data: { ...profile, githubId: ghUser.id, handle: ghHandle, identityProvider: 'GITHUB', roles: ['READER'] },
+              data: { ...profile, githubId: ghUser.id, handle: claimed.name, identityProvider: 'GITHUB', roles: ['READER'] },
             });
-        await ensureUserPrincipal(tx, user);
+        // A new account claims; an existing one mints nothing on a server that has joined a registry (island: today's mint).
+        const principalId = !account || isIsland() ? await ensureUserPrincipal(tx, user) : null;
         if (!account) await recordSignIn(tx, { userId: user.id, provider: 'github', via: 'signup' });
-        return user;
-      });
+        const minted: MintedRoot | null =
+          !account && principalId && claimed.reservation ? { kind: 'user', userId: user.id, principalId } : null;
+        return { value: user, minted };
+      }, { regenerate: () => reserveGeneratedHandle(db, { seeds: [ghUser.login, ghUser.name] }) });
     } catch (err: any) {
+      if (err instanceof ClaimRaceError && !retriedClaimRace) {
+        retriedClaimRace = true;
+        continue;
+      }
       if (err instanceof RootNameTakenError && !retriedPool) {
         retriedPool = true;
         continue;
@@ -143,7 +245,7 @@ export async function resolveGithubUser(db: PrismaClient, ghUser: ProvisionGithu
       // Only a genuine handle collision is retryable (once): the error must name a handle
       // unique AND the name must be occupied now. Occupancy alone proves nothing about
       // which constraint fired, so an unknown or unrelated target never lands here.
-      if (isUniqueViolationOn(err, HANDLE_TARGETS) && !retriedHandle && (await isHandleTaken(db, ghHandle))) {
+      if (isUniqueViolationOn(err, HANDLE_TARGETS) && !retriedHandle && ghHandle !== '' && (await isHandleTaken(db, ghHandle))) {
         retriedHandle = true;
         continue;
       }

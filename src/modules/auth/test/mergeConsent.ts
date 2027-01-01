@@ -10,15 +10,32 @@ import type { LoginMethod } from '../auth/jwt.js';
  */
 export type ApprovalMethods = { source?: LoginMethod; target?: LoginMethod };
 
+/** Polls the database clock (at TIMESTAMP(3), as the merge function compares) until it is strictly later than the consent's own created_at (compared in SQL, so a session time zone moves neither side). */
+async function waitUntilClockPasses(db: PrismaClient, consentId: string): Promise<void> {
+  for (let i = 0; i < 2000; i += 1) {
+    const [{ later }] = await db.$queryRaw<{ later: boolean }[]>`SELECT ((clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3) > c.created_at) AS later FROM user_merge_consents c WHERE c.id = ${consentId}`;
+    if (later) return;
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  throw new Error('the database clock did not pass the consent stamp');
+}
+
 /** Synthetic pre-approved proof for tests of pre-existing transfer behavior, not auth tests. */
 export async function approvedMergeProof(db: PrismaClient, sourceUserId: string, targetUserId: string, requestedBy = targetUserId, methods: ApprovalMethods = {}): Promise<string> {
   const proof = randomBytes(32).toString('hex');
   const at = new Date();
-  await db.userMergeConsent.create({ data: {
+  // #5212: the database stamps created_at (the clock at the insert; a createdAt written here would be ignored, so none is), so the login
+  // times are written AFTER the insert, from that stamp: an approval counts only if its login is not older than created_at. The merge must
+  // then start in a later millisecond than created_at, because hadron_record_user_merge needs a consent created by an earlier transaction
+  // (compared at TIMESTAMP(3)): the poll below waits for the database clock to pass that stamp (#9780 item 7: it was a fixed 3 ms).
+  const row = await db.userMergeConsent.create({ data: {
     proofHash: createHash('sha256').update(proof).digest('hex'), sourceUserId, targetUserId,
-    requestedBy, createdAt: at, expiresAt: new Date(at.getTime() + 900_000),
-    sourceLoginAt: at, sourceLoginMethod: methods.source ?? 'email', targetLoginAt: at, targetLoginMethod: methods.target ?? 'email',
+    requestedBy, expiresAt: new Date(at.getTime() + 900_000),
   } });
+  await db.userMergeConsent.update({ where: { id: row.id }, data: {
+    sourceLoginAt: row.createdAt, sourceLoginMethod: methods.source ?? 'email', targetLoginAt: row.createdAt, targetLoginMethod: methods.target ?? 'email',
+  } });
+  await waitUntilClockPasses(db, row.id);
   return proof;
 }
 

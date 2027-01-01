@@ -95,7 +95,7 @@ const CASES: Record<string, Case> = {
   'update: an Agent that does not exist': { op: 'update', agent: 'UNKNOWN', existing: true },
   'update: a run': { op: 'update', who: 'run', existing: true },
   'update: install and memoryRef both': { op: 'update', existing: true, graphqlOnly: () => ({ memoryRef: mems.plain.id }) },
-  'update: install and ref both': { op: 'update', existing: true, graphqlOnly: (loc) => ({ ref: `hrn:node:${mems.row.urn}:${loc}` }) },
+  'update: install and ref both': { op: 'update', existing: true, graphqlOnly: (loc) => ({ ref: `ama:node:${mems.row.urn}:${loc}` }) },
 };
 
 let orgs: Record<'holder' | 'owner' | 'importer' | 'bare', { id: string; urn: string }>;
@@ -116,9 +116,9 @@ const ctxOf = (who: Who, app: AppName): Context => {
 /** The App and Agent a case names, as refs. */
 function targetOf(c: Case): { appRef: string; agentRef: string } {
   const app = c.app ?? 'row';
-  const appRef = app === 'URN' ? `hrn:app:${apps.row.urn}` : app === 'UNKNOWN' ? UNKNOWN : app === 'MALFORMED' ? 'no such app!' : apps[app].id;
+  const appRef = app === 'URN' ? `ama:app:${apps.row.urn}` : app === 'UNKNOWN' ? UNKNOWN : app === 'MALFORMED' ? 'no such app!' : apps[app].id;
   const a = c.agent ?? 'AGENT';
-  const agentRef = a === 'URN' ? `hrn:agent:${agent.urn}` : a === 'UNKNOWN' ? UNKNOWN : a === 'MALFORMED' ? 'no such agent!' : agent.id;
+  const agentRef = a === 'URN' ? `ama:agent:${agent.urn}` : a === 'UNKNOWN' ? UNKNOWN : a === 'MALFORMED' ? 'no such agent!' : agent.id;
   return { appRef, agentRef };
 }
 /** The fixture App a case's install memory belongs to (for its existing node and what it reads back). */

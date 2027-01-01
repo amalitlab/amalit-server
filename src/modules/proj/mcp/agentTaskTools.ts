@@ -364,7 +364,7 @@ const party = z.object({
 }).describe('Exactly one of worker or user.');
 const taskId = z.string().describe(
   'The task id, or its handle: AT3.405 (a project, then the number within each parent; AT0.<n> is a task with no project). ' +
-    'A person who belongs to several Apps qualifies it with the task URN: hrn:agenttask:<app-urn>:at3.405 (either case). The handle is not a GitHub issue number.',
+    'A person who belongs to several Apps qualifies it with the task URN: ama:agenttask:<app-urn>:at3.405 (either case). The handle is not a GitHub issue number.',
 );
 
 /**

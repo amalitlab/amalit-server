@@ -6,7 +6,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { getRetrievalProvider } from '../../../lib/retrieval/postgres.js';
 import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../../lib/embedding/index.js';
 import { embedNode } from '../../../jobs/embedNodes.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 const provider = getRetrievalProvider();
 let memoryId: string;

@@ -215,7 +215,7 @@ describe('#6715 acceptance 3: Pat reads no node of N\'s or R\'s instructions, an
       // The manager's default-scope call: the same scope rule, and it finds nothing either (see above).
       const mgr = text(await mcp(authOf(agent === agentN ? ana : acmeAdmin)).callTool('amalit_find_nodes', { query: SECRET }));
       expect(mgr, kind).toBe(agent === agentN ? DEFAULT_SCOPE_EMPTY
-        : `scope: global — organization hrn:org:${(await db.organization.findUniqueOrThrow({ where: { id: acme.id }, select: { urn: true } })).urn} (via active-org). Pass scope: "global" for your whole organization, or a scope id / name.\n\nNo nodes found matching "${SECRET}".`);
+        : `scope: global — organization ama:org:${(await db.organization.findUniqueOrThrow({ where: { id: acme.id }, select: { urn: true } })).urn} (via active-org). Pass scope: "global" for your whole organization, or a scope id / name.\n\nNo nodes found matching "${SECRET}".`);
       for (const [who, caller] of platformCallers()) {
         // The exact refusal, as for a parent that is not there: it names neither the child's loc nor its name.
         expect(await listChildren(authOf(caller)), `${kind}, ${who}`).toBe(NODE_HIDDEN);
@@ -457,7 +457,7 @@ describe('#6715 fix cycle 1, Jamir part 2 P2: the tester judge decides the platf
 });
 
 describe('#6715 fix cycle 1: the remaining doors on both transports and both kinds', () => {
-  const memUrnOf = async (memoryId: string) => `hrn:mem:${(await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { urn: true } })).urn}`;
+  const memUrnOf = async (memoryId: string) => `ama:mem:${(await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { urn: true } })).urn}`;
   const installInAcmeApp = async () => {
     const app = await db.app.create({ data: { id: generateId(), organizationId: acme.id, name: 'Acme team', urn: `${acme.id.toLowerCase()}:team2-6715` } });
     await db.appAgent.create({ data: { appId: app.id, agentId: agentR.id } });
@@ -545,7 +545,7 @@ describe('#6715 fix cycle 1: the remaining doors on both transports and both kin
     expect([...large.out].filter((id) => special.includes(id))).toEqual([patOwned.id]);
     expect(many.every((id) => large.out.has(id))).toBe(true);
     // The listing takes its labels from it: R read-only, every ordinary row read-write.
-    const listed = text(await mcp(authOf(pat)).callTool('amalit_list_memories', {}));
+    const listed = text(await mcp(authOf(pat)).callTool('amalit_list_memories', { limit: 200 }));
     const lineOf = async (memoryId: string) => { const urn = await memUrnOf(memoryId); return listed.split('\n').find((l) => l.includes(`**${urn}**`)); };
     for (const id of many) expect(await lineOf(id), id).toMatch(/\(read-write\)$/);
     expect(await lineOf(agentR.systemMemoryId)).toMatch(/\(read-only\)$/);

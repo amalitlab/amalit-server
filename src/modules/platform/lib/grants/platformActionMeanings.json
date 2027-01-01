@@ -1,0 +1,304 @@
+[
+  {
+    "name": "act.described",
+    "source": "PLATFORM",
+    "parameters": [
+      {
+        "name": "act",
+        "type": "act-text",
+        "refusesWildcard": true
+      }
+    ],
+    "tool": null,
+    "enforcement": "HARNESS_INSTRUCTION",
+    "issuerRule": "APP_MANAGER",
+    "summaryTemplate": "In {app}, do an act described in words. Amalit does not enforce this act. The exact words: {act}",
+    "maxUses": null,
+    "lifetimeSeconds": null,
+    "reach": "WORKER_OR_ROLE_AGENT",
+    "reachesRuns": false,
+    "listParameters": []
+  },
+  {
+    "name": "app.members",
+    "source": "PLATFORM",
+    "parameters": [],
+    "tool": null,
+    "enforcement": "SERVER",
+    "issuerRule": "APP_MANAGER",
+    "summaryTemplate": "Manage members in {app}",
+    "maxUses": null,
+    "lifetimeSeconds": null,
+    "reach": "WORKER_OR_ROLE_AGENT",
+    "reachesRuns": false,
+    "listParameters": []
+  },
+  {
+    "name": "bootprompt.compile.approve",
+    "source": "PLATFORM",
+    "parameters": [
+      {
+        "name": "compiledNode",
+        "type": "node-ref",
+        "refusesWildcard": true
+      }
+    ],
+    "tool": null,
+    "enforcement": "SERVER",
+    "issuerRule": "APP_MANAGER_OWN_RIGHT",
+    "summaryTemplate": "Compile and approve the boot prompts {compiledNode} in {app}, any number of times within an hour",
+    "maxUses": null,
+    "lifetimeSeconds": 3600,
+    "reach": "WORKER",
+    "reachesRuns": true,
+    "listParameters": [
+      "compiledNode"
+    ]
+  },
+  {
+    "name": "bootprompt.source.edit",
+    "source": "PLATFORM",
+    "parameters": [
+      {
+        "name": "sourceNode",
+        "type": "node-ref",
+        "refusesWildcard": true
+      }
+    ],
+    "tool": null,
+    "enforcement": "SERVER",
+    "issuerRule": "APP_MANAGER",
+    "summaryTemplate": "Change the text of the boot prompt source {sourceNode} in {app}, once, within an hour",
+    "maxUses": 1,
+    "lifetimeSeconds": 3600,
+    "reach": "WORKER",
+    "reachesRuns": true,
+    "listParameters": []
+  },
+  {
+    "name": "memory.read",
+    "source": "PLATFORM",
+    "parameters": [
+      {
+        "name": "memory",
+        "type": "memory-ref",
+        "refusesWildcard": true
+      },
+      {
+        "name": "branch",
+        "type": "loc-prefix",
+        "refusesWildcard": true,
+        "optional": true
+      },
+      {
+        "name": "automation",
+        "type": "automation-ref",
+        "refusesWildcard": true,
+        "optional": true
+      }
+    ],
+    "tool": null,
+    "enforcement": "SERVER",
+    "issuerRule": "MEMORY_READ_APPROVER",
+    "summaryTemplate": "Let {app}, acting with no person behind it, read {memory}{branch}, read only{automation}",
+    "maxUses": null,
+    "lifetimeSeconds": null,
+    "reach": "NO_WORKER",
+    "reachesRuns": true,
+    "listParameters": [
+      "memory"
+    ]
+  },
+  {
+    "name": "memory.write",
+    "source": "PLATFORM",
+    "parameters": [
+      {
+        "name": "memory",
+        "type": "memory-ref",
+        "refusesWildcard": true
+      },
+      {
+        "name": "prefix",
+        "type": "loc-prefix",
+        "refusesWildcard": false
+      }
+    ],
+    "tool": null,
+    "enforcement": "SERVER",
+    "issuerRule": "MEMORY_WRITE_APPROVER",
+    "summaryTemplate": "Let {app}, acting with no person behind it, create and edit nodes in {memory} under {prefix}",
+    "maxUses": null,
+    "lifetimeSeconds": null,
+    "reach": "NO_WORKER",
+    "reachesRuns": true,
+    "listParameters": [
+      "memory"
+    ]
+  },
+  {
+    "name": "prod.read",
+    "source": "PLATFORM",
+    "parameters": [
+      {
+        "name": "target",
+        "type": "prod-target",
+        "refusesWildcard": true
+      },
+      {
+        "name": "query-shape",
+        "type": "prod-query-shape",
+        "refusesWildcard": true
+      }
+    ],
+    "tool": null,
+    "enforcement": "HARNESS_INSTRUCTION",
+    "issuerRule": "APP_MANAGER",
+    "summaryTemplate": "Read {target} of production, only: {query-shape}",
+    "maxUses": null,
+    "lifetimeSeconds": null,
+    "reach": "WORKER_OR_ROLE_AGENT",
+    "reachesRuns": false,
+    "listParameters": []
+  },
+  {
+    "name": "schedule.create",
+    "source": "PLATFORM",
+    "parameters": [
+      {
+        "name": "entryNode",
+        "type": "node-ref",
+        "refusesWildcard": true
+      }
+    ],
+    "tool": null,
+    "enforcement": "SERVER",
+    "issuerRule": "APP_SCHEDULE_ADMIN",
+    "summaryTemplate": "Create a schedule in {app} that starts at the entry node {entryNode}",
+    "maxUses": null,
+    "lifetimeSeconds": null,
+    "reach": "WORKER_OR_ROLE_AGENT",
+    "reachesRuns": true,
+    "listParameters": [
+      "entryNode"
+    ]
+  },
+  {
+    "name": "secret.reveal",
+    "source": "PLATFORM",
+    "parameters": [
+      {
+        "name": "secret",
+        "type": "secret-ref",
+        "refusesWildcard": true
+      },
+      {
+        "name": "auto-delete",
+        "type": "secret-mark",
+        "refusesWildcard": true
+      }
+    ],
+    "tool": null,
+    "enforcement": "SERVER",
+    "issuerRule": "SECRET_READ_CLIENT",
+    "summaryTemplate": "Read the value of the secret {secret} of {app}, and {auto-delete}",
+    "maxUses": null,
+    "lifetimeSeconds": null,
+    "reach": "WORKER_OR_ROLE_AGENT",
+    "reachesRuns": true,
+    "listParameters": []
+  },
+  {
+    "name": "secret.use",
+    "source": "PLATFORM",
+    "parameters": [
+      {
+        "name": "secret",
+        "type": "secret-ref",
+        "refusesWildcard": true
+      },
+      {
+        "name": "auto-delete",
+        "type": "secret-mark",
+        "refusesWildcard": true
+      },
+      {
+        "name": "binding-prefix",
+        "type": "https-prefix",
+        "refusesWildcard": true
+      },
+      {
+        "name": "binding-header",
+        "type": "header-name",
+        "refusesWildcard": true
+      }
+    ],
+    "tool": "web_request",
+    "enforcement": "SERVER",
+    "issuerRule": "SECRET_READ_CLIENT",
+    "summaryTemplate": "Use the secret {secret} of {app} at {binding-prefix} with header {binding-header}, and {auto-delete}",
+    "maxUses": null,
+    "lifetimeSeconds": null,
+    "reach": "NO_WORKER",
+    "reachesRuns": true,
+    "listParameters": []
+  },
+  {
+    "name": "webhook.create",
+    "source": "PLATFORM",
+    "parameters": [
+      {
+        "name": "entryNode",
+        "type": "node-ref",
+        "refusesWildcard": true
+      }
+    ],
+    "tool": null,
+    "enforcement": "SERVER",
+    "issuerRule": "APP_WEBHOOK_ADMIN",
+    "summaryTemplate": "Create a webhook in {app} that starts at the entry node {entryNode}",
+    "maxUses": null,
+    "lifetimeSeconds": null,
+    "reach": "WORKER_OR_ROLE_AGENT",
+    "reachesRuns": true,
+    "listParameters": [
+      "entryNode"
+    ]
+  },
+  {
+    "name": "worker.session.restart",
+    "source": "PLATFORM",
+    "parameters": [
+      {
+        "name": "worker",
+        "type": "worker-ref",
+        "refusesWildcard": true
+      }
+    ],
+    "tool": null,
+    "enforcement": "SERVER",
+    "issuerRule": "APP_MANAGER",
+    "summaryTemplate": "End a dark open session of any worker among {worker} in {app} and start that worker again",
+    "maxUses": null,
+    "lifetimeSeconds": null,
+    "reach": "WORKER",
+    "reachesRuns": true,
+    "listParameters": [
+      "worker"
+    ]
+  },
+  {
+    "name": "workers.staff",
+    "source": "PLATFORM",
+    "parameters": [],
+    "tool": null,
+    "enforcement": "SERVER",
+    "issuerRule": "APP_MANAGER",
+    "summaryTemplate": "Staff workers in {app}",
+    "maxUses": null,
+    "lifetimeSeconds": null,
+    "reach": "WORKER_OR_ROLE_AGENT",
+    "reachesRuns": false,
+    "listParameters": []
+  }
+]

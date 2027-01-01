@@ -10,6 +10,7 @@
 import * as Sentry from '@sentry/node';
 import type { ErrorRequestHandler, Express, Response } from 'express';
 import { respondAuthStoreBusy } from '../../modules/auth/lib/authStoreBusy.js';
+import { respondAccountSuspended } from '../../modules/auth/lib/registry/credentialSuspension.js';
 import { respondInternalFault } from '../../shared/lib/internalFault.js';
 
 /** Answers `error` on `res` when it is a refusal this responder knows, and says whether it did. */
@@ -23,6 +24,8 @@ export type FaultResponder = (res: Response, error: unknown) => boolean;
 export function faultErrorHandler(responders: readonly FaultResponder[]): ErrorRequestHandler {
   return function internalFaultErrorHandler(err, _req, res, next): void {
     for (const respond of responders) if (respond(res, err)) return;
+    // amalit-server#9623: the credential's person is suspended here: 403 ACCOUNT_SUSPENDED, the answer every surface gives.
+    if (respondAccountSuspended(res, err)) return;
     // #4471: a typed retryable store-busy fault from the auth middleware is not genericized — the
     // caller must see AUTH_STORE_BUSY to back off and resend the same key, not read the generic
     // envelope as "bad key". The same carve-out shape respondSessionRefused established.

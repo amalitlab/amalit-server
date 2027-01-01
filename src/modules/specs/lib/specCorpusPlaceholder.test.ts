@@ -53,7 +53,7 @@ beforeEach(async () => {
 describe('reserveSpecCitation (#1450)', () => {
   it('commits the marker in an encrypted memory and never mirrors it to Git (R206)', async () => {
     await db.memory.update({ where: { id: draft.id }, data: { isEncrypted: true, vectorIndexEnabled: false } });
-    sessionKeyCache.set('placeholder-encrypted-mirror', draft.id, generateDataKey());
+    sessionKeyCache.set('placeholder-encrypted-mirror', draft.id, generateDataKey(), { memoryClass: 'private' });
     const mirror = vi.mocked(writeNodeToGit);
     mirror.mockClear();
     try {

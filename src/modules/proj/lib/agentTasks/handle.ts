@@ -6,7 +6,7 @@
  *
  * Two spellings, both parsed here and nowhere else:
  *   bare       AT3.405                                (the caller's own App decides which)
- *   qualified  hrn:agenttask:<app-urn>:at3.405        (<app-urn> is the App's `<root>:<app-slug>`, App.urn)
+ *   qualified  ama:agenttask:<app-urn>:at3.405        (<app-urn> is the App's `<root>:<app-slug>`, App.urn)
  * The qualified spelling is the task's URN (cor:urn:010:01): emitted with the handle in lower case (#3878, ruling
  * 0278), read in either case. Anything else is NOT a handle, and falls through to the existing id path (which answers
  * an unknown id).

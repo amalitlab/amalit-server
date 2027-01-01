@@ -1,7 +1,7 @@
 /** #3998: client metadata is grant-derived; sealed attribution never authorizes a current person. */
 import { Prisma } from '../../../../generated/prisma/index.js';
 import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { pageArgs, pageEnvelope } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageArgs, pageEnvelope } from '../../../../shared/api/graphql/pageBounds.js';
 import { boundWorkerId } from '../../../../shared/lib/boundWorker.js';
 import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
@@ -12,9 +12,17 @@ import { secretRevealUrl } from '../../../auth/lib/signing/ceremonyUrl.js';
 
 type Args = { limit?: number | null; offset?: number | null; activeOnly?: boolean };
 
+/**
+ * #9421 item 5: a caller that can NEVER be a person (no user, an App key, impersonation, a run principal). The one predicate for
+ * `currentPerson` and for the early empty answer of `mySecretReadClients` and its page, so a redaction path cannot drift between them.
+ */
+export function neverAPerson(ctx: ContextBase): boolean {
+  return !ctx.userId || !!ctx.appKeyId || !!ctx.impersonation || isRunPrincipal(ctx);
+}
+
 /** A user id in an authenticated context does not turn an App key or an erased account into a person. */
 async function currentPerson(ctx: ContextBase): Promise<string | null> {
-  if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return null;
+  if (neverAPerson(ctx)) return null;
   return (await ctx.db.user.findFirst({ where: { id: ctx.userId, deletedAt: null }, select: { id: true } }))?.id ?? null;
 }
 
@@ -114,15 +122,30 @@ function personViewer(userId: string, viewer: ReadClientViewer): string | null {
   return viewer.workerId || viewer.agentId ? null : userId;
 }
 
-/** A bound worker sees its own holder rows; an unbound person sees current issuer or person-holder rows. */
-export async function myReadClients(ctx: Context, args: Args) {
+/**
+ * The caller's own clients, one page with its total: a bound worker sees its own holder rows; an unbound person sees current
+ * issuer or person-holder rows. Both `mySecretReadClients` and `mySecretReadClientsPage` (#9341) read through this, so they
+ * cannot differ in audience, liveness or order. The caller who can never be a person has an empty page, with no read.
+ */
+async function myClientsPage(ctx: Context, args: Args) {
   const viewer = readClientViewer();
   const userId = await currentPerson(ctx);
-  if (!userId) return [];
+  const window = pageArgs(args);
+  if (!userId) return pageEnvelope<ReturnType<typeof projectClient>>([], 0, window.skip);
   const audience = viewer.workerId ? Prisma.sql`g.worker_id = ${viewer.workerId}` : Prisma.sql`(${currentIssuerSql} = ${userId} OR g.user_id = ${userId})`;
-  const found = await pages(ctx, { ...pageArgs(args), activeOnly: !!args.activeOnly },
+  const found = await pages(ctx, { ...window, activeOnly: !!args.activeOnly },
     { from: Prisma.empty, group: Prisma.sql`'mine'::text`, audience, fullId: Prisma.sql`true` }, personViewer(userId, viewer));
-  return found.get('mine')?.items ?? [];
+  const page = found.get('mine');
+  return pageEnvelope(page?.items ?? [], page?.total ?? 0, window.skip);
+}
+
+export async function myReadClients(ctx: Context, args: Args) {
+  return (await myClientsPage(ctx, args)).items;
+}
+
+/** #9341: `myReadClients` with the real total; `activeOnly` is not offered on the page. */
+export function myReadClientsPage(ctx: Context, args: Args) {
+  return myClientsPage(ctx, args);
 }
 
 /** One `Secret.readClients` read: the App secret, the page asked for, and who asked. */

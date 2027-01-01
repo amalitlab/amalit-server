@@ -92,7 +92,7 @@ describe('App.agentId and installedAgentUrn answer as the Agent read does (#2640
     const { data, json } = await read();
     expect(data.agentId).toBe(readable.id);
     expect(data.agent).toEqual({ id: readable.id });
-    expect(data.installedAgentUrn).toBe(`hrn:agent:${readable.urn.split(':')[0]}:readable-p`);
+    expect(data.installedAgentUrn).toBe(`ama:agent:${readable.urn.split(':')[0]}:readable-p`);
     expect(data.agents).toEqual([{ id: readable.id }]);
     expect(data.appAgents).toEqual([
       { id: readable.id, agent: { id: readable.id } }, { id: hidden.id, agent: null },
@@ -141,7 +141,7 @@ describe('App.agentId and installedAgentUrn answer as the Agent read does (#2640
     it('readable primary: the control returns the primary, not the secondary', async () => {
       await install(readable.id); await install(readable2.id);
       expect(await appResolvers.agentId(parent(), {}, ctx(member.id))).toBe(readable.id);
-      expect(await appResolvers.installedAgentUrn(parent(), {}, ctx(member.id))).toBe(`hrn:agent:${readable.urn.split(':')[0]}:readable-p`);
+      expect(await appResolvers.installedAgentUrn(parent(), {}, ctx(member.id))).toBe(`ama:agent:${readable.urn.split(':')[0]}:readable-p`);
     });
   });
 

@@ -113,7 +113,7 @@ describe('#5027 (a) a chat started with memoryRef lives in the named memory', ()
       const chat = await listed(ann, started.chatId);
       expect(chat, 'the chat is listed for its starter').toBeDefined();
       expect({ homeMemoryClass: chat.homeMemoryClass, homeMemoryUrn: chat.homeMemoryUrn, scope: chat.scope })
-        .toEqual({ homeMemoryClass: host.klass, homeMemoryUrn: `hrn:mem:${memory.urn}`, scope: host.label });
+        .toEqual({ homeMemoryClass: host.klass, homeMemoryUrn: `ama:mem:${memory.urn}`, scope: host.label });
     });
   }
 
@@ -398,7 +398,7 @@ describe('#5027 (g) an encrypted personal home', () => {
   it('works with a cached key, and answers MEMORY_ENCRYPTED_NO_KEY without one, writing nothing', async () => {
     const personal = await appUserMemory('personal');
     await db.memory.update({ where: { id: personal }, data: { isEncrypted: true } });
-    sessionKeyCache.set(generateId(), personal, generateDataKey());
+    sessionKeyCache.set(generateId(), personal, generateDataKey(), { memoryClass: 'private' });
     const started = await start(as(ann), { memoryRef: personal });
     expect((await chatNodeByLocOrThrow(db, started.chatId)).memoryId).toBe(personal);
     sessionKeyCache.clear();

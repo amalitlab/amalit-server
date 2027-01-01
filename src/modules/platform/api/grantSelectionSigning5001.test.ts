@@ -30,6 +30,7 @@ import { loadGrantSignatureStatuses } from '../lib/signing/grantStatus.js';
 import * as grantLocks from '../lib/signing/grantActivationLocks.js';
 import { judgedSpend } from '../lib/signing/grantCeremony.js';
 import { waitForLockWaitersBlockedBy, backendPid } from '../../../shared/test/lockWait.js';
+import { EXPIRY_MARGIN_SECONDS, EXPIRY_WAIT_BUDGET_MS } from '../../../shared/test/expiryWait.js';
 import { clearSignatureVerifyCache } from '../../auth/lib/signing/verify.js';
 import { grantSignatureRecordVerifies } from '../lib/signing/grantRecordVerify.js';
 
@@ -73,7 +74,7 @@ beforeEach(async () => {
   memoryId = graph.id;
   const app = await db.app.create({ data: { organizationId: orgId, name: 'sel-app', urn: `${org.urn}:sel-app` } });
   appId = app.id;
-  appUrn = `hrn:app:${app.urn}`;
+  appUrn = `ama:app:${app.urn}`;
   entryNodeId = (await createDbNode(db, { loc: 'flows:nightly', memoryId, name: 'Nightly', content: 'x' })).id;
   const agent = await db.agent.create({ data: { organizationId: orgId, name: 'sel-agent', urn: `${org.urn}:sel-agent` } });
   agentId = agent.id;
@@ -455,7 +456,7 @@ describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', 
   it('P8 (expiry): a grant that expires between proof and completion reads EXPIRED for it alone (no trigger ends an item for the passing of time)', async () => {
     const expiring = generateId();
     await db.$executeRawUnsafe(`INSERT INTO grants (id, app_id, worker_id, action, action_values, reason, max_uses, expires_at, created_at, updated_at)
-      VALUES ($1, $2, $3, 'schedule.create', $4::jsonb, $5, 3, ${now} + interval '4 seconds', ${now}, ${now})`, expiring, appId, workerId, JSON.stringify({ entryNode: entryNodeId }), REASON);
+      VALUES ($1, $2, $3, 'schedule.create', $4::jsonb, $5, 3, ${now} + interval '${EXPIRY_MARGIN_SECONDS} seconds', ${now}, ${now})`, expiring, appId, workerId, JSON.stringify({ entryNode: entryNodeId }), REASON);
     const staying = await scheduleGrant();
     const sel = await openSelection([expiring, staying]);
     const p = await prove(sel.id, admin);
@@ -470,7 +471,7 @@ describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', 
     expect(await outcomesOf(r)).toEqual({ [expiring]: 'EXPIRED', [staying]: 'ACTIVATED' });
     expect((await grantRow(expiring)).activated_at).toBeNull();
     expect(await activateEvents(expiring)).toBe(0);
-  }, 30_000);
+  }, EXPIRY_WAIT_BUDGET_MS);
 
   // #8365 item 2 (QAAP = B): the refusal judged the ceremony, so it spends it in a write that outlives the rollback.
   it('R9: every offered grant failing refuses the whole call: nothing recorded, the ceremony spent (#8365)', async () => {

@@ -50,7 +50,7 @@ async function start(userId: string): Promise<Home> {
 /** Model a pre-4095 retained home without changing its chat contents or caller's ownership. */
 async function legacy(reach: 'PUBLIC' | 'READER'): Promise<Home> {
   const home = await start(consumerId);
-  await db.memory.update({ where: { id: home.memoryId }, data: { appId: null } });
+  await db.memory.update({ where: { id: home.memoryId }, data: { appMemberHolding: false, appId: null } });
   if (reach === 'READER') {
     await db.agent.update({ where: { id: agentId }, data: { visibility: 'ORGANIZATION' } });
     await db.orgMember.create({ data: { organizationId: agentOrgId, userId: consumerId, role: 'READER' } });
@@ -69,7 +69,7 @@ async function retainedManagerHome(): Promise<Home> {
   expect(await errorOf(() => start(managerId)), 'no App participation: the unknown-Agent refusal').toMatchObject({ code: 'AGENT_NOT_FOUND' });
   await db.appMember.create({ data: { appId, userId: managerId, role: 'member' } });
   const home = await start(managerId);
-  await db.memory.update({ where: { id: home.memoryId }, data: { appId: null } });
+  await db.memory.update({ where: { id: home.memoryId }, data: { appMemberHolding: false, appId: null } });
   await db.appMember.delete({ where: { appId_userId: { appId, userId: managerId } } });
   expect((await db.memory.findUniqueOrThrow({ where: { id: home.memoryId } })).appId).toBeNull();
   return home;
@@ -199,7 +199,7 @@ describe('#4120 admission pins', () => {
     async function ownedHome(userId: string): Promise<Home> {
       await db.appMember.create({ data: { appId, userId, role: 'member' } });
       const home = await start(userId);
-      await db.memory.update({ where: { id: home.memoryId }, data: { appId: null, userMemoryOfAgentId: userAgentId } });
+      await db.memory.update({ where: { id: home.memoryId }, data: { appMemberHolding: false, appId: null, userMemoryOfAgentId: userAgentId } });
       return home;
     }
 

@@ -104,6 +104,7 @@ import {
   onContextResetReported,
   registerContextResetRecovery,
   reportContextResetAgentStopped,
+  reportContextResetCleared,
   reportContextResetRelaunched,
   reportContextResetRelaunchFailed,
   type ContextResetStep,
@@ -337,8 +338,9 @@ export const hostOperationMutations = {
       if (!given.has(id)) given.set(id, w.worker);
     }
     let notAssigned: string[] = [];
+    let capabilitiesNotAccepted: string[] = [];
     try {
-      ({ notAssigned } = await registerHost(
+      ({ notAssigned, capabilitiesNotAccepted } = await registerHost(
         ctx.db,
         {
           appId: app.id, hostId: host.hostId, label: input.label, pollIntervalSeconds: input.pollIntervalSeconds, workers,
@@ -365,7 +367,7 @@ export const hostOperationMutations = {
     const view = await loadRegistrationView(ctx, app.id, host.hostId);
     // #9059: each ACCEPTED worker (the stored registration's own list, never all of `given`, which also holds the refs
     // of refused ones) says the one ref the host sent for it; registerHost refuses a worker listed twice, so there is one.
-    return { ...view, workers: view.workers.map((w) => ({ ...w, ref: given.get(w.workerId) ?? null })), refusedWorkers };
+    return { ...view, workers: view.workers.map((w) => ({ ...w, ref: given.get(w.workerId) ?? null })), refusedWorkers, capabilitiesNotAccepted };
   }),
 
   /**
@@ -933,6 +935,10 @@ export const hostOperationMutations = {
   reportContextResetAgentStopped: (_: unknown, { input }: { input: ResetStepInput & { lateStopMs?: number | null } }, ctx: Context) =>
     resetStep(ctx, input, (tx, host, now) => reportContextResetAgentStopped(tx, host, input.resetId, input.epoch, now, input.lateStopMs)),
 
+  /** #9333: the host cleared the conversation in the same process (no stop, no relaunch). */
+  reportContextResetCleared: (_: unknown, { input }: { input: ResetStepInput & { process: unknown } }, ctx: Context) =>
+    resetStep(ctx, input, (tx, host, now) => reportContextResetCleared(tx, host, input.resetId, input.epoch, input.process, now)),
+
   /** The agent was relaunched under its wrapper, with the new process. */
   reportContextResetRelaunched: (_: unknown, { input }: { input: ResetStepInput & { process: unknown } }, ctx: Context) =>
     resetStep(ctx, input, (tx, host, now) => reportContextResetRelaunched(tx, host, input.resetId, input.epoch, input.process, now)),
@@ -1094,6 +1100,7 @@ async function loadRegistrationViews(ctx: ContextBase, appId: string, hostId?: s
     workers: r.workers.map((w) => ({ workerId: w.workerId, family: w.family, worktrees: w.worktrees, ref: null as string | null })),
     /** #4222: set only on registerHost's own answer. */
     refusedWorkers: [] as { worker: string; code: string }[],
+    capabilitiesNotAccepted: [] as string[],
   }));
 }
 

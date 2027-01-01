@@ -77,7 +77,7 @@ async function encrypted() {
       revisionContentHash: revisionStateHashRefreshMarker(),
     } as never,
   });
-  sessionKeyCache.set('n3727', memory.id, key);
+  sessionKeyCache.set('n3727', memory.id, key, { memoryClass: 'private' });
 }
 /** The at-rest row, never decrypted: SQL truth, not the logical view. */
 async function raw() {
@@ -506,7 +506,7 @@ describe('#3727 generated kind doors — controls (acceptance 2: doors inherit t
     // Encrypted: the tool's own gate refuses BEFORE the core — no run-tool
     // write can reach the encrypted mapping at all (existing gate, unchanged).
     await db.memory.update({ where: { id: runMemory }, data: { isEncrypted: true, vectorIndexEnabled: false } });
-    sessionKeyCache.set('n3727-run', runMemory, key);
+    sessionKeyCache.set('n3727-run', runMemory, key, { memoryClass: 'private' });
     await seed(true);
     const encryptedRow = await db.node.findUniqueOrThrow({ where: { id: nodeId } });
     const toolRefusal = await amalitUpdateNode.execute(run, { urn, abstract: null }).then(
@@ -604,7 +604,7 @@ async function installFixture() {
       revisionContentHash: revisionStateHashRefreshMarker(),
     } as never,
   });
-  sessionKeyCache.set('n3727', install.id, key);
+  sessionKeyCache.set('n3727', install.id, key, { memoryClass: 'private' });
   return {
     appId: app.id, agentId: agent.id, nodeId,
     ctx: { db, userId: manager.id, roles: ['READER'] } as Context,

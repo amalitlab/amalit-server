@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { memoryMutations } from './resolvers.mutation.memory.js';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers } from '../../../../../composition/memoryOnly/resolvers.js';
 import { withTestOperationKey } from '../../../../../shared/test/operationKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { parseDataKey } from '../../../../../shared/lib/crypto.js';

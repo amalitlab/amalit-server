@@ -32,8 +32,9 @@ const ROOT = join(import.meta.dirname, '..', '..', '..');
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
 
 /**
- * The loops, each with the file that names its job and runs its pass. The 29 of #7100's Scope 2 and the two that #7098
- * already passed. `startEmbeddingWorkerLoop` only nudges the shared dispatcher, whose drain is the pass (dispatcher.ts).
+ * The loops, each with the file that names its job and runs its pass. The 29 of #7100's Scope 2, the two that #7098
+ * already passed, and the registry row sweep of #8922. `startEmbeddingWorkerLoop` only nudges the shared dispatcher,
+ * whose drain is the pass (dispatcher.ts).
  */
 const LOOPS: Record<string, { file: string; constant: string; job: string }> = {
   startGitMirrorObligationSweepLoop: { file: 'src/tools/gh/jobs/sweepGitMirrorObligations.ts', constant: 'GIT_MIRROR_SWEEP_JOB', job: 'git-mirror-sweep' },
@@ -65,6 +66,12 @@ const LOOPS: Record<string, { file: string; constant: string; job: string }> = {
   startEmbeddingWorkerLoop: { file: 'src/modules/core/services/embedding/dispatcher.ts', constant: 'EMBEDDING_WORKER_JOB', job: 'embedding-worker' },
   startAppRunSweepLoop: { file: 'src/modules/platform/jobs/appRuns.ts', constant: 'APP_RUN_SWEEP_JOB', job: 'app-run-sweep' },
   startSchedulerLoop: { file: 'src/modules/platform/jobs/scheduler.ts', constant: 'SCHEDULER_JOB', job: 'scheduler' },
+  startRegistryRowSweepLoop: { file: 'src/modules/fed/jobs/sweepRegistryRows.ts', constant: 'REGISTRY_ROW_SWEEP_JOB', job: 'registry-row-sweep' },
+  startReportOpenClaimsLoop: { file: 'src/modules/fed/jobs/reportOpenClaims.ts', constant: 'REPORT_OPEN_CLAIMS_JOB', job: 'report-open-claims' },
+  // amalit-server#8929
+  startDirectoryLoop: { file: 'src/modules/fed/jobs/feedJobs.ts', constant: 'DIRECTORY_REFRESH_JOB', job: 'directory-refresh' },
+  startPrefixLengthLoop: { file: 'src/modules/fed/jobs/feedJobs.ts', constant: 'PREFIX_LENGTH_JOB', job: 'prefix-length' },
+  startFeedLoop: { file: 'src/modules/fed/jobs/feedJobs.ts', constant: 'FEED_PULL_JOB', job: 'feed-pull' },
   // #7098
   startTaskStallEvaluatorLoop: { file: 'src/modules/proj/jobs/taskStallEvaluator.ts', constant: 'TASK_STALL_JOB', job: 'task-stall' },
   startTaskMatcherLoop: { file: 'src/modules/proj/jobs/taskMatcher.ts', constant: 'TASK_MATCHER_JOB', job: 'task-matcher' },
@@ -93,7 +100,7 @@ describe('#7100 every loop the server starts has a pass line', () => {
       for (const [, name] of source.matchAll(STARTER_CALL)) started.add(name);
     }
     expect([...started].sort()).toEqual([...Object.keys(LOOPS), ...NOT_LOOPS].sort());
-    expect(Object.keys(LOOPS)).toHaveLength(31);
+    expect(Object.keys(LOOPS)).toHaveLength(36);
   });
 
   it.each(Object.entries(LOOPS))('%s names its job and runs its pass through runJobPass', (_starter, { file, constant, job }) => {

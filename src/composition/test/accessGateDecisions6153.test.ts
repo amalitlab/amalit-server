@@ -48,8 +48,7 @@
  *
  * KNOWN, NOT JUDGED HERE. Cells recorded in the golden exactly as the code answers today that look like defects or where
  * GraphQL and MCP disagree. This file pins them; it does not decide them (cross-check exceptions KNOWN-2..4 and 6 below; KNOWN-1 was
- * closed by #6352 and KNOWN-5 by #6354;
- * KNOWN-7 is a manage cell, which no cross-check covers):
+ * closed by #6352 and KNOWN-5 by #6354; KNOWN-7 was closed by hadron-internal#131):
  *   KNOWN-1  CLOSED by hadron-server#6352 (cor:acl:010:01: a share applies on every transport). o1-reader × p:in-app1 (a
  *            `writer` MemoryShare) and × p:free:o1:reader-share (a `reader` one) were read and written by GraphQL and
  *            refused by MCP; MCP's row and write gates now ask the same predicate (granteeShareAccess) for a person acting
@@ -67,9 +66,6 @@
  *   KNOWN-6  run:app1:o1-contrib × p:in-app-gone, p:in-app1:no-sub: GraphQL's node gate reads, for a run, the owner's
  *            personal memory of ANOTHER App and of an Agent with no subscription (the user branch admits every userId match
  *            and filters only private rows through MCP for runs); MCP refuses both (App isolation, subscription).
- *   KNOWN-7  run:app1:o1-contrib × pv:free:o1, pv:in-app1: requireMemoryManageAccess answers M (owner check only, no
- *            isRunPrincipal) while #1719 R5a makes private categorically unavailable to every AppRun and every read and
- *            write column refuses. (No cross-check covers manage; the golden pins it.)
  *
  * ODDITIES, PINNED AND NOT JUDGED HERE. Cells that read oddly but are no disagreement a cross-check states, listed so a
  * reader of the golden does not take them for unnoticed:
@@ -144,7 +140,7 @@ except(PERSONAL_FREE_MAP, 'mcp-list=point', ['o1-contrib', 'o1-contrib+app1', 'o
   ['p:free:o1:reader-share']);
 except('A selection focuses MCP DISCOVERY only: without an explicit reference canReadMemoryRow evaluates a strict owner\'s ' +
   'memory against the selected App (#1503, strictOwnerCallAppId), so a row of another App is refused (mRx admits it, ' +
-  'directMemoryOwner). The GraphQL node gate applies no selection to a direct user ("a selection never narrows", cor:acl:020:01)',
+  'directMemoryOwner). The GraphQL node gate applies no selection to a direct user ("a selection never narrows", cor:acl:020:03)',
   'gql-read=mcp-read', ['o1-contrib+app1'], ['p:in-app-gone']);
 except('KNOWN-6: the GraphQL node gate\'s user branch admits every personal/private row with userId = the caller ' +
   '(ownAndHoldings), and for a run principal filters only PRIVATE rows through MCP\'s gate; MCP refuses a run the owner\'s ' +
@@ -282,7 +278,7 @@ const rowsFor = (name: string): Promise<Table> => {
     });
     rows = Promise.race([
       buildCallerRows(name).then((t) => {
-        // One line per caller: a case that creeps toward its budget can be judged from the CI log.
+        // One line per caller; the ms count from the first request for this caller, so it includes any wait on a build still queued behind another case.
         console.log(`[accessGate6153] ${name}: ${t.size} rows, ${Date.now() - start} ms`);
         return t;
       }),
@@ -341,7 +337,7 @@ describe('#6153 the memory access gate, every decision pinned', () => {
     it('every row matches the golden', async () => {
       const changed = diff(goldenRowsOf(name), await rowsFor(name));
       expect(changed, `${changed.length} cells changed:\n${changed.join('\n')}`).toEqual([]);
-    }, CALLER_BUDGET_MS + 30_000);
+    }, CALLER_BUDGET_MS + 30_000); // The inner deadline in `rowsFor` fires first, so a hang fails naming the caller; this only backstops it.
   });
 
   it('every cell matches the golden', async () => {

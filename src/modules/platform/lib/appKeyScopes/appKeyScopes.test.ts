@@ -589,12 +589,18 @@ describe('N4 on every result path — a call that issues nothing is decided unde
     const revoke = () => db.appKeyScope.updateMany({ where: { appKeyId: key.id }, data: { revokedAt: new Date(), revokedByUserId: manager.id } });
     // Revoke while the call is between its entry check and its end: from inside the scan's first query.
     const real = db.channelMember.findMany.bind(db.channelMember); // #8886: the wake scan reads the marks from the member rows
-    const spy = vi.spyOn(db.channelMember, 'findMany').mockImplementationOnce(((a: any) => revoke().then(() => real(a))) as any);
+    // Name the wake scan's call (it selects the marks of a set of workers), so another member read cannot take the revocation's place.
+    let revoked = false;
+    const spy = vi.spyOn(db.channelMember, 'findMany').mockImplementation(((a: any) => {
+      if (!revoked && a?.where?.workerId?.in && a?.select?.lastCheckedAt) { revoked = true; return revoke().then(() => real(a)); }
+      return real(a);
+    }) as any);
     try {
       expect(await code(due(keyCtx(key, app.id)))).toBe('APP_KEY_SCOPE_REQUIRED');
     } finally {
       spy.mockRestore();
     }
+    expect(revoked).toBe(true);
     expect(await db.appKeyWakeRead.count()).toBe(0);
   });
 });

@@ -13,6 +13,18 @@
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { MAX_ATOM_LEN } from '../../../../shared/lib/urn.js';
+import { FORMER_ORG_ROOTS, SCHEME_WORDS } from '../../../../shared/lib/urnScheme.js';
+import { authNeeds } from '../../needs.js';
+
+/**
+ * The root each former root is read as (hadron-server#8229, security F1 on #8274; amalit-server#9653): `hadronmemory.com`.
+ * Every server reads a former-root ref as this root; on a server without the organization, a principal minted under it
+ * by anyone else would answer refs meant for the platform's organization, another tenant's. So every ordinary door
+ * (create and rename organization, user handles, the availability probe) refuses it as taken (the change manager's
+ * condition on #9653). Only `forRootMove` may mint it, and the move script, its one caller, has no move to make since
+ * #9653. The seeds and the bootstrap never create an organization through these doors.
+ */
+const READ_AS_ROOTS: ReadonlySet<string> = new Set(FORMER_ORG_ROOTS.values());
 
 /** Root names reserved for the platform — cannot be minted by a user or org. */
 export const RESERVED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([
@@ -32,7 +44,33 @@ export const RESERVED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([
   // confusing enough to keep out. Blocks new mints only; an existing
   // principal with this name would be unaffected.
   'staging',
+  // A former organization root (hadron-server#8229) is NOT on this list: the list is island-only since #8928, and a former
+  // root is refused in both modes by `isLocallyReservedRoot`.
 ]);
+
+/**
+ * amalit-server#8928 (QAHP, cor:urn:010:01): the five roots that are URN grammar, the three scheme words (from
+ * `urnScheme.ts`, the one place that spells them, #4534) and `platform` and `server`. They are refused in the pool in BOTH modes,
+ * whatever a registry's list says: an operator's list only adds to them. `@amalit/urn-lib-js` refuses them too
+ * (`validateOrgSlug`, `validateUserHandle`); this is the pool's own backstop behind those.
+ */
+export const FIXED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([...SCHEME_WORDS, 'platform', 'server']);
+
+/**
+ * amalit-server#8928 (D-2026-12-25-011, D-2026-12-25-002): is `name` (lower-cased) a word this server refuses by its own list?
+ * The five {@link FIXED_ROOT_NAMES} always. Every other word of {@link RESERVED_ROOT_NAMES} only on an island: on a server that
+ * has joined a registry the registry's list decides, and a word it reserves comes back from the claim as `NAME_TAKEN`
+ * (`RootNameTakenError`). `tmp-` roots are a separate check ({@link isTmpRoot}) and do not depend on the mode.
+ */
+export function isLocallyReservedRoot(name: string): boolean {
+  if (FIXED_ROOT_NAMES.has(name)) return true;
+  // #8229 (cor:urn:030:01): a former organization root is reserved forever, in BOTH modes. The parsers read it as the
+  // root it stands for, so a principal minted under it could never be addressed by its own name; no registry's list can
+  // make that safe.
+  if (FORMER_ORG_ROOTS.has(name)) return true;
+  if (authNeeds.use('registryMode')() === 'registry') return false;
+  return RESERVED_ROOT_NAMES.has(name);
+}
 
 /**
  * #8946 (QAHQ = a, cor:urn:010:01): no person or org CLAIMS a root that starts with `tmp-`. The prefix is the server's own
@@ -178,7 +216,8 @@ export type RootAvailability = 'free' | 'invalid' | 'taken';
  * The single availability seam (federation hook, D-2026-07-15-003). It consults the
  * local pool only, also on a server that has joined the name registry: availability
  * stays local, and the claim is what asks the registry (amalit-server#8921, through
- * `auth`'s `reserveRoot` slot). Returns true when `name` (lowercased) is free to mint, with the reason otherwise (#4516 F5): `'invalid'` for a name the rule
+ * `auth`'s `reserveRoot` slot). The reserved words are local only on an island ({@link isLocallyReservedRoot}, #8928): on a
+ * joined server a word the registry reserves answers 'free' here and is refused by the claim. Returns true when `name` (lowercased) is free to mint, with the reason otherwise (#4516 F5): `'invalid'` for a name the rule
  * refuses (however free), `'taken'` for a reserved word or a claimed row.
  */
 export async function checkRootAvailable(db: PrincipalDb, name: string): Promise<RootAvailability> {
@@ -187,7 +226,7 @@ export async function checkRootAvailable(db: PrincipalDb, name: string): Promise
   // and the mint must agree, or an availability check would green-light a mint
   // that then refuses.
   if (!isValidStoredRootName(lower)) return 'invalid';
-  if (RESERVED_ROOT_NAMES.has(lower)) return 'taken';
+  if (isLocallyReservedRoot(lower) || READ_AS_ROOTS.has(lower)) return 'taken';
   // #8946: the probe is a CLAIM probe (every generated handle, the bootstrap token and the sign-ups pass through it), so
   // a `tmp-` root answers 'taken', the same word as a reserved name. The mint judges the same name the same way.
   if (isTmpRoot(lower)) return 'taken';
@@ -200,8 +239,11 @@ export async function checkRootAvailable(db: PrincipalDb, name: string): Promise
   return existing === null ? 'free' : 'taken';
 }
 
-/** How a mint came to ask for a name: a new claim, a name the entity already holds, or the server's own temporary handle. */
-type MintPolicy = 'claim' | 'held' | 'temporary';
+/**
+ * How a mint came to ask for a name: a new claim, a name the entity already holds, the server's own temporary handle, or
+ * the org-root move minting the current root of a former root (hadron-server#8229).
+ */
+type MintPolicy = 'claim' | 'held' | 'temporary' | 'rootMove';
 
 async function mintUnder(
   db: PrincipalDb,
@@ -214,10 +256,12 @@ async function mintUnder(
   // after lower-casing so the rule governs the name AS STORED (`Example` is
   // fine; `İ` is not, because its stored form leaves ASCII).
   if (!isValidStoredRootName(name)) throw new RootNameInvalidError(name);
-  if (RESERVED_ROOT_NAMES.has(name)) throw new RootNameTakenError(name);
+  if (isLocallyReservedRoot(name)) throw new RootNameTakenError(name);
+  // #8229: the current root of a former root is minted by the move script alone (`rootMove`), which no other door may.
+  if (READ_AS_ROOTS.has(name) && policy !== 'rootMove') throw new RootNameTakenError(name);
   // #8946: a claim of a `tmp-` root is refused with the same typed error as a reserved word, on the lower-cased name, so
   // the probe and the mint agree. A name the entity already holds (`held`) is only being recorded and passes.
-  if (policy === 'claim' && isTmpRoot(name)) throw new RootNameTakenError(name);
+  if ((policy === 'claim' || policy === 'rootMove') && isTmpRoot(name)) throw new RootNameTakenError(name);
   // The seam mints temporary handles and nothing else: a name that does not start with the prefix is a caller's bug, not
   // a user's input, so it is a plain error, not a typed refusal.
   if (policy === 'temporary' && !isTmpRoot(name)) {
@@ -258,9 +302,15 @@ async function mintUnder(
  */
 export async function mintPrincipal(
   db: PrincipalDb,
-  opts: { kind: PrincipalKind; name: string; held?: true },
+  opts: {
+    kind: PrincipalKind;
+    name: string;
+    held?: true;
+    /** Only `scripts/rename/move-org-root.ts`: the move mints the current root of a former root, which no other door may. */
+    forRootMove?: true;
+  },
 ): Promise<{ id: string }> {
-  return mintUnder(db, opts, opts.held ? 'held' : 'claim');
+  return mintUnder(db, opts, opts.forRootMove ? 'rootMove' : opts.held ? 'held' : 'claim');
 }
 
 /**
@@ -279,16 +329,37 @@ export async function mintTemporaryPrincipal(
 }
 
 /**
+ * Why a principal was released (amalit-server#8926, QAIL). A name released by a `rename` never goes back to anyone; one released by a
+ * `deletion` (of an account with a stored receipt) or a `displacement` may go back to the person whose receipt names it. A release
+ * with no reason never goes back. Column `principals.release_reason`, CHECK `chk_principals_release_reason`.
+ */
+export type ReleaseReason = 'rename' | 'deletion' | 'displacement';
+
+/**
+ * Puts a `released` principal back to `active` (amalit-server#8927, S3b): the one place a released principal comes back, for the account
+ * that held it, when a rename the registry never took is undone. It must be released by a rename (`releaseReason` 'rename': a deletion or merge never comes back) and carry `name`; the release reason goes in the same
+ * statement (`chk_principals_release_reason`). Throws when no such row exists, so the transaction fails whole.
+ */
+export async function restoreReleasedPrincipal(db: PrincipalDb, principalId: string, name: string): Promise<{ id: string }> {
+  const { count } = await db.principal.updateMany({
+    where: { id: principalId, status: 'released', releaseReason: 'rename', name },
+    data: { status: 'active', releasedAt: null, releaseReason: null },
+  });
+  if (count !== 1) throw new Error('restoreReleasedPrincipal: the principal is not a released one of this name');
+  return { id: principalId };
+}
+
+/**
  * Tombstone a principal — mark it `released` and detach it from its owner. The
  * row (and its name) stays in the pool forever, so the name is never recycled
  * (indefinite tombstone). Call on rename (the old name) and owner deletion. The
  * caller sets the entity's `principalId` to the new/none value separately.
  */
-export async function releasePrincipal(db: PrincipalDb, principalId: string): Promise<void> {
-  // Active-only, so releasing twice (a merge retry, an already-tombstoned row) keeps the original `releasedAt`.
+export async function releasePrincipal(db: PrincipalDb, principalId: string, opts: { reason?: ReleaseReason } = {}): Promise<void> {
+  // Active-only, so releasing twice (a merge retry, an already-tombstoned row) keeps the original `releasedAt` and reason.
   await db.principal.updateMany({
     where: { id: principalId, status: 'active' },
-    data: { status: 'released', releasedAt: new Date() },
+    data: { status: 'released', releasedAt: new Date(), ...(opts.reason ? { releaseReason: opts.reason } : {}) },
   });
 }
 
@@ -309,12 +380,14 @@ export async function releasePrincipal(db: PrincipalDb, principalId: string): Pr
 export async function ensureUserPrincipal(
   db: Pick<PrismaClient, 'principal' | 'user'>,
   user: { id: string; handle: string | null; principalId: string | null },
-): Promise<void> {
-  if (user.principalId || !user.handle) return;
+): Promise<string | null> {
+  if (user.principalId || !user.handle) return null;
   // #8946: the user already holds this handle (a backfill, or a handle the claim doors and the probe already accepted), so a
   // `tmp-old` handle with no principal row still gets one. The refusal sits at the claim doors, not here.
   const principal = await mintPrincipal(db, { kind: 'user', name: user.handle, held: true });
   await db.user.update({ where: { id: user.id }, data: { principalId: principal.id } });
+  // amalit-server#8924: the id it minted, `null` when it minted nothing; a registry claim names it.
+  return principal.id;
 }
 
 /**

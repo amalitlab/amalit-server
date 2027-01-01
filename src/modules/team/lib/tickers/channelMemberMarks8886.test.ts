@@ -52,6 +52,9 @@ const memberOf = (workerId: string, channelId = channel.id) => db.channelMember.
 const oldOf = (workerId: string, channelId = channel.id) => db.channelReadState.findFirst({ where: { channelId, workerId } });
 const agentOldRow = (forAgent = agentId, channelId = channel.id) => db.channelReadState.findFirst({ where: { channelId, agentId: forAgent, appId: app.id } });
 const earlier = (ms: number) => new Date(Date.now() - ms);
+/** The function called on a row built in memory (never inserted), so no trigger is disabled and no fence is off (#9201 item 5). */
+const callMark = (row: Record<string, unknown>) =>
+  db.$executeRaw`SELECT channel_member_mark_from_read_state(jsonb_populate_record(NULL::channel_read_states, ${JSON.stringify({ id: generateId(), ...row })}::jsonb))`;
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -86,6 +89,17 @@ describe('#8886 acceptance: a worker\'s mark advanced through its session moves 
     expect(await due()).toContain(kit.id);
     await db.channelMember.updateMany({ where: { channelId: channel.id, workerId: kit.id }, data: { lastSeenSeq: 3, channelIncarnation: 1 } }); // #8887: the rule made the row at mark 0
     expect(await oldOf(kit.id)).toBeNull();
+    expect(await due()).not.toContain(kit.id);
+  });
+
+  it('one path, session read to wake scan: a worker due for its mentions stops being due once its own session has read them', async () => {
+    const s = await db.session.create({ data: { id: generateId(), appId: app.id, userId: manager.id, workerId: kit.id, agentId } as any });
+    for (let i = 1; i <= 3; i++) await say(`@kit m${i}`, { mentions: ['kit'] });
+    const due = async () => (await computeDueWakes({ ctx: ctx(manager.id), app: { id: app.id, organizationId: org.id, ownerUserId: null }, reader: { manager: true, userId: manager.id }, requester: { userId: manager.id }, preview: true })).wakes.map((w) => w.workerId);
+    expect(await due()).toContain(kit.id);
+    const page = await Q.channelMessages({}, { channelRef: channel.id, sinceSeq: 0, limit: 20 }, { ...ctx(manager.id), appId: app.id, sessionId: s.id });
+    expect(page.readMark).toMatchObject({ moved: true, readPosition: 3 });
+    expect(await memberOf(kit.id)).toMatchObject({ lastSeenSeq: 3 });
     expect(await due()).not.toContain(kit.id);
   });
 
@@ -133,6 +147,38 @@ describe('#8886 the dual write and its winner', () => {
     expect(await readStateIncarnations(db, { workerId: kit.id }, channel.id)).toEqual({ channelIncarnation: 3, cursorIncarnation: 3 });
   });
 
+  it('a check stamped after an Agent cursor raised the member mark records the check and leaves the mark and its label alone (#9201)', async () => {
+    await advanceReadState(db, { agentId, appId: app.id }, channel.id, 5); // lands on Kit, the oldest, under incarnation 1
+    expect(await memberOf(kit.id)).toMatchObject({ lastSeenSeq: 5, channelIncarnation: 1, lastCheckedAt: null });
+    expect(await stampChannelCheck(db, kit.id, channel.id)).toBe(true); // the Worker's own row is made at mark 0, label NULL
+    const row = await memberOf(kit.id);
+    expect(row).toMatchObject({ lastSeenSeq: 5, channelIncarnation: 1 });
+    expect(row?.lastCheckedAt).toBeInstanceOf(Date);
+  });
+
+  it('the function relabels only on a raise: a lower or equal mark under another label, with a changed check time, keeps the mark and the label (#9201)', async () => {
+    await advanceReadState(db, { workerId: kit.id }, channel.id, 4); // both homes: mark 4, label 1
+    const checkedAt = earlier(60_000);
+    await callMark({ worker_id: kit.id, channel_id: channel.id, last_seen_seq: 2, channel_incarnation: 3, last_checked_at: checkedAt.toISOString(), updated_at: new Date().toISOString() });
+    expect(await memberOf(kit.id)).toMatchObject({ lastSeenSeq: 4, channelIncarnation: 1, lastCheckedAt: checkedAt });
+    const laterAt = new Date(checkedAt.getTime() + 1000);
+    // equal mark, the two homes' labels differ (1 on the member row, 2 on the old row): the member row's label stays
+    await callMark({ worker_id: kit.id, channel_id: channel.id, last_seen_seq: 4, channel_incarnation: 2, last_checked_at: laterAt.toISOString(), updated_at: new Date().toISOString() });
+    expect(await memberOf(kit.id)).toMatchObject({ lastSeenSeq: 4, channelIncarnation: 1, lastCheckedAt: laterAt });
+    // a raise takes the label of the write
+    await callMark({ worker_id: kit.id, channel_id: channel.id, last_seen_seq: 5, channel_incarnation: 2, last_checked_at: laterAt.toISOString(), updated_at: new Date().toISOString() });
+    expect(await memberOf(kit.id)).toMatchObject({ lastSeenSeq: 5, channelIncarnation: 2 });
+  });
+
+  it('the upsert guard: an Agent cursor below the member mark changes nothing in the row, not even its update time (#9201)', async () => {
+    await advanceReadState(db, { workerId: kit.id }, channel.id, 6);
+    const before = await memberOf(kit.id);
+    await callMark({ agent_id: agentId, app_id: app.id, channel_id: channel.id, last_seen_seq: 4, channel_incarnation: 1, updated_at: new Date(Date.now() + 3600_000).toISOString() });
+    const after = await memberOf(kit.id);
+    expect(after).toMatchObject({ lastSeenSeq: 6 });
+    expect(after?.updatedAt.getTime()).toBe(before?.updatedAt.getTime());
+  });
+
   it('a read after an incarnation bump claims no position from the member row, as it did from the backup', async () => {
     const s = await db.session.create({ data: { id: generateId(), appId: app.id, userId: manager.id, workerId: kit.id, agentId } as any });
     for (let i = 1; i <= 3; i++) await say(`@kit m${i}`, { mentions: ['kit'] });
@@ -169,13 +215,8 @@ describe('#8886 security: a row a mark makes is not a membership', () => {
   });
 
   it('the migration\'s copy makes the same not-yet-member rows', async () => {
-    await db.$executeRawUnsafe('ALTER TABLE channel_read_states DISABLE TRIGGER USER');
-    try {
-      await db.channelReadState.create({ data: { id: generateId(), workerId: rook.id, channelId: channel.id, lastSeenSeq: 3 } });
-    } finally {
-      await db.$executeRawUnsafe('ALTER TABLE channel_read_states ENABLE TRIGGER USER');
-    }
-    await db.$executeRawUnsafe('SELECT channel_member_mark_from_read_state(rs) FROM channel_read_states rs');
+    // The function is called on a row built in memory (#9201 item 5): no trigger is disabled, so the Worker fence stays on.
+    await callMark({ worker_id: rook.id, channel_id: channel.id, last_seen_seq: 3, updated_at: new Date().toISOString() });
     expect(await memberOf(rook.id)).toMatchObject({ lastSeenSeq: 3, active: false, canPost: false, notify: 'NONE' });
   });
 
@@ -260,6 +301,11 @@ describe('#8886 the migration copies what is there, and the dry run names what i
     await c.connect();
     try { return await c.query(sql); } finally { await c.end(); }
   };
+  // #9303: the migration under test replaces `channel_member_mark_from_read_state` with its own (older) definition. A fork's database
+  // lives on across files, so put the current one back (the last file post-push applies, which defines it); otherwise the files that
+  // run after this one in the fork see the old shape.
+  const restoreCurrentMarkFunction = () => run(read('channel-member-register-invariants.sql'));
+  afterEach(restoreCurrentMarkFunction);
 
   it('ships the invariants file verbatim and the post-push file includes it', () => {
     expect(read(MIGRATION)).toContain(read('channel-member-marks-invariants.sql'));
@@ -270,7 +316,7 @@ describe('#8886 the migration copies what is there, and the dry run names what i
     const lone = (await M.createAgent({}, { orgRef: org.id, name: 'Lone' }, ctx(manager.id))).id as string;
     const other = (await ensureChannelWithRoot(db, { memoryId: channel.memoryId, loc: 'chats:other', name: 'other', createdBy: manager.id })).channel;
     const checkedAt = earlier(3600_000);
-    await db.$executeRaw`ALTER TABLE channel_read_states DISABLE TRIGGER USER`;
+    await db.$executeRaw`ALTER TABLE channel_read_states DISABLE TRIGGER channel_member_mark_8886`; // only the mark trigger: the Worker fence stays on
     try {
       await db.channelReadState.create({ data: { workerId: kit.id, appId: app.id, channelId: channel.id, lastSeenSeq: 2, channelIncarnation: 1, lastCheckedAt: checkedAt } });
       await db.channelReadState.create({ data: { workerId: rook.id, appId: app.id, channelId: channel.id, lastSeenSeq: 9, channelIncarnation: 1 } });
@@ -278,13 +324,22 @@ describe('#8886 the migration copies what is there, and the dry run names what i
       await db.channelReadState.create({ data: { agentId, appId: app.id, channelId: other.id, lastSeenSeq: 3, channelIncarnation: 1 } });
       await db.channelReadState.create({ data: { agentId: lone, appId: app.id, channelId: channel.id, lastSeenSeq: 4, channelIncarnation: 1 } });
     } finally {
-      await db.$executeRaw`ALTER TABLE channel_read_states ENABLE TRIGGER USER`;
+      await db.$executeRaw`ALTER TABLE channel_read_states ENABLE TRIGGER channel_member_mark_8886`;
     }
     expect(await db.channelMember.count()).toBe(0);
+    // Kit already holds a member mark above the cursor on `other`, so that cursor is one the migration keeps.
+    await db.channelMember.create({ data: { channelId: other.id, workerId: kit.id, lastSeenSeq: 6 } });
     const dry = await run(read('../scripts/db/channel-member-marks-dry-run-8886.sql'));
     const rows = (Array.isArray(dry) ? dry[dry.length - 1] : dry).rows as Array<Record<string, unknown>>;
-    expect(rows.map((r) => [r.kind, r.channel_id, r.agent_id ?? r.worker_id])).toEqual(expect.arrayContaining([['agent_dropped', channel.id, lone]]));
-    expect(rows.some((r) => r.kind === 'agent_dropped' && r.agent_id === agentId)).toBe(false);
+    // All four kinds, each with the row it names: a Worker's own row copied, a cursor that raises, one that keeps, one dropped.
+    const line = (r: Record<string, unknown>) => [r.kind, r.channel_id, r.agent_id, r.worker_id, r.last_seen_seq, r.member_seq].join('|');
+    expect(rows.map(line).sort()).toEqual([
+      ['agent_dropped', channel.id, lone, null, 4, null],
+      ['agent_keeps', other.id, agentId, kit.id, 3, 6],
+      ['agent_raises', channel.id, agentId, kit.id, 5, null],
+      ['worker_copy', channel.id, null, kit.id, 2, null],
+      ['worker_copy', channel.id, null, rook.id, 9, null],
+    ].map((r) => r.join('|')).sort());
 
     await run(read(MIGRATION));
     const marks = async () => (await db.channelMember.findMany({ orderBy: [{ channelId: 'asc' }, { workerId: 'asc' }] })).map((m) => [m.channelId, m.workerId, m.lastSeenSeq, m.lastCheckedAt?.getTime() ?? null]).sort();
@@ -292,9 +347,19 @@ describe('#8886 the migration copies what is there, and the dry run names what i
     expect(after).toEqual([
       [channel.id, kit.id, 5, checkedAt.getTime()],
       [channel.id, rook.id, 9, null],
-      [other.id, kit.id, 3, null],
+      [other.id, kit.id, 6, null],
     ].sort());
     await run(read(MIGRATION));
     expect(await marks()).toEqual(after);
+  });
+
+  // #9303: a fork reuses one cloned database across files, and the migration above redefines the mark function in the C3a shape
+  // (a row a mark makes: active false and NOT left). Left in place, every later file of the fork (server.register, ownWorkerSessions)
+  // made member rows `channel_member_add` cannot revive, and its register came back empty. This describe puts the current definition back.
+  it('#9303 leaves the current mark function in place: a row a mark makes is a LEFT row that an add can bring back', async () => {
+    // runs right after the test above, which applied the migration: only the afterEach above stands between it and this read
+    await db.channelReadState.create({ data: { workerId: kit.id, appId: app.id, channelId: channel.id, lastSeenSeq: 1, channelIncarnation: 1 } });
+    expect(await memberOf(kit.id)).toMatchObject({ active: false, canPost: false, notify: 'NONE' });
+    expect((await memberOf(kit.id))?.removedAt).not.toBeNull();
   });
 });

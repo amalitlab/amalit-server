@@ -204,11 +204,16 @@ describe('the other writers that call the include check after their write (#9105
     expect((await row('vrec')).content).toContain(UNREADABLE);
   });
 
-  it('cloneMemory: a literal record that holds an unreadable tag is copied, not refused; a page that holds one still refuses (Eike P2)', async () => {
+  it('cloneMemory: a literal record that holds an unreadable tag is copied, not refused, and the copy derives no INCLUDE edge; a page that holds one still refuses (Eike P2)', async () => {
     await create('crec', `c ${UNREADABLE}`, { nodeType: 'record' });
     const copied = await gqlCode(M.cloneMemory(null, { ref: memoryId, targetUrn: 'hrn:mem:lit9105.example:copy' }, gql()));
     expect(copied).toBe('SAVED');
     const copy = await db.memory.findFirstOrThrow({ where: { urn: 'lit9105.example:copy' } });
     expect((await db.node.findFirstOrThrow({ where: { memoryId: copy.id, loc: 'crec' } })).content).toBe(`c ${UNREADABLE}`);
+    expect(await db.edge.count({ where: { memoryId: copy.id, governedKind: 'INCLUDE' } })).toBe(0);
+    // The page case (#9203 item 4): a page that holds an unreadable tag (stored directly: the writer would refuse it) still refuses the clone.
+    await db.node.create({ data: { id: generateId(), memoryId, loc: 'cpage', name: 'cpage', content: `p ${UNREADABLE}` } });
+    expect(await gqlCode(M.cloneMemory(null, { ref: memoryId, targetUrn: 'hrn:mem:lit9105.example:copy2' }, gql()))).toBe('INCLUDE_TARGET_UNAVAILABLE');
+    expect(await db.memory.count({ where: { urn: 'lit9105.example:copy2' } }), 'a refused clone leaves no memory behind').toBe(0);
   });
 });

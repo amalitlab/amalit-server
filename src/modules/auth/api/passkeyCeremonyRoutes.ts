@@ -165,7 +165,7 @@ export function mountPasskeyCeremonyRoutes(app: Express, env: NodeJS.ProcessEnv 
       } else {
         const signInNonce = cookieValue(req, CEREMONY_BROWSER_COOKIE);
         if (!signInNonce) return void refuse(res);
-        const first = await bindFirstRegistration(db, { ceremonyId, ceremonyNonceHash: sha256Hex(nonce), signInBrowserHash: sha256Hex(signInNonce) });
+        const first = await bindFirstRegistration(db, { ceremonyId, ceremonyNonceHash: sha256Hex(nonce), signInBrowserHash: sha256Hex(signInNonce), rpId });
         // amalit-server#8429: the one reason told apart, to the person this browser's confirmation proved.
         if (first === HAS_PASSKEY) return void res.status(403).type('application/json').set('Cache-Control', 'no-store').send('{"error":"has-passkey"}');
         bound = first;

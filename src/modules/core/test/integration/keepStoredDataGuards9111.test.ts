@@ -24,7 +24,7 @@ async function world(isEncrypted: boolean) {
     data: { id: generateId(), organizationId: org.id, name: 'm', urn: 'keep9111:m', class: 'knowledge', isEncrypted },
   });
   const key = parseDataKey(generateDataKey().raw.toString('base64'));
-  if (isEncrypted) sessionKeyCache.set('keep9111', memory.id, key);
+  if (isEncrypted) sessionKeyCache.set('keep9111', memory.id, key, { memoryClass: 'private' });
   const ctx = { workerCredential: null, db, userId: user.id, roles: ['ADMIN'] };
   return { ctx, memoryId: memory.id, key };
 }

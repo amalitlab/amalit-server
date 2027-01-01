@@ -72,7 +72,7 @@ describe('#2737 importNode run refusal',()=>{
     const result=await resolvers.Mutation.importNode({}, {input:{...input(),taskArgs:{tone:'brief'}}},ctx);
     expect(result.status).toBe('FETCH_PENDING');
     const run=await db.appRun.findUniqueOrThrow({where:{id:result.jobId!}});
-    expect(run).toMatchObject({appId,triggerKind:'MANUAL',status:'PENDING',eventData:{tone:'brief',importedNodeUrn:'hrn:node:import2737.test:imports:clips:refused'}});
+    expect(run).toMatchObject({appId,triggerKind:'MANUAL',status:'PENDING',eventData:{tone:'brief',importedNodeUrn:'ama:node:import2737.test:imports:clips:refused'}});
     expect(result.node.content).toBe('# Imported');
     // Positive control for the zero-count rollback assertions below.
     const quotaWhere={scopeKind:'app',scopeId:appId,action:'run.execute'};
@@ -196,7 +196,7 @@ describe('#2737 importNode run refusal',()=>{
   it('a non-import manual run still publishes its wake by default',async()=>{
     const observed:string[]=[];
     vi.spyOn(busClient,'getBusClient').mockResolvedValue({publish:async(subject:string)=>{observed.push(subject);}} as never);
-    const run=await manualRun.triggerManualRun(ctx,{appRef:appId,entryNodeUrn:'hrn:node:import2737.test:imports:tasks:import'});
+    const run=await manualRun.triggerManualRun(ctx,{appRef:appId,entryNodeUrn:'ama:node:import2737.test:imports:tasks:import'});
     expect(observed.filter(s=>s===runKernel.RUN_REQUESTED_SUBJECT)).toHaveLength(1);
     expect((await db.appRun.findUniqueOrThrow({where:{id:run.id}})).publishedAt).not.toBeNull();
   });

@@ -13,6 +13,9 @@ import { publishNodeWritten } from '../../../../modules/core/lib/events/nodeWrit
 import { acquireLockSet } from '../../../../modules/core/lib/nodeSubtreeLock.js';
 import { observeTransactionBackend, waitForAdvisoryWaiter } from '../../../../shared/test/advisoryWaiter.js';
 import { mirrorNodeMoveToGit } from '../../integrations/github/mirrorNodeMove.js';
+import { countRateInMemory } from '../../../../modules/auth/test/rateMemoryCounting.js';
+
+countRateInMemory(); // #9614: the write's rate charge takes no transaction, as on a running server
 vi.mock('../../integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 vi.mock('../../integrations/github/mirrorNodeMove.js',()=>({mirrorNodeMoveToGit:vi.fn().mockResolvedValue(undefined)}));
 vi.mock('../../../../modules/core/lib/events/nodeWritten.js',()=>({publishNodeWritten:vi.fn().mockResolvedValue(undefined)}));

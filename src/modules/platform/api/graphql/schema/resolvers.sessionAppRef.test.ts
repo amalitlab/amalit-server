@@ -517,7 +517,7 @@ describe('SessionInput.workerRef (#974) — binding the named identity', () => {
     );
   });
 
-  it('refuses a retired worker → WORKER_RETIRED (the name stays reserved, the identity takes no new sessions)', async () => {
+  it('refuses a retired worker → WORKER_RETIRED (the identity takes no new sessions)', async () => {
     await db.worker.update({ where: { id: worker.id }, data: { retiredAt: new Date() } });
     await expectCode(startSession(ctx(contrib.id), { workerRef: worker.id }), 'WORKER_RETIRED');
   });

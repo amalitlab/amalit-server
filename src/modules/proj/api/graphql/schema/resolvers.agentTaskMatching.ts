@@ -21,7 +21,7 @@ import { recordedKeyCall } from '../../../../platform/lib/hostKeyNeeds.js';
 import { loadRosterPeople, type RosterPersonTask } from '../../../lib/agentTasks/rosterPeople.js';
 import { loadRosterTaskSummaries, type RosterTaskSummary } from '../../../lib/agentTasks/rosterSummary.js';
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
-import { loadTeamRoster, type RosterEntry } from '../../../lib/agentTasks/roster.js';
+import { loadTeamRosterWithCapacity, type RosterEntry } from '../../../lib/agentTasks/roster.js';
 import { loadWorkerWorkStates, underOpenTaskLimit, WEIGHT_SCALE } from '../../../lib/agentTasks/matcher.js';
 import { WorkerNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';
@@ -125,8 +125,8 @@ async function readTeamRoster(ctx: Context, appRef: string, opts: { people?: boo
 async function projectTeamRoster(readCtx: ContextBase, app: TaskApp, withPeople = false) {
   const tx = readCtx.db;
   const asOf = new Date();
-  const [entries, checks] = await Promise.all([
-    loadTeamRoster(tx, app.id, asOf),
+  const [{ entries, freeByTier }, checks] = await Promise.all([
+    loadTeamRosterWithCapacity(tx, app.id, asOf),
     // #2138 §3.4 — the same derivation as Worker.checkStatus, at the roster's instant.
     loadAppWorkerCheckStatuses(readCtx, app.id, { now: asOf }),
   ]);
@@ -147,6 +147,7 @@ async function projectTeamRoster(readCtx: ContextBase, app: TaskApp, withPeople 
   return {
     appId: app.id,
     asOf,
+    freeByTier,
     people: people?.people ?? [],
     peopleTotal: people?.peopleTotal ?? null,
     peopleTruncated: people?.peopleTruncated ?? false,

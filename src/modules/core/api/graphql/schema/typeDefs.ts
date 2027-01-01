@@ -10,6 +10,8 @@
  *
  * No backticks inside the text except escaped ones (the file is one template literal).
  */
+import { PAGE_ARGS_TEXT } from '../../../../../shared/api/graphql/schema/typeDefs.js';
+
 export const coreTypeDefs = `#graphql
   enum SyncStatus {
     PENDING
@@ -433,6 +435,20 @@ export const coreTypeDefs = `#graphql
   type EdgesPage {
     items: [Edge!]!
     total: Int!
+  }
+
+  "One page of a node's edges (Node.outgoingEdgesPage, Node.incomingEdgesPage). 'total' is the whole list the old field answers; 'hasMore' is whether rows remain past this page."
+  type NodeEdgesPage {
+    items: [Edge!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "One page of a comment thread's replies (CommentThread.repliesPage). 'total' equals replyCount; 'hasMore' is whether rows remain past this page."
+  type CommentRepliesPage {
+    items: [Comment!]!
+    total: Int!
+    hasMore: Boolean!
   }
 
   # ── Spec 049 Phase 2 — named search scopes ("lenses"), D-2026-09-13-001 ──
@@ -949,6 +965,17 @@ export const coreTypeDefs = `#graphql
     outgoingEdges: [Edge!]!
     incomingEdges: [Edge!]!
     """
+    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of this node's outgoing edges: exactly the edges
+    outgoingEdges lists, in its order (loc, then id), with 'total' the length of that whole list. limit defaults to 20 (0
+    counts only, over 200 is served as 200); offset defaults to 0. A node that lists no edges (an install the reader may not
+    read, a node read only through a branch grant, an inherited node read without its child) answers an empty page with
+    total 0. In a nodeBatch the rows of a page count toward its edge budget and the total does not; over the budget the
+    answer is the refusal outgoingEdges gives. Never changes what outgoingEdges answers.
+    """
+    outgoingEdgesPage(limit: Int, offset: Int): NodeEdgesPage!
+    "#9342: one page of this node's incoming edges; see outgoingEdgesPage."
+    incomingEdgesPage(limit: Int, offset: Int): NodeEdgesPage!
+    """
     The asset this node references, for a reference node created by
     createAssetReferenceNode or amalit_store_file (its data.asset
     points at one). Null for every ordinary node.
@@ -1008,10 +1035,11 @@ export const coreTypeDefs = `#graphql
     isRunnable: Boolean
     """
     JSONLogic gating expression. Null = always fires. Validated against
-    the v1 operator subset and the FOUR variable scopes — memory.*, chat.*,
-    agent.*, message.data.* (VALID_SCOPE_PREFIXES; anything else is
-    UNKNOWN_SCOPE). The time builtins now() and today() are a SEPARATE
-    constant, not a fifth scope: they are whole references rather than
+    the v1 operator subset and the EIGHT variable scopes — memory.*, chat.*,
+    agent.*, message.data.*, and (#6332) the chatbot's saved values app.*,
+    task.*, channel.*, user.*, which read only in a chat's turn and are
+    empty elsewhere (VALID_SCOPE_PREFIXES; anything else is UNKNOWN_SCOPE). The time builtins now() and today() are a SEPARATE
+    constant, not a ninth scope: they are whole references rather than
     prefixes, and the evaluator pre-resolves them from the request clock.
     Until #1246 this said "five variable scopes" and listed the builtins as
     one of them — a count and a category error in one sentence.
@@ -1290,7 +1318,7 @@ export const coreTypeDefs = `#graphql
     urn: String
   }
 
-  "hadron-internal#139 (hrn:node:hadronmemory.com:specs:cor:acl:070:01) — public identity of a Ticker's owner or a subscription's creator. Same as ActorRef, except that a person's name is null unless the reader is that person, a platform admin or someone who shares an organization with them; the id, handle and urn are always returned."
+  "hrn:node:hadronmemory.com:specs:cor:acl:070:01 — public identity of a Ticker's owner or a subscription's creator. Same as ActorRef, except that a person's name is null unless the reader is that person, a platform admin or someone who shares an organization with them; the id, handle and urn are always returned."
   type TickerActorRef {
     id: ID!
     "A person's name, or null when the reader may not see it: the handle is not put in its place. When the reader may see it but it is unset, the handle is returned. A Worker's name is never withheld."
@@ -1325,7 +1353,7 @@ export const coreTypeDefs = `#graphql
     name: String
     "Users only."
     handle: String
-    "Workers, agents and Apps: the canonical URN, when it can be composed."
+    "The canonical URN, when it can be composed. A worker, an agent or an App: its own. A person: the user URN built from the handle this ref returns, whether or not the caller may see the name; null for a handle that cannot form one, for an erased person and for an account emptied by a merge."
     urn: String
   }
 
@@ -1408,6 +1436,13 @@ export const coreTypeDefs = `#graphql
     replies: [Comment!]!
     "Every live reply, including any beyond the returned 200."
     replyCount: Int!
+    """
+    #9342 (hrn:node:hadronmemory.com:specs:cor:api:120:04): one page of this thread's replies, oldest first (then by id),
+    read to the last reply. 'total' equals replyCount. limit defaults to 20 (0 counts only, over 200 is served as 200); offset
+    defaults to 0. The first 200 rows equal replies. A caller who may not read the thread's target gets an empty page with
+    total 0.
+    """
+    repliesPage(limit: Int, offset: Int): CommentRepliesPage!
   }
 
   type CommentThreadPage {
@@ -1707,6 +1742,44 @@ export const coreTypeDefs = `#graphql
   extend type Organization {
     memories: [Memory!]!
     subscriptions: [MemorySubscription!]!
+    """
+    One page of memories: exactly the rows memories lists, in its order (name, then id), with 'total' the length of that
+    whole list. ${PAGE_ARGS_TEXT} Never changes what memories answers.
+    """
+    memoriesPage(limit: Int, offset: Int): OrganizationMemoriesPage!
+    """
+    One page of subscriptions: exactly the rows subscriptions lists, in its order (createdAt, then id), with 'total' the
+    length of that whole list. ${PAGE_ARGS_TEXT} Never changes what subscriptions answers.
+    """
+    subscriptionsPage(limit: Int, offset: Int): OrganizationSubscriptionsPage!
+  }
+
+  "One page of Organization.memories. 'total' is the whole list memories answers; 'hasMore' is whether rows remain past this page."
+  type OrganizationMemoriesPage {
+    items: [Memory!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "One page of Organization.subscriptions. 'total' is the whole list subscriptions answers; 'hasMore' is whether rows remain past this page."
+  type OrganizationSubscriptionsPage {
+    items: [MemorySubscription!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "One page of Memory.subscriptions. 'total' is the whole list subscriptions answers; 'hasMore' is whether rows remain past this page."
+  type MemorySubscriptionsPage {
+    items: [MemorySubscription!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "One page of Memory.shares. 'total' is the whole list shares answers; 'hasMore' is whether rows remain past this page."
+  type MemorySharesPage {
+    items: [MemoryShare!]!
+    total: Int!
+    hasMore: Boolean!
   }
 
 
@@ -1822,7 +1895,8 @@ export const coreTypeDefs = `#graphql
     """
     #766 — derived shareability signal: true iff this memory can be shared
     with an individual user via MemoryShare, i.e. class = 'personal'
-    (spec 023 FR-018). Lets the CLI and portal surface or gate the share
+    (spec 023 FR-018) and, since #6909, not encrypted (an encrypted memory
+    is not shared yet, hrn:node:hadronmemory.com:specs:cor:sec:040:02). Lets the CLI and portal surface or gate the share
     action before a createMemoryShare attempt rather than discovering
     InvalidMemoryClassForShareError at execution time.
     """
@@ -1931,6 +2005,11 @@ export const coreTypeDefs = `#graphql
     updatedAt: DateTime!
     subscriptions: [MemorySubscription!]!
     """
+    One page of subscriptions: exactly the rows subscriptions lists, in its order (createdAt, then id), with 'total' the
+    length of that whole list. ${PAGE_ARGS_TEXT} Never changes what subscriptions answers.
+    """
+    subscriptionsPage(limit: Int, offset: Int): MemorySubscriptionsPage!
+    """
     023-app-shape US3: cross-user grants on this memory. Non-empty
     only when class = personal (FR-018). Includes grantee + role for
     each row. Visible only to the memory's strict owner (memory.userId),
@@ -1941,6 +2020,12 @@ export const coreTypeDefs = `#graphql
     Strict ownership: hrn:node:hadronmemory.com:specs:cor:acl:010:02.
     """
     shares: [MemoryShare!]!
+    """
+    One page of shares: exactly the rows shares lists, in its order (createdAt, then grantee id), with 'total' the
+    length of that whole list. Only the strict owner gets rows; everyone else gets an empty page with total 0, as shares
+    is empty for them. ${PAGE_ARGS_TEXT} Never changes what shares answers.
+    """
+    sharesPage(limit: Int, offset: Int): MemorySharesPage!
     """
     True only when the caller is the strict owner of this personal memory (the same rule \`shares\` applies); false for everyone else, including impersonation and platform admins. Answers whether the caller may read the share list; do not use it to offer share changes.
     """
@@ -3136,6 +3221,13 @@ export const coreTypeDefs = `#graphql
     deleteSourceMem: Boolean = false
   }
 
+  "#9341 (#2213 S5) - one page of a memory's usage summary."
+  type UsageSummaryEntryPage {
+    items: [UsageSummaryEntry!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
   type UsageSummaryEntry {
     nodeLoc: String!
     type: String!
@@ -3790,6 +3882,13 @@ export const coreTypeDefs = `#graphql
     reads are folded.
     """
     memoryUsageSummary(memoryRef: ID!): [UsageSummaryEntry!]!
+    """
+    #9341 (#2213 S5) - \`memoryUsageSummary\` as a page with the real total (hrn:node:hadronmemory.com:specs:cor:api:120:04): one row per node and
+    event type, the same gate (a denied and a missing memory throw the same error) and the same rows in the same order (node loc, then event
+    type). \`limit\` defaults to 20, 0 returns the count only, a negative limit is 0 and a limit over 200 is served as 200 (never refused).
+    \`offset\` below 0 is 0.
+    """
+    memoryUsageSummaryPage(memoryRef: ID!, limit: Int, offset: Int): UsageSummaryEntryPage!
 
 
     """
@@ -4546,12 +4645,12 @@ export const coreTypeDefs = `#graphql
     tombstone, or recreate a node there so it folds, then re-run.
 
     A caller who holds the platform ADMIN or OWNER role must also read the source in their own right; the role alone
-    does not admit it (hadron-internal#157; hrn:node:hadronmemory.com:specs:cor:acl:010:01). It is asked again in
+    does not admit it (hrn:node:hadronmemory.com:specs:cor:acl:010:01). It is asked again in
     every batch, so a read that ends mid-merge refuses the next batch, as a partial merge.
 
     The merge commits in batches, and is resumable. A refusal raised after
     some batches committed (#1686) says so: it carries
-    extensions.partialMerge { applied, relocated, folded, edgesMoved,
+    extensions.partialMerge { applied, relocated, channelsMoved, folded, edgesMoved,
     edgesDropped, remainingSourceNodes, sourceIntact, remedy } and keeps its
     own code, or is MERGE_PARTIALLY_APPLIED (with causeCode) when the cause
     was untyped. The source memory is never deleted by a refused merge;
@@ -4644,7 +4743,7 @@ export const coreTypeDefs = `#graphql
 
     # Memory management (org ADMIN)
     """
-    Create a free-standing memory. orgRef accepts an organization's ID or URN.
+    Create a free-standing memory. orgRef accepts an organization's id, slug or hrn:org:<slug> URN.
     With orgRef, the default is knowledge-class with ORGANIZATION visibility;
     knowledge/group creation requires the org's memory.create grant. Omitting
     orgRef (or passing null) creates a user-owned memory in the authenticated
@@ -4674,7 +4773,7 @@ export const coreTypeDefs = `#graphql
       orgRef: ID
       name: String!
       """
-      #5203: the slug to store, when the caller chose one. It is validated, not derived: a reserved word or a malformed slug is BAD_USER_INPUT, and a slug a memory already holds is refused MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it, naming no URN or slug (hadron-internal#71; a deleted holder the caller may reclaim is reclaimed instead). Omitted or null: the slug is derived from name, and a derived slug never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled).
+      #5203: the slug to store, when the caller chose one. It is validated, not derived: a reserved word or a malformed slug is BAD_USER_INPUT, and a slug a memory already holds is refused MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it, naming no URN or slug (amalit-server#8637; a deleted holder the caller may reclaim is reclaimed instead). Omitted or null: the slug is derived from name, and a derived slug never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled).
       """
       slug: String
       shortDescription: String
@@ -4749,7 +4848,7 @@ export const coreTypeDefs = `#graphql
     The refusal follows the access check, so a caller who may not manage the
     memory never receives it. Its display name (\`name\`) can still be changed.
 
-    A \`urn\` a memory already holds refuses MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it and whenever it took the address, naming no URN or slug (hadron-internal#71); a deleted holder the caller may reclaim is reclaimed instead.
+    A \`urn\` a memory already holds refuses MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it and whenever it took the address, naming no URN or slug (amalit-server#8637); a deleted holder the caller may reclaim is reclaimed instead.
 
     Spec 033 FR-026: enabling \`vectorIndexEnabled\` on an \`isEncrypted\` memory
     requires \`acknowledgeVectorInversionRisk: true\` in the same call. Without
@@ -4761,6 +4860,12 @@ export const coreTypeDefs = `#graphql
     (c) Anyone with database access is therefore a potential viewer of the stored vectors and of whatever inversion recovers from them, even though the content column itself is encrypted.
     (d) The opt-in is revocable; revoking stops further indexing AND removes the memory's already-stored vectors.
     On a non-encrypted memory the flag is a no-op.
+
+    #6909: an encrypted personal memory takes no Git mirror binding (the mirror
+    would hold its content in plaintext): a non-null \`source\`, \`readBranch\` or
+    \`writeBranch\` on one is refused with BAD_USER_INPUT, extension reason
+    MEMORY_ENCRYPTED, and nothing in the call is applied
+    (hrn:node:hadronmemory.com:specs:cor:sec:040:02).
     """
     updateMemory(ref: ID!, name: String, urn: String, orgRef: ID, shortDescription: String, description: String, data: JSON, tags: [String!], license: String, category0: String, category1: String, category2: String, iconUrl: String, heroUrl: String, homeUrl: String, source: String, readBranch: String, writeBranch: String, visibility: MemoryVisibility, listedOnMarketplace: Boolean, vectorIndexEnabled: Boolean, embeddingSource: EmbeddingSource, acknowledgeVectorInversionRisk: Boolean, chunkTokens: Int, chunkOverlap: Int, forceFixedSize: Boolean, maxRevCount: Int, schema: JSON): Memory!
 
@@ -4844,11 +4949,11 @@ export const coreTypeDefs = `#graphql
     Authorization: the SOURCE side requires (personal/private →
     owner only; knowledge/group → source-org memory.clone grant). The caller must also be a
     non-reader member of the target org (any target, the source's own org included);
-    reusing the URN of a soft-deleted org-owned memory additionally requires memory.create there; a caller without it is refused MEMORY_NAME_UNAVAILABLE, as for any other holder (hadron-internal#254). system/app-class sources and encrypted memories are rejected.
+    reusing the URN of a soft-deleted org-owned memory additionally requires memory.create there; a caller without it is refused MEMORY_NAME_UNAVAILABLE, as for any other holder (amalit-server#8861). system/app-class sources and encrypted memories are rejected.
     A caller who holds the platform ADMIN or OWNER role must also read the source in their own right, or hold memory.clone without the role; the role alone
-    does not admit it (hadron-internal#157; hrn:node:hadronmemory.com:specs:cor:acl:010:01).
+    does not admit it (hrn:node:hadronmemory.com:specs:cor:acl:010:01).
     A personal or private source that holds a spec refuses SPEC_NOT_ALLOWED_IN_MEMORY, as the clone may hold none (#6248).
-    A targetUrn a memory already holds refuses MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it and whenever it took the address, naming no URN or slug (hadron-internal#71); a deleted holder the caller may reclaim is reclaimed instead.
+    A targetUrn a memory already holds refuses MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it and whenever it took the address, naming no URN or slug (amalit-server#8637); a deleted holder the caller may reclaim is reclaimed instead.
     """
     cloneMemory(ref: ID!, targetUrn: String!): Memory!
 
@@ -4880,14 +4985,14 @@ export const coreTypeDefs = `#graphql
     NODE_NOT_FOUND). For knowledge/group sources the caller needs the SOURCE
     org's memory.clone grant (an export) AND the destination org's memory.create
     (plus a non-reader membership for a cross-org drop); a personal/private
-    extract instead requires the owner to be a non-reader member of the destination org; reusing the URN of a soft-deleted org-owned memory additionally requires memory.create there; a caller without it is refused MEMORY_NAME_UNAVAILABLE, as for any other holder (hadron-internal#254).
+    extract instead requires the owner to be a non-reader member of the destination org; reusing the URN of a soft-deleted org-owned memory additionally requires memory.create there; a caller without it is refused MEMORY_NAME_UNAVAILABLE, as for any other holder (amalit-server#8861).
     'move' additionally requires source write access and must leave a live
     node outside the extracted subtree; otherwise it would empty the source
     (clone + deleteMemory instead). The guard uses node membership, not the
     source memory's mutable name.
     Encrypted and system/app-class sources are rejected.
     A caller who holds the platform ADMIN or OWNER role must also read the source in their own right; the role alone
-    does not admit it (hadron-internal#157; hrn:node:hadronmemory.com:specs:cor:acl:010:01).
+    does not admit it (hrn:node:hadronmemory.com:specs:cor:acl:010:01).
     From a personal or private source, a subtree that holds a spec refuses
     SPEC_NOT_ALLOWED_IN_MEMORY, as the new memory may hold none (#6248).
 
@@ -4910,12 +5015,17 @@ export const coreTypeDefs = `#graphql
     unresolved PendingEdges within the subtree are dropped.
     A deadlock this call loses answers the retryable MEMORY_WRITE_CONFLICT
     (re-run the same call).
-    A targetUrn a memory already holds refuses MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it and whenever it took the address, naming no URN or slug (hadron-internal#71); a deleted holder the caller may reclaim is reclaimed instead.
+    A targetUrn a memory already holds refuses MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it and whenever it took the address, naming no URN or slug (amalit-server#8637); a deleted holder the caller may reclaim is reclaimed instead.
     """
     extractParentNodeToMemory(parentRef: ID!, targetUrn: String!, move: Boolean = false): Memory!
 
     """
     Set encrypted source token for non-GitHub-App repos.
+
+    #6909: a token is part of a Git mirror binding, which an encrypted personal
+    memory never takes: on one the call is refused with BAD_USER_INPUT,
+    extension reason MEMORY_ENCRYPTED, and nothing is written
+    (hrn:node:hadronmemory.com:specs:cor:sec:040:02).
 
     Accepts the entity's ID or URN.
     """
@@ -4925,7 +5035,7 @@ export const coreTypeDefs = `#graphql
     """
     Create a cross-org Memory subscription.
 
-    Accepts the entity's ID or URN.
+    Accepts the entity's ID or URN; orgRef also takes the organization's slug.
     """
     createMemorySubscription(
       "#764 — the memory as an id or URN."
@@ -4938,7 +5048,7 @@ export const coreTypeDefs = `#graphql
     """
     Update a cross-org Memory subscription.
 
-    Accepts the entity's ID or URN.
+    Accepts the entity's ID or URN; orgRef also takes the organization's slug.
     """
     updateMemorySubscription(
       "#764 — the memory as an id or URN."
@@ -4951,7 +5061,7 @@ export const coreTypeDefs = `#graphql
     """
     Delete a cross-org Memory subscription.
 
-    Accepts the entity's ID or URN.
+    Accepts the entity's ID or URN; orgRef also takes the organization's slug.
     """
     deleteMemorySubscription(
       "#764 — the memory as an id or URN."
@@ -5113,6 +5223,15 @@ export const coreTypeDefs = `#graphql
         whose class is not personal; private memories cannot be shared.
       - MemoryNotFoundForShareError — retained controller-level lifecycle
         refusal; the ordinary GraphQL principal precheck conceals absence.
+      - EncryptedMemoryNotShareableError — #6909: the memory is encrypted, and
+        an encrypted memory is not shared until the first kind of encrypted
+        share is built (hrn:node:hadronmemory.com:specs:cor:sec:040:02). Judged
+        after the principal check, so only the principal learns the memory is
+        encrypted; nothing is written. Code convention (#9384): the share
+        writes answer each refusal's error class name, as listed here, and this
+        one follows them; the other #6909 refusals use SCREAMING_CASE codes
+        (MEMORY_HAS_SHARES, MEMORY_HAS_GIT_MIRROR, PERSONAL_MEMORY_ENCRYPTED,
+        and BAD_USER_INPUT with reason MEMORY_ENCRYPTED).
     """
     createMemoryShare(
       "#4137 — the memory as an id or hrn:mem URN (was memoryId)."
@@ -5180,6 +5299,11 @@ export const coreTypeDefs = `#graphql
     on role. See hrn:node:hadronmemory.com:specs:cor:dmo:060:08.
 
     Caller-authority rule matches createMemoryShare.
+
+    #6909: on an encrypted memory the change is refused with
+    EncryptedMemoryNotShareableError (as createMemoryShare answers), so a share
+    row left on one is never renewed or re-roled; nothing is written.
+    deleteMemoryShare still removes such a row.
     """
     updateMemoryShareRole(
       "#4137 — the memory as an id or hrn:mem URN (was memoryId)."
@@ -5299,19 +5423,48 @@ export const coreTypeDefs = `#graphql
     promotion keeps the organization root
     (hrn:node:hadronmemory.com:specs:cor:urn:010:01).
 
+    An encrypted promotion refuses APP_MEMBER_HOLDING_MIGRATION_REQUIRED while
+    the user has an App-scoped personal or private holding, in any App, that the
+    offline split has not marked (the question startChat asks); split first, then
+    link. A split does not always unblock the link: for an unmarked holding in
+    this App it yields a marked canonical holding here, and the link then answers
+    APP_MEMBER_HOLDING_EXISTS. Nothing is written when it refuses (#8859).
+
     Accepts the entity's ID or URN.
     """
     linkMemoryToUser(memoryRef: ID!, externalUserId: String!): Memory!
 
     """
-    Convert a plaintext PRIVATE memory to encrypted (spec 041, caller-held
-    keys). Exactly one of dataKey (base64, 32 bytes) / passphrase (scrypt-
+    Convert a plaintext PRIVATE or PERSONAL memory to encrypted (spec 041,
+    caller-held keys; hrn:node:hadronmemory.com:specs:cor:sec:040:02, #6909).
+    knowledge, group, app and system memories are refused (BAD_USER_INPUT).
+    Exactly one of dataKey (base64, 32 bytes) / passphrase (scrypt-
     derived; salt + params stored on the memory, the key itself never).
     First encryption requires the strict owner. The owning App key may only
     complete already-encrypted private memory using its existing dataKey and
-    matching verifier; impersonation and sibling Apps grant no authority. Live and
+    matching verifier; impersonation and sibling Apps grant no authority.
+    A personal memory is encrypted only by its owner signed in as themselves
+    (a sign-in or one of their own user keys, an OAuth-issued key included): an
+    App key is refused even when it carries the owner's own session, and so are a
+    run, a worker session and an impersonator (FORBIDDEN, nothing converted),
+    because none of them is served the key it would set. Once a person
+    encrypts the personal memory an App's Agent keeps for them, that App can no
+    longer start a session for them: startAgentSession answers
+    PERSONAL_MEMORY_ENCRYPTED, even with the right key
+    (hrn:node:hadronmemory.com:specs:cor:sec:040:02). Live and
     historical node fields are converted in bounded locked passes. One-way
     without the key: the server cannot recover the content.
+
+    What is encrypted: node content, abstract and data, and their revisions.
+    Not encrypted: node names and the other node fields, and attachments: an
+    attachment's bytes and its file name and type stay readable at rest.
+
+    #6909: a memory with a share (live or ended) is refused, MEMORY_HAS_SHARES
+    (an encrypted memory is not shared yet: remove the shares first), and a
+    personal memory with a Git mirror binding is refused, MEMORY_HAS_GIT_MIRROR
+    (the mirror keeps what it already pushed: remove the binding first). While
+    the owner holds the key of an encrypted personal memory, only the owner
+    acting as themselves is served it; any other reader reads it locked.
 
     A chat-engine state whose stored envelope fails authentication is never
     treated as plaintext and is never repaired. The conversion still converts

@@ -73,10 +73,16 @@ describe('the action carries the limits (cor:acl:140:02)', () => {
     await expect(upsertPlatformActions(db, [{ ...base, name: 'x.bad', lifetimeSeconds: 1.5 }])).rejects.toThrow(/lifetimeSeconds/);
     await expect(db.$executeRawUnsafe(`UPDATE actions SET lifetime_seconds = 0 WHERE name = '${EDIT}'`)).rejects.toThrow(/chk_actions_shape/);
   });
-  it('re-running the upsert changes nothing (limits are part of what it compares)', async () => {
-    expect(await upsertPlatformActions(db)).toMatchObject({ inserted: 0, updated: 0 });
+  it('re-running the upsert changes nothing, and a stored limit that differs is refused (limits are part of what it compares)', async () => {
+    expect(await upsertPlatformActions(db)).toMatchObject({ inserted: 0 });
     await db.$executeRawUnsafe(`UPDATE actions SET max_uses = NULL WHERE name = '${EDIT}'`);
-    expect(await upsertPlatformActions(db)).toMatchObject({ updated: 1 });
+    try {
+      // #9262 (cor:acl:140:02): the deploy refuses a changed meaning and writes nothing (it used to put the limit back in place).
+      await expect(upsertPlatformActions(db)).rejects.toMatchObject({ changes: [{ action: EDIT, field: 'maxUses' }] });
+      expect((await db.action.findUniqueOrThrow({ where: { name: EDIT } })).maxUses).toBeNull();
+    } finally {
+      await db.$executeRawUnsafe(`UPDATE actions SET max_uses = 1 WHERE name = '${EDIT}'`);
+    }
     expect((await db.action.findUniqueOrThrow({ where: { name: EDIT } })).maxUses).toBe(1);
   });
 });

@@ -56,7 +56,7 @@ describe('#8090 encryptMemory seals a plaintext enc:v1: lookalike row, and the r
     await encryptWithSecret({}, { memoryRef: memoryId, dataKey }, ctx);
     expect((await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).isEncrypted).toBe(true);
     await db.node.update({ where: { id: lookalikeId }, data: LOOKALIKE });
-    sessionKeyCache.set(generateId(), memoryId, key); // the memory is unlocked
+    sessionKeyCache.set(generateId(), memoryId, key, { memoryClass: 'private' }); // the memory is unlocked
     await expect(resolvers.Query.node({}, { ref: lookalikeId, memoryRef: memoryId }, ctx)).rejects.toThrow(DECRYPT_FAILURE);
 
     await encryptWithSecret({}, { memoryRef: memoryId, dataKey }, ctx);
@@ -81,7 +81,7 @@ describe('#8090 encryptMemory seals a plaintext enc:v1: lookalike row, and the r
     await encryptWithSecret({}, { memoryRef: memoryId, dataKey }, ctx);
     expect(await stored()).toEqual(afterFirst); // the lookalike row and the plain row, byte for byte
 
-    sessionKeyCache.set(generateId(), memoryId, key);
+    sessionKeyCache.set(generateId(), memoryId, key, { memoryClass: 'private' });
     for (const [id, expected] of [[lookalikeId, LOOKALIKE], [plainId, PLAIN]] as const) {
       const read = await resolvers.Query.node({}, { ref: id, memoryRef: memoryId }, ctx) as { abstract: string; content: string; data: unknown };
       expect({ abstract: read.abstract, content: read.content, data: read.data }).toEqual(expected);

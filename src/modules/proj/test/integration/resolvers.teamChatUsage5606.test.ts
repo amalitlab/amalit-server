@@ -418,7 +418,7 @@ describe('#5606 what must NOT move (guards; green on main except the RED-marked 
     const msg = await post(ctx(member.id), { body: 'sealed' });
     const memoryId = await chatMemoryId();
     const key = generateDataKey();
-    sessionKeyCache.set('tcu-5606', memoryId, key);
+    sessionKeyCache.set('tcu-5606', memoryId, key, { memoryClass: 'private' });
     await db.memory.update({ where: { id: memoryId }, data: { isEncrypted: true } });
     const row = await db.node.findUniqueOrThrow({ where: { id: msg.nodeId } });
     const sealed = encryptNodeFieldsWithKey({ content: row.content, data: row.data }, key);

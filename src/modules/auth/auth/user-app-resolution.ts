@@ -39,6 +39,7 @@
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 import { anyUrnPrefixes } from '../../../shared/lib/urnScheme.js';
+import { parseUrnInput, UrnNotQualifiedError, UrnParseError } from '../../../shared/lib/urn.js';
 
 /** Minimal App shape needed to populate the auth context downstream. */
 export interface ResolvedUserApp {
@@ -176,7 +177,8 @@ export async function resolveUserAppsWithMeta(
       userId,
       app: { is: { deletedAt: null, uninstalledAt: null } },
     },
-    orderBy: { createdAt: 'asc' },
+    // #9340: the App id breaks a tie of the membership date, so a paged walk is stable.
+    orderBy: [{ createdAt: 'asc' }, { appId: 'asc' }],
     select: {
       role: true,
       app: {
@@ -248,9 +250,21 @@ function isUrnForm(input: string): boolean {
   return input.includes(':') && !/\s/.test(input);
 }
 
-function stripUrnPrefix(input: string): string {
-  const prefix = URN_APP_PREFIXES.find((p) => input.startsWith(p));
-  return prefix ? input.slice(prefix.length) : input;
+/**
+ * #9440: the bare App URN a client's identifier names, read by the shared parser (`parseUrnInput`), never by hand: the
+ * prefix (`hrn:app:`, `urn:app:`, `ama:app:`) and a former organization root are mapped in one place. `null` when the
+ * text names no App: it does not parse, or it parses as another kind of URN (a memory URN is never an App's).
+ */
+function appUrnFromInput(trimmed: string): string | null {
+  let parsed: ReturnType<typeof parseUrnInput>;
+  try {
+    parsed = parseUrnInput(trimmed);
+  } catch (e) {
+    // Narrow: a refusal of the text's shape is "names nothing"; the text budget's refusal (and anything else) is not ours.
+    if (e instanceof UrnParseError || e instanceof UrnNotQualifiedError) return null;
+    throw e;
+  }
+  return parsed.type === 'app' || parsed.type === 'unknown' ? parsed.value : null;
 }
 
 export async function resolveAppIdentifier(
@@ -278,7 +292,9 @@ export async function resolveAppIdentifier(
   // pattern: prefer the active row; fall back to history rows only to
   // distinguish 'not-found' from 'unavailable'.
   if (isUrnForm(trimmed)) {
-    const bare = stripUrnPrefix(trimmed);
+    // #9440: read by the shared parser, which also reads a former organization root as the current one (#8229).
+    const bare = appUrnFromInput(trimmed);
+    if (bare === null) return { kind: 'not-found' };
 
     const active = await db.app.findFirst({
       where: { urn: bare, uninstalledAt: null, deletedAt: null },

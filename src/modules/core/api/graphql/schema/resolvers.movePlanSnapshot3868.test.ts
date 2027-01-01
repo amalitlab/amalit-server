@@ -2,13 +2,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph, createDbNode } from '../../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 const M = resolvers.Mutation as any;
 let src: { id: string; urn: string };
 let dest: { id: string; urn: string };
 let userId: string;
-const nodeUrn = (memUrn: string, loc: string) => `hrn:node:${memUrn.replace(/^hrn:mem:/, '')}:${loc}`;
+const nodeUrn = (memUrn: string, loc: string) => `ama:node:${memUrn.replace(/^(?:ama|hrn):mem:/, '')}:${loc}`;
 
 /** A db whose first $transaction renames both memories right AFTER it commits: the window between the plan snapshot and the response. */
 function renamingDb(): Context['db'] {

@@ -133,8 +133,8 @@ describe('addEdge — happy path', () => {
     });
 
     if ('error' in result) throw new Error(result.error);
-    expect(result.sourceUrn).toMatch(/^hrn:node:addedge-org:addedge-mem:review:db-type-agnostic$/);
-    expect(result.targetUrn).toMatch(/^hrn:node:addedge-org:addedge-mem:models$/);
+    expect(result.sourceUrn).toMatch(/^ama:node:addedge-org:addedge-mem:review:db-type-agnostic$/);
+    expect(result.targetUrn).toMatch(/^ama:node:addedge-org:addedge-mem:models$/);
   });
 
   it('rechecks endpoint liveness after waiting on the Channel reuse lock (#1226)', async () => {

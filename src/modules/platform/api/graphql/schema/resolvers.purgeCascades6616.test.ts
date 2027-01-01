@@ -207,6 +207,21 @@ const CASES: Case[] = [
     },
   },
   {
+    kind: 'CHATBOT_VALUE', table: 'chatbot_values', key: 'id',
+    // #6332 A1: a value about a person kept with the purged memory, and an App value narrowed to a channel that goes
+    // (a live memory's channel whose chat root is in the purged memory); one on a channel that stays is not counted.
+    plant: async (t, other) => {
+      const app = await appInOrg();
+      const gone = await chatIn(other.memoryId, t.systemMemoryId);
+      const kept = await chatIn(other.memoryId);
+      await db.chatbotValue.create({ data: {
+        appId: app.id, scope: 'APP', memoryId: t.systemMemoryId, userId: owner.id, shared: false, key: 'kept-with', value: { v: 1 }, writtenByKind: 'AGENT',
+      } });
+      await db.chatbotValue.create({ data: { appId: app.id, scope: 'CHANNEL', channelId: gone.id, key: 'narrowed', value: { v: 2 }, writtenByKind: 'AGENT' } });
+      await db.chatbotValue.create({ data: { appId: app.id, scope: 'CHANNEL', channelId: kept.id, key: 'stays', value: { v: 3 }, writtenByKind: 'AGENT' } });
+    },
+  },
+  {
     kind: 'REGISTER_ENTRY', table: 'register_entries', key: 'id',
     // A live Agent's entry and an entry naming no Agent on a removed channel (FIT delta 3; Andi's LOCAL F2), and the
     // purged Agent's own entry (counted today).

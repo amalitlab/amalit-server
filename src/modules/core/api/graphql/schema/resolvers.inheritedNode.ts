@@ -36,6 +36,7 @@ import { validateListPageInput } from '../../../../../shared/lib/listPage.js';
 import type { InheritedFrom } from '../../../lib/inheritedFrom.js';
 import { inheritedEdges } from '../../../lib/memoryInheritance.js';
 import { isMemoryReadableCached } from './resolvers.helpers.js';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import type { Context } from './resolvers.helpers.js';
 import { batchReadEdgeOverflow, loadBatchReadEdges, markBatchInheritedEndpoint } from './resolvers.nodeBatchEdges.js';
 
@@ -73,6 +74,24 @@ async function edgesThroughChild(parent: { id: string; inheritedFrom?: Inherited
   return loadBatchReadEdges(parent as { id: string; memoryId: string }, direction, load) ?? load();
 }
 
+/**
+ * #9342 — a page of an inherited node's edges: the finished list `edgesThroughChild` answers (so the same two questions about every
+ * edge), sliced. It bounds the answer, not the work. That list is ordered by `loc` alone, so a run of equal locs is put in id order
+ * here, which makes the page order total without moving any row the old field puts elsewhere.
+ */
+async function inheritedEdgesPage(parent: { id: string; inheritedFrom?: InheritedFrom }, ctx: Context, direction: 'out' | 'in', args?: { limit?: number | null; offset?: number | null }) {
+  const rows = (await edgesThroughChild(parent, ctx, direction)) as Array<{ id: string; loc: string }>;
+  const ordered: typeof rows = [];
+  for (let i = 0; i < rows.length;) {
+    let j = i + 1;
+    while (j < rows.length && rows[j]!.loc === rows[i]!.loc) j++;
+    ordered.push(...rows.slice(i, j).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
+    i = j;
+  }
+  const { take, skip } = pageArgs(args ?? {});
+  return pageEnvelope(ordered.slice(skip, skip + take), ordered.length, skip);
+}
+
 /** Field → what an inherited node returns, given the field's normal value. */
 const INHERITED_PROJECTION: Record<string, (value: () => Promise<any>, parent: any, ctx: any, args?: any) => unknown> = {
   // Ordinary inherited reads admit only live nodes; recovery never inherits.
@@ -82,6 +101,8 @@ const INHERITED_PROJECTION: Record<string, (value: () => Promise<any>, parent: a
   // hadron-server#6049: the base node's marker does not describe the edges an inherited read lists.
   edgeSetSeq: none,
   incomingEdges: (_value, parent, ctx) => edgesThroughChild(parent, ctx, 'in'),
+  outgoingEdgesPage: (_value, parent, ctx, args) => inheritedEdgesPage(parent, ctx, 'out', args),
+  incomingEdgesPage: (_value, parent, ctx, args) => inheritedEdgesPage(parent, ctx, 'in', args),
   moveLinkWarnings: none,
   moveEdgeUrnChanges: none,
   // #2048: an inherited boot prompt's link state belongs to the base owner; the child never gets it computed here.

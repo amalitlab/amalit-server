@@ -52,7 +52,7 @@ let ghSeq = 18000;
 const gh = () => ++ghSeq;
 /** What a viewer who may not see the person's personal fields reads: identity only. */
 const HIDDEN = (u: Person) => ({
-  id: u.id, handle: u.handle, urn: `hrn:user:${u.handle}`, name: null, email: null, roles: [], policy: null, googleId: null, appleId: null,
+  id: u.id, handle: u.handle, urn: `ama:user:${u.handle}`, name: null, email: null, roles: [], policy: null, googleId: null, appleId: null,
   githubId: null, identityProvider: null, externalId: null, externalAppId: null, linkedAt: null, maxReferrals: null,
   organizationMembershipsWithheld: true, organizationMemberships: [], sharedOrganizations: { total: 0 },
 });

@@ -1,5 +1,5 @@
 /** #2175: explicit writer-only recovery, preserving ordinary read and single-node restore semantics. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -15,8 +15,7 @@ import { lockMemoryConfigExclusive } from '../../../../modules/core/lib/governed
 import { lockMemoryStructure } from '../../../../modules/core/lib/memoryStructureLock.js';
 import { acquireLockSet } from '../../../../modules/core/lib/nodeSubtreeLock.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
-import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../composition/test/servedSchema.js';
 import { publishNodeWritten } from '../../../../modules/core/lib/events/nodeWritten.js';
 import { encryptWithSecret } from '../../../../modules/platform/test/encryptMemoryWithSecret.js';
 
@@ -44,6 +43,10 @@ beforeEach(async () => {
   ] });
   memoryId = (await db.memory.create({ data: { organizationId: org.id, class: 'knowledge', name: 'Recovery', urn: 'recovery2175.example:corpus' } })).id;
 });
+
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 
 describe('explicit recovery reads', () => {
   it.each([{}, { query: 'feedback', mode: 'keyword' }, { query: 'feedback', mode: 'regex' }])('keeps independently deleted comments out of generic recovery and inventory: %j', async (search) => {
@@ -89,12 +92,7 @@ describe('explicit recovery reads', () => {
   it('executes real GraphQL recovery DTO fields, nullable edge names, and restore selection', async () => {
     const retained = await node('a'), live = await node('b', { deletedAt: null });
     await db.edge.create({ data: { memoryId, sourceId: live.id, targetId: retained.id, loc: 'b:related:a' } });
-    const schema = buildSchema(typeDefs);
-    const execute = (source: string) => graphql({ schema, source, contextValue: ctx(), fieldResolver: (parent, args, context, info) => {
-      const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
-      const resolver = fields?.[info.fieldName];
-      return typeof resolver === 'function' ? resolver(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-    } });
+    const execute = (source: string) => served.run(source, ctx());
     const read = await execute(`{ recoveryNode(nodeRef: "${retained.id}") { id content } recoveryEdges(memoryRef: "${memoryId}") { total items { name target { id } } } }`);
     expect(read.errors).toBeUndefined();
     expect(read.data).toMatchObject({ recoveryNode: { id: retained.id, content: retained.content }, recoveryEdges: { total: 1, items: [{ name: null, target: { id: retained.id } }] } });
@@ -146,7 +144,7 @@ describe('explicit recovery reads', () => {
     // Content is a selection-time resolver so encrypted metadata inspection needs no plaintext key.
     const R = resolvers.RecoveryNode as unknown as Record<string, (...a: any[]) => Promise<unknown>>;
     expect(await R.content(recovered, {}, ctx())).toBe('raw {{missing}}');
-    expect(recovered.urn).toBe('hrn:node:recovery2175.example:corpus:a');
+    expect(recovered.urn).toBe('ama:node:recovery2175.example:corpus:a');
   });
   it('conceals deleted content from a reader and treats live nodes as absent on the recovery point read', async () => {
     const n = await node('a');
@@ -233,7 +231,7 @@ describe('single-node restore', () => {
       held(pid); await gate;
     }, { timeout: 15_000 });
     const holderPid = await holding;
-    const moving = M.moveNode({}, { sourceRef: source.id, targetUrn: 'hrn:node:recovery2175.example:corpus:a' }, ctx()).then(() => null, (error: unknown) => error);
+    const moving = M.moveNode({}, { sourceRef: source.id, targetUrn: 'ama:node:recovery2175.example:corpus:a' }, ctx()).then(() => null, (error: unknown) => error);
     let restoration: Promise<any>;
     try {
       await waitForLockWaitersBlockedBy(db, holderPid);
@@ -257,7 +255,7 @@ describe('single-node restore', () => {
       await acquireLockSet(tx, [{ memoryId, loc: 'a' }]); held(pid); await gate;
     }, { timeout: 15_000 });
     const holderPid = await holding;
-    const moving = M.moveNode({}, { sourceRef: live.id, targetUrn: 'hrn:node:recovery2175.example:corpus:moved' }, ctx()).then(
+    const moving = M.moveNode({}, { sourceRef: live.id, targetUrn: 'ama:node:recovery2175.example:corpus:moved' }, ctx()).then(
       (value: any) => ({ value, error: undefined }), (error: any) => ({ value: undefined, error }));
     let restoration: Promise<any>;
     try {
@@ -522,12 +520,12 @@ describe('single-node restore', () => {
   it('requires the parent to be restored first', async () => {
     const parent = await node('a'), child = await node('a:b'), leaf = await node('a:b:c');
     await expect(M.restoreNode({}, { nodeRef: child.id }, ctx())).rejects.toMatchObject({
-      message: 'Restore the deleted ancestor hrn:node:recovery2175.example:corpus:a first.',
-      extensions: { code: 'NODE_PARENT_DELETED', ancestorUrn: 'hrn:node:recovery2175.example:corpus:a' },
+      message: 'Restore the deleted ancestor ama:node:recovery2175.example:corpus:a first.',
+      extensions: { code: 'NODE_PARENT_DELETED', ancestorUrn: 'ama:node:recovery2175.example:corpus:a' },
     });
-    await expect(M.restoreNode({}, { nodeRef: leaf.id }, ctx())).rejects.toMatchObject({ extensions: { ancestorUrn: 'hrn:node:recovery2175.example:corpus:a' } });
+    await expect(M.restoreNode({}, { nodeRef: leaf.id }, ctx())).rejects.toMatchObject({ extensions: { ancestorUrn: 'ama:node:recovery2175.example:corpus:a' } });
     await M.restoreNode({}, { nodeRef: parent.id }, ctx());
-    await expect(M.restoreNode({}, { nodeRef: leaf.id }, ctx())).rejects.toMatchObject({ extensions: { ancestorUrn: 'hrn:node:recovery2175.example:corpus:a:b' } });
+    await expect(M.restoreNode({}, { nodeRef: leaf.id }, ctx())).rejects.toMatchObject({ extensions: { ancestorUrn: 'ama:node:recovery2175.example:corpus:a:b' } });
     expect((await M.restoreNode({}, { nodeRef: child.id }, ctx())).deletedAt).toBeNull();
     expect((await M.restoreNode({}, { nodeRef: leaf.id }, ctx())).deletedAt).toBeNull();
   });
@@ -656,13 +654,7 @@ describe('recoveryEdges(edgeRefs:) (#2818, renamed #5280)', () => {
     const { edges: e } = await graph();
     const set = [e.retained.id, e.sealed.id, e.readable.id];
     const direct = JSON.parse(JSON.stringify(await Q.recoveryEdges({}, { memoryRef: memoryId, edgeRefs: set }, ctx())));
-    const schema = buildSchema(typeDefs);
-    const read = await graphql({ schema, source: `query($m: ID!, $ids: [ID!]) { recoveryEdges(memoryRef: $m, edgeRefs: $ids) { total items { id } } }`,
-      variableValues: { m: memoryId, ids: set }, contextValue: ctx(), fieldResolver: (parent, args, context, info) => {
-        const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
-        const resolver = fields?.[info.fieldName];
-        return typeof resolver === 'function' ? resolver(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-      } });
+    const read = await served.run(`query($m: ID!, $ids: [ID!]) { recoveryEdges(memoryRef: $m, edgeRefs: $ids) { total items { id } } }`, ctx(), { m: memoryId, ids: set });
     expect(read.errors).toBeUndefined();
     expect(read.data).toEqual({ recoveryEdges: { total: 2, items: direct.items.map((item: any) => ({ id: item.id })) } });
     const writer = createTestableMcpServer({ workerCredential: null, userId: writerId, roles: [], clientId: `user:${writerId}` });

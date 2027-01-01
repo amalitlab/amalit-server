@@ -72,14 +72,14 @@ describe('#6896 the module fills keep every register\'s providers and their orde
     }
   });
 
-  it('fed fills exactly the nine registry slots of auth (amalit-server#8921)', () => {
+  it('fed fills exactly the eleven registry slots of auth (amalit-server#8921, #8923, #8925)', () => {
     emptied(...REGISTERS);
     moduleFills.fed();
     const ofFed = REGISTERS.flatMap((r) =>
       Object.entries(r.providers()).filter(([, p]) => p.includes('fed')).map(([slot]) => `${r.module}.${slot}`));
     expect(ofFed.sort()).toEqual([
       'auth.accountLinkedServers', 'auth.confirmRootInTx', 'auth.erasePersonRegistryRows', 'auth.registryFeedSilent',
-      'auth.registryMode', 'auth.releaseRoot', 'auth.reportRoot', 'auth.reserveRoot', 'auth.rootHolderServer',
+      'auth.registryMode', 'auth.registryRowsWithoutSettings', 'auth.registrySourceUnlinked', 'auth.releaseRoot', 'auth.reportRoot', 'auth.reserveRoot', 'auth.rootHolderServer',
     ]);
   });
 

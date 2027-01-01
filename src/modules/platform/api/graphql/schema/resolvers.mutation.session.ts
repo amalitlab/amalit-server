@@ -1,7 +1,9 @@
 import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js';
+import { callerOwnsWorkerMemory } from '../../../lib/auth/workingMemoryReach.js';
 import { workerDisplayName } from '../../../lib/workerDisplayName.js';
 import { requireAgentDefinitionAccess } from '../../../lib/auth/agentDefinitionAccess.js';
 import { ownerLimitCaller, requireNodeHeadroom } from '../../../../auth/lib/ownerLimits/nodes.js';
+import { findOrCreateAppMemberHolding } from '../../../lib/appMemberHolding.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { edgeRunOrder } from '../../../../core/lib/edgeOrder.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
@@ -72,6 +74,9 @@ import { foreignIncludeReader } from '../../../../core/lib/includes/foreignInclu
 import { deriveEdgeLoc, edgeLocDecodesAsDerived } from '../../../../core/lib/edgeLoc.js';
 import { generateUniqueHandle } from '../../../../auth/lib/userHandle.js';
 import { ensureUserPrincipal } from '../../../../auth/lib/principal/mintPrincipal.js';
+import {
+  confirmClaimInTx, inRegistryMode, releaseClaim, reportClaim, reserveGeneratedHandle, type MintedRoot, type RootClaim,
+} from '../../../../auth/lib/registry/claimedRoot.js';
 import { isRoutingName, routingNameOf } from '../../../lib/runner/selectNextEdge.js';
 import { compileTemplate } from '../../../../core/lib/includes/template.js';
 import { chargeRequestServed } from '../../../../core/lib/includes/resolveNodeContent.js';
@@ -93,7 +98,8 @@ import { Prisma, SessionType } from '../../../../../generated/prisma/index.js';
 
 import { CHAT_SCRIPT_EDGE_FORMAT } from '../../../lib/chatScript.js';
 import { serializeJson } from '../../../../../shared/integrations/db/provider.js';
-import { deleteToolConnection, runEmailOperation, type ToolCalendarEvent } from '../../../lib/emailClient.js';
+import { runEmailOperation, type ToolCalendarEvent } from '../../../lib/emailClient.js';
+import { dispatchChatToolTeardown, recordMailboxTeardown } from '../../../lib/chatToolTeardown.js';
 import {
   loadLastEventBySession,
   mostRecentlyActive,
@@ -146,6 +152,7 @@ import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/sc
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { deriveFamily, normalizeFamily } from '../../../lib/family.js';
+import { modelFamilyRefresh } from '../../../lib/agentTasks/modelReport.js';
 import { accountLabelOrThrow } from '../../../lib/accountLabel.js';
 import { assertInstructionPlacement, isTaskRole, modernTaskKind } from '../../../../core/lib/instructionRoles.js';
 import { assertSpecPlacement } from '../../../../core/lib/specPlacement.js';
@@ -413,9 +420,11 @@ async function requireWorkerVisibleOrNotFound(ctx: Context, appId: string, worke
 }
 
 /** The bind refusals that mean something changed since the start was issued: they fail the start (Holger via Vera #10775). */
-const LAUNCH_STATE_REFUSALS: Record<string, string> = {
+export const LAUNCH_STATE_REFUSALS: Record<string, string> = {
   LAUNCH_REFUSED: 'The hold changed after this start was issued.',
   WORKER_HELD: 'The hold changed after this start was issued.',
+  // hadron-internal#290: a name force-released by the person this start would bind it for is not theirs to take back yet.
+  WORKER_RELEASED_BY_CALLER: 'The hold was released after this start was issued, and may not be taken back by whoever released it.',
   WORKER_TAKEN: 'The worker already has a live session.',
   FORBIDDEN: 'The holder may no longer hold this worker.',
   WORKER_RETIRED: 'The worker was retired.',
@@ -889,24 +898,6 @@ function explicitFamilyOrThrow(family: string | null | undefined): string | null
   return explicit;
 }
 
-/**
- * What a binding-preserving flow writes back: an explicit family wins, otherwise a supplied model is read against
- * the session's STORED tool (never a transport's). Null/omitted input never clears, and a model nothing classifies
- * keeps the existing family rather than guessing one. Shared by updateSession and the resume of an open session,
- * so the two cannot drift.
- */
-function modelFamilyRefresh(
-  explicitFamily: string | null,
-  llmModel: string | null | undefined,
-  storedTool: string | null,
-  /** #4291: the effort the session reports, written beside the model and family; null or omitted never clears. */
-  effort: EffortLevel | null = null,
-): { llmModel?: string; modelReportedAt?: Date; family?: string; effort?: EffortLevel } {
-  const family = explicitFamily ?? (llmModel != null ? deriveFamily({ llmModel, tool: storedTool }) : null);
-  // #2252: a supplied model IS a report, so it stamps the time (a repeat of the same model refreshes it).
-  return { ...(llmModel != null ? { llmModel, modelReportedAt: new Date() } : {}), ...(family != null ? { family } : {}), ...(effort != null ? { effort } : {}) };
-}
-
 /** #4291: a supplied effort must be one of the generic scale; checked before any write (and, on a resume, before the claim is spent). */
 function explicitEffortOrThrow(effort: string | null | undefined): EffortLevel | null {
   if (effort == null) return null;
@@ -1378,7 +1369,7 @@ export const sessionMutations = {
         if (launch && worker.id !== launch.grant.workerId) throw launchGrantInvalid();
         if (worker.retiredAt) {
           throw new GraphQLError(
-            'This worker is retired — its name stays reserved, but it takes no new sessions.',
+            'This worker is retired: it takes no new sessions.',
             { extensions: { code: 'WORKER_RETIRED', workerId: worker.id } },
           );
         }
@@ -1846,7 +1837,7 @@ export const sessionMutations = {
           // must not proceed on the name as it was.
           if (!locked || locked.retired_at) {
             throw new GraphQLError(
-              'This worker is retired — its name stays reserved, but it takes no new sessions.',
+              'This worker is retired: it takes no new sessions.',
               { extensions: { code: 'WORKER_RETIRED', workerId } },
             );
           }
@@ -1980,9 +1971,24 @@ export const sessionMutations = {
               });
             }
 
+            // hadron-internal#290 (QAOS = no): the record of who force-released this name is read from the LOCKED worker row,
+            // in the claim's own transaction, so a release and a take cannot interleave. Whoever released it, and does not own
+            // its working memory, may not take it until another person has held it (every claim clears the record below).
+            const [lockedRelease] = await tx.$queryRaw<Array<{ released_by_user_id: string | null }>>`
+              SELECT released_by_user_id FROM workers WHERE id = ${claimWorkerId} FOR UPDATE`;
+            // The bar ends at once for a releaser who now owns the working memory (made the organization's OWNER, or the App
+            // transferred to them): the record may outlive that fact, so ownership is asked at the take as well.
+            if (lockedRelease?.released_by_user_id === ctx.userId
+              && !(app && await callerOwnsWorkerMemory(tx as unknown as Context['db'], ctx, app))) {
+              throw new GraphQLError(
+                'You released this name, and you do not own its working memory, so you cannot take it until another person has held it. ' +
+                  'Ask the organization\'s owner or another member to take it, or cast your own worker.',
+                { extensions: { code: 'WORKER_RELEASED_BY_CALLER', workerId: claimWorkerId } },
+              );
+            }
             const claimed = await tx.worker.updateMany({
               where: { id: claimWorkerId, heldByUserId: null },
-              data: { heldByUserId: ctx.userId, heldAt: new Date() },
+              data: { heldByUserId: ctx.userId, heldAt: new Date(), releasedByUserId: null },
             });
             // LOSING the race must refuse, not proceed. Both callers read
             // `heldByUserId: null` and cleared the liveness check; the
@@ -2069,6 +2075,8 @@ export const sessionMutations = {
           llmModel: boundModel,
           // #2252: a model given at bind is a report (one taken from the start's args is not self-reported).
           modelReportedAt: input.llmModel != null ? new Date() : null,
+          // #9336: a start that reports a model or a family is the session's first report.
+          modelReportVersion: input.llmModel != null || (input.family != null && input.family.trim() !== '') ? generateId() : null,
           effort,
           parentSessionId: input.parentSessionId,
           prevSessionId: input.prevSessionId ?? supersedes[0]?.id ?? derivedPrevSessionId,
@@ -2725,9 +2733,22 @@ export const sessionMutations = {
       const appId = ctx.appId;
       if (!appId) throw forbiddenError('Forbidden: App Key required');
       const hasSuppliedKey = hasRequestOperationKey();
+      // amalit-server#8925 (S3c): on a server that has joined a registry, an implicit end user's name is reserved BEFORE the
+      // transaction (a network call), only when the user does not exist yet; an existing user, and an island, make no call. The
+      // claim is confirmed as the LAST statement of the whole transaction, reported after the commit, and released when the
+      // transaction fails or created no user. With the registry down a NEW implicit user fails REGISTRY_UNAVAILABLE (P-26 is out of scope).
+      let claim: RootClaim | null = null;
+      if (externalUserId && inRegistryMode()) {
+        const [known, appRow] = await Promise.all([
+          ctx.db.user.findFirst({ where: { externalAppId: appId, externalId: externalUserId, deletedAt: null }, select: { id: true } }),
+          ctx.db.app.findUnique({ where: { id: appId }, select: { createUserPermission: true } }),
+        ]);
+        if (!known && appRow?.createUserPermission === 'IMPLICIT') claim = await reserveGeneratedHandle(ctx.db, {});
+      }
+      let mintedRoot = null as MintedRoot | null;
       // Lock the App before provisioning any dependent row. The lock and all
       // writes commit together, so uninstall cannot pass the check mid-flight.
-      const { session, memoryId, parsedKey } = await ctx.db.$transaction(async (tx) => {
+      const txResult = await ctx.db.$transaction(async (tx) => {
         await lockSessionAppActive(tx, appId);
         const app = await tx.app.findUniqueOrThrow({ where: { id: appId } });
 
@@ -2765,9 +2786,6 @@ export const sessionMutations = {
         if (app.identifyUserMethod === 'SECRET' && !hasSuppliedKey) {
           throw new GraphQLError('A supplied operation key is required in SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
         }
-        if (app.identifyUserMethod === 'USER_ID' && hasSuppliedKey) {
-          throw new GraphQLError('An operation key is only accepted in SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
-        }
 
         // #2406 / cor:aut:020:02: malformed caller timeouts cannot provision a session.
         assertPositiveSessionTimeout(sessionTimeoutSeconds);
@@ -2778,10 +2796,18 @@ export const sessionMutations = {
         // Resolve user (optional — null means anonymous session)
         let userId: string | null = null;
         if (externalUserId) {
+          // External identity precedes canonical identity. Distinct one-arg
+          // advisory namespace; no path takes it after a holding lock.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([appId, externalUserId])}, 5701))`;
           let user = await tx.user.findFirst({
             where: { externalAppId: appId, externalId: externalUserId, deletedAt: null },
           });
           if (!user) {
+            // A key is accepted outside SECRET mode only for an existing encrypted holding, and a user not known yet has
+            // none: the key gate still answers before the user lookup refusal (#6607) and before any user is created.
+            if (app.identifyUserMethod !== 'SECRET' && hasSuppliedKey) {
+              throw new GraphQLError('An operation key is only accepted for an existing encrypted holding or SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
+            }
             if (app.createUserPermission !== 'IMPLICIT') {
               // #6607: IMPLICIT is excluded above, so only EXPLICIT or DENY reaches here; DENY alone gets the "does not create users" advice.
               throw appUserNotFoundError(app.createUserPermission === 'DENY' ? 'DENY' : 'EXPLICIT');
@@ -2790,7 +2816,12 @@ export const sessionMutations = {
             // end-user gets a RANDOM handle — it's addressed by (externalAppId,
             // externalId), not by handle, and its externalId must not leak into a
             // global handle.
-            const appUserHandle = await generateUniqueHandle(tx);
+            // Registry mode takes the handle the registry confirmed; a user that was not there at the read above but must be
+            // created now (it appeared and went away in between) has no reservation, and the request is retried by the caller.
+            if (inRegistryMode() && !claim) {
+              throw new GraphQLError('The end user changed while the session started; try again.', { extensions: { code: 'CONFLICT' } });
+            }
+            const appUserHandle = claim ? claim.name : await generateUniqueHandle(tx);
             user = await tx.user.create({
               data: {
                 externalAppId: appId,
@@ -2800,7 +2831,8 @@ export const sessionMutations = {
                 createdBy: appId,
               },
             });
-            await ensureUserPrincipal(tx, user); // #692: pool principal
+            const principalId = await ensureUserPrincipal(tx, user); // #692: pool principal
+            if (claim && principalId) mintedRoot = { kind: 'user', userId: user.id, principalId };
           }
           userId = user.id;
         }
@@ -2815,63 +2847,26 @@ export const sessionMutations = {
           });
         }
 
-        // Find or lazily provision the user memory for (agent, user)
+        // Canonical holding is keyed by App and owning user, independent of Agent.
         let memoryId: string;
         let memoryIsEncrypted = false;
         if (userId) {
-          const existing = await tx.memory.findFirst({
-            where: { userMemoryOfAgentId: agentId, createdBy: userId, deletedAt: null },
+          const holding = await findOrCreateAppMemberHolding(tx, {
+            appId, userId, agentId, encrypted: app.identifyUserMethod === 'SECRET' && parsedKey !== null,
+            keyVerifier: app.identifyUserMethod === 'SECRET' && parsedKey ? makeKeyVerifier(parsedKey) : null,
           });
-          if (existing) {
-            memoryId = existing.id;
-            memoryIsEncrypted = existing.isEncrypted;
-          } else {
-            const org = await tx.organization.findUniqueOrThrow({
-              where: { id: agent.organizationId }, select: { urn: true },
+          // #6909 (cor:sec:040:02): a `personal` memory its owner encrypted is opened by its owner only. An App session
+          // is not its owner acting as themselves, so its key is never held from this door: holding it as `private`
+          // would serve it to the App, and holding it as `personal` would serve the owner a key the App supplied.
+          // Refused before the verifier is consulted, so the refusal says nothing about the key. A holding this door
+          // creates is never one (an encrypted one is born `private`), so only an existing holding meets it.
+          if (holding.isEncrypted && holding.class === 'personal') {
+            throw new GraphQLError('This user memory is an encrypted personal memory; only its owner opens it, not an App session.', {
+              extensions: { code: 'PERSONAL_MEMORY_ENCRYPTED', memoryId: holding.id },
             });
-            const opaqueId = generateId();
-            // #697 Stage 3: mint a FLAT single-atom v2 urn (`<org>:<opaqueId>`) —
-            // the `app-user` scope now lives in the row columns (class/userId/
-            // userMemoryOfAgentId/appId), not the URN path, so node URNs in this
-            // memory round-trip through splitNodeUrn. The opaque id can't collide,
-            // so this stores `<org>:<opaqueId>` unaliased.
-            const memoryUrn = await mintMemoryUrnV2(tx, {
-              root: org.urn,
-              desiredSlug: opaqueId,
-              authorRoot: agentSlugFromUrn(agent.urn),
-            });
-            const created = await tx.memory.create({
-              data: {
-                organizationId: agent.organizationId,
-                urn: memoryUrn,
-                name: `User memory (${agent.name})`,
-                // 005-agent-subscription: per-user memory keyed on userId.
-                // Bidirectional CHECK constraint requires class IN
-                // (personal,private) ⇔ userId IS NOT NULL.
-                userId,
-                // 041 (#516): 'private' is the ONLY encryptable class. In SECRET
-                // mode we birth the memory encrypted, so it must be born 'private'
-                // (owner-only, caller-held key — that IS the private threat model).
-                // Plaintext USER_ID memories stay 'personal'. Both satisfy the
-                // bidirectional CHECK class IN (personal,private) ⇔ userId IS NOT NULL.
-                class: parsedKey !== null ? 'private' : 'personal',
-                // 035-visibility-enum-cleanup: personal/private privacy is
-                // class-driven; visibility is NULL (was PERSONAL).
-                visibility: null,
-                userMemoryOfAgentId: agentId,
-                // 008-agent-installation: personal memories pivot on
-                // (app_id, user_id). The chk_memory_class_app_id constraint
-                // requires app_id when class IN ('app', 'personal').
-                appId,
-                // New user memories in SECRET mode are encrypted from creation.
-                isEncrypted: parsedKey !== null,
-                keyVerifier: parsedKey ? makeKeyVerifier(parsedKey) : null,
-                createdBy: userId,
-              },
-            });
-            memoryId = created.id;
-            memoryIsEncrypted = parsedKey !== null;
           }
+          memoryId = holding.id;
+          memoryIsEncrypted = holding.isEncrypted;
         } else {
           // Anonymous session — create a scratch memory with expiry. Anonymous
           // memories are always plaintext until linkMemoryToUser promotes them.
@@ -2927,6 +2922,9 @@ export const sessionMutations = {
         // If the memory is encrypted, the caller must provide a matching key.
         // (In SECRET mode we already required a supplied key above; this check also
         // handles a later call with USER_ID mode on an already-encrypted mem.)
+        if (app.identifyUserMethod === 'USER_ID' && parsedKey && !memoryIsEncrypted) {
+          throw new GraphQLError('An operation key is only accepted for an existing encrypted holding or SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
+        }
         if (memoryIsEncrypted && !parsedKey) {
           throw new GraphQLError('A supplied operation key is required for the encrypted memory.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
         }
@@ -2972,11 +2970,24 @@ export const sessionMutations = {
           },
         });
 
-        return { session, memoryId, parsedKey };
+        // The confirm is the LAST statement of the transaction: nothing after it can fail the commit but the commit itself.
+        if (claim && mintedRoot) await confirmClaimInTx(tx, claim, mintedRoot);
+        return { session, memoryId, parsedKey, memoryIsEncrypted };
+      }).catch(async (error: unknown) => {
+        if (claim) await releaseClaim(claim); // the transaction failed: nothing was created, the reservation is given back
+        throw error;
       });
+      if (claim) {
+        if (mintedRoot) await reportClaim(ctx.db, claim);
+        else await releaseClaim(claim); // the user existed after all (a race): nothing was claimed
+      }
+      const { session, memoryId, parsedKey, memoryIsEncrypted } = txResult;
 
       // The cache must only observe a committed session.
-      if (parsedKey) sessionKeyCache.set(session.id, memoryId, parsedKey);
+      // #6909: a key is held only for an encrypted memory, after its verifier passed. Such a memory is `private` here:
+      // one born under a supplied key is born `private` (above), and an encrypted `personal` one was refused (above).
+      // A key supplied for a plaintext memory is not held.
+      if (parsedKey && memoryIsEncrypted) sessionKeyCache.set(session.id, memoryId, parsedKey, { memoryClass: 'private' });
       return session;
     },
 
@@ -3525,6 +3536,8 @@ export const sessionMutations = {
           orgId,
           redirect: '/',
           origin: 'graphql',
+          // The same shared gate every writer under the person's anchor uses: a deleted person, a revoked key or an ended sign-in is refused.
+          judgeCaller: async (tx) => { await liveTxContext(ctx, tx); },
         });
         return {
           flowId,
@@ -3564,7 +3577,8 @@ export const sessionMutations = {
             data: { deletedAt: new Date(), deletedBy: ctx.userId ?? ctx.clientId ?? null },
           });
           if (count === 0) throw authorizationDenied();
-          return locked;
+          // #6917 (cor:int:030:03 clause 2): the teardown is recorded with the delete, in this transaction.
+          return recordMailboxTeardown(tx, { connectionId: id, provider: locked.provider, toolConnectionId: locked.toolConnectionId });
         },
         {
           lockMode: 'exclusive',
@@ -3573,12 +3587,9 @@ export const sessionMutations = {
           },
         },
       );
-      // Tear down the provider tool's side (token + Graph subscriptions) —
-      // best-effort fire-and-forget (deleteToolConnection never throws); the
-      // soft-delete above already committed and must not wait on the tool.
-      if (deleted.toolConnectionId) {
-        void deleteToolConnection(deleted.provider, deleted.toolConnectionId);
-      }
+      // The first attempt on the provider tool's side (token + subscriptions), after the commit; the sweep retries an
+      // unconfirmed one (#6917). The delete never waits on the tool.
+      if (deleted) dispatchChatToolTeardown([deleted]);
       return true;
     },
 

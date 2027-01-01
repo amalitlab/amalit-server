@@ -122,9 +122,11 @@ describe('#6153 the gate with the memory-only rules for the rules in the registe
     // #7109 slice 1's column gS (the set-limited question) repeats gL's 78 narrowed cells: 1045.
     // hadron-internal#32: the full server's platform role no longer reads a system row no live Agent points at (7 cells of
     // padmin × sys:agentDel, which the memory-only record already refused), so the two agree there: 1038.
+    // hadron-internal#130: the full server's organization ADMIN no longer reads or writes a Worker's working memory, which the
+    // memory-only record already refused (27 cells of o1-admin and run:app1:o1-admin × app:worker:app1 agree now), so: 1011.
     // A change of this number is a change of the partial golden, made on purpose with it.
     expect(missing).toEqual([]);
-    expect(changed).toBe(1038);
+    expect(changed).toBe(1011);
     expect(wider).toEqual([]);
   });
 });

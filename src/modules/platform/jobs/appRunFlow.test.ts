@@ -38,8 +38,8 @@ const ORG_URN = 'flow-int-org';
 const MEM_URN = `${ORG_URN}:flowmem`;
 const ENTRY = `${ORG_URN}::flowmem::flow:classify`;
 // #697 Stage 2: the runner now EMITS the v2 node URN for `curNodeUrn`
-// (`hrn:node:<root>:<mem>:<loc>`), so the checkpoint assertion expects that form.
-const ACT = `hrn:node:${ORG_URN}:flowmem:flow:act`;
+// (`ama:node:<root>:<mem>:<loc>`), so the checkpoint assertion expects that form.
+const ACT = `ama:node:${ORG_URN}:flowmem:flow:act`;
 const DEFER = `${ORG_URN}::flowmem::flow:defer`;
 
 let orgId: string;

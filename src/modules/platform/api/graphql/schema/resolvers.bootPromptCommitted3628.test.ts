@@ -122,7 +122,7 @@ for (const kind of ['ROW', 'DERIVED'] as const) {
     const result = await wireSet(f);
     expect(result.errors).toBeUndefined();
     expect(result.data?.setAppAgentBootPrompt).toMatchObject({ __typename: 'AppAgent', agent: { id: f.agent.id } });
-    expect((result.data?.setAppAgentBootPrompt as any).bootPromptRef).toBe(`hrn:node:${f.memory.urn}:${f.node.loc}`);
+    expect((result.data?.setAppAgentBootPrompt as any).bootPromptRef).toBe(`ama:node:${f.memory.urn}:${f.node.loc}`);
     const cleared = await wireSet(f, true);
     expect(cleared.errors).toBeUndefined();
     expect((cleared.data?.setAppAgentBootPrompt as any).bootPromptRef).toBeNull();

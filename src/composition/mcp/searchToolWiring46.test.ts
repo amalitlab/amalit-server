@@ -51,7 +51,7 @@ describe('#46 slice 3: amalit_search reads the connection\'s scope ladder', () =
     expect(await srv.callToolText('amalit_search', { query: 'alpha', entityTypes: ['node'] })).not.toContain('scope: ');
     expect(await srv.callToolText('amalit_set_active_org', { org: orgA.urn })).toContain('Active organization set to');
     const out = await srv.callToolText('amalit_search', { query: 'alpha', entityTypes: ['node'], scope: 'global' });
-    expect(out).toContain(`scope: global — organization hrn:org:${orgA.urn} (via call)`); // the argument, not the ambient selection
+    expect(out).toContain(`scope: global — organization ama:org:${orgA.urn} (via call)`); // the argument, not the ambient selection
     expect(out).toContain(mem.urn);
   });
 });

@@ -131,6 +131,16 @@ export async function assertNoProtectedReach(
   memoryId: string,
   locs: readonly string[] | 'all',
   op: string,
+  opts: {
+    /**
+     * #8892 — what a protected address covers for a loc LIST. `subtree` (default): a row at the address, under it or above it (a
+     * row's subtree would take the Channel with it). `rows`: a row at the address or under it, never an ancestor, for a writer that
+     * moves or folds each row alone (a merge page). #9191: the one definition; {@link assertBatchMutable} asks it on both its paths.
+     */
+    reach?: 'subtree' | 'rows';
+    /** #8892 — the one Channel the caller is moving whole: its own address does not refuse its own rows. */
+    movingChannelId?: string;
+  } = {},
 ): Promise<void> {
   const entries = await protectedLocsIn(db, memoryId);
   if (entries.length === 0) return;
@@ -145,12 +155,15 @@ export async function assertNoProtectedReach(
     return;
   }
   for (const entry of entries) {
+    if (entry.channelId !== null && entry.channelId === opts.movingChannelId) continue;
     // #1226 via the SHARED predicate: a dead Channel releases its orphaned
     // descendants and still reserves its own address and the path to it. This
     // was the third gate to need the rule and the one I missed twice
     // (@copilot, PR #1257) — routed through `protectedCoversForOp` rather than
     // given a fourth private copy of the liveness test.
-    const hit = locs.find((loc) => protectedCoversForOp(entry, loc, op));
+    const hit = opts.reach === 'rows'
+      ? locs.find((loc) => protectedHoldsRow(entry, loc, op))
+      : locs.find((loc) => protectedCoversForOp(entry, loc, op));
     // Name the offending LOC, not just the Channel: a caller extracting a large
     // subtree has no other way to tell which of its nodes refused it (#1099).
     if (hit !== undefined) throw new LocProtectedError(hit, entry, op);
@@ -267,17 +280,8 @@ export async function assertBatchMutable(
   await lockMemoryStructures(tx as Prisma.TransactionClient, memoryIds);
   const locs = rows.map((r) => r.loc);
   for (const memoryId of new Set(memoryIds)) {
-    if ((opts.protectedReach ?? 'subtree') === 'subtree' && opts.movingChannelId === undefined) {
-      await assertNoProtectedReach(tx, memoryId, locs, op);
-      continue;
-    }
-    for (const entry of await protectedLocsIn(tx, memoryId)) {
-      if (entry.channelId !== null && entry.channelId === opts.movingChannelId) continue;
-      const hit = opts.protectedReach === 'rows'
-        ? locs.find((loc) => protectedHoldsRow(entry, loc, op))
-        : locs.find((loc) => protectedCoversForOp(entry, loc, op));
-      if (hit !== undefined) throw new LocProtectedError(hit, entry, op);
-    }
+    // #9191: one routine for every reach, so the page gate and the whole-memory gate cannot drift.
+    await assertNoProtectedReach(tx, memoryId, locs, op, { reach: opts.protectedReach ?? 'subtree', movingChannelId: opts.movingChannelId });
   }
   await assertNoCommentRows(tx, { memoryId: { in: [...new Set(memoryIds)] }, loc: { in: locs } }, op);
 

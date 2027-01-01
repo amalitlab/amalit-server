@@ -92,7 +92,7 @@ describe('R1p: a bound worker asks for one pending grant to be signed', () => {
     expect(r.errors).toBeUndefined();
     const grant = await db.grant.findUniqueOrThrow({ where: { id: g } });
     expect(r.data.requestGrantSignature).toMatchObject({
-      grantId: g, version: grant.version, termsHash: grantTermsHash(grantTermsFromRow(grant), GRANT_TERMS_V1_AMALIT), payloadVersion: 'amalit-grant-signature-v1',
+      grantId: g, version: grant.version, termsHash: grantTermsHash(grantTermsFromRow(grant), GRANT_TERMS_V1_AMALIT), payloadVersion: 'amalit-grant-signature-v2',
       state: 'OPEN', endedAt: null, requestedBy: { userId: w.userId, appId: null, workerId: w.workerId, sessionId },
     });
     expect(await requestCount()).toBe(1);

@@ -6,8 +6,8 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { toVectorLiteral, upsertAbstractVector, vectorSearchChunks, vectorSearchNodes } from '../../services/embedding/vectors.js';
 import { writeNodeCore } from '../../api/graphql/schema/resolvers.mutation.node.js';
-import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
+import type { Context } from '../../../../composition/memoryOnly/resolvers.js';
+import { createTestableMcpServer } from '../../../../composition/memoryOnly/testable.js';
 
 const query = [1, ...new Array(767).fill(0)];
 let memory: { id: string; urn: string };

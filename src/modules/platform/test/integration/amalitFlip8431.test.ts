@@ -28,12 +28,12 @@ const termsOfGrant = async (id: string): Promise<GrantTerms> => {
 };
 const now = () => new Date();
 
-describe('a new one-grant request pins amalit-grant-signature-v1 and the amalit terms hash', () => {
+describe('a new one-grant request pins amalit-grant-signature-v2 (#8365; v1 under #8431) and the amalit terms hash', () => {
   it('the payload tag and the terms hash are of one prefix, and the hadron hash of the same terms differs', async () => {
     const g = await insertGrant(w);
     const req = await db.$transaction((tx) => createGrantSigningRequestInTransaction(tx, g, { appId: w.appId, requester: requester() }));
     const terms = await termsOfGrant(g);
-    expect(req.payloadVersion).toBe('amalit-grant-signature-v1');
+    expect(req.payloadVersion).toBe('amalit-grant-signature-v2');
     expect(req.termsHash).toBe(grantTermsHash(terms, GRANT_TERMS_V1_AMALIT));
     expect(req.termsHash).not.toBe(grantTermsHash(terms, GRANT_TERMS_V1));
     // The ceremony's stale check agrees with the pin the creator wrote: the fresh request is current, not STALE.

@@ -3,14 +3,14 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { createTestableMcpServer } from '../../../../../composition/memoryOnly/testable.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 let orgId: string;
 let userId: string;
 const orgUrn = 'root-2513';
 const memoryName = 'notes';
-const memoryUrn = `hrn:mem:${orgUrn}:${memoryName}`;
+const memoryUrn = `ama:mem:${orgUrn}:${memoryName}`;
 
 const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
 const server = () => createTestableMcpServer({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` });
@@ -50,7 +50,7 @@ describe('createMemory makes no scaffold root (#2513, #3952)', () => {
       data: { id: generateId(), memoryId: memory.id, loc: 'name-only', name: 'Name only' },
     });
     const result = await server().callToolText('amalit_validate', { memoryUrn });
-    expect(result).toContain(`[sparse] hrn:node:${orgUrn}:${memoryName}:name-only`);
+    expect(result).toContain(`[sparse] ama:node:${orgUrn}:${memoryName}:name-only`);
     expect(result).toContain('no description, content, or abstract');
   });
 
@@ -58,10 +58,10 @@ describe('createMemory makes no scaffold root (#2513, #3952)', () => {
     const memory = await createMemory();
     const mcp = server();
     await mcp.callToolText('amalit_create_node', {
-      urn: `hrn:node:${orgUrn}:${memoryName}:facts`, name: 'Facts', content: 'A fact.',
+      urn: `ama:node:${orgUrn}:${memoryName}:facts`, name: 'Facts', content: 'A fact.',
     });
     await mcp.callToolText('amalit_create_parent_node', {
-      urn: `hrn:node:${orgUrn}:${memoryName}:sections`, name: 'Sections',
+      urn: `ama:node:${orgUrn}:${memoryName}:sections`, name: 'Sections',
     });
     const nodes = await db.node.findMany({ where: { memoryId: memory.id }, orderBy: { loc: 'asc' } });
     expect(nodes.map(n => ({ loc: n.loc, name: n.name }))).toEqual([
@@ -79,7 +79,7 @@ describe('createMemory makes no scaffold root (#2513, #3952)', () => {
     });
     await createMemory();
     expect(await db.node.findUniqueOrThrow({ where: { id: root.id } })).toEqual(root);
-    const result = await server().callToolText('amalit_validate', { memoryUrn: `hrn:mem:${orgUrn}:legacy` });
-    expect(result).toContain(`[sparse] hrn:node:${orgUrn}:legacy:legacy`);
+    const result = await server().callToolText('amalit_validate', { memoryUrn: `ama:mem:${orgUrn}:legacy` });
+    expect(result).toContain(`[sparse] ama:node:${orgUrn}:legacy:legacy`);
   });
 });

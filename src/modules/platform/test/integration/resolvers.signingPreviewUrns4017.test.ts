@@ -64,14 +64,14 @@ describe('#4017 signing preview URNs', () => {
     expect(result.body.singleResult.errors).toBeUndefined();
     const rows = (result.body.singleResult.data as any).orgBootPromptSigningPreview.rows;
     expect(rows).toHaveLength(2);
-    expect(rows).toContainEqual({ agentId, agentUrn: `hrn:agent:${authorRoot}:agent-slug`, workerId: null, workerUrn: null });
-    expect(rows).toContainEqual({ agentId, agentUrn: `hrn:agent:${authorRoot}:agent-slug`, workerId, workerUrn: `hrn:worker:${servingRoot}:team-slug:worker-slug-2` });
+    expect(rows).toContainEqual({ agentId, agentUrn: `ama:agent:${authorRoot}:agent-slug`, workerId: null, workerUrn: null });
+    expect(rows).toContainEqual({ agentId, agentUrn: `ama:agent:${authorRoot}:agent-slug`, workerId, workerUrn: `ama:worker:${servingRoot}:team-slug:worker-slug-2` });
   });
 
   it('derives agent addresses from the author, worker addresses from stored slugs, never display names', async () => {
     const { rows } = await preview();
-    expect(rows.map((r: any) => r.agentUrn)).toEqual([`hrn:agent:${authorRoot}:agent-slug`, `hrn:agent:${authorRoot}:agent-slug`]);
-    expect(rows.find((r: any) => r.workerId === workerId)).toMatchObject({ workerUrn: `hrn:worker:${servingRoot}:team-slug:worker-slug-2` });
+    expect(rows.map((r: any) => r.agentUrn)).toEqual([`ama:agent:${authorRoot}:agent-slug`, `ama:agent:${authorRoot}:agent-slug`]);
+    expect(rows.find((r: any) => r.workerId === workerId)).toMatchObject({ workerUrn: `ama:worker:${servingRoot}:team-slug:worker-slug-2` });
     expect(rows.find((r: any) => r.workerId === null)).toMatchObject({ workerUrn: null });
   });
 
@@ -79,8 +79,8 @@ describe('#4017 signing preview URNs', () => {
     await db.agent.update({ where: { id: agentId }, data: { urn: `${authorRoot}::agent-slug` } });
     await db.app.update({ where: { id: appId }, data: { urn: `${servingRoot}::team-slug` } });
     const { rows } = await preview();
-    expect(rows[0].agentUrn).toBe(`hrn:agent:${authorRoot}:agent-slug`);
-    expect(rows.find((r: any) => r.workerId === workerId).workerUrn).toBe(`hrn:worker:${servingRoot}:team-slug:worker-slug-2`);
+    expect(rows[0].agentUrn).toBe(`ama:agent:${authorRoot}:agent-slug`);
+    expect(rows.find((r: any) => r.workerId === workerId).workerUrn).toBe(`ama:worker:${servingRoot}:team-slug:worker-slug-2`);
   });
 
   it('returns null, not fabricated or raw addresses, when stored forms cannot emit', async () => {
@@ -103,7 +103,7 @@ describe('#4017 signing preview URNs', () => {
     await db.agent.update({ where: { id: agentId }, data: { urn: `${authorRoot}:renamed-agent` } });
     await db.app.update({ where: { id: appId }, data: { urn: `${servingRoot}:renamed-team` } });
     const after = await preview();
-    expect(after.rows[0].agentUrn).toBe(`hrn:agent:${authorRoot}:renamed-agent`);
+    expect(after.rows[0].agentUrn).toBe(`ama:agent:${authorRoot}:renamed-agent`);
     expect(signingPreviewDigest(after.rows)).toBe(digest);
     await expect(requireFreshSigningPreview(db, { token: before.previewToken, orgId, userId: adminId })).resolves.toBeUndefined();
   });

@@ -97,6 +97,7 @@ export type LoginFailureReason =
   | 'verify_failed'
   | 'org_membership_denied'
   | 'account_deleted'
+  | 'account_suspended'
   | 'internal_error';
 
 /**

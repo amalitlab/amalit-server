@@ -93,25 +93,25 @@ describe('a dropped App focus leaves the organization the person chose (F1)', ()
     const r = await rig();
     const clientId = `live-readers-${generateId().slice(-6)}`;
     const { sid } = await open(r.token, clientId);
-    expect(await call(r.token, sid, 'amalit_set_active_org', { org: `hrn:org:${r.orgB.urn}` }, clientId)).toMatch(/^Active organization set to .* and stored for this client\./);
+    expect(await call(r.token, sid, 'amalit_set_active_org', { org: `ama:org:${r.orgB.urn}` }, clientId)).toMatch(/^Active organization set to .* and stored for this client\./);
     // The one App they take part in is in focus by default, and its organization outranks the choice.
-    expect(await activeOrgLine(r.token, sid, clientId)).toBe(`active organization: hrn:org:${r.orgA.urn} (via app)`);
+    expect(await activeOrgLine(r.token, sid, clientId)).toBe(`active organization: ama:org:${r.orgA.urn} (via app)`);
 
     await r.leave();
 
     // The next call drops the focus and resets auth.organizationId to the credential's (none, on a JWT): the choice stays.
-    expect(await activeOrgLine(r.token, sid, clientId)).toBe(`active organization: hrn:org:${r.orgB.urn} (via selection)`);
+    expect(await activeOrgLine(r.token, sid, clientId)).toBe(`active organization: ama:org:${r.orgB.urn} (via selection)`);
     const stored = await db.mcpSessionState.findUnique({ where: { userId_clientKey: { userId: r.person.id, clientKey: clientId } } });
     expect(stored?.organizationId).toBe(r.orgB.id);
     // The same client reconnecting restores it.
     const again = await open(r.token, clientId);
-    expect(await activeOrgLine(r.token, again.sid, clientId)).toBe(`active organization: hrn:org:${r.orgB.urn} (via selection)`);
+    expect(await activeOrgLine(r.token, again.sid, clientId)).toBe(`active organization: ama:org:${r.orgB.urn} (via selection)`);
   });
 
   it('control: with no choice made, the same drop leaves the organization unresolved (the line above came from the choice)', async () => {
     const r = await rig();
     const { sid } = await open(r.token);
-    expect(await activeOrgLine(r.token, sid)).toBe(`active organization: hrn:org:${r.orgA.urn} (via app)`);
+    expect(await activeOrgLine(r.token, sid)).toBe(`active organization: ama:org:${r.orgA.urn} (via app)`);
     await r.leave();
     expect(await activeOrgLine(r.token, sid)).toMatch(/^active organization: unresolved — 3 memberships and none selected/);
   });

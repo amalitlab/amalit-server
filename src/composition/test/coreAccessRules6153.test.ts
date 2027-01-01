@@ -38,6 +38,7 @@ import { requireMemoryDeleteAccess } from '../../modules/core/api/graphql/schema
 import { concealWriteBeyondRead, INSTALL_CONCEALED } from '../../modules/core/api/graphql/schema/installConcealment.js';
 import { deleteMemoryInTx } from '../../modules/core/api/graphql/schema/memoryDelete.js';
 import { resolvers } from '../api/graphql/schema/resolvers.js';
+import { canReadScope } from '../../modules/core/lib/scopes.js';
 import { getOrgReadableMemoryIds } from '../../modules/core/lib/auth/orgReadableMemory.js';
 import { platformAccessRules, platformMemoryAccessRules } from '../../modules/platform/lib/auth/memoryAccessRules.js';
 import { MEMORY_ONLY_ACCESS_RULES, memoryOnlyAccessRules } from '../memoryOnlyAccessRules.js';
@@ -117,6 +118,8 @@ const GATE_CALLS: Array<[string, () => Promise<unknown>]> = [
   ['strictOwnerHold.ownerHolds, MCP canWriteToMemory', () => canWriteToMemory(db, run, w['in-app']!)],
   ['strictOwnerHold.ownerHolds, MCP canReadMemory', () => canReadMemory(db, run, w['in-app']!)],
   ['strictOwnerHold.batch, MCP filterReadableMemoryIds', () => filterReadableMemoryIds(db, run, [w.legacy!])],
+  ['memberHolding.licensed, MCP canWriteToMemory', () => canWriteToMemory(db, run, w.holding!)],
+  ['memberHolding.licensed, MCP canReadMemory', () => canReadMemory(db, run, w.holding!)],
   ['installedRow.audience, MCP canReadMemory', () => canReadMemory(db, participant(), w.install!)],
   ['installedRow.readable, MCP getMemoryAccess', () => getMemoryAccess(db, participant())],
   ['installedRow.readable, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(participant()), w.install!)],
@@ -156,6 +159,8 @@ const GATE_CALLS: Array<[string, () => Promise<unknown>]> = [
   ['sessionCredentialReach.appsReached, GraphQL canReadApp', async () => canReadApp(ctxOf(credOf(w.member!)), await appOf())],
   // hadron-internal#203: the Agent read predicate, after its READER arm (the organization's CONTRIBUTOR is admitted by it).
   ['sessionCredentialReach.agentsReached, agentRowReadable', async () => agentRowReadable(ctxOf(credOf(w.owner!)), await agentOf())],
+  // hadron-internal#213: the organization arm of the scope reads, bounded by the credential's App owner.
+  ['sessionCredentialReach.organizationReached, canReadScope', async () => canReadScope(ctxOf(credOf(w.owner!)), { organizationId: (await appOf()).organizationId, appId: null, agentId: null } as never)],
   ['readGrantReach.reach, MCP canReadMemory', () => canReadMemory(db, userless, w['k:granted']!)],
   ['readGrantReach.reach, MCP filterReadableMemoryIds', () => filterReadableMemoryIds(db, userless, [w['k:granted']!])],
   ['readGrantReach.reach, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(userless), w['k:granted']!)],
@@ -195,6 +200,7 @@ beforeAll(async () => {
   await db.appAgent.create({ data: { appId: w.app, agentId: w.agent } });
   await db.agentSubscription.create({ data: { userId: w.owner!, agentId: w.agent, activatedAt: new Date() } });
   await mem('legacy', { class: 'personal', userId: w.owner, organizationId: org.id, userMemoryOfAgentId: w.agent });
+  await mem('holding', { class: 'personal', userId: w.owner, organizationId: org.id, appId: w.app, userMemoryOfAgentId: w.agent, appMemberHolding: true });
   await mem('in-app', { class: 'personal', userId: w.owner, organizationId: org.id, appId: w.app, userMemoryOfAgentId: w.agent });
   // The App's install memory of its Agent: read by its participants, written (fenced) and deleted by its managers.
   await mem('install', { class: 'system', appId: w.app, installOfAgentId: w.agent, isInstallMemory: true, organizationId: org.id });
@@ -282,6 +288,7 @@ afterAll(async () => {
 const KEYS = {
   definitionManagers: { kind: 'system-row', operation: ['write', 'read', 'record'], effect: 'widens' },
   strictOwnerHold: { kind: 'strict-owner-row', operation: ['read', 'write'], effect: 'narrows' },
+  memberHolding: { kind: 'member-holding-row', operation: ['read', 'write'], effect: 'replaces' },
   installedRow: { kind: 'installed-row', operation: ['read', 'write', 'delete', 'list'], effect: 'replaces' },
   appIdReach: { kind: 'any-row', operation: ['read', 'write', 'list', 'record'], effect: 'widens' },
   workingMemoryReach: { kind: 'app-row', operation: ['read', 'write', 'list', 'record'], effect: 'widens' },
@@ -298,13 +305,14 @@ const KEYS = {
 const MEMBERS = {
   definitionManagers: ['manages', 'managed', 'liveAgentDefinitionMemoryIds'],
   strictOwnerHold: ['legacyRowHeld', 'ownerHolds', 'batch'],
+  memberHolding: ['licensed'],
   installedRow: ['audience', 'fencedAudience', 'readable', 'listable'],
   appIdReach: ['reach', 'participatingAppIds', 'keyListing'],
-  workingMemoryReach: ['reach'],
+  workingMemoryReach: ['reach', 'managesRecord'],
   personOwnedAppIdMembers: ['isMember', 'members'],
   appIdMemberRecord: ['memberApp'],
   boundSessionReach: ['ids', 'reach', 'writes'],
-  sessionCredentialReach: ['appliesTo', 'allows', 'appsReached', 'agentsReached'],
+  sessionCredentialReach: ['appliesTo', 'allows', 'appsReached', 'agentsReached', 'organizationReached'],
   readGrantReach: ['reach', 'reachDetail', 'reachesAnyone'],
   runWriteGrant: ['admits'],
   ownAppIdMemory: ['mayBe', 'reach'],
@@ -385,6 +393,10 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
         ownerHolds: (ask) => { clients.push(ask.db); return p.strictOwnerHold.ownerHolds(ask); },
         batch: (ask) => { clients.push(ask.db); return p.strictOwnerHold.batch(ask); },
       },
+      memberHolding: {
+        ...p.memberHolding,
+        licensed: (ask) => { clients.push(ask.db); return p.memberHolding.licensed(ask); },
+      },
       installedRow: {
         ...p.installedRow,
         audience: (ask) => { clients.push(ask.db); return p.installedRow.audience(ask); },
@@ -416,6 +428,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
         allows: (ask) => { clients.push(ask.db); return p.sessionCredentialReach.allows(ask); },
         appsReached: (ask) => { clients.push(ask.db); return p.sessionCredentialReach.appsReached(ask); },
         agentsReached: (ask) => { clients.push(ask.db); return p.sessionCredentialReach.agentsReached(ask); },
+        organizationReached: (ask) => { clients.push(ask.db); return p.sessionCredentialReach.organizationReached(ask); },
       },
       boundSessionReach: {
         ...p.boundSessionReach,
@@ -824,13 +837,14 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
     swap({
       definitionManagers: { ...platformMemoryAccessRules.definitionManagers, manages: fail, managed: fail, liveAgentDefinitionMemoryIds: fail },
       strictOwnerHold: { ...platformMemoryAccessRules.strictOwnerHold, legacyRowHeld: fail, ownerHolds: fail, batch: fail },
+      memberHolding: { ...platformMemoryAccessRules.memberHolding, licensed: fail },
       installedRow: { ...platformMemoryAccessRules.installedRow, audience: fail, fencedAudience: fail, readable: fail, listable: fail },
       appIdReach: { ...platformMemoryAccessRules.appIdReach, reach: fail, participatingAppIds: fail, keyListing: fail },
       workingMemoryReach: { ...platformMemoryAccessRules.workingMemoryReach, reach: fail },
       personOwnedAppIdMembers: { ...platformMemoryAccessRules.personOwnedAppIdMembers, isMember: fail, members: fail },
       appIdMemberRecord: { ...platformMemoryAccessRules.appIdMemberRecord, memberApp: fail },
       boundSessionReach: { ...platformMemoryAccessRules.boundSessionReach, ids: fail, reach: fail, writes: fail },
-      sessionCredentialReach: { ...platformMemoryAccessRules.sessionCredentialReach, allows: fail, appsReached: fail, agentsReached: fail },
+      sessionCredentialReach: { ...platformMemoryAccessRules.sessionCredentialReach, allows: fail, appsReached: fail, agentsReached: fail, organizationReached: fail },
       readGrantReach: { ...platformMemoryAccessRules.readGrantReach, reach: fail, reachDetail: fail, reachesAnyone: fail },
       runWriteGrant: { ...platformMemoryAccessRules.runWriteGrant, admits: fail },
       ownAppIdMemory: { ...platformMemoryAccessRules.ownAppIdMemory, mayBe: () => { throw fault; }, reach: fail },

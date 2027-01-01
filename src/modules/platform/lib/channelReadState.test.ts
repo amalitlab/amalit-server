@@ -119,7 +119,7 @@ beforeEach(async () => {
   const made = await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id, asDefaultOfAppId: app.id });
   channel = { id: made.channel.id, loc: 'chats:team', memoryId: appMem.id, chatRootNodeId: made.rootId };
   const node = await db.node.create({ data: { id: generateId(), memoryId: appMem.id, loc: 'tasks:go', name: 'go', nodeType: 'task', content: 'go', isRunnable: true } });
-  entry = `hrn:node:${appMem.urn}:${node.loc}`;
+  entry = `ama:node:${appMem.urn}:${node.loc}`;
   await serveEveryAgent(db); // #2712: a run for an Agent needs a served prompt
 });
 
@@ -222,7 +222,7 @@ describe('read-state', () => {
     const encMem = await db.memory.create({
       data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:sealed`, name: 'sealed', class: 'knowledge', visibility: 'ORGANIZATION', isEncrypted: true },
     });
-    sessionKeyCache.set('rs-encrypted', encMem.id, generateDataKey());
+    sessionKeyCache.set('rs-encrypted', encMem.id, generateDataKey(), { memoryClass: 'private' });
     const made = await ensureChannelWithRoot(db, { memoryId: encMem.id, loc: 'chats:sealed', name: 'sealed', createdBy: admin.id });
     await db.registerEntry.create({
       data: { id: generateId(), appId: app.id, channelId: made.channel.id, attendeeAgentId: agent.id, role: 'BOTH', mentionOnly: true },
@@ -294,7 +294,7 @@ describe('read-state', () => {
     const encMem = await db.memory.create({
       data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:sealed-w`, name: 'sealed-w', class: 'knowledge', visibility: 'ORGANIZATION', isEncrypted: true },
     });
-    sessionKeyCache.set('rs-encrypted-w', encMem.id, generateDataKey());
+    sessionKeyCache.set('rs-encrypted-w', encMem.id, generateDataKey(), { memoryClass: 'private' });
     const made = await ensureChannelWithRoot(db, { memoryId: encMem.id, loc: 'chats:sealed', name: 'sealed', createdBy: admin.id });
     await db.registerEntry.create({
       data: { id: generateId(), appId: app.id, channelId: made.channel.id, attendeeAgentId: agent.id, role: 'BOTH', mentionOnly: false },
@@ -341,7 +341,7 @@ describe('read-state', () => {
 
   it('GraphQL: the read follows the briefing gate; the write admits only the attendee\'s driver', async () => {
     await post('one');
-    expect(await Q.channelReadState({}, { attendeeRef: worker.id, channelRef: channel.id }, ctx(admin.id))).toMatchObject({ lastSeenSeq: 0, attendeeUrn: `hrn:worker:${org.urn}:team:iris` });
+    expect(await Q.channelReadState({}, { attendeeRef: worker.id, channelRef: channel.id }, ctx(admin.id))).toMatchObject({ lastSeenSeq: 0, attendeeUrn: `ama:worker:${org.urn}:team:iris` });
     expect(await Q.channelReadState({}, { attendeeRef: worker.id, channelRef: channel.id }, ctx(stranger.id))).toBeNull();
     // A participant who is not DRIVING the Worker cannot advance it.
     await expect(M.advanceChannelReadState({}, { attendeeRef: worker.id, channelRef: channel.id, seq: 1 }, ctx(admin.id))).rejects.toThrow(/Forbidden/);
@@ -408,7 +408,7 @@ describe('PR #1168 review — the oracles and the watermark', () => {
 
 describe('#1171 — the Channel address on the read-state surface', () => {
   it('reads and advances the cursor by address, and an unregistered address is the same "no match"', async () => {
-    const address = `hrn:node:${appMem.urn}:chats:team`;
+    const address = `ama:node:${appMem.urn}:chats:team`;
     await post('one');
     expect(await Q.channelReadState({}, { attendeeRef: worker.id, channelRef: address }, ctx(admin.id))).toMatchObject({ lastSeenSeq: 0, channelId: channel.id });
     // The register check compares CHANNEL IDS, so the ref has to become one
@@ -421,8 +421,8 @@ describe('#1171 — the Channel address on the read-state surface', () => {
     // Unregistered, unreadable and unknown addresses stay indistinguishable.
     const side = (await ensureChannelWithRoot(db, { memoryId: appMem.id, loc: 'chats:side', name: 'side', createdBy: admin.id })).channel;
     await db.registerEntry.deleteMany({ where: { channelId: side.id } });
-    expect(await Q.channelReadState({}, { attendeeRef: worker.id, channelRef: `hrn:node:${appMem.urn}:chats:side` }, ctx(admin.id))).toBeNull();
-    expect(await Q.channelReadState({}, { attendeeRef: worker.id, channelRef: `hrn:node:${appMem.urn}:chats:absent` }, ctx(admin.id))).toBeNull();
+    expect(await Q.channelReadState({}, { attendeeRef: worker.id, channelRef: `ama:node:${appMem.urn}:chats:side` }, ctx(admin.id))).toBeNull();
+    expect(await Q.channelReadState({}, { attendeeRef: worker.id, channelRef: `ama:node:${appMem.urn}:chats:absent` }, ctx(admin.id))).toBeNull();
     expect(await Q.channelReadState({}, { attendeeRef: worker.id, channelRef: address }, ctx(stranger.id))).toBeNull();
   });
 });

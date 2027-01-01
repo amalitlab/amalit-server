@@ -12,7 +12,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { getRetrievalProvider } from '../../../lib/retrieval/postgres.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 const neighbours: { extra: string[] } = { extra: [] };
 vi.mock('../../../lib/search.js', async (importOriginal) => {

@@ -36,6 +36,8 @@ const EMPTY: Record<string, unknown> = {
   signatureStatus: { state: null, signatures: [], integrityProblems: 0 },
   signingRequests: [],
   signingRequestsPage: { items: [], total: 0, hasMore: false, nextCursor: null },
+  outgoingEdgesPage: { items: [], total: 0, hasMore: false },
+  incomingEdgesPage: { items: [], total: 0, hasMore: false },
   contentValidation: { state: 'UNVALIDATED', latestReport: null },
   validationTasks: null,
   content: 'see {{> other:secret}}',

@@ -35,7 +35,7 @@ const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, 
 const lint = async (userId = reader) => (await Q.agentTaskLint({}, { ref: eng.id }, ctx(userId))) as Report;
 const mcp = (tool: string, params: Record<string, unknown>) =>
   createTestableMcpServer({ workerCredential: null, userId: reader, roles: ['READER'], clientId: `user:${reader}` }).callToolText(tool, params);
-const urn = (loc: string) => `hrn:node:${eng.memUrn}:${loc}`;
+const urn = (loc: string) => `ama:node:${eng.memUrn}:${loc}`;
 const rules = (r: Report) => r.findings.map((f) => f.rule);
 const body = (extra = '') => `# T\n\n## Purpose / When to use\nx\n## Inputs\nx\n## Prerequisites\nx\n## Procedure\nx\n## Output\nx\n## Gotchas\nx\n${extra}`;
 const ABSTRACT = (s: string) => `Task: ${s}\nSymptoms: ${s}`;
@@ -137,7 +137,7 @@ describe('#5170 agentTaskLint', () => {
   it('9: a link into an unreadable memory is byte-identical to a link to a missing node, and an unreadable task is never named', async () => {
     const hidden = await db.node.create({ data: { memoryId: secret.id, loc: 'private:note', name: 'Top secret title', content: 'x' } });
     void hidden;
-    const unreadable = `hrn:node:${secret.urn}:private:note`;
+    const unreadable = `ama:node:${secret.urn}:private:note`;
     const missing = urn('tasks:never-existed');
     await task('tasks:a', { content: body(`See ${unreadable}.`) });
     const withUnreadable = await lint();
@@ -166,7 +166,7 @@ describe('#5170 agentTaskLint', () => {
   });
 
   it('B: a link into a nonexistent memory is byte-identical to a link to a missing node (cor:api:140:03)', async () => {
-    const ghost = 'hrn:node:ghost-org.example:ghost-memory:some:loc';
+    const ghost = 'ama:node:ghost-org.example:ghost-memory:some:loc';
     const missing = urn('tasks:never-existed');
     await task('tasks:a', { content: body(`See ${ghost}.`) });
     const one = await lint();

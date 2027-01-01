@@ -54,7 +54,7 @@ beforeEach(async () => {
   const seedApp = await db.app.create({ data: { name: 'Seed app', urn: 'holding87.test:seed', organizationId: orgId, appAgents: { create: { agentId } } } });
   const started = await M.startChat({}, { agentRef: agentId, appRef: seedApp.id, scope: 'private', conversationName: 'flow' }, as('creator'));
   holdingId = (await chatNodeByLocOrThrow(db, started.chatId)).memoryId;
-  await db.memory.update({ where: { id: holdingId }, data: { class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
+  await db.memory.update({ where: { id: holdingId }, data: { appMemberHolding: false, class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
   await db.app.delete({ where: { id: seedApp.id } });
   const seeded = await db.memory.findUniqueOrThrow({ where: { id: holdingId } });
   // Guard the fixture's own shape, so these pins cannot go green on a different row.

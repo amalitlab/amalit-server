@@ -52,11 +52,11 @@ describe('#1329 the run surface', () => {
     await rule('guide', taskId);
     await M.createNode({}, { input: { memoryRef: memoryId, loc: 'a', name: 'a', content: 'x', role: 'guide', authoredWith: { task: taskId, revision: 2 } } }, ctx());
     const e = await refusal(amalitUpdateNode.execute({ principal: ctx(), db, run: { id: 'run', organizationId } } as never, {
-      urn: 'hrn:node:refuse-org:mem:a', content: 'y',
+      urn: 'ama:node:refuse-org:mem:a', content: 'y',
     }));
     expect(e.message).toContain('amalit_read_node');
     expect(e.message).not.toMatch(/(hadron|amalit) node get/);
-    expect(e.extensions).toMatchObject({ code: 'AUTHORING_ATTESTATION_MISSING', task: 'hrn:node:refuse-org:mem:task', taskRevision: 2 });
+    expect(e.extensions).toMatchObject({ code: 'AUTHORING_ATTESTATION_MISSING', task: 'ama:node:refuse-org:mem:task', taskRevision: 2 });
   });
 });
 

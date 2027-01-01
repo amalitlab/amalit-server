@@ -14,6 +14,8 @@ import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import { emitNodeUrnV2, emitEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import type { RunToolContext, RunToolDef } from './types.js';
 import { orgIdOf, ownedBy, requireOwnerRefOf } from '../../../../auth/lib/owner.js';
+import { filterReadableMemoryIds } from '../../../../core/mcp/access-control.js';
+import { runGateAuth } from '../runAuthoring.js';
 
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 20;
@@ -149,10 +151,15 @@ export const amalitFindNodes: RunToolDef = {
       namedId = memory.id;
     }
     // Named PUBLIC memories follow the canonical point-read exception; broad search does not enumerate them.
-    const readable = await getAccessibleMemoryIds(principal, namedId);
-    const scope = await ctx.db.memory.findMany({
-      where: { ...fence, id: { in: namedId ? readable.filter(id => id === namedId) : readable } }, select: { id: true },
+    const accessible = await getAccessibleMemoryIds(principal, namedId);
+    const fenced = await ctx.db.memory.findMany({
+      where: { ...fence, id: { in: namedId ? accessible.filter(id => id === namedId) : accessible } }, select: { id: true },
     });
+    // #9506: search shows only what the run can open. The GraphQL set above does not ask the rules the MCP row gate asks (an owner's
+    // licence on a canonical holding), so the run's own-tenant candidates go through that gate, the one `runReadsNode` opens a node
+    // with (same caller, `runGateAuth`), in one batch. It only narrows; the gate itself admits a named PUBLIC memory of the tenant.
+    const open = await filterReadableMemoryIds(ctx.db, runGateAuth(principal), fenced.map(memory => memory.id));
+    const scope = fenced.filter(memory => open.has(memory.id));
     if (scope.length === 0) return searchResult(ctx, []);
     const ids = scope.map(memory => memory.id);
     const inScope = new Set(ids);

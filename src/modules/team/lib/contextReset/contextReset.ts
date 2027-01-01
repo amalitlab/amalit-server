@@ -101,7 +101,11 @@ export class ContextResetError extends Error {
 export type ContextResetStep = { reset: ContextResetRow; refused: ContextResetReason | null; replayed: boolean };
 
 /** Test seam: runs inside the issue step, after its eligibility reads and before its first insert. */
-export const __contextResetTesting: { beforeIssueInsert?: (tx: Prisma.TransactionClient) => Promise<void> } = {};
+export const __contextResetTesting: {
+  beforeIssueInsert?: (tx: Prisma.TransactionClient) => Promise<void>;
+  /** #9333: the cap-sweep tests drive the cap protocol on a clearing host, which production refuses until the handoff is settled. */
+  capToClearingHosts?: boolean;
+} = {};
 
 // ── Reads ─────────────────────────────────────────────────────────────────
 
@@ -263,6 +267,9 @@ export async function issueReset(
     LEFT JOIN agent_task_stall_schedule s ON s.app_id = r.app_id
     WHERE r.app_id = ${a.appId} AND r.lost_at IS NULL
       AND 'worker.reset-context' = ANY (r.capabilities)
+      -- #9333: the host's opt-in, checked at issue time, so turning it off works at once. A context-cap reset is issued to no
+      -- clearing host until the handoff question is settled.
+      AND r.reset_context_enabled AND (${a.cause} = 'task-end' OR ${__contextResetTesting.capToClearingHosts === true})
       AND r.refreshed_at + make_interval(secs => r.poll_interval_seconds * COALESCE(s.host_lapse_check_ins, ${HOST_LAPSE_CHECK_INS_DEFAULT}))
           >= ${toNaiveUtc(a.now)}::timestamp
     ORDER BY r.host_id`;
@@ -806,6 +813,51 @@ export async function reportContextResetAgentStopped(
   return step(stopped);
 }
 
+/**
+ * #9333 (cor:agt:050:27 part 3): the host reports it cleared the worker's conversation in the same process: nothing was
+ * stopped and nothing relaunched, so the report names the claim's own process. Taken from `claimed` (no checkpoint) or
+ * `checkpointed`, while the claim lease runs and the worker has not acted since the claim. The host reports this BEFORE it
+ * types the recovery line: the `resetting` mark then ends at the worker's first activity after the report, or at the
+ * operation's deadline. A reset with no registered recovery hands over none, and clears a checkpoint still waiting on the
+ * worker's session, so an older one is never handed over. A replay returns the same step.
+ */
+export async function reportContextResetCleared(
+  tx: Prisma.TransactionClient, host: ResetHost, resetId: string, epoch: unknown, process: unknown, now: Date,
+): Promise<ContextResetStep> {
+  const observed = parseProcess(process);
+  const r = await lockForHost(tx, host, resetId);
+  requireEpoch(r, epoch);
+  if (r.clearedAt && !r.endedAt) {
+    if (!sameProcess(r.claimProcess, observed)) {
+      throw new ContextResetError('CONTEXT_RESET_WRONG_PHASE', 'The clear was reported for another process.');
+    }
+    return step(r, null, true);
+  }
+  if (r.phase !== 'claimed' && r.phase !== 'checkpointed') {
+    throw new ContextResetError('CONTEXT_RESET_WRONG_PHASE', `This reset is ${r.phase}; a clear is reported after the claim.`);
+  }
+  if (claimLapsed(r, now)) return endReset(tx, r, 'CLAIM_LAPSED', now).then((e) => step(e, 'CLAIM_LAPSED'));
+  if (!sameProcess(r.claimProcess, observed)) return endReset(tx, r, 'PROCESS_CHANGED', now).then((e) => step(e, 'PROCESS_CHANGED'));
+  const active = await lastActivity(tx, r.workerId, now);
+  if (active && r.claimedAt && active.getTime() > r.claimedAt.getTime()) {
+    return endReset(tx, r, 'NOT_IDLE', now).then((e) => step(e, 'NOT_IDLE'));
+  }
+  const cleared = await tx.contextReset.update({ where: { id: r.id }, data: { phase: 'cleared', clearedAt: now } });
+  // No checkpoint registered: none is handed over, and one still waiting on the session is dropped (raw, so the session's
+  // updated_at does not move: the check above reads session activity since the claim).
+  if (r.phase === 'claimed') {
+    await tx.$executeRaw`UPDATE sessions SET pending_checkpoint_node_id = NULL WHERE id = ${r.sessionId} AND ended_at IS NULL`;
+  }
+  const mark = await lockMark(tx, r.workerId);
+  if (ownsMark(mark, r) && recordInEffect(mark, now)) {
+    const op = await tx.hostOperation.findUniqueOrThrow({ where: { id: r.hostOperationId! }, select: { collectedAt: true } });
+    const minutes = await hostReportTimeoutMinutes(tx, r.appId);
+    const deadline = new Date((op.collectedAt ?? now).getTime() + minutes * 60_000);
+    await moveMark(tx, r.workerId, { until: deadline.getTime() > now.getTime() ? deadline : new Date(now.getTime() + 60_000), clearsOnActivityAfter: now });
+  }
+  return step(cleared);
+}
+
 /** The host reports the agent relaunched under its wrapper, with the new process. The mark waits for its activity. */
 export async function reportContextResetRelaunched(
   tx: Prisma.TransactionClient, host: ResetHost, resetId: string, epoch: unknown, process: unknown, now: Date,
@@ -830,7 +882,7 @@ export async function reportContextResetRelaunchFailed(
   const r = await lockForHost(tx, host, resetId);
   if (r.endedAt && r.reason === reason && epoch === r.epoch - 1) return replayEnded(r);
   requireEpoch(r, epoch);
-  if (!(['claimed', 'checkpointed', 'stop-granted', 'agent-stopped'] as string[]).includes(r.phase)) {
+  if (!(['claimed', 'checkpointed', 'stop-granted', 'agent-stopped', 'cleared'] as string[]).includes(r.phase)) {
     throw new ContextResetError('CONTEXT_RESET_WRONG_PHASE', `This reset is ${r.phase}; nothing is left to fail.`);
   }
   const ended = await endReset(tx, r, reason as ContextResetFailure, now);
@@ -850,8 +902,9 @@ export async function onContextResetReported(
   const r = await lockForHost(tx, { appId: op.appId, hostId: op.hostId }, head.id);
   if (outcome === 'succeeded') {
     if (r.phase === 'done') return;
-    if (r.phase !== 'relaunched') {
-      throw new ContextResetError('CONTEXT_RESET_WRONG_PHASE', `This reset is ${r.phase}; report it SUCCEEDED once the agent is relaunched.`);
+    // #9333: SUCCEEDED requires only "cleared" (the server cannot see a boot prompt read); the legacy `relaunched` stays.
+    if (r.phase !== 'relaunched' && r.phase !== 'cleared') {
+      throw new ContextResetError('CONTEXT_RESET_WRONG_PHASE', `This reset is ${r.phase}; report it SUCCEEDED once the host reports it cleared.`);
     }
     await tx.contextReset.update({ where: { id: r.id }, data: { phase: 'done', endedAt: now } });
     await appendResetEvent(tx, {
@@ -948,7 +1001,7 @@ async function sweepOne(db: PrismaClient, d: { id: string; workerId: string }, n
     const session = await tx.session.findUnique({ where: { id: r.sessionId }, select: { endedAt: true, deletedAt: true } });
     const worker = await tx.worker.findUnique({ where: { id: r.workerId }, select: { retiredAt: true } });
     let reason: ContextResetReason | null = null;
-    if (op?.status === 'succeeded' && r.phase === 'relaunched') {
+    if (op?.status === 'succeeded' && (r.phase === 'relaunched' || r.phase === 'cleared')) {
       await tx.contextReset.update({ where: { id: r.id }, data: { phase: 'done', endedAt: now } });
       await appendResetEvent(tx, {
         appId: r.appId, taskId: r.taskId, workerId: r.workerId, type: CONTEXT_RESET_DONE_EVENT, now, payload: { resetId: r.id },
@@ -961,6 +1014,7 @@ async function sweepOne(db: PrismaClient, d: { id: string; workerId: string }, n
       const code = (op.failureReason ?? '').split(/[\s:]/, 1)[0] ?? '';
       reason = (hostReportedReasons(r.phase) as readonly string[]).includes(code) ? code as ContextResetReason
         : r.phase === 'stop-granted' || r.phase === 'agent-stopped' ? 'RELAUNCH_UNVERIFIED'
+        : r.phase === 'cleared' ? 'CLEAR_UNVERIFIED'
         : !op.collectedAt ? 'HOST_LOST'
         : 'REPORT_TIMEOUT';
     } else if ((r.phase === 'claimed' || r.phase === 'checkpointed') && claimLapsed(r, now)) reason = 'CLAIM_LAPSED';
