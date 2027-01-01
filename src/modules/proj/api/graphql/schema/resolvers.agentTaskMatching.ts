@@ -1,4 +1,5 @@
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
+import { familyRosterLabel, isKnownFamily } from '../../../../platform/lib/family.js';
 // #1707 — Task Management slice T3: the team roster (plan
 // design:agent-tasks §7.4). Matching itself has no public surface: the
 // platform assigns (src/modules/proj/lib/agentTasks/matcher.ts). Host registration is a
@@ -290,6 +291,8 @@ export const agentTaskMatchingFieldResolvers = {
     modelGroups: (r: RosterRow, _: unknown, ctx: Context, info?: { operation?: { operation?: string } }) =>
       rosterModelGroups(r, ctx, info?.operation?.operation === 'query'),
     worker: (r: RosterRow) => ({ kind: 'WORKER', id: r.workerId, name: r.name, urn: composeWorkerUrn(r.appUrn, r.slug) }),
+    familyKnown: (r: RosterRow) => isKnownFamily(r.family),
+    familyLabel: (r: RosterRow) => familyRosterLabel(r.family),
     freeForWork: (r: RosterRow) => r.free,
     unavailableReason: (r: RosterRow) => (r.unavailable?.reason ? toGqlWord(r.unavailable.reason) : null),
     unavailableUntil: (r: RosterRow) => r.unavailable?.until ?? null,

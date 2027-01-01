@@ -42,6 +42,39 @@ const TOOL_FAMILIES: Readonly<Record<string, string>> = {
   'gemini-cli': 'gemini',
 };
 
+/**
+ * #10032 — the families the platform KNOWS: exactly the ones the classifier above can derive, read from
+ * {@link MODEL_FAMILIES} and {@link TOOL_FAMILIES}, never a second list (a family added to either table is known
+ * here with no edit; a name added anywhere else is not). A constant: it holds no session's value.
+ */
+export const KNOWN_FAMILIES: readonly string[] = [
+  ...new Set([...MODEL_FAMILIES.map(([, family]) => family), ...Object.values(TOOL_FAMILIES)]),
+].sort();
+
+/**
+ * #10032 — whether a session's family is one the platform knows. An explicit family is normalized first
+ * (`Anthropic` is `claude`). False for no family and for a token that is well-formed but unknown (`claud`, a typo, or
+ * a deliberate custom family): such a token is still legal and still matches, it is only not one the classifier derives.
+ */
+export function isKnownFamily(family: string | null | undefined): boolean {
+  const f = normalizeFamily(family);
+  return f !== null && KNOWN_FAMILIES.includes(f);
+}
+
+/**
+ * #10032 — what a session holding an UNKNOWN family is told: null for a known family and for none. The text holds
+ * only the constant known list; it echoes no session's value (not this caller's either), so it never names anyone.
+ */
+export function familyNote(family: string | null | undefined): string | null {
+  if (!family?.trim() || isKnownFamily(family)) return null;
+  return `This family is not one the platform knows, so it is recorded as a custom family (still accepted, still matched on). Check it for a typo. The known families are: ${KNOWN_FAMILIES.join(', ')}.`;
+}
+
+/** #10032 — how a roster shows a family: its name when known, `custom` when it is not, null when there is none. */
+export function familyRosterLabel(family: string | null | undefined): string | null {
+  return !family?.trim() ? null : isKnownFamily(family) ? family : 'custom';
+}
+
 /** Normalize an explicit family: trimmed, lowercased, and a valid token — or null when it isn't one. */
 export function normalizeFamily(value: string | null | undefined): string | null {
   if (value == null) return null;
