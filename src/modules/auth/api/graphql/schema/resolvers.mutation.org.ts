@@ -35,6 +35,7 @@ import { inRegistryMode, reserveGeneratedHandle, reserveRenameClaim, reserveRoot
 import { RenameRaced } from '../../../lib/registry/renameRefusals.js';
 import { validateOrgRoot } from '../../../lib/org/orgRoot.js';
 import { renameOrganizationRootInTx, rethrowOrgUrnTaken } from '../../../lib/org/renameOrganizationRoot.js';
+import { requireOrganizationUpdateRight } from '../../../lib/org/organizationRenameGate.js';
 import { renameUserHandleInTx } from '../../../lib/user/renameUserHandle.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
 import {
@@ -547,9 +548,8 @@ export const orgMutations = {
       }: { ref: string; name?: string; urn?: string; listedOnMarketplace?: boolean; policy?: unknown },
       ctx: AuthRequest,
     ) => {
-      // 007-entity-id-or-urn: id may be ID, bare URN, or prefixed URN.
-      const { id: resolvedId } = await resolveOrgRef(ctx.db, id);
-      await requireOrgRole(ctx, resolvedId, 'ADMIN');
+      // 007-entity-id-or-urn: id may be ID, bare URN, or prefixed URN. #9898: the ONE gate, shared with the rename's preview.
+      const resolvedId = await requireOrganizationUpdateRight(ctx, id);
 
       // #510: the org-layer action-policy link (cor:acl:040:02). Explicit
       // null clears the link (= no restriction); omitted preserves.
