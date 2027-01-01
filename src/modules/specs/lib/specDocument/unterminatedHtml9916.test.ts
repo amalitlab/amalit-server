@@ -142,6 +142,11 @@ describe('#9916 item 2: a paragraph holding an indented line, then a `-` line', 
     ['one `</pre>` line after a bare `-`', 'c\n-\n</pre>\n~~~', '~~~'],
     ['a name marked refuses as a prefix (`</presto>`)', 'c\n-\n</presto>\n~~~', '~~~'],
     ['an opening tag marked refuses as a prefix (`<prex>`)', 'c\n-\n<prex>\n~~~', '~~~'],
+    ['such a line further down, after a code line', 'c\n-\n    c\n</presto>\n```', '```'],
+    ['BLIND F1: a tag indented two after an indented bare `-`', 'p\n    c\n-\n  </x>\n```x', '```'],
+    ['BLIND F1: a tag indented three, a tilde fence', 'p\n    c\n-\n   </x>\n~~~', '~~~'],
+    ['BLIND F1: a tab-indented paragraph line', 'p\n\tc\n-\n  </x>\n```x', '```'],
+    ['BLIND F1: a text line in the item, then tag lines', 'p\n\tc\n-\n    c\n</x>\n  </x>\np\n```x', '```'],
   ])('main\'s closer kept, marked needs it: %s', (_name, body, closer) => {
     expect(losers(body)).toEqual(['marked']);
     const out = neutraliseBodyEnd(body, quiet);
