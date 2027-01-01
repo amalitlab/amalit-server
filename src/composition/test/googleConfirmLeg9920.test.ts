@@ -11,17 +11,9 @@ import { exportJWK, exportPKCS8, generateKeyPair, SignJWT, type CryptoKey, type 
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-const sent = vi.hoisted(() => [] as Array<{ to: string; url: string }>);
-vi.mock('../auth/email.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../auth/email.js')>()),
-  sendCeremonySignInLink: async (to: string, url: string) => { sent.push({ to, url }); },
-  // #7110: the route checks for a sender before it writes the leg; the stub above is that sender.
-  isEmailSenderConfigured: () => true,
-}));
-
-const { createServer } = await import('../../../composition/server.js');
-const { db } = await import('../../../shared/integrations/db/client.js');
-const { cleanDb } = await import('../../../shared/test/helpers.js');
+const { createServer } = await import('../server.js');
+const { db } = await import('../../shared/integrations/db/client.js');
+const { cleanDb } = await import('../../shared/test/helpers.js');
 
 const ORIGIN = 'https://sign.example.test';
 const h = (v: string) => createHash('sha256').update(v).digest('hex');
@@ -65,7 +57,6 @@ async function boot() {
 
 beforeEach(async () => {
   await cleanDb(db);
-  sent.length = 0;
   vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
   vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'true');
   vi.stubEnv('PASSKEY_RP_ID', 'example.test');
@@ -103,8 +94,8 @@ afterEach(async () => {
 });
 
 const cookieOf = (r: Response) => (r.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
-import { consumeFreshSignIn, FRESH_SIGN_IN_MAX_AGE_SECONDS } from '../lib/passkeys/freshSignIn.js';
-import { CEREMONY_NEXT_PAGES } from './freshSignInRoutes.js';
+import { consumeFreshSignIn, FRESH_SIGN_IN_MAX_AGE_SECONDS } from '../../modules/auth/lib/passkeys/freshSignIn.js';
+import { CEREMONY_NEXT_PAGES } from '../../modules/auth/api/freshSignInRoutes.js';
 
 const UNLINKED = "This Google account isn't connected to your account. Choose the one that is, or confirm in another way.";
 const jarOf = (...rs: Response[]) => { const m = new Map<string, string>(); for (const r of rs) for (const c of r.headers.getSetCookie()) { const [k, ...v] = c.split(';')[0]!.split('='); if (k) m.set(k, v.join('=')); } return m; };
