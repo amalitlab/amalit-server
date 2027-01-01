@@ -78,8 +78,6 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
     ['a line of two backticks, with a fence marked closes at a run and a tilde (#9529, #9530): the walk names no run', '```\n `````~\n- i\n  ```\n``\n```', '```\n `````~\n- i\n  ```\n``\n```\n`````~\n`````', ['marked']],
     ['a thematic break of spaced dashes', '- - -\n- i\n  ```\n```', '- - -\n- i\n  ```\n```', all],
     ['a heading with a closing hash run', '# h #\n- i\n  ```\n```', '# h #\n- i\n  ```\n```', all],
-    ['an open tag with an attribute under the item paragraph', '- a\n<x a="b">\n  ~~~\n````', '- a\n<x a="b">\n  ~~~\n````\n~~~~', ['commonmark', 'markdownIt']],
-    ['a self-closing tag under the item paragraph', '- a\n<x/>\n  ~~~\n````', '- a\n<x/>\n  ~~~\n````\n~~~~', ['commonmark', 'markdownIt']],
     ['a tag with text after it under the item paragraph', '- a\n<x>y\n  ~~~\n````', '- a\n<x>y\n  ~~~\n````\n~~~~', ['commonmark', 'markdownIt']],
     ['a heading that ENDS the item (marked reads a hash line there as its own, #6204): left alone', '- a\n##\n  ~~~\n````', '- a\n##\n  ~~~\n````\n~~~~', []],
   ])('KNOWN LIMIT: %s', (_name, body, out, lost) => {
@@ -104,12 +102,43 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
   // Guards, each a body from the generated old-against-new run: returned as main returns it, the same readers losing the anchor (but the first two rows, which #9681 closes).
   it.each<[string, string, string, string[]]>([
     ['a type 6 tag line (`</div>`) interrupts a paragraph, and the last line is an item\'s fence: its run, then the run marked holds open (#9681)', '1. a\n</div>\n ````\n- a\n\ncode\n- i\n  ```', '1. a\n</div>\n ````\n- a\n\ncode\n- i\n  ```\n```\n````', []],
-    ['KNOWN LIMIT (#9529, #9530): a fence marked closes at a run and a tilde (CommonMark reads it as code), after a heading', '# h\n````  \n `````~\n- i\n  ```\n  ~~~', '# h\n````  \n `````~\n- i\n  ```\n  ~~~', ['commonmark', 'markdownIt']],
-    ['KNOWN LIMIT (#9529, #9530): the same after a quote', '> q\n ```\n~~~js\n   ````~\n````\n1. a\n````\n- a\n  ```', '> q\n ```\n~~~js\n   ````~\n````\n1. a\n````\n- a\n  ```', ['commonmark', 'markdownIt']],
-    ['KNOWN LIMIT (#9529, #9530): the same for a tilde fence and a backtick, before a thematic break', '1. a\n~~~js\n</div>\n ~~~`\n   ~~~\n    indented\n---\n ~~~', '1. a\n~~~js\n</div>\n ~~~`\n   ~~~\n    indented\n---\n ~~~', ['commonmark', 'markdownIt']],
     ['KNOWN LIMIT (#9529, #9530): a closer that closes nothing stays where the walk (with the item ended by a cut fence) would not take the run: main\'s closer', '- a\n  ~~~\n````\n  `````~\n  `````  \n```', '- a\n  ~~~\n````\n  `````~\n  `````  \n```\n```', ['marked']],
     ['a type 6 tag line under an item paragraph, the item\'s fence, then the run marked holds open (#9681)', '- a\n</div>\n  ~~~\n````', '- a\n</div>\n  ~~~\n````\n````', []],
   ])('%s', (_name, body, out, lost) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(out);
+    expect(losers(out)).toEqual(lost);
+  });
+  // #9682 (only G): the fence CommonMark and markdown-it hold open is not the one marked holds open; the pass appends Gx, then G (Victor's rule on #9679).
+  it.each<[string, string, string]>([
+    ['after a heading, a run and a tilde (CommonMark reads it as code)', '# h\n````  \n `````~\n- i\n  ```\n  ~~~', '\n````x\n````'],
+    ['after a quote', '> q\n ```\n~~~js\n   ````~\n````\n1. a\n````\n- a\n  ```', '\n````x\n````'],
+    ['a tilde fence and a backtick, before a thematic break', '1. a\n~~~js\n</div>\n ~~~`\n   ~~~\n    indented\n---\n ~~~', '\n~~~x\n~~~'],
+    ['an open tag with an attribute under the item paragraph', '- a\n<x a="b">\n  ~~~\n`````', '\n`````x\n`````'],
+    ['a self-closing tag under the item paragraph', '- a\n<x/>\n  ~~~\n`````', '\n`````x\n`````'],
+    ['the body ends on a column-0 fence line with an info string, which marked holds open: main\'s closer for it stays, the pair goes after it', '- i\n<x/>\n\n  ~~~\n ```\n```js', '\n~~~\n```x\n```'],
+    ['the same with a line of two backticks last: main\'s closer stays', '1. a\n   ~~~\n````\n`````~\n    indented\n~~~js\n``', '\n~~~~~\n````x\n````'],
+    ['a tag line and a fence marked reads as an item\'s, nothing else left open (the pair is on the body, there is no closer of main\'s to keep)', '- i\n<x>\n  ````\n ~~~', '\n~~~x\n~~~'],
+    ['marked\'s own closer stays and the pair goes after it, not before it', '***\n- i\n<x/>\n<x a="b">\n  ````\n ~~~\n`````~', '\n`````~\n`````\n~~~x\n~~~'],
+    ['an open tag with an attribute under the item paragraph, a four-backtick run (the KNOWN LIMIT body of #9534)', '- a\n<x a="b">\n  ~~~\n````', '\n````x\n````'],
+    ['a self-closing tag under the item paragraph, a four-backtick run (the KNOWN LIMIT body of #9534)', '- a\n<x/>\n  ~~~\n````', '\n````x\n````'],
+    ['a body that ends in a line end: the pair follows it, no empty line between', '# h\n````  \n `````~\n- i\n  ```\n  ~~~\n', '````x\n````'],
+    ['an item fence, a less indented tilde, a longer run (itemFenceLiveBody9704 kept it as written with a warning until #9682)', '- b\n  ~~~\n ~~~\n~~~~~\n   ```', '\n```x\n```'],
+    ['four backticks in the item, tildes after it (itemFenceLiveBody9704 kept it as written with a warning until #9682)', '- b\n  ````\n ~~~\n~~~\n  ~~~', '\n~~~x\n~~~'],
+    ['a heading above, CRLF line ends: the pair ends its lines as the body does', '# h\r\n````  \r\n `````~\r\n- i\r\n  ```\r\n  ~~~', '\r\n````x\r\n````'],
+  ])('only G holds a fence open (#9682): %s', (_name, body, append) => {
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out).toBe(`${body}${append}`);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out, quiet)).toBe(out);
+  });
+
+  // Marked holds a fence open as well (#9683, "both open"): the pair is no answer, the body comes back as main returns it, the listed readers losing it (none for the rows that main\'s closer or the author\'s own pair already settles).
+  it.each<[string, string, string, string[]]>([
+    ['a top-level fence marked holds open at the end (the last line opens it)', '1. a\n ```\n<x/>\n`````~\n   ~~~', '1. a\n ```\n<x/>\n`````~\n   ~~~', all],
+    ['the pair is no settled output where marked holds a top-level fence open: an author body that ends `Gx`, `G` still gets main\'s closer', '1. a\n ```\n<x/>\n`````~\n   ~~~\n```x\n```', '1. a\n ```\n<x/>\n`````~\n   ~~~\n```x\n```\n\n-\n  ~~~~~', []],
+    ['an author body ending `Gx`, `G` with a bare CR inside the open fence: the settled check refuses it as the writer does (the output is the same either way here: equivalent mutant)', '# h\n````  \nx\ry\n `````~\n- i\n  ```\n  ~~~\n````x\n````', '# h\n````  \nx\ry\n `````~\n- i\n  ```\n  ~~~\n````x\n````', []],
+    ['a bare CR is a line end to the readers and not to the walk: left to the other passes', '# h\r````  \r `````~\r- i\r  ```\r  ~~~', '# h\r````  \r `````~\r- i\r  ```\r  ~~~', ['commonmark', 'markdownIt']],
+  ])('only G does not reach: %s (#9682)', (_name, body, out, lost) => {
     expect(neutraliseBodyEnd(body, quiet)).toBe(out);
     expect(losers(out)).toEqual(lost);
   });

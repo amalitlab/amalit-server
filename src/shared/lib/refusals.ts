@@ -24,6 +24,16 @@ export function impersonationReadOnlyError(message: string, extra: Record<string
 }
 
 /**
+ * amalit-server#9906: the one refusal for "the App key that reads private memory does not write" (code READ_ONLY_KEY, HTTP 403
+ * extension). The GraphQL plugin, the MCP tool gate and the session-outcome route build it here, so the code and the message
+ * cannot drift between the doors.
+ */
+export const READ_ONLY_KEY_MESSAGE = 'This key reads and never writes.';
+export function readOnlyKeyError(extra: Record<string, unknown> = {}): GraphQLError {
+  return new GraphQLError(READ_ONLY_KEY_MESSAGE, { extensions: { code: 'READ_ONLY_KEY', ...extra, http: { status: 403 } } });
+}
+
+/**
  * A typed not-found refusal named for its entity (#4537; hrn:node:hadronmemory.com:specs:cor:api:140:01 fixes the
  * entity-named code, e.g. SESSION_NOT_FOUND). The code is the caller's, so no surface is hard-wired to a bare NOT_FOUND;
  * clients map any `*_NOT_FOUND` to not-found. Use one call, with one message, for every reason a reference does not

@@ -63,6 +63,7 @@ import { registerSecretTools } from '../../modules/platform/mcp/secretTools.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { type AuthContext } from '../../modules/auth/middleware/auth.js';
 import { workerCredentialToolRefusal } from '../workerCredentialSurface.js';
+import { readOnlyKeyToolRefusal } from '../readOnlyKeySurface.js';
 import { resolveNamedSessionOutcome, validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
 import { holdKeyOnNamedSession, saveSessionSelection, type SessionSelectionPatch } from '../../modules/platform/lib/mcpNamedSession.js';
 import { bindCallSessionApp, withCallSessionApp } from '../../shared/lib/callSessionApp.js';
@@ -472,6 +473,9 @@ export function createMcpServerInstance(
         }
         const refused = workerCredentialToolRefusal(auth, toolName, judged);
         if (refused) return refused;
+        // #9906: the App key that reads private memory calls the tools of one closed list and no other; the refusal runs before anything else reads or writes.
+        const readOnlyRefused = readOnlyKeyToolRefusal(auth, toolName);
+        if (readOnlyRefused) return readOnlyRefused;
         // #9611: a tool whose row of the rate class table is `charged` charges its class here, once, before the handler. LOG_ONLY: a call
         // over the limit runs as before; a closed class (CREDENTIALS, OUTBOUND) that cannot read its policy store refuses, a count-only row of a busy class is served. A busy-class row that can refuse (not count-only) and cannot be counted, on an outage of the policy store or with no context, throws and the handler does not run. Any other row is a lookup in memory.
         await chargeToolClass(auth, db, toolName, { args: input, table: opts.rateTable });

@@ -299,6 +299,15 @@ describe('GitHub leg: an unknown identity links and creates nothing (Ruth red pi
     expect((await callback(s.state)).status).toBe(403);
     expect(await db.freshSignIn.count()).toBe(0);
   });
+
+  it('amalit-server#9738: a person suspended on this server is refused and nothing is recorded; after the lift the leg records', async () => {
+    const sue = await db.user.create({ data: { handle: 'fsi-susp', githubId: 4242, roles: [], localSuspendedAt: new Date() } });
+    expect((await callback((await startGithub()).state)).status).toBe(403);
+    expect(await db.freshSignIn.count()).toBe(0);
+    await db.user.update({ where: { id: sue.id }, data: { localSuspendedAt: null } });
+    expect((await callback((await startGithub()).state)).status).toBe(303);
+    expect(await db.freshSignIn.count({ where: { userId: sue.id } })).toBe(1);
+  });
 });
 
 /** Start a Google or Apple leg, then have the provider send the finishing browser to our callback. */
@@ -558,6 +567,18 @@ describe('email leg', () => {
     expect(row.method).toBe('email');
     expect(row.signedInAt).not.toBeNull();
     expect(row.confirmedAt).not.toBeNull();
+  });
+
+  it('amalit-server#9738: sends nothing to a person suspended on this server, with the same answer; after the lift it sends', async () => {
+    const sue = await db.user.create({ data: { handle: 'fsi-susp-e', email: 'susp@example.test', roles: [], localSuspendedAt: new Date() } });
+    const r = await startEmail('susp@example.test');
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ ok: true });
+    expect(sent).toEqual([]);
+    expect(await db.freshSignIn.count()).toBe(0);
+    await db.user.update({ where: { id: sue.id }, data: { localSuspendedAt: null } });
+    await startEmail('susp@example.test');
+    expect(sent).toHaveLength(1);
   });
 
   it('sends nothing to a deleted user\'s address', async () => {

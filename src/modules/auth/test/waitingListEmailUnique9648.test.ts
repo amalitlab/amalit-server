@@ -79,4 +79,41 @@ describe('the waiting_list email unique migration', () => {
       await db.$executeRawUnsafe(`DROP TABLE IF EXISTS ${scratch}`);
     }
   });
+
+  it('the lock excludes a second holder of its own mode, and a write: a mode that does not conflict with itself fails (#9863)', async () => {
+    // Pins the MODE, which the order test above cannot: it asks only whether a write is refused, and `SHARE` refuses writes too, but a mode
+    // that does not conflict with itself lets two migrators hold it at once, and each then waits on the other's DELETE. So the second
+    // connection replays the migration's OWN lock statement (whatever mode it names) with NOWAIT: it must be refused. A hard-coded
+    // `SHARE ROW EXCLUSIVE` would not do: `SHARE` conflicts with that mode, so a `SHARE` migration would still be refused by it.
+    const scratch = '"waiting_list_scratch_9863"';
+    const code = sql.split('\n').filter(l => !l.startsWith('--')).join('\n'); // the comments say LOCK TABLE too
+    const lock = code.slice(code.indexOf('LOCK TABLE'), code.indexOf(';', code.indexOf('LOCK TABLE'))).replaceAll('"waiting_list"', scratch);
+    expect(lock).toMatch(/^LOCK TABLE "waiting_list_scratch_9863" IN [A-Z ]+ MODE$/); // the statement was found and swapped, else the probe locks nothing
+    const refusal = async (statement: string): Promise<string> => {
+      try {
+        await db.$transaction(async other => {
+          await other.$executeRawUnsafe("SET LOCAL lock_timeout = '300ms'"); // a regression fails fast, never hangs
+          await other.$executeRawUnsafe(statement);
+        });
+      } catch (e) { return String((e as Error).message); }
+      return 'served';
+    };
+    await db.$executeRawUnsafe(`DROP TABLE IF EXISTS ${scratch}`);
+    await db.$executeRawUnsafe(`CREATE TABLE ${scratch} (LIKE public.waiting_list)`);
+    try {
+      // the premise, with a mode that does not conflict with itself: a second holder is let in
+      await db.$transaction(async tx => {
+        await tx.$executeRawUnsafe(`LOCK TABLE ${scratch} IN SHARE MODE`);
+        expect(await refusal(`LOCK TABLE ${scratch} IN SHARE MODE NOWAIT`)).toBe('served');
+      });
+      // the migration's lock: a second holder of the same mode is refused at once, and so is a write
+      await db.$transaction(async tx => {
+        await tx.$executeRawUnsafe(lock);
+        expect(await refusal(`${lock} NOWAIT`)).toMatch(/could not obtain lock/);
+        expect(await refusal(`INSERT INTO ${scratch} (id, email, created_at) VALUES ('probe', 'a@x.test', now())`)).toMatch(/lock timeout/);
+      });
+    } finally {
+      await db.$executeRawUnsafe(`DROP TABLE IF EXISTS ${scratch}`);
+    }
+  });
 });
