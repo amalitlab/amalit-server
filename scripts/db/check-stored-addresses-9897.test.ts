@@ -2,17 +2,18 @@
  * #9897, slice C: the per-server check of stored addresses (scripts/db/check-stored-addresses-9897.ts). Each test plants what the check must find or must leave
  * alone, runs the script's own `main` against the worker's database, and reads its lines. Each names, in a `Mutant:` line, what makes it red.
  *  C1  every stored address of every field, written BEFORE an organization rename, opens after it (through the alias map): nothing is listed;
- *  C2  a PLANTED address that does not open is listed, in each of the nine fields, with its table, id, field and address, and the exit code is 1;
+ *  C2  a PLANTED address that does not open is listed, in each of the ten fields, with its table, id, field and address, and the exit code is 1;
  *  C3  what is not live is not read: a finished run, a cancelled poll binding, a deleted schedule, an Agent with no boot prompt;
  *  C4  pins: the v3 and v4 pins are counted, a v4 pin still matches after the rename, a v3 pin no longer does (its shape is frozen), and the v3 pin is
  *      listed by trigger so its owner can be told;
  *  C5  it writes nothing, and it refuses an argument or a missing DATABASE_URL.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as PinsModule from '../../src/modules/platform/lib/automation/pins.js';
 import { db } from '../../src/shared/integrations/db/client.js';
 import { cleanDb } from '../../src/shared/test/helpers.js';
 import { generateId } from '../../src/shared/lib/id.js';
-import { main as check } from './check-stored-addresses-9897.js';
+import { main as check, checkStoredAddresses } from './check-stored-addresses-9897.js';
 import { captureAutomationPin, storedAutomationPin } from '../../src/modules/platform/lib/automation/pins.js';
 import { runAuthContext } from '../../src/modules/auth/lib/auth/runPrincipal.js';
 import { renameOrganizationMemories } from '../../src/modules/core/lib/ownerRootRename.js';
@@ -20,6 +21,11 @@ import { renameOrganizationPlatformUrns } from '../../src/modules/platform/lib/o
 import { WORKER_SIGNATURE_DEFAULTS } from '../../src/modules/platform/lib/workerSignature.js';
 
 vi.mock('../../src/shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+// The capture is the real one unless a test makes it fail once.
+vi.mock('../../src/modules/platform/lib/automation/pins.js', async (orig) => {
+  const real = await orig<typeof PinsModule>();
+  return { ...real, captureAutomationPin: vi.fn(real.captureAutomationPin) };
+});
 vi.setConfig({ testTimeout: 60_000 });
 
 const TAG = 'db.stored_addresses_check';
@@ -72,10 +78,22 @@ async function renameOrg(f: F, to = NEW) {
   });
 }
 
+/** A v3 and a v4 pin on a flow with a present and an absent include, on schedules, a v4 pin on a webhook, and a schedule with no pin. */
+async function pinned(f: F) {
+  await db.node.update({ where: { id: f.entry.id }, data: { content: `approved {{> ${f.at('boot')}}} {{> ${f.at('absent')}}}` } });
+  const principal = runAuthContext({ id: 'chk', appId: f.app.id, userId: f.user.id, organizationId: f.org.id });
+  const tenant = { organizationId: f.org.id };
+  const v3 = storedAutomationPin(await captureAutomationPin(db, f.app.id, f.user.id, f.at('entry'), tenant, principal, {}, { format: 'hadron-automation-pin-v3' }));
+  const v4 = storedAutomationPin(await captureAutomationPin(db, f.app.id, f.user.id, f.at('entry'), tenant, principal, {}));
+  const mk = (name: string, automationPin: unknown) => db.agentSchedule.create({ data: { id: generateId(), organizationId: f.org.id, appId: f.app.id, userId: f.user.id, name, cron: '0 0 1 1 *', entryNodeUrn: f.at('entry'), entryNodeId: f.entry.id, automationPin: automationPin as never } });
+  const hook = await db.agentWebhook.create({ data: { id: generateId(), organizationId: f.org.id, appId: f.app.id, userId: f.user.id, name: 'pin-hook', secret: 'y'.repeat(16), entryNodeUrn: f.at('entry'), entryNodeId: f.entry.id, automationPin: v4 as never } });
+  return { s3: await mk('pin-v3', v3), s4: await mk('pin-v4', v4), none: await mk('no-pin', null), hook };
+}
+
 describe('#9897 C1: an address stored before the rename opens after it', () => {
   // Mutant: the check looks an address up by its live spelling only (the alias lookup of `includeUrnTarget` replaced by a `findFirst` on the current URN): every
-  // stored row is listed, so this test is red with nine lines where it expects none.
-  it('lists nothing in any of the nine fields once the organization is renamed, and the exit code is 0', async () => {
+  // stored row is listed, so this test is red with ten lines where it expects none.
+  it('lists nothing in any of the ten fields once the organization is renamed, and the exit code is 0', async () => {
     const f = await fixture();
     await storeEverywhere(f, f.at('entry'), f.at('boot'));
     const before = await run();
@@ -84,7 +102,7 @@ describe('#9897 C1: an address stored before the rename opens after it', () => {
     const after = await run();
     expect(after.unopened).toEqual([]);
     expect(after.code).toBe(0);
-    expect(after.summary).toBe(`${TAG} read_only unopened=0 pins_no_longer_match=0 pins_unreadable=0 v3_pins=0`);
+    expect(after.summary).toBe(`${TAG} read_only unopened=0 pins_no_longer_match=0 pins_unreadable=0 check_errors=0 v3_pins=0`);
   });
 });
 
@@ -99,7 +117,6 @@ describe('#9897 C2: a planted address that does not open is found', () => {
   // Mutant: the check skips a field (its generator removed): that field's row is red. Mutant: it lists every address (the lookup always null): C1 is red.
   it.each(FIELDS)('%s.%s: the planted address is listed with its table, id, field and address', async (table, field, key) => {
     const f = await fixture();
-    const planted = `hrn:node:${OLD}:flow:gone-${key}`;
     const ids = await storeEverywhere(f, f.at('entry'));
     // Plant one unopened address in the one field under test.
     const bad = `hrn:node:${OLD}:nowhere:${key}`;
@@ -112,7 +129,6 @@ describe('#9897 C2: a planted address that does not open is found', () => {
     if (table === 'app_agents') await db.appAgent.update({ where: { appId_agentId: { appId: f.app.id, agentId: f.agent.id } }, data: { bootPromptUrn: bad } });
     if (table === 'app_agent_customizations') await db.appAgentCustomization.update({ where: { appId_agentId: { appId: f.app.id, agentId: f.agent.id } }, data: { bootPromptUrn: bad } });
     if (table === 'workers') await db.worker.update({ where: { id: ids.worker }, data: { bootPromptUrn: bad } });
-    void planted;
     const r = await run();
     expect(r.code).toBe(1);
     expect(r.unopened).toHaveLength(1);
@@ -130,8 +146,8 @@ describe('#9897 C2: a planted address that does not open is found', () => {
     const r = await run();
     expect(r.code).toBe(1);
     expect(r.unopened.some((l) => l.includes('address="not an address"'))).toBe(true);
-    // Every other row names the deleted memory's node, so it no longer opens either.
-    expect(r.unopened.length).toBeGreaterThan(5);
+    // Every stored address names the deleted memory's node (the schedule's is not an address at all): all ten fields' rows are listed, none twice.
+    expect(r.unopened).toHaveLength(10);
   });
 
   it('says whether the row\'s own node id still finds the node (a live id keeps the row working)', async () => {
@@ -162,26 +178,16 @@ describe('#9897 C3: what is not live is not read', () => {
 });
 
 describe('#9897 C4: the pins', () => {
-  async function pinned(f: F) {
-    await db.node.update({ where: { id: f.entry.id }, data: { content: `approved {{> ${f.at('boot')}}} {{> ${f.at('absent')}}}` } });
-    const principal = runAuthContext({ id: 'chk', appId: f.app.id, userId: f.user.id, organizationId: f.org.id });
-    const tenant = { organizationId: f.org.id };
-    const v3 = storedAutomationPin(await captureAutomationPin(db, f.app.id, f.user.id, f.at('entry'), tenant, principal, {}, { format: 'hadron-automation-pin-v3' }));
-    const v4 = storedAutomationPin(await captureAutomationPin(db, f.app.id, f.user.id, f.at('entry'), tenant, principal, {}));
-    const mk = (name: string, automationPin: unknown) => db.agentSchedule.create({ data: { id: generateId(), organizationId: f.org.id, appId: f.app.id, userId: f.user.id, name, cron: '0 0 1 1 *', entryNodeUrn: f.at('entry'), entryNodeId: f.entry.id, automationPin: automationPin as never } });
-    return { s3: await mk('pin-v3', v3), s4: await mk('pin-v4', v4), none: await mk('no-pin', null) };
-  }
-
   // Mutant: the pin count reads only v4 (the v3 branch removed): the v3 count is 0. Mutant: the recapture is skipped (no_longer_match stays 0 after the rename).
   it('counts the v3 and v4 pins; both match before the rename; after it the v4 pin still matches and the v3 pin does not', async () => {
     const f = await fixture();
     const { s3, s4 } = await pinned(f);
     const before = await run();
-    expect(before.lines).toContain(`${TAG}.pins triggers=3 v3=1 v4=1 unadopted=1 unreadable=0 no_longer_match=0`);
+    expect(before.lines).toContain(`${TAG}.pins triggers=4 v3=1 v4=2 unadopted=1 unreadable=0 no_longer_match=0 check_errors=0`);
     expect(before.code).toBe(0);
     await renameOrg(f);
     const after = await run();
-    expect(after.lines).toContain(`${TAG}.pins triggers=3 v3=1 v4=1 unadopted=1 unreadable=0 no_longer_match=1`);
+    expect(after.lines).toContain(`${TAG}.pins triggers=4 v3=1 v4=2 unadopted=1 unreadable=0 no_longer_match=1 check_errors=0`);
     const lost = after.lines.filter((l) => l.startsWith(`${TAG}.pin_no_longer_matches `));
     expect(lost).toHaveLength(1);
     expect(lost[0]).toContain(`id=${s3.id} `);
@@ -199,8 +205,77 @@ describe('#9897 C4: the pins', () => {
     await db.agentSchedule.update({ where: { id: none.id }, data: { automationPin: { format: 'hadron-automation-pin-v4', hash: 'x' } } });
     const r = await run();
     expect(r.lines.some((l) => l.startsWith(`${TAG}.pin_unreadable kind=SCHEDULE id=${s4.id} `))).toBe(true);
-    expect(r.lines).toContain(`${TAG}.pins triggers=3 v3=1 v4=0 unadopted=1 unreadable=1 no_longer_match=0`);
+    expect(r.lines).toContain(`${TAG}.pins triggers=4 v3=1 v4=1 unadopted=1 unreadable=1 no_longer_match=0 check_errors=0`);
     expect(r.code).toBe(1);
+  });
+});
+
+describe('#9897 C4b: the pin recapture', () => {
+  // Mutant: the WEBHOOK entry removed from the kinds (webhook pins never read): the webhook row is red. Mutant: a missing graph counted as a match: the second row is red.
+  it('a webhook\'s pin is read as a schedule\'s is, and a pin whose entry node is gone no longer matches with reason graph_unavailable', async () => {
+    const f = await fixture();
+    const { hook, s4 } = await pinned(f);
+    await db.node.update({ where: { id: f.entry.id }, data: { deletedAt: new Date() } });
+    const r = await run();
+    const lost = r.lines.filter((l) => l.startsWith(`${TAG}.pin_no_longer_matches `));
+    expect(lost.some((l) => l.includes('kind=WEBHOOK') && l.includes(`id=${hook.id} `) && l.includes('reason=graph_unavailable'))).toBe(true);
+    expect(lost.some((l) => l.includes('kind=SCHEDULE') && l.includes(`id=${s4.id} `) && l.includes('reason=graph_unavailable'))).toBe(true);
+    expect(r.code).toBe(1);
+  });
+
+  // Mutant: the per-pin catch removed (the error ends the run): the report has no pin_check_error line and the exit is the failed one.
+  it('a pin that cannot be checked for another reason is listed and counted, the scan goes on, and the exit code is 1', async () => {
+    const f = await fixture();
+    const { s4, hook } = await pinned(f);
+    const { captureAutomationPin: capture } = await import('../../src/modules/platform/lib/automation/pins.js');
+    vi.mocked(capture).mockRejectedValueOnce(Object.assign(new Error('boom'), { code: 'XX000' }));
+    const r = await run();
+    const errors = r.lines.filter((l) => l.startsWith(`${TAG}.pin_check_error `));
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/error=Error code=XX000$/);
+    expect(errors[0]).not.toContain('boom');
+    // The other pins were still read.
+    expect(r.lines.some((l) => l.startsWith(`${TAG}.pins triggers=4 `) && l.endsWith('check_errors=1'))).toBe(true);
+    void s4; void hook;
+    expect(r.code).toBe(1);
+  });
+});
+
+describe('#9897 C2b: what opens and what does not, at the edges', () => {
+  it('a PENDING run is read; a soft-deleted node does not open; an ambiguous alias does not open; by_id says none and n/a where it should', async () => {
+    const f = await fixture();
+    const ids = await storeEverywhere(f, f.at('entry'));
+    await db.appRun.update({ where: { id: ids.run }, data: { status: 'PENDING', entryNodeUrn: f.at('deleted'), curNodeUrn: null, entryNodeId: null } });
+    const deleted = await db.node.create({ data: { memoryId: f.memory.id, loc: 'deleted', name: 'Deleted', content: 'x', deletedAt: new Date() } });
+    void deleted;
+    // Two live memories claim the same old address through the alias map: the address names nothing.
+    const a = await db.memory.create({ data: { name: 'A', urn: `${NEW}:a`, class: 'knowledge', organizationId: f.org.id } });
+    const b = await db.memory.create({ data: { name: 'B', urn: `${NEW}:b`, class: 'knowledge', organizationId: f.org.id } });
+    await db.node.create({ data: { memoryId: a.id, loc: 'x', name: 'X', content: 'x' } });
+    await db.node.create({ data: { memoryId: b.id, loc: 'x', name: 'X', content: 'x' } });
+    for (const m of [a, b]) await db.urnAlias.create({ data: { urn: `${OLD}:both`, entityType: 'MEMORY', entityId: m.id, reason: 'RENAME' } });
+    await db.agentWebhook.update({ where: { id: ids.webhook }, data: { entryNodeUrn: `hrn:node:${OLD}:both:x` } });
+    await db.webFetchPollBinding.update({ where: { jobId: ids.poll }, data: { entryNodeUrn: `hrn:node:${OLD}:both:x` } });
+    const r = await run();
+    const line = (table: string) => r.unopened.find((l) => l.includes(`table=${table} `))!;
+    expect(line('app_runs')).toContain(`address=${JSON.stringify(f.at('deleted'))}`);
+    expect(line('app_runs')).toContain('by_id=none');
+    expect(line('web_fetch_poll_bindings')).toContain('by_id=n/a');
+    expect(line('agent_webhooks')).toContain('by_id=none');
+    expect(r.unopened).toHaveLength(3);
+  });
+
+  // Mutant: the keyset replaced by a skip of the page size (rows are passed over): the row after each page boundary is missing.
+  it('crosses page boundaries: with a page of two, every one of five unopened schedules is listed once', async () => {
+    const f = await fixture();
+    const made = [];
+    for (let i = 0; i < 5; i += 1) {
+      made.push((await db.agentSchedule.create({ data: { id: generateId(), organizationId: f.org.id, appId: f.app.id, name: `pg-${i}`, cron: '0 0 1 1 *', entryNodeUrn: `hrn:node:${OLD}:nowhere:${i}` } })).id);
+    }
+    const lines: string[] = [];
+    const report = await checkStoredAddresses(db as never, (l) => lines.push(l), { pageSize: 2 });
+    expect(report.unopened).toBe(5);
+    expect(made.every((id) => lines.filter((l) => l.includes(`id=${id} `)).length === 1)).toBe(true);
   });
 });
 
@@ -208,12 +283,17 @@ describe('#9897 C5: it writes nothing and is strict about its arguments', () => 
   it('leaves every row it read as it was, and refuses an argument and a missing DATABASE_URL', async () => {
     const f = await fixture();
     await storeEverywhere(f, f.at('entry'));
+    await pinned(f);
     await renameOrg(f);
-    const snapshot = async () => JSON.stringify([
-      await db.appRun.findMany({ orderBy: { id: 'asc' } }), await db.agentSchedule.findMany({ orderBy: { id: 'asc' } }),
-      await db.agentWebhook.findMany({ orderBy: { id: 'asc' } }), await db.agent.findMany({ orderBy: { id: 'asc' } }),
-      await db.urnAlias.count(), await db.node.count(), await db.memory.count(),
-    ]);
+    // Every table the check reads, and the ones a capture could touch (nodes, memories, edges, aliases, adoption events).
+    const all = (rows: Promise<unknown[]>) => rows.then((r) => JSON.stringify(r));
+    const snapshot = async () => (await Promise.all([
+      all(db.appRun.findMany({ orderBy: { id: 'asc' } })), all(db.agentSchedule.findMany({ orderBy: { id: 'asc' } })), all(db.agentWebhook.findMany({ orderBy: { id: 'asc' } })),
+      all(db.webFetchPollBinding.findMany({ orderBy: { jobId: 'asc' } })), all(db.triggerDetachment.findMany({ orderBy: { id: 'asc' } })),
+      all(db.agent.findMany({ orderBy: { id: 'asc' } })), all(db.appAgent.findMany({ orderBy: { agentId: 'asc' } })), all(db.appAgentCustomization.findMany({ orderBy: { agentId: 'asc' } })),
+      all(db.worker.findMany({ orderBy: { id: 'asc' } })), all(db.node.findMany({ orderBy: { id: 'asc' } })), all(db.memory.findMany({ orderBy: { id: 'asc' } })),
+      all(db.edge.findMany({ orderBy: { id: 'asc' } })), all(db.urnAlias.findMany({ orderBy: { id: 'asc' } })), all(db.automationAdoptionEvent.findMany({ orderBy: { id: 'asc' } })),
+    ])).join('|');
     const before = await snapshot();
     await run();
     expect(await snapshot()).toBe(before);
@@ -221,5 +301,15 @@ describe('#9897 C5: it writes nothing and is strict about its arguments', () => 
     expect(await check(['--apply'], { env: process.env, log: (l) => lines.push(l) })).toBe(2);
     expect(await check([], { env: {}, log: (l) => lines.push(l) })).toBe(2);
     expect(lines).toEqual([expect.stringContaining(`${TAG}.usage`), `${TAG}.database_url_missing`]);
+  });
+
+  // Mutant: the failed line prints the error's message (it can carry the URL): the password shows.
+  it('a failure prints the class and code only, never the URL', async () => {
+    const lines: string[] = [];
+    const code = await check([], { env: { DATABASE_URL: 'postgresql://user:hunter2pw@127.0.0.1:1/none' }, log: (l) => lines.push(l) });
+    expect(code).toBe(1);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(new RegExp(`^${TAG}\\.failed error=\\w+`));
+    expect(lines.join('\n')).not.toMatch(/hunter2pw|127\.0\.0\.1/);
   });
 });
