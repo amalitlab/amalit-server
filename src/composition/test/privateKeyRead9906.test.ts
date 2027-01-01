@@ -5,7 +5,8 @@
  * - it reads the owner's private memory while the owner is the App's only member, on the surfaces the shared gate serves;
  * - after a second member joins it answers, on EVERY surface, as the ordinary key does for a memory that never existed;
  * - each live condition is judged on every request: a connection kept open from before sees the change at its next call;
- * - it writes nothing on any door: every operation but a query, every MCP tool but a closed read list, the session-outcome route;
+ * - it writes nothing on any door: every operation but a query, every MCP tool but a closed read list; the session-outcome route is pinned
+ *   over real HTTP in `privateKeyOutcome9906.test.ts`;
  * - its prefix `hdr_appr_` is refused by a server that does not know it, and the row must say what the prefix says.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -111,6 +112,13 @@ describe('#9906 each condition is judged on every request (Riana F1)', () => {
     await change(k);
     expect(await sees(k.ctx)).toBe(false);
   });
+  it('Memory.canWrite never says a write would be allowed to this key, and the projection of the context keeps the flag', async () => {
+    const k = await makeKey();
+    expect(await (resolvers.Memory as any).canWrite({ id: w.privateId }, {}, k.ctx)).toBe(false); // eslint-disable-line @typescript-eslint/no-explicit-any
+    const { projectAuthContext } = await import('../../modules/auth/lib/auth/principalProjection.js');
+    expect(projectAuthContext(k.ctx as never).readOnlyKey).toBe(true);
+  });
+
   it('the row decides, not the context: an ordinary key whose context claims the flavour reads nothing, and a flavoured key whose context does not say so costs the ordinary key nothing', async () => {
     const ordinary = await makeKey({ prefix: APP_KEY_PREFIX, readsPrivateMemory: false });
     expect(await sees({ ...ordinary.ctx, readOnlyKey: true })).toBe(false);

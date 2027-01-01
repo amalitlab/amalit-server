@@ -8,7 +8,7 @@
  * A tool is listed when it writes nothing a person can see: a read, a search, a list, a check. Left out on purpose, and stays out
  * until each is read: every create, update, delete, move, restore, lock and unlock; a session's start and end; the active
  * App, memory, organization and scope selections (they are kept for the client, #1012); `amalit_sync_graph` (it syncs a memory's
- * Git source); the record of a content validation; running an action or a task; every question, comment and review write; a read
+ * Git source); the record of a content validation (`amalit_validate` itself only checks and is listed); running an action or a task; every question, comment and review write; a read
  * mark. The key's own use stamp (`last_used_at`), the usage record of a call and the audit row of a use are allowed: they are
  * bookkeeping, not what the person wrote.
  */
