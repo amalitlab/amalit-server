@@ -3,6 +3,7 @@
  * `registrySuspendedAt` reads the column once for the whole list, not once per user.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
+import { buildSchema, graphql } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
@@ -36,6 +37,24 @@ describe('#10020 (2) User.registrySuspended on a list reads the column once', ()
     // GraphQL resolves the field of every item of a list before any of them answers: the same as calling them together.
     const answers = await Promise.all(users.map((u) => userRegistrySuspended({ id: u.id }, {}, ctx)));
     expect(answers).toEqual(users.map((_, i) => i % 3 === 0));
+    expect(reads).toHaveLength(1);
+  });
+
+  it('under graphql-js execution: a list field of users without the column reads users once for the list', async () => {
+    const admin = await db.user.create({ data: { email: 'adm10020g@example.test', handle: 'adm10020g', roles: ['ADMIN'] } });
+    const ids: string[] = [];
+    for (let i = 0; i < 6; i += 1) ids.push((await db.user.create({ data: { email: `g10020-${i}@example.test`, handle: `g10020-${i}`, registrySuspendedAt: i === 2 ? new Date() : null } })).id);
+    const schema = buildSchema('type User { id: ID! registrySuspended: Boolean } type Query { list: [User!]! }');
+    const { ctx, reads } = countingCtx(admin.id, ['ADMIN']);
+    const result = await graphql({
+      schema, source: '{ list { id registrySuspended } }', contextValue: ctx,
+      rootValue: { list: ids.map((id) => ({ id })) },
+      fieldResolver: (source, args, context, info) => (info.parentType.name === 'User' && info.fieldName === 'registrySuspended'
+        ? userRegistrySuspended(source as { id: string }, args, context as AuthRequest)
+        : (source as Record<string, unknown>)[info.fieldName]),
+    });
+    expect(result.errors).toBeUndefined();
+    expect((result.data as { list: Array<{ registrySuspended: boolean }> }).list.map((u) => u.registrySuspended)).toEqual(ids.map((_, i) => i === 2));
     expect(reads).toHaveLength(1);
   });
 

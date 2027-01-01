@@ -44,7 +44,12 @@ describe('#10020 (3) the pull after a suspend is bounded', () => {
       expect(Date.now() - started).toBeLessThan(3_000);
       expect(lines.join('\n')).toContain('fed.suspend.pull_failed');
       expect(await flag(w.person)).toBeNull();
-      // The registry has the change and the action row says so; the push still sets the flag.
+      // The hung answer arrives late: the pull that gave up does not apply it.
+      hang = false;
+      release();
+      await new Promise((r) => setTimeout(r, 300));
+      expect(await flag(w.person)).toBeNull();
+      // The registry has the change; the push still sets the flag.
       expect((await w.b.suspended('')).ids).toContain(w.identityId);
       const app = await startPushApp();
       try {
