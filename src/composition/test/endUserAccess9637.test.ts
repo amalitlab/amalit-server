@@ -462,7 +462,12 @@ describe('#9637 (6): the record and the notice', () => {
     const answered = await hung.endUserAccess({}, { userRef: w.sue.id, reason: 'hung' }, await portalPersonCtx(db, w.admin.id));
     expect(answered.accessEpoch).toBe(2);
 
-    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // The one line the send logs on failure, by its prefix: `console.error` is process-wide, so a count of all calls would move with any other
+    // line logged meanwhile (amalit-server#9909, BLIND F2).
+    const SEND_FAILED = '[user-access-end-notice] post-commit send failed:';
+    const logged: unknown[][] = [];
+    const quiet = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { logged.push(args); });
+    const sendFailures = () => logged.filter((args) => args[0] === SEND_FAILED);
     try {
       for (const [reason, deliver] of [
         ['rejects', async () => { throw new Error('mail provider down'); }],
@@ -472,14 +477,22 @@ describe('#9637 (6): the record and the notice', () => {
         const r = await failing.endUserAccess({}, { userRef: w.sue.id, reason }, await portalPersonCtx(db, w.admin.id));
         expect(r.accessEpoch).toBeGreaterThan(2);
       }
-      await vi.waitFor(() => expect(quiet).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(sendFailures()).toHaveLength(2));
+      expect(sendFailures().map((args) => String(args[1]))).toEqual(['Error: mail provider down', 'Error: sender not built']);
     } finally { quiet.mockRestore(); }
     expect(await db.userAccessEndNotice.count()).toBe(4);
   });
 
-  it('amalit-server#9839: the act has no test-environment branch', () => {
+  it('amalit-server#9839: the act has no test-environment branch: it reads no environment variable at all (#9909)', () => {
+    // Not the text `NODE_ENV`: a comment may name it, and a branch on another variable (`VITEST`, `JEST_WORKER_ID`) is the same fault.
+    const withoutComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+    const readsEnvironment = (code: string) => /\bprocess\s*(?:\.\s*env\b|\[\s*['"`]env['"`]\s*\])|\bimport\.meta\.env\b/.test(withoutComments(code));
+    // The pin itself, on three stand-ins: a comment that names the variable passes; a branch on another test variable, and a bracket read, fail.
+    expect(readsEnvironment('// a comment naming NODE_ENV\n/* and process.env in a block */\nexport const x = 1;')).toBe(false);
+    expect(readsEnvironment('if (process.env.VITEST) return;')).toBe(true);
+    expect(readsEnvironment("const e = process['env'].JEST_WORKER_ID;")).toBe(true);
     const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../modules/platform/controller/operations/endUserAccess.ts'), 'utf8');
-    expect(src).not.toMatch(/NODE_ENV/);
+    expect(readsEnvironment(src)).toBe(false);
   });
 
   it('the record never changes', async () => {
