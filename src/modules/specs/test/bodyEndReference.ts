@@ -755,6 +755,8 @@ const LIST_MARKER_LINE = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
 const SOLID_BREAK_LINE = /^( {0,3})([-*_])(?:[ \t]*\2){2,}[ \t]*\r?$/;
 /** #7716 — a thematic break with blanks after its first character (`- - -`, `* * *`): it looks like a list marker and is none (CommonMark 4.1). */
 const SPACED_BREAK_LINE = /^( {0,3})([-*])[ \t]+\2[ \t]*\2(?:[ \t]*\2)*[ \t]*\r?$/;
+/** #9900: the two break regexes, for the test that pins SPACED a subset of SOLID and the pass and this copy the same. */
+export const breakLinesForTests = { SOLID_BREAK_LINE, SPACED_BREAK_LINE };
 /** HTML blocks of types 1 to 5 (CommonMark): the line start that opens one, where its closer is searched from, the closer, and whether marked keeps the rest of the closer's line in the block. */
 // The `close` patterns are global for a positioned `exec`: their one user sets `lastIndex` before each call (#5388 BLIND P3).
 const TYPE15: ReadonlyArray<{ open: RegExp; from: number; close: RegExp; wholeLine: boolean }> = [
@@ -3289,7 +3291,7 @@ function fenceStandsOutsideItem(lines: string[], k: number): boolean {
   for (let j = k - 1; j >= Math.max(0, k - ITEM_SCAN_LINES) && lines[j]!.trim() !== ''; j -= 1) {
     const l = lines[j]!;
     if (HTML_BLOCK_START_LINE.test(l)) return false;
-    // #9900: only SOLID_BREAK_LINE is asked: every line SPACED_BREAK_LINE matches is a SOLID_BREAK_LINE line (checked over every string of up to seven of `-*_+`, blank, tab, CR and a letter), and a break no list marker reads (`---`, `___`) never reaches it.
+    // #9900: SOLID alone decides here: SPACED is a subset of SOLID (pinned in breakLineSubset9900.test.ts), and `---`, `___` never reach this test.
     // A lone type-7 tag right after a thematic break starts an HTML block (a rule is no paragraph text for it to interrupt): #7716, pinned in fenceAfterListColumn0_9523.test.ts.
     if (isType7Line(l.replace(/^ {1,3}/, '')) && !(j > 0 && (PLAIN_TEXT_LINE.test(lines[j - 1]!) || LIST_MARKER_LINE.test(lines[j - 1]!)) && !SOLID_BREAK_LINE.test(lines[j - 1]!))) return false;
   }
