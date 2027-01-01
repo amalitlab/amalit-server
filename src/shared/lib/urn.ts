@@ -197,6 +197,7 @@ export const parseNodeRevUrnV2 = wrapped(readingCurrentForm(lib.parseNodeRevUrnV
 export const parseUrnInput = wrapped(readingCurrentForm(lib.parseUrnInput), undefined, true);
 export const splitNodeUrn = wrapped(readingCurrentForm(lib.splitNodeUrn), undefined, true);
 export const splitEdgeUrn = wrapped(readingCurrentForm(lib.splitEdgeUrn), undefined, true);
+export const splitMemoryUrn = wrapped(readingCurrentForm(lib.splitMemoryUrn), undefined, true);
 export const assertFullyQualifiedUrn = wrapped(readingCurrentForm(lib.assertFullyQualifiedUrn), undefined, true);
 export const validateAtomShape = wrapped(lib.validateAtomShape);
 export const validateUserSlug = wrapped(lib.validateUserSlug);

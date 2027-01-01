@@ -21,6 +21,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
+import { UrnParseError } from '../../shared/lib/urn.js';
 import {
   checkRootAvailable, ensureOrgPrincipal, ensureUserPrincipal, isTmpRoot, mintPrincipal, mintTemporaryPrincipal,
   RESERVED_ROOT_NAMES, RootNameInvalidError, RootNameTakenError,
@@ -36,6 +37,11 @@ beforeEach(async () => {
 
 const ctxFor = (userId: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 const failureOf = async (fn: () => Promise<unknown>) => { try { await fn(); } catch (e) { return e as Error & { extensions?: Record<string, unknown> }; } return null; };
+/** The library's refusal of a new claim: a `UrnParseError`, which `formatError` answers as BAD_USER_INPUT (formatError.test.ts). */
+const expectReservedPrefixRefusal = (err: Error | null, name: string) => {
+  expect(err, name).toBeInstanceOf(UrnParseError);
+  expect((err as UrnParseError).reason, name).toBe('reserved-word-slug');
+};
 const principalCount = (name: string) => db.principal.count({ where: { name: name.toLowerCase() } });
 
 /** A user that already holds `handle` and has its principal row (a `tmp-` root that exists today). */
@@ -152,12 +158,13 @@ describe('#8946 a root that already starts with tmp- keeps working', () => {
 });
 
 describe('#8946 the handle rename door (updateMyProfile)', () => {
-  it('refuses a rename to another tmp- name, in any case, with CONFLICT and no change', async () => {
+  // #8959 (urn-lib-js 0.2.0): the library refuses the prefix before the pool is asked, so a new claim answers
+  // BAD_USER_INPUT / `reserved-word-slug` (as `hrn` and `server` do), no longer CONFLICT "already taken": the name is not taken.
+  it('refuses a rename to another tmp- name, in any case, with the library refusal (UrnParseError) and no change', async () => {
     const user = await holder('tmp-old');
     for (const handle of ['tmp-new', 'TMP-NEW', 'Tmp-new']) {
       const err = await failureOf(() => resolvers.Mutation.updateMyProfile({}, { handle }, ctxFor(user.id)));
-      expect(err?.extensions?.code, handle).toBe('CONFLICT');
-      expect(err?.message, handle).toBe(`The name "${handle.toLowerCase()}" is already taken.`);
+      expectReservedPrefixRefusal(err, handle);
     }
     expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).handle).toBe('tmp-old');
     expect(await principalCount('tmp-new')).toBe(0);
@@ -166,7 +173,7 @@ describe('#8946 the handle rename door (updateMyProfile)', () => {
   it('refuses a plain user the same claim', async () => {
     const user = await holder('plain-user');
     const err = await failureOf(() => resolvers.Mutation.updateMyProfile({}, { handle: 'tmp-pick' }, ctxFor(user.id)));
-    expect(err?.extensions?.code).toBe('CONFLICT');
+    expectReservedPrefixRefusal(err, 'tmp-pick');
     expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).handle).toBe('plain-user');
   });
 
@@ -190,11 +197,10 @@ describe('#8946 the handle rename door (updateMyProfile)', () => {
 });
 
 describe('#8946 the org doors (createOrganization, updateOrganization)', () => {
-  it('createOrganization refuses tmp-x.com with CONFLICT, creates no org, and still takes tmpx.com', async () => {
+  it('createOrganization refuses tmp-x.com with the library refusal (UrnParseError), creates no org, and still takes tmpx.com', async () => {
     const owner = await holder('owner');
     const err = await failureOf(() => resolvers.Mutation.createOrganization({}, { name: 'X', urn: 'tmp-x.com' }, ctxFor(owner.id)));
-    expect(err?.extensions?.code).toBe('CONFLICT');
-    expect(err?.message).toBe('The name "tmp-x.com" is already taken.');
+    expectReservedPrefixRefusal(err, 'tmp-x.com');
     // An upper-case org root never reaches the pool: the existing lower-case rule refuses it first (the pool's own case
     // handling for an org mint is pinned above).
     expect(await failureOf(() => resolvers.Mutation.createOrganization({}, { name: 'X', urn: 'TMP-X.com' }, ctxFor(owner.id)))).not.toBeNull();
@@ -215,7 +221,7 @@ describe('#8946 the org doors (createOrganization, updateOrganization)', () => {
   it('updateOrganization refuses a rename to another tmp- root, and allows a rename away from tmp-old.com', async () => {
     const { owner, org } = await oldOrg();
     const err = await failureOf(() => resolvers.Mutation.updateOrganization({}, { ref: org.id, urn: 'tmp-new.com' }, ctxFor(owner.id)));
-    expect(err?.extensions?.code).toBe('CONFLICT');
+    expectReservedPrefixRefusal(err, 'tmp-new.com');
     expect((await db.organization.findUniqueOrThrow({ where: { id: org.id } })).urn).toBe('tmp-old.com');
 
     await resolvers.Mutation.updateOrganization({}, { ref: org.id, urn: 'plain.com' }, ctxFor(owner.id));
@@ -267,10 +273,11 @@ describe('#8946 a derived handle drops the stem rather than fail', () => {
 });
 
 describe('#8946 the bootstrap service user passes through the probe', () => {
-  it('refuses a tmp- handle as taken and creates nothing; a near miss is created', async () => {
+  it('refuses a tmp- handle and creates nothing; a near miss is created', async () => {
     const err = await failureOf(() => mintServiceUser(db, { handle: 'tmp-svc' }));
     expect(err).toBeInstanceOf(BootstrapTokenError);
-    expect(err!.message).toMatch(/already taken/);
+    // #8959: the strict handle check (`normalizeHandle`) now refuses the prefix before the pool probe is reached.
+    expect(err!.message).toMatch(/not a legal handle/);
     expect(await db.user.count()).toBe(0);
     expect(await principalCount('tmp-svc')).toBe(0);
     const ok = await mintServiceUser(db, { handle: 'tmpsvc' });

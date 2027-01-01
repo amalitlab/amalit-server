@@ -71,7 +71,7 @@
     "@aws-sdk/s3-request-presigner": "^3.1171.0",
     "@hadron-memory/access-control": "0.3.0",
     "@amalit/registry-client": "0.1.2",
-    "@amalit/urn-lib-js": "0.1.0",
+    "@amalit/urn-lib-js": "0.2.0",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.4.0",
     "@mozilla/readability": "^0.6.0",

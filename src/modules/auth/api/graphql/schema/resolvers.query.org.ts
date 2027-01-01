@@ -93,7 +93,10 @@ export const orgQueries = {
     user: async (_: unknown, { ref }: { ref: string }, ctx: AuthRequest) => {
       let id: string;
       try {
-        ({ id } = await resolveUserRef(ctx.db, ref));
+        // #8959 (QANX = no, Holger 2026-12-29): this lookup has always accepted a reference padded with white space, and urn-lib-js
+        // 0.2.0 refuses a URN that ends in it. The reference is caller input, never a stored value read back, so it is trimmed
+        // before the gate: a padded handle still resolves, as before the bump.
+        ({ id } = await resolveUserRef(ctx.db, ref.trim()));
       } catch (e) {
         // Genuine miss → null; malformed URN / unexpected errors propagate.
         if (!(e instanceof UserNotFoundError)) throw e;

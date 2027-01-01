@@ -21,8 +21,8 @@ importers:
         specifier: 0.1.2
         version: 0.1.2(vitest@4.1.0(@opentelemetry/api@1.9.1)(@types/node@22.19.15)(vite@8.0.0(@emnapi/core@1.9.0)(@emnapi/runtime@1.9.0)(@types/node@22.19.15)(esbuild@0.27.4)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.8.3)))
       '@amalit/urn-lib-js':
-        specifier: 0.1.0
-        version: 0.1.0
+        specifier: 0.2.0
+        version: 0.2.0
       '@apollo/server':
         specifier: ^5.5.2
         version: 5.5.2(graphql@16.13.1)
@@ -249,8 +249,8 @@ packages:
       vitest:
         optional: true
 
-  '@amalit/urn-lib-js@0.1.0':
-    resolution: {integrity: sha512-0SCobPBRzTpr13mZiwx5PwwREz+ddGsTYJ9O2MAp7PptytPCFoZo70TNP+Hw7Ttb8Shd8pB0xOTpESUPW6wKGA==}
+  '@amalit/urn-lib-js@0.2.0':
+    resolution: {integrity: sha512-SG2504YY2Ky2CYgWQYMsiuYQD4X2pWaT5eNB640c27kv1ZKL/l8W+lwjc9SeYO7nzDar24DfkQpeIL87W/w2ZQ==}
 
   '@apm-js-collab/code-transformer-bundler-plugins@0.7.2':
     resolution: {integrity: sha512-GvpKWDmzBFzbtVElU+tEDMDYyMY8SnMH4NNwwlUQioNHZvE6sSuHEqNkfU3iYhWL+/XO5Ej+MzhVJoqM10NYCQ==}
@@ -2619,7 +2619,7 @@ snapshots:
     optionalDependencies:
       vitest: 4.1.0(@opentelemetry/api@1.9.1)(@types/node@22.19.15)(vite@8.0.0(@emnapi/core@1.9.0)(@emnapi/runtime@1.9.0)(@types/node@22.19.15)(esbuild@0.27.4)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.8.3))
 
-  '@amalit/urn-lib-js@0.1.0': {}
+  '@amalit/urn-lib-js@0.2.0': {}
 
   '@apm-js-collab/code-transformer-bundler-plugins@0.7.2':
     dependencies:

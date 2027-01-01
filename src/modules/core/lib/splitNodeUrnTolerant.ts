@@ -32,6 +32,13 @@
 import { splitNodeUrn, UrnNotQualifiedError, type NodeLikeUrnParts } from '../../../shared/lib/urn.js';
 
 /**
+ * The trailing white space urn-lib-js 0.2.0 refuses (its `TRAILING_WHITE_SPACE_RE`, written out there because `\\s` misses
+ * U+0085): tab, line feed, U+000B, form feed, carriage return, space, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028,
+ * U+2029, U+202F, U+205F, U+3000, U+FEFF. A run of it, to the end of the text.
+ */
+const TRAILING_WHITE_SPACE = /[\t\n\u000B\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+$/;
+
+/**
  * Decompose a node URN, tolerating a corrupt stored loc that contains `#`.
  *
  * `corruptFragment` is set only on the recovery path — it tells a caller the
@@ -67,8 +74,14 @@ export function splitNodeUrnTolerant(
     // is a valid node URN — which is the corrupt-loc case and nothing else.
     // That property IS reachable, and is tested.
     if (!(err instanceof UrnNotQualifiedError) || hashIdx === -1) throw err;
-    const parts = splitNodeUrn(input.slice(0, hashIdx));
-    return { ...parts, loc: parts.loc + input.slice(hashIdx), corruptFragment: true };
+    // #8836 (urn-lib-js 0.2.0, urn-lib-js#80): the library refuses a URN whose LAST character is white space, and the text
+    // before the `#` ends in it when the stored loc is `foo #bar`. The retry splits the text without that trailing run and
+    // gives the run back to the loc, so `…:foo #bar` and `…:foo#bar` decompose as they did before the bump (QAGD = b: strict
+    // for new writes, tolerant for what is stored). Only the retry is tolerant: the first split above stays the library's.
+    const before = input.slice(0, hashIdx);
+    const trimmed = before.replace(TRAILING_WHITE_SPACE, '');
+    const parts = splitNodeUrn(trimmed);
+    return { ...parts, loc: parts.loc + before.slice(trimmed.length) + input.slice(hashIdx), corruptFragment: true };
   }
 }
 

@@ -14,6 +14,7 @@ import { randomBytes } from 'crypto';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/client.js';
 import { validateUserSlug, validateUserHandle, validateOrgSlug, formatUrn, UrnParseError } from '../../../shared/lib/urn.js';
 import { checkRootAvailable, ensureUserPrincipal, isTmpRoot, RootNameTakenError } from './principal/mintPrincipal.js';
+import { validateKeepingHeldTmp } from './principal/heldTmpRoot.js';
 import type { MintedRoot, RootClaim } from './registry/claimedRoot.js';
 // claimedRoot.ts imports this file (handleCandidates), so its functions are loaded on use, not at load (a static import is a cycle).
 const claimed = () => import('./registry/claimedRoot.js');
@@ -63,7 +64,9 @@ export async function userHandleRoot(
   const root = user.handle.toLowerCase();
   try {
     // The organization validator is the root policy without the dot-free registration rule new handles also pass.
-    validateOrgSlug(root);
+    // #8959: the handle is the user's own stored name, so a `tmp-` handle it holds is not refused for its prefix (the
+    // principal check below still decides whether the user holds it).
+    validateKeepingHeldTmp(validateOrgSlug, root, root);
   } catch (err) {
     if (err instanceof UrnParseError) return null;
     throw err;
@@ -77,13 +80,15 @@ export async function userHandleRoot(
  * it against the URN atom charset. **Throws** (`UrnParseError`) on an illegal
  * handle — use on user-facing setters where the caller should fix the input.
  */
-export function normalizeHandle(input: string): string {
+export function normalizeHandle(input: string, held?: string | null): string {
   const handle = input.trim().toLowerCase();
   // A module above may reserve a handle (`platform`: the team tag prefix); it throws its own refusal (`auth/needs.ts`).
   authNeeds.use('refuseReservedHandle')(handle);
   // #692: a NEW/changed handle must be dot-free (validateUserHandle) so it stays
   // charset-disjoint from a dotted org root in the shared principal pool.
-  validateUserHandle(handle); // throws on charset / reserved-word / dot violation
+  // #8959: `held` is the handle the caller holds now, read under the row lock. Passing it back unchanged is not a new claim,
+  // so a `tmp-` handle equal to it is not refused for its prefix (cor:urn:010:01); a different `tmp-` name still is.
+  validateKeepingHeldTmp(validateUserHandle, handle, held); // throws on charset / reserved-word / dot violation
   return handle;
 }
 

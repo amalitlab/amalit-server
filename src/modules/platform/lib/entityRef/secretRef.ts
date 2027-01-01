@@ -171,6 +171,13 @@ async function resolveSecretOwnerCandidates(
   return candidates;
 }
 
+/** A ref that starts with a scheme the server reads, in any letter case; and one whose scheme is already lower case. */
+const ANY_CASE_SCHEME = new RegExp(`^${ANY_SCHEME_PATTERN}:`, 'i');
+const LOWER_CASE_SCHEME = new RegExp(`^${ANY_SCHEME_PATTERN}:`);
+/** The scheme (`hrn`, `ama`, `urn`) of a SECRET URN in lower case, whatever case it came in; any other text is returned as it is. */
+const withLowerCaseScheme = (ref: string): string =>
+  ref.replace(new RegExp(`^${ANY_SCHEME_PATTERN}(?=:secret:)`, 'i'), (scheme) => scheme.toLowerCase());
+
 export async function resolveSecretRef(
   db: PrismaClient,
   ref: string,
@@ -182,7 +189,14 @@ export async function resolveSecretRef(
   }
 
   // Non-ID inputs MUST be fully-qualified URNs (spec 022).
-  assertFullyQualifiedUrn(ref, 'secret');
+  // #8534 (urn-lib-js 0.2.0, urn-lib-js#75): the library's gate refuses a scheme in any case but lower. The server reads a
+  // secret URN's scheme in any letter case (#7579), so the scheme of a secret URN is lower-cased here, before the gate;
+  // nothing else of the ref changes (the root and name keep their case, and the not-found answers echo the ref as sent).
+  // A ref whose scheme is in another case and whose type is not `secret` is the masked not-found it was before the bump
+  // (`parseSecretUrn`'s answer): the gate would now name it a malformed URN instead (#7579 pin).
+  const lowered = withLowerCaseScheme(ref);
+  if (lowered === ref && ANY_CASE_SCHEME.test(ref) && !LOWER_CASE_SCHEME.test(ref)) throw new SecretNotFoundError(ref);
+  assertFullyQualifiedUrn(lowered, 'secret');
   const parsed = parseSecretUrn(ref);
 
   if (parsed.kind === 'app') {

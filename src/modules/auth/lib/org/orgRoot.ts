@@ -1,5 +1,6 @@
 import { GraphQLError } from 'graphql';
 import { UrnParseError, validateOrgSlug } from '../../../../shared/lib/urn.js';
+import { validateKeepingHeldTmp } from '../principal/heldTmpRoot.js';
 
 /**
  * Validate a new or renamed org root (#1733, Holger's option (c), team chat
@@ -17,9 +18,11 @@ import { UrnParseError, validateOrgSlug } from '../../../../shared/lib/urn.js';
  * they never collide, and a root resolves to its principal by lookup, not by
  * its shape. No domain verification exists, so a dotted root means nothing.
  */
-export function validateOrgRoot(root: string): void {
+export function validateOrgRoot(root: string, held?: string | null): void {
   try {
-    validateOrgSlug(root);
+    // #8959: `held` is the root the organization holds now, read under its row lock; sending it back unchanged is not a new
+    // claim, so a `tmp-` root equal to it is not refused for its prefix. A different `tmp-` root still is (cor:urn:010:01).
+    validateKeepingHeldTmp(validateOrgSlug, root, held);
   } catch (e) {
     if (e instanceof UrnParseError && e.reason === 'root-id-shaped') {
       throw new GraphQLError(
