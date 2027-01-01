@@ -108,23 +108,28 @@ async function presentAll(db: PrismaClient, directory: Directory, serverId: stri
   return report;
 }
 
+/** `mismatch`: the new receipt does not say what the old one said. `replaced`: the row no longer holds the receipt that was sent. */
+export type Taken = 'stored' | 'mismatch' | 'replaced';
+
 /** Stores a new receipt only if it verifies and says what the old one said, about this server as holder. Exported for its tests. */
-export async function takeIssued(db: PrismaClient, directory: Directory, serverId: string, row: RegistryReceipt, receipt: string): Promise<boolean> {
+export async function takeIssued(db: PrismaClient, directory: Directory, serverId: string, row: RegistryReceipt, receipt: string): Promise<Taken> {
   try {
     const [next, old] = [await verifyReceipt(receipt, directory.registryKeys), decodeJwt(row.receipt)];
-    if (next.name !== old.name || next.kind !== old.kind || next.sub !== old.sub || next.holder.server !== serverId) return false;
-  } catch (error) {
-    if (codeOf(error) !== 'RECEIPT_INVALID') throw error;
-    return false;
+    if (next.name !== old.name || next.kind !== old.kind || next.sub !== old.sub || next.holder.server !== serverId) return 'mismatch';
+  } catch {
+    // Neither read can be trusted past a failure, and one bad receipt must not stop the ones after it.
+    return 'mismatch';
   }
-  await db.$transaction(async (tx) => {
-    // The row as it was sent, or nothing: a receipt replaced meanwhile is newer than this answer.
-    const now = await tx.registryReceipt.findUnique({ where: { principalId: row.principalId } });
-    if (now?.receipt !== row.receipt) return;
+  return db.$transaction(async (tx) => {
+    // The row as it was sent, or nothing: a receipt replaced meanwhile is newer than this answer. Locked, so that a link or a
+    // rename cannot commit between the read and the write.
+    const [now] = await tx.$queryRaw<Array<{ receipt: string }>>`
+      SELECT receipt FROM registry_receipts WHERE principal_id = ${row.principalId} FOR UPDATE`;
+    if (now?.receipt !== row.receipt) return 'replaced';
     await storeReceipt(tx, { principalId: row.principalId, receipt, hops: [], holderServer: serverId });
     await tx.registryReceipt.update({ where: { principalId: row.principalId }, data: { reissueStatus: 'issued' } });
+    return 'stored';
   });
-  return true;
 }
 
 async function collect(db: PrismaClient, directory: Directory, serverId: string, oldKid: string): Promise<ReissueReport> {
@@ -145,8 +150,9 @@ async function collect(db: PrismaClient, directory: Directory, serverId: string,
       // Until the operator has judged, the registry refuses each receipt under the old key for the phase alone.
       if (item?.status === 'refused' && 'code' in item && item.code === 'REISSUE_CLOSED') closed += 1;
       if (item?.status === 'issued') {
-        if (await takeIssued(db, directory, serverId, row, item.receipt)) report.issued += 1;
-        else {
+        const taken = await takeIssued(db, directory, serverId, row, item.receipt);
+        if (taken === 'stored') report.issued += 1;
+        else if (taken === 'mismatch') {
           report.mismatch += 1;
           log.error({ event: 'fed.reissue.mismatch', principalId: row.principalId });
         }

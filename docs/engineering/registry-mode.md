@@ -188,6 +188,11 @@ the new receipts and stores each one that names the same account with this serve
 A receipt still signed with the old key when the registry closes the run is marked `lost` (`registry_receipts.reissue_status`). The
 account keeps working here; it cannot be renamed or linked elsewhere. Ask Amalit.
 
+**Do not roll the server back while a reissue is open.** The version before this one has no `reissueWatch`: it presents and collects
+nothing, and a receipt not collected before the registry closes the run is `lost`. Roll forward again before the close.
+
+Until the operator has judged, each run sends every held receipt again (100 per call, every five minutes).
+
 While the stored receipt's key is neither `current` nor `verify_only`, a link answers `RECEIPT_REPLACED`. What to do depends on the
 account's home. An account here whose home is another server: the person links it again from that server, once it has its new
 receipt. An account whose home is this server: while the replacement runs, nothing (wait); where the receipt is `lost`, the person

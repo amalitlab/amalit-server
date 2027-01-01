@@ -12465,7 +12465,7 @@ model RegistryReceipt {
   hops         Json
   holderServer String   @map("holder_server")
   storedAt     DateTime @default(now()) @map("stored_at")
-  /// amalit-server#8938 — `noted`, `refused`, `review`, `issued` or `lost`; null outside a reissue.
+  /// amalit-server#8938 — `noted`, `refused`, `invalid` (the receipt failed the registry's check), `review`, `issued` or `lost`.
   reissueStatus String? @map("reissue_status")
 
   principal Principal @relation(fields: [principalId], references: [id], onDelete: Cascade)
