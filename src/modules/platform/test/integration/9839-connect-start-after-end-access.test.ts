@@ -17,6 +17,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { signJwt } from '../../../auth/auth/index.js';
 import { authorityAnchorDomain, lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
+import { issueConnectStart, getConnectProvider } from '../../integrations/mailboxConnect.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 const ENV_KEYS = ['BASE_URL', 'FRONTEND_URL', 'GMAIL_CLIENT_ID'] as const;
@@ -79,15 +80,21 @@ async function waitForAnchorWaiter(): Promise<void> {
  * Plays End access on the person: holds their anchor exclusively, raises the access number and deletes the unredeemed nonces,
  * and commits only once `during` (the start, begun with the old token) is waiting behind the anchor.
  */
-async function endAccessWhile(during: () => Promise<unknown>): Promise<unknown> {
+async function endAccessWhile(
+  during: () => Promise<unknown>,
+  /** What the ending transaction does to the person under the anchor; End access's own writes by default. */
+  act: (tx: Parameters<Parameters<typeof db.$transaction>[0]>[0]) => Promise<void> = async (tx) => {
+    await tx.$executeRaw`UPDATE users SET access_epoch = access_epoch + 1 WHERE id = ${adminId}`;
+    await tx.authHandoffCode.deleteMany({ where: { userId: adminId, redeemedAt: null } });
+  },
+): Promise<unknown> {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   let locked!: () => void;
   const held = new Promise<void>((resolve) => { locked = resolve; });
   const ending = db.$transaction(async (tx) => {
     await lockAuthorityAnchors(tx, [{ kind: 'user', id: adminId }], 'exclusive');
-    await tx.$executeRaw`UPDATE users SET access_epoch = access_epoch + 1 WHERE id = ${adminId}`;
-    await tx.authHandoffCode.deleteMany({ where: { userId: adminId, redeemedAt: null } });
+    await act(tx);
     locked();
     await gate;
   });
@@ -136,5 +143,81 @@ describe('amalit-server#9839: a connect start whose sign-in ended while it waite
     });
     expect(res.status).toBe(200);
     expect(await nonces()).toBe(1);
+  });
+});
+
+/**
+ * amalit-server#9909 (test pins for the hardening of #9850). Each pin fails against one mutant of `issueConnectStart` or of the REST judge
+ * (the mutant is named at the pin); none needs a source change.
+ */
+describe('amalit-server#9909: the start writes through its own transaction, under a shared anchor, and the REST judge skips an erased person', () => {
+  const cfg = () => getConnectProvider('gmail')!;
+
+  it('a start refused AFTER its writes leaves no flow row and no nonce: both are written through the transaction, not the pooled connection (LOCAL F1)', async () => {
+    // A trigger of the test database refuses the nonce's insert only inside the session that set the flag through `set_config(..., true)`
+    // (this transaction's). A flow row or a nonce written through `db` instead of `tx` is another session: the flag is not set there,
+    // so the write commits and outlives the refusal (mutant: `db.connectionFlow.create`, or the nonce with `db` in place of `tx`).
+    await db.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION pin9909_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF current_setting('pin9909.refuse', true) = '1' THEN RAISE EXCEPTION 'pin9909: refused after the writes'; END IF; RETURN NEW; END $$`);
+    await db.$executeRawUnsafe('CREATE TRIGGER pin9909 BEFORE INSERT ON auth_handoff_codes FOR EACH ROW EXECUTE FUNCTION pin9909_refuse()');
+    try {
+      const args = { userId: adminId, roles: ['READER' as const], orgId, redirect: '/', origin: 'graphql' as const };
+      await expect(issueConnectStart(cfg(), {
+        ...args,
+        judgeCaller: async (tx) => { await tx.$executeRaw`SELECT set_config('pin9909.refuse', '1', true)`; },
+      })).rejects.toThrow(/pin9909/);
+      expect(await flows()).toBe(0);
+      expect(await nonces()).toBe(0);
+      // Control: without the flag the same start commits both, so the trigger is not what made the first one leave nothing.
+      await issueConnectStart(cfg(), { ...args, judgeCaller: async () => {} });
+      expect(await flows()).toBe(1);
+      expect(await nonces()).toBe(1);
+    } finally {
+      await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS pin9909 ON auth_handoff_codes');
+      await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS pin9909_refuse()');
+    }
+  });
+
+  it('the start holds the person\'s anchor SHARED while it judges and writes: another shared holder gets in, an exclusive one waits (LOCAL F2)', async () => {
+    // Beyond "a lock exists" (mutants: the anchor taken exclusive, so a second start of the person would queue behind the first; or not taken,
+    // so End access would not wait for the start). While the start sits in its judge, inside the transaction that holds the anchor,
+    // a second transaction asks for it with a short lock timeout.
+    let inside!: () => void;
+    const entered = new Promise<void>((resolve) => { inside = resolve; });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const start = issueConnectStart(cfg(), {
+      userId: adminId, roles: ['READER'], orgId, redirect: '/', origin: 'portal',
+      judgeCaller: async () => { inside(); await gate; },
+    });
+    try {
+      await entered;
+      await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL lock_timeout = '1500ms'`;
+        await lockAuthorityAnchors(tx, [{ kind: 'user', id: adminId }], 'shared');
+      });
+      await expect(db.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL lock_timeout = '400ms'`;
+        await lockAuthorityAnchors(tx, [{ kind: 'user', id: adminId }], 'exclusive');
+      })).rejects.toThrow(/lock timeout|55P03/);
+    } finally {
+      release();
+    }
+    await start;
+  });
+
+  it('REST: a person erased while the start waits (the number unchanged) is the bad-token 401 and no nonce exists (LOCAL F3; mutant: the judge without `deletedAt: null`)', async () => {
+    const jwt = await signJwt({ sub: adminId, roles: ['READER'] });
+    const res = (await endAccessWhile(() => fetch(`${baseUrl}/auth/gmail/start`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${jwt}` },
+      body: JSON.stringify({ orgId, redirect: '/' }),
+    }), async (tx) => {
+      // Only the erasure: the access number is left as the token has it, so `signInTokenEnded` alone would let the start through.
+      await tx.$executeRaw`UPDATE users SET deleted_at = now() WHERE id = ${adminId}`;
+    })) as Response;
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: 'Invalid or expired token' });
+    expect(await nonces()).toBe(0);
   });
 });
