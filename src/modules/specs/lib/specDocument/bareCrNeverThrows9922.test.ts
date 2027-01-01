@@ -1,7 +1,7 @@
 /**
  * #9922 (cor:spc:030:02 (b)): the body-end pass never throws on a body with a bare CR. A line the list-marker test takes for an item line
- * but the marker regex does not match (`.` does not match `\r`, so a bare CR splits the line another way) is not an item line for that
- * reading; the pass goes on as for any other body. The CR stays in the text, and a second call on the output changes nothing (Victor's answer,
+ * but the marker regex does not match (`.` does not match `\r`, so a bare CR splits the line another way) gives the walk no answer; the body then stays as
+ * written, so no reader loses an anchor it keeps there. The CR stays in the text, and a second call on the output changes nothing (Victor's answer,
  * amalit-server#9922, comment 8271672431). The pass and its reference copy are held to the same rows.
  */
 import { describe, expect, it } from 'vitest';
@@ -24,13 +24,16 @@ const ROWS: ReadonlyArray<[label: string, body: string]> = [
 
 describe.each([['the pass', pass], ['its reference copy', reference]] as const)('#9922 %s', (_name, run) => {
   it.each(ROWS)('%s: the first call and the second call on its output do not throw, and the second changes nothing', (_label, body) => {
+    let noCloser = 0;
     let first = '';
-    expect(() => { first = run(body, NOBODY); }).not.toThrow();
+    expect(() => { first = run(body, () => { noCloser += 1; }); }).not.toThrow();
     let second = '';
     expect(() => { second = run(first, NOBODY); }).not.toThrow();
     expect(second).toBe(first);
-    // The CR stays in the text: the server never turns it into a line end.
-    expect(first.includes('\r')).toBe(true);
+    // The walk cannot read the marker line, so no closer is one it can stand behind: the body stays as written (the CR in it too, never turned into
+    // a line end), and the lint, which takes this as "no closer", reports it.
+    expect(first).toBe(body);
+    expect(noCloser).toBeGreaterThan(0);
     // No reader that keeps the anchor on the body as written loses it on the output.
     const before = losers(body);
     expect(losers(first).filter((r) => !before.includes(r))).toEqual([]);
