@@ -80,8 +80,9 @@ const BLOCKS: readonly Block[] = [
     'createAgentTask', 'createAgentTasks', 'createSecret', 'deleteSecret', 'recordAppAction', 'setAppPiiAccessList',
     'setAppSecurityReviewers', 'setSecretProtected', 'updateSecret', 'withdrawSecretChangeRequest',
   ]],
+  // #8935: the registry's own limit of 60 suspends an hour per server is the control (and the caller is a platform admin on a fresh sign-in).
   ['elsewhere', null, 'Mutation', [
-    'joinWaitingList', 'sendContactMessage',
+    'joinWaitingList', 'sendContactMessage', 'suspendIdentity', 'unsuspendIdentity',
   ]],
   ['elsewhere', null, 'Query', [
     'invitation',
@@ -238,9 +239,9 @@ const BLOCKS: readonly Block[] = [
     'setReviewSchedule', 'setSaturationAlarmWakeRoles', 'setTeamPause', 'setTeamStopSignal', 'setUserApiKeyHidden',
     'setWorkerAvailability', 'setWorkerBootPrompt', 'setWorkerLeaveAlone', 'setWorkerLifecycle',
     'setWorkerOpenTaskLimit', 'setWorkerReportsTo', 'setWorkerWakeSettings', 'softDeleteAsset', 'startAgentSession',
-    'startAgentTask', 'startChat', 'startSession', 'stopImpersonation', 'subscribeWorker', 'suspendIdentity', 'takeSessionCheckpoint',
+    'startAgentTask', 'startChat', 'startSession', 'stopImpersonation', 'subscribeWorker', 'takeSessionCheckpoint',
     'transferMemoryOwnership', 'triggerAppRun', 'unassignHostWorker', 'uninstallAgentFromApp', 'uninstallApp',
-    'unlinkGithubApp', 'unlockNodeRoleRule', 'unsubscribeWorker', 'unsuspendIdentity', 'updateAgent', 'updateAgentMemoryRole',
+    'unlinkGithubApp', 'unlockNodeRoleRule', 'unsubscribeWorker', 'updateAgent', 'updateAgentMemoryRole',
     'updateAgentSchedule', 'updateAgentTask', 'updateAgentTeamHost', 'updateAgentTickerTemplate',
     'updateAiServiceConfig', 'updateApp', 'updateChannel', 'updateChannelMember', 'updateChatTitle',
     'updateDashboardWidgetPreset', 'updateEdge', 'updateHomeAssistantInstance', 'updateMcpServer', 'updateMemory',
