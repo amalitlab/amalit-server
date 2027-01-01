@@ -16,12 +16,18 @@ export const FEED_PAGE = 1000;
  * never issued or was lost). A full page is followed by another request. Otherwise, only after every change in the answer has been applied, the
  * cursor is set to that answer's `last` if it is higher, and the pull stops. If applying a change fails the cursor stays at the last one
  * applied; the cursor never moves down. Throws when the registry cannot be reached.
+ *
+ * With `signal` (amalit-server#10020: the pull after a suspend, under a time limit), aborting it ends the request on the wire, an answer
+ * that still arrives is not applied, and no further page is asked for; a change already applied stays applied, and the rest is the next pull's or the push's.
  */
-export async function pullFeed(db: PrismaClient): Promise<void> {
+export async function pullFeed(db: PrismaClient, opts: { signal?: AbortSignal } = {}): Promise<void> {
   await ensureFeedCursor(db);
   for (;;) {
+    opts.signal?.throwIfAborted();
     const cursor = Number((await readRegistryState(db))?.feedCursor ?? 0);
-    const answer = await callRegistry((c) => c.changes(cursor));
+    const answer = await callRegistry((c) => c.changes(cursor), { signal: opts.signal });
+    // An answer that arrives after the abort is not applied: the caller has given up on this pull.
+    opts.signal?.throwIfAborted();
     const changes = answer.changes ?? [];
     await applyChanges(db, changes);
     // The word counts as heard only once the answer is applied: a pull whose apply fails must leave the feed silent, so the next check pulls again.
