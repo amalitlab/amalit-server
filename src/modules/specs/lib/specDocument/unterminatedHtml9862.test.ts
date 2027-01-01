@@ -117,6 +117,23 @@ describe('#9862 (2, F5) the outer quote\'s open fence across the item line', () 
     expect(losers(neutraliseBodyEnd(body, quiet))).toEqual([]);
   });
 
+  // BLIND delta F1 (Beckett): a paragraph line that only looks like a marker (no space after it) is not the item's marker.
+  it.each<[string, string]>([
+    ['bold text', '**Note:**'], ['emphasis', '*emphasis*'], ['a negative number', '-5'], ['a decimal', '2.5 x'], ['a plus sign', '+x'],
+  ])('a line that only looks like a marker does not stand for the item: %s', (_name, line) => {
+    const body = `> - x\n>   ${line}\n>   > q\n>   \`\`\`\n> <!--`;
+    expect(losers(body)).toEqual(all);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(`> - x\n>   ${line}\n>   > q\n>   \`\`\`\n> &lt;!--`);
+    expect(referencePass(body, quiet)).toBe(neutraliseBodyEnd(body, quiet));
+    expect(losers(neutraliseBodyEnd(body, quiet))).toEqual([]);
+  });
+
+  it('a tab after the marker is counted as the readers count it (the item\'s content column)', () => {
+    const body = '> -\tx\n>     > q\n>     ```\n> <!--';
+    expect(neutraliseBodyEnd(body, quiet)).toBe(referencePass(body, quiet));
+    expect(losers(neutraliseBodyEnd(body, quiet))).toEqual([]);
+  });
+
   it('the plain item fence of #9816 is unchanged', () => {
     const body = '> - i\n>   ```\n> <!--';
     expect(neutraliseBodyEnd(body, quiet)).toBe('> - i\n>   ```\n> &lt;!--');

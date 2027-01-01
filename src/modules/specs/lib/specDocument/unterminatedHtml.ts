@@ -2616,17 +2616,18 @@ function itemEndedBeforeFence(body: string, hit: number): boolean {
   let width = 0; // the item's content column
   for (let j = lines.length - 1; j >= 0; j -= 1) {
     const m = BARE_ITEM_START.exec(lines[j]!);
-    if (m !== null) { marker = j; width = m[1]!.length + m[2]!.length + (m[3]!.length >= 1 && m[3]!.length <= 4 ? m[3]!.length : 1); break; }
+    if (m !== null) { marker = j; const start = m[1]!.length + m[2]!.length; let col = start; for (const c of m[3] ?? '') col += c === '\t' ? 4 - (col % 4) : 1; const gap = col - start; width = start + (gap >= 1 && gap <= 4 ? gap : 1); break; }
   }
   if (marker < 0) return false;
   for (let j = marker + 1; j < lines.length; j += 1) {
-    const indent = /^[ \t]*/.exec(lines[j]!)![0].replace(/\t/g, '    ').length;
+    let indent = 0;
+    for (const c of /^[ \t]*/.exec(lines[j]!)![0]) indent += c === '\t' ? 4 - (indent % 4) : 1;
     if (indent >= width) { if (INDENTED_FENCE.test(lines[j]!)) return false; continue; } // a line indented to the item's content is the item's: its own quote does not end it
     if (QUOTE_LINE.test(lines[j]!)) return true;
   }
   return false;
 }
-const BARE_ITEM_START = /^( {0,3})([-+*]|\d{1,9}[.)])([ \t]*)(?=[^ \t]|$)/;
+const BARE_ITEM_START = /^( {0,3})([-+*]|\d{1,9}[.)])(?:([ \t]+)|$)/;
 const INDENTED_FENCE = /^[ \t]+(?:`{3}|~{3})/;
 /** #9862 (F3) — a run of one container: per line, how many characters of its marker or indent come off. `itemQuote` for a list item that opens with a quote. */
 type ContainerRun = number[] & { itemQuote?: true };
