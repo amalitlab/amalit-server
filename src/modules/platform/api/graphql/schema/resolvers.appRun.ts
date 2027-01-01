@@ -10,6 +10,7 @@ import { GraphQLError } from 'graphql';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 // Spec 049 Phase 3b — a trigger's scopeRef, gated and resolved in the App's context.
 import { resolveScopeForTrigger } from '../../../../core/lib/scopes.js';
+import { memoryAtStoredAddress } from '../../../../core/lib/entityRef/storedMemoryAddress.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { bootPromptRefusal } from '../../../lib/bootPrompt/refusal.js';
 import {
@@ -654,10 +655,12 @@ export async function assertManualRunAllowed(
   // memory the same way appRunDeps.loadEntry does (raw + canonical URN forms).
   const { memoryUrn } = splitNodeUrn(input.entryNodeUrn);
   const normalized = normalizeUrnForLookup(memoryUrn);
+  // #9897: an entry address kept from before a rename names its memory through the alias map (the live address first); the owner check below is
+  // made on the memory it leads to, so a renamed memory of another owner is refused here as a live one is, not left to the run.
   const entryMem = await ctx.db.memory.findFirst({
     where: { OR: [{ urn: normalized }, { urn: legacyMemoryUrnToCanonical(normalized) }] },
     select: { organizationId: true, ownerUserId: true },
-  });
+  }) ?? await memoryAtStoredAddress(ctx.db, memoryUrn);
   // #5077 (F3a-2): a person's App takes its entry from a memory that person owns (`isOwnedBy`: two persons' memories both
   // have a null organization, so never `!==` on it), refused with mint's own ENTRY_NOT_IN_ORG before any write. An
   // organization's App keeps main's comparison and refusal.

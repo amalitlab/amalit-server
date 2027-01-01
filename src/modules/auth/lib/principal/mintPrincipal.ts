@@ -24,7 +24,7 @@ import { authNeeds } from '../../needs.js';
  * condition on #9653). Only `forRootMove` may mint it, and the move script, its one caller, has no move to make since
  * #9653. The seeds and the bootstrap never create an organization through these doors.
  */
-const CURRENT_ROOTS_OF_MOVES: ReadonlySet<string> = new Set(FORMER_ORG_ROOTS.values());
+const READ_AS_ROOTS: ReadonlySet<string> = new Set(FORMER_ORG_ROOTS.values());
 // (A test pins this set to the platform's one root: the rename rule below reads it as "the platform's root".)
 
 /**
@@ -46,7 +46,7 @@ const PLATFORM_RENAME_TARGET = 'amalit.ai';
 
 /**
  * The platform organization's own rename (amalit-server#9896, the gate's ruling): allowed iff the organization being renamed holds,
- * as STORED, exactly the current root of a former root (the platform's root, {@link CURRENT_ROOTS_OF_MOVES}) and the new name is
+ * as STORED, exactly the current root of a former root (the platform's root, {@link READ_AS_ROOTS}) and the new name is
  * exactly {@link PLATFORM_RENAME_TARGET}. The stored row is read here, inside the caller's transaction, whose caller holds the
  * row's lock (`renameOrganizationRootInTx`'s callers take it, and it is the only caller that passes the id: a test pins that): no flag,
  * role, setting or caller property decides it, and an organization that is not that one (a platform admin
@@ -57,7 +57,7 @@ async function isPlatformOwnRename(db: PrincipalDb, kind: PrincipalKind, name: s
   if (db.organization === undefined) return false;
   const org = await db.organization.findUnique({ where: { id: organizationId }, select: { urn: true, deletedAt: true } });
   // A soft-deleted organization renames to nothing: its row is not the platform's.
-  return org !== null && org.deletedAt === null && CURRENT_ROOTS_OF_MOVES.has(org.urn);
+  return org !== null && org.deletedAt === null && READ_AS_ROOTS.has(org.urn);
 }
 
 /** Root names reserved for the platform — cannot be minted by a user or org. */
@@ -261,7 +261,7 @@ export async function checkRootAvailable(db: PrincipalDb, name: string): Promise
   // and the mint must agree, or an availability check would green-light a mint
   // that then refuses.
   if (!isValidStoredRootName(lower)) return 'invalid';
-  if (isLocallyReservedRoot(lower) || CURRENT_ROOTS_OF_MOVES.has(lower)) return 'taken';
+  if (isLocallyReservedRoot(lower) || READ_AS_ROOTS.has(lower)) return 'taken';
   // #9896: the probe is a claim probe, so an amalit.* root answers 'taken', the word of a held name (never one that says reserved). That
   // includes `amalit.ai` while the platform organization's own rename may still mint it: the rename is judged in `mintUnder`, not here.
   if (isAmalitRoot(lower)) return 'taken';
@@ -296,7 +296,7 @@ async function mintUnder(
   if (!isValidStoredRootName(name)) throw new RootNameInvalidError(name);
   if (isLocallyReservedRoot(name)) throw new RootNameTakenError(name);
   // #8229: the current root of a former root is minted by the move script alone (`rootMove`), which no other door may.
-  if (CURRENT_ROOTS_OF_MOVES.has(name) && policy !== 'rootMove') throw new RootNameTakenError(name);
+  if (READ_AS_ROOTS.has(name) && policy !== 'rootMove') throw new RootNameTakenError(name);
   // #8946: a claim of a `tmp-` root is refused with the same typed error as a reserved word, on the lower-cased name, so
   // the probe and the mint agree. A name the entity already holds (`held`) is only being recorded and passes.
   if ((policy === 'claim' || policy === 'rootMove') && isTmpRoot(name)) throw new RootNameTakenError(name);

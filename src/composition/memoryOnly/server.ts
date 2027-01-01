@@ -52,6 +52,7 @@ import { assertRateReadiness, checkRateConfiguration, startServerRateMemoryCount
 import { recordInstalledModules } from '../../modules/auth/lib/installedModules.js';
 import { loadOwnerDefaultLimits } from '../../modules/auth/lib/ownerLimits/defaults.js';
 import { impersonationReadOnlyPlugin } from '../../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
+import { readOnlyKeyPlugin } from '../../modules/auth/api/graphql/readOnlyKeyPlugin.js';
 import { staleSessionHeaderPlugin } from '../../modules/auth/api/graphql/staleSessionHeaderPlugin.js';
 import { signedOutRefDoorsPlugin } from '../../modules/auth/api/graphql/signedOutRefDoorsPlugin.js';
 import { billingOnlyPlugin } from '../../modules/auth/api/graphql/billingOnlyPlugin.js';
@@ -148,7 +149,7 @@ export async function createMemoryOnlyServer({ readiness }: { readiness?: Readin
   const graphqlFrame: GraphqlFrame = {
     admission,
     urnTextBudget,
-    plugins: () => [sentryApolloPlugin, impersonationReadOnlyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission, tables), memoryPressurePlugin(), requestTelemetryPlugin],
+    plugins: () => [sentryApolloPlugin, impersonationReadOnlyPlugin, readOnlyKeyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission, tables), memoryPressurePlugin(), requestTelemetryPlugin],
     sessionStep: memoryOnlySessionStep,
   };
   // QUA A: the module endpoints only, never the whole-schema path.

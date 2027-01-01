@@ -41,14 +41,24 @@ describe('#7708 the crossed closer reaches only where the item reading needs it'
     ['an item fence ended by a type 6 block line, then a closer with a tilde', '- i\n  ```\n</div>\n ````~\n~~~js', []],
     ['an ordered item fence, a type 6 block, a closer with a tab', '1. i\n   ```\n</div>\n<div>\n`````\t\n1. i\n   ```\n~~~', []],
     ['an item fence ended by a textarea line, then a closer with a tab', '- i\n  ```\n</textarea>\n~~~\n `````\t\n~~~', []],
-    // Marked holds the last fence inside the item: the crossed lines' column-0 run would end the item and open a fence that takes the anchor.
-    ['marked closes on the tilde closer and holds the last fence in the item', '```\n `````~\n- b\n   ~~~', ['commonmark', 'markdownIt']],
-    ['the same with a longer opener and a two-space fence', '```` \n `````~\n- b\n  ~~~', ['commonmark', 'markdownIt']],
     ['an ordered item fence under a tab closer, marked alone losing it', '~~~js\n ~~~~\t\n1. i\n   ```\np\n  ~~~\n~~~', ['marked']],
   ])('%s', (_name, body, lost) => {
     expect(losers(body)).toEqual(lost);
     const out = neutraliseBodyEnd(body, quiet);
     expect(out).toBe(body);
     expect(losers(out)).toEqual(lost);
+  });
+
+  // Marked holds the last fence inside the item: the crossed lines' column-0 run would end the item and open a fence that takes the anchor. #9682: CommonMark and
+  // markdown-it hold the first fence open and marked holds none at the top level (only G), so `Gx`, then `G` keeps the anchor in all three; these came back as written until then.
+  it.each<[string, string, string]>([
+    ['marked closes on the tilde closer and holds the last fence in the item', '```\n `````~\n- b\n   ~~~', '\n```x\n```'],
+    ['the same with a longer opener and a two-space fence', '```` \n `````~\n- b\n  ~~~', '\n````x\n````'],
+  ])('#9682: %s', (_name, body, append) => {
+    expect(losers(body)).toEqual(['commonmark', 'markdownIt']);
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out).toBe(`${body}${append}`);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out, quiet)).toBe(out);
   });
 });

@@ -733,6 +733,38 @@ async function isPrivateQuestionMemory(db: Pick<Tx, 'memory'>, memoryId: string)
 }
 
 /**
+ * #9739 (c): the member whose private questions the memory holds, or null for any other memory, read once per memory and request:
+ * a page of questions reads each memory once, not once per question, and the next request reads it again. Keyed by the
+ * request's context object, which GraphQL and MCP build anew per request (as `memoryReadCache`). Read-only surfaces only (the
+ * `private` field and a log's shown deciders); a write judges the place inside its own transaction.
+ */
+const privateMemberReads = new WeakMap<object, Map<string, Promise<string | null>>>();
+function privateQuestionMemberOf(ctx: ContextBase, memoryId: string): Promise<string | null> {
+  let reads = privateMemberReads.get(ctx);
+  if (!reads) { reads = new Map(); privateMemberReads.set(ctx, reads); }
+  let read = reads.get(memoryId);
+  if (!read) {
+    // A personal memory always has its user (chk_personal_visibility_user), so null here means "not a private place".
+    read = ctx.db.memory.findUnique({ where: { id: memoryId }, select: { class: true, appMemberHolding: true, appId: true, userId: true } })
+      .then((memory) => (memory && isPrivateQuestionPlace(memory) ? memory.userId : null));
+    reads.set(memoryId, read);
+    // A rejection is not an answer: drop it so a one-shot fault is not replayed for the rest of the request (as isMemoryReadableCached).
+    read.catch(() => { if (reads?.get(memoryId) === read) reads.delete(memoryId); });
+  }
+  return read;
+}
+
+/**
+ * #9739 (a), cor:dmo:140:05: a private log shows its member alone as its default deciders; any other log, the App's one list when
+ * it has one, else its own (#9576). Only what the log shows: who may answer is judged by the answer check, unchanged.
+ */
+async function shownDefaultDeciders(ctx: ContextBase, v: QuestionLogView): Promise<string[]> {
+  const member = await privateQuestionMemberOf(ctx, v.row.memoryId);
+  if (member) return [member];
+  return effectiveDefaultDeciders(await appDefaultDecidersOfMemory(ctx.db, v.row.memoryId), v.data.defaultDeciders);
+}
+
+/**
  * #9576 (cor:dmo:140:05; Holger's QAQA to QAQC): the ONE check for addressing a question to a member, run by `askQuestion`, which
  * GraphQL, MCP, the CLI's `--assignee` and the portal all call. Refused, each with its own code and a message that names nobody:
  * a question that grants an authorization, for a member who is not a default decider (a standing rule, Holger's QAQW a: only the
@@ -844,11 +876,16 @@ async function createFirstLogOfApp(
   // this row) commits before this or after it, and the read below refuses an uninstalled App. A demotion that finished before this ask
   // is seen by the owners read; one that runs at the same moment may go either way, and no fence is claimed for it (item 5, Victor's
   // ruling on cor:dmo:140:01: the list is the owners as the first ask finds them, and a later demotion does not edit it). Every other
-  // holder takes FOR SHARE (`holdAppOwnerRow`) or FOR UPDATE, and both conflict with FOR NO KEY UPDATE, so the fence against them is
-  // the one FOR UPDATE gave. It is not FOR UPDATE because that also conflicts with FOR KEY SHARE, which every insert of a row with a
-  // foreign key to `apps` holds to commit: a first ask would wait behind those inserts and block them. FOR NO KEY UPDATE leaves them
-  // alone (the key of the row does not change; `app.update` below takes this same lock, so there is no upgrade). None of the holders
-  // (FOR SHARE, FOR UPDATE, the FK inserts' FOR KEY SHARE) takes a row lock after this one that this transaction holds, so no cycle.
+  // holder of the App row conflicts with FOR NO KEY UPDATE, so the fence against them is the one FOR UPDATE gave: the FOR SHARE holders
+  // (`holdAppOwnerRow`), the FOR UPDATE holders (an uninstall, `setAppQuestionDeciders`), and the other FOR NO KEY UPDATE holders
+  // (`workerName.ts`, `resolvers.helpers.agentInstall.ts` twice, `grants/agentInstallDeparture.ts`). It is not FOR UPDATE because that also
+  // conflicts with FOR KEY SHARE, which every insert of a row with a foreign key to `apps` holds to commit: a first ask would wait behind
+  // those inserts and block them. FOR NO KEY UPDATE leaves them alone (the key of the row does not change; `app.update` below takes this
+  // same lock, so there is no upgrade), which has a price: an insert of an owner or a member (an `app_members` row) is not ordered
+  // against this ask's owners read, as a demotion is not (above): the list is the owners as the ask finds them. The question for a cycle
+  // is the reverse of "who waits for the ask": an insert that no longer waits for this ask (its FOR KEY SHARE does not conflict), and
+  // then takes a conflicting FOR SHARE or FOR UPDATE on this same App row while this ask waits on that insert's transaction. The review
+  // of #9866 found no such path in this ask's lock set (the seat's finding, read from the code, not a proof).
   await tx.$queryRaw`SELECT 1 FROM apps WHERE id = ${home.appId} FOR NO KEY UPDATE`;
   const app = await tx.app.findFirst({
     where: { id: home.appId, deletedAt: null, uninstalledAt: null },
@@ -3019,7 +3056,7 @@ export const questionFieldResolvers = {
       // #9642: the asker of a private question reads the question, never the node behind it (the memory's read gate decides that).
       (await isMemoryReadableCached(ctx, v.row.memoryId)) ? ctx.db.node.findUnique({ where: { id: v.row.id } }) : null,
     /** #9642: asked privately of one member, in their personal memory in the App. */
-    private: (v: QuestionView, _: unknown, ctx: Context) => isPrivateQuestionMemory(ctx.db, v.row.memoryId),
+    private: async (v: QuestionView, _: unknown, ctx: Context) => (await privateQuestionMemberOf(ctx, v.row.memoryId)) != null,
   },
   AppQuestionDeciders: {
     appId: (v: AppQuestionDecidersView) => v.appId,
@@ -3036,10 +3073,10 @@ export const questionFieldResolvers = {
     prefix: (v: QuestionLogView) => v.data.prefix,
     lastCode: (v: QuestionLogView) => v.data.lastCode,
     revSeq: (v: QuestionLogView) => v.row.revSeq,
-    // #9576: the App's one list when it has one, else the log's own.
-    defaultDeciderIds: async (v: QuestionLogView, _: unknown, ctx: Context) => effectiveDefaultDeciders(await appDefaultDecidersOfMemory(ctx.db, v.row.memoryId), v.data.defaultDeciders),
+    // #9576: the App's one list when it has one, else the log's own; #9739 (a): a private log, its member alone.
+    defaultDeciderIds: (v: QuestionLogView, _: unknown, ctx: Context) => shownDefaultDeciders(ctx, v),
     eligibleDeciderIds: (v: QuestionLogView) => v.data.eligibleDeciders,
-    defaultDeciders: async (v: QuestionLogView, _: unknown, ctx: Context) => users(ctx, effectiveDefaultDeciders(await appDefaultDecidersOfMemory(ctx.db, v.row.memoryId), v.data.defaultDeciders)),
+    defaultDeciders: async (v: QuestionLogView, _: unknown, ctx: Context) => users(ctx, await shownDefaultDeciders(ctx, v)),
     eligibleDeciders: (v: QuestionLogView, _: unknown, ctx: Context) => users(ctx, v.data.eligibleDeciders),
     identityMerges: (v: QuestionLogView, _: unknown, ctx: Context) => identityMergesOf(ctx, v.data),
     purges: (v: QuestionLogView, _: unknown, ctx: Context) => Promise.all(v.data.purges.map(async (p) => ({

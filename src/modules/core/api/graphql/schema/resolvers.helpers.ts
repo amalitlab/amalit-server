@@ -916,7 +916,8 @@ export async function canReadMemoryRecord(
     // #9041 (QGV = A): a user's session of App B does not reach the person's own personal or private memory of App A.
     if (await outsideSessionApp(ctx, memory)) return false;
     if (isStrictOwner(ctx, memory.userId)) return true;
-    if (memory.class === 'personal' && (await (batch
+    // #9906: the rule names a private row only for the App key that reads private memory (its own live conditions), so both classes ask it.
+    if ((memory.class === 'personal' || memory.class === 'private') && (await (batch
       ? (batch.personalAppKeyIds ??= memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx }))
       : memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx, onlyId: memory.id }))).includes(memory.id)) return true;
     // No `as never`: the cast is what let a caller omit the fields this reads.

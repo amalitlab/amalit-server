@@ -105,6 +105,19 @@ describe('#8229, #9653 a ref under the root or the former root names the same en
     }
   });
 
+  // #9926 (security read of #9893): the refusal an outsider (no membership, no role) gets does not depend on the root the ref is spelled with.
+  it('an outsider gets the same refusal under the former root as under the root', async () => {
+    const outsider = await db.user.create({ data: { githubId: 9926, githubUsername: 'root-outsider' } });
+    const asOutsider = (): AuthContext => ({ userId: outsider.id, roles: [], clientId: `user:${outsider.id}`, workerCredential: null });
+    const refused = async (root: string) => {
+      const text = await createTestableMcpServer(asOutsider()).callToolText('amalit_get_node', { urn: `hrn:node:${root}:${slug()}:tasks:go` });
+      return text.split(root).join('<root>');
+    };
+    const underRoot = await refused(NEW);
+    expect(underRoot).not.toContain('Body of Go');
+    expect(await refused(OLD)).toBe(underRoot);
+  });
+
   it('an unrelated root still names nothing', async () => {
     await expect(resolveOrgRef(db, 'hadronmemory.community')).rejects.toThrow();
     await expect(resolveMemoryRef(db, `other.example:${slug()}`)).rejects.toThrow();
