@@ -1054,9 +1054,9 @@ const BLANK_REST = /[ \t]*\r?(?=\n|$)/y;
  * item's continuation line in the item, as the readers do. Everywhere else the walk keeps its older reading, which other pins rely on.
  */
 let itemContinuationFences = false;
-/** #9919: a line that is a tag and nothing else, with nothing after its `>` (`</x> ` and `<?x?> y` are no refused line: marked's rule ends at the `>`). Marked's `lheading` refuses a heading whose text holds one. A declaration and a processing instruction are {@link DECLARATION_OR_PI_LINE}; a comment (already right), a CDATA section, a tag that does not start the line and the raw-text tags (`script`, `style`, `pre`, `textarea`: their own rules read them) are not. */
+/** #9919 (tags), #9954 (declarations and instructions, below): a line that is a tag and nothing else, with nothing after its `>` (`</x> ` and `<?x?> y` are no refused line: marked's rule ends at the `>`). Marked's `lheading` refuses a heading whose text holds one. A declaration and a processing instruction are {@link DECLARATION_OR_PI_LINE}; a comment (already right), a CDATA section, a tag that does not start the line and the raw-text tags (`script`, `style`, `pre`, `textarea`: their own rules read them) are not. */
 const TAG_ONLY_LINE = /^ {0,3}<\/?(?!(?:script|style|pre|textarea)[\s/>])[A-Za-z][A-Za-z0-9-]*(?:[ \t][^\n>]*)?\/?>$/;
-/** #9954: a declaration or a processing-instruction line, counted only below a paragraph line (as the first line of a block it is raw HTML of its own). */
+/** #9954: a declaration or a processing-instruction line (`<?x?>`: a `<?x>` line is no instruction in CommonMark and stays with its own reading), nothing after its `>` (spaces and tabs after it are not taken: marked's rule ends at the `>`), counted only below a paragraph line (as the first line of a block it is raw HTML of its own). */
 const DECLARATION_OR_PI_LINE = /^ {0,3}(?:<![A-Za-z][^\n>]*>|<\?[^\n>]*\?>)$/;
 /** #9919: the refused-paragraph reading of a `=` line is on; the closing pass turns it off for one read, to see whether a body is hidden only through it. */
 let equalsGateOn = true;

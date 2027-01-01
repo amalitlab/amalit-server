@@ -73,11 +73,49 @@ describe('#9954 a declaration or a processing-instruction line above a = line', 
     SAME.push(['a processing instruction with text after it', L('p', '<?x?> y', '===', '</x>', '```x'), '\n```~\n```']);
     SAME.push(['a declaration with text after it', L('p', '<!DOCTYPE x> y', '===', '</x>', '```x'), '\n```~\n```']);
     // The line that starts the text is raw HTML of its own, so the paragraph under it (`p` / `===`) is a heading in every reader: nothing is added.
-    SAME.push(['a processing instruction that starts the body, a heading below it (nothing is added)', L('<?x?>', 'p', '===', '</x>', '<!DOCTYPE x>', '````x'), '']);
+    SAME.push(['a processing instruction that starts the body, a heading below it (nothing is added)', L('<?x?>', 'p', '===', '</x>', '```x'), '']);
     for (const [name, body, closer] of SAME) {
       it(name, () => {
         expect(pass(body)).toBe(`${body}${closer}`);
         expect(referencePass(body, () => undefined)).toBe(`${body}${closer}`);
+        for (const render of Object.values(readers)) expect(keepsAnchor(pass(body), render)).toBe(true);
+      });
+    }
+  });
+
+  // BLIND (Joshua) P2: where the line is no paragraph line, or the paragraph has more lines, the boundary of `prevKindBefore === 'other'`.
+  // Each keeps the anchor in all three readers after the pass; the first group is the plain closer the new reading brings (main writes the
+  // odd closer, or nothing), the second is the closer main writes (the line starts a block of its own, so nothing is different).
+  describe('the paragraph above the line', () => {
+    const D = '<!DOCTYPE x>';
+    const P = '<?x?>';
+    const NEW: Array<[string, string]> = [
+      ['a paragraph of two lines above it', L('p', 'q', P, '===', '</x>', '```x')],
+      ['a line between it and the underline', L('p', P, 'q', '===', '</x>', '```x')],
+      ['indented by one space', L('p', ` ${D}`, '===', '</x>', '```x')],
+      ['indented by three spaces', L('p', `   ${P}`, '===', '</x>', '```x')],
+      ['a body with carriage returns', L('p', D, '===', '</x>', '```x').replace(/\n/g, '\r\n')],
+    ];
+    for (const [name, body] of NEW) {
+      it(`${name}: the plain closer`, () => {
+        expect(pass(body).slice(body.length)).toBe('\n```');
+        expect(referencePass(body, () => undefined)).toBe(pass(body));
+        for (const render of Object.values(readers)) expect(keepsAnchor(pass(body), render)).toBe(true);
+      });
+    }
+    const OLD: Array<[string, string, string]> = [
+      ['after a blank line', L('p', '', D, '===', '</x>', '```x'), '\n```'],
+      ['after a heading', L('# h', D, '===', '</x>', '```x'), '\n```'],
+      ['after a closed fence', L('```', 'c', '```', D, '===', '</x>', '```x'), '\n```'],
+      ['after a quote', L('> q', D, '===', '</x>', '```x'), '\n```'],
+      ['indented by four spaces (a code line in the paragraph)', L('p', `    ${P}`, '===', '</x>', '```x'), '\n```'],
+      ['after an HTML block (nothing is added)', L('<div>', P, '===', '</x>', '```x'), ''],
+    ];
+    for (const [name, body, closer] of OLD) {
+      it(`${name}: as main`, () => {
+        expect(pass(body)).toBe(`${body}${closer}`);
+        expect(referencePass(body, () => undefined)).toBe(`${body}${closer}`);
+        for (const render of Object.values(readers)) expect(keepsAnchor(pass(body), render)).toBe(true);
       });
     }
   });
