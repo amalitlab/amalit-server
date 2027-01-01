@@ -1584,12 +1584,19 @@ async function writePrivateAsk(ask: PrivateAsk, tx: Tx, txCtx: ContextBase, hold
     'create',
     { ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: { kind: 'platform', record: 'question' }, ownsKind: 'question', governedContext: 'node-write', doorWriteGate: gateFor(loc), transaction: { tx, pooledDb: ctx.db, afterCommit: (e) => effects.push(e) } },
   );
+  // #9739 part 3 (cor:dmo:140:05): who held the worker when it asked, read from the worker row in THIS transaction, never from the request, so
+  // that a later holder does not read the question (`mayReadPrivateQuestion`). No holder, no row: the question then opens to the member only.
+  const questionId = (node as { id: string }).id;
+  if (ask.actor.workerId != null) {
+    const worker = await tx.worker.findUnique({ where: { id: ask.actor.workerId }, select: { heldByUserId: true } });
+    if (worker?.heldByUserId) await tx.privateQuestionHolder.create({ data: { nodeId: questionId, holderUserId: worker.heldByUserId } });
+  }
   const counted: QuestionLogData = { ...logData, lastCode: n };
   await tx.node.update({
     where: { id: logRow.id },
     data: { data: counted as unknown as Prisma.InputJsonValue, content: renderQuestionLog(logRow.name, counted), revisionContentHash: revisionStateHashRefreshMarker() },
   });
-  return (node as { id: string }).id;
+  return questionId;
 }
 
 export const questionMutations = {

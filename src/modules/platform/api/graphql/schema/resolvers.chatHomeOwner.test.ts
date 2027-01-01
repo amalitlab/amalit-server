@@ -77,12 +77,14 @@ async function annsHome() {
 /** The same home, owned by Bob and created by Ann. Set directly (see the file header). */
 const moveTo = (id: string, to = bob) => db.memory.update({ where: { id }, data: { userId: to } });
 
+// #9955: the tests that start a chat or build an App and then read the inventory run a long chain of database steps. They get 60 s, not the
+// default 5 s, which a loaded CI shard overran (as #9882 did for chatTurnRetrieval3951). The one- and two-step tests keep the default.
 describe('myChats / myChatsPage: the per-user home is listed for its owner', () => {
   it('lists the owner\'s own home (control)', async () => {
     const { loc } = await annsHome();
     expect(await inventory(as(ann))).toEqual(one(loc));
     expect(await inventory(as(carol))).toEqual(nothing);
-  });
+  }, 60_000);
 
   it.each(['personal', 'private'] as const)('a %s home owned by Bob and created by Ann lists for Bob, not for Ann', async (klass) => {
     const { id, loc } = await annsHome();
@@ -91,14 +93,14 @@ describe('myChats / myChatsPage: the per-user home is listed for its owner', () 
     expect(await inventory(as(ann))).toEqual(nothing);
     expect(await inventory(as(bob))).toEqual(one(loc));
     expect(await inventory(as(carol))).toEqual(nothing);
-  });
+  }, 60_000);
 
   it('the no-App knowledge holding still lists for its creator (control), and for nobody else', async () => {
     const holding = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: `chathomeowner:k-${generateId().slice(-8).toLowerCase()}`, name: 'k', class: 'knowledge', visibility: 'ORGANIZATION', userMemoryOfAgentId: agentId, createdBy: ann } });
     await chatWithMessage(holding.id, 'chats:holding');
     expect(await inventory(as(ann))).toEqual(one('chats:holding'));
     expect(await inventory(as(bob))).toEqual(nothing);
-  });
+  }, 60_000);
 
   it('a run principal carrying the creator\'s id does not list the holding by virtue of it (as the shared read gate)', async () => {
     const holding = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: `chathomeowner:k-${generateId().slice(-8).toLowerCase()}`, name: 'k', class: 'knowledge', visibility: 'ORGANIZATION', userMemoryOfAgentId: agentId, createdBy: ann } });
@@ -121,14 +123,14 @@ describe('myChats / myChatsPage: the per-user home is listed for its owner', () 
     await chatWithMessage(scratch.id, 'chats:claimed');
     expect(await inventory(as(claimer.id))).toEqual(one('chats:claimed'));
     expect(await inventory(as(ann))).toEqual(nothing);
-  });
+  }, 60_000);
 });
 
 describe('startChat: the per-user pick is the owner\'s home', () => {
   it('a second start reuses the owner\'s home (control)', async () => {
     const { id } = await annsHome();
     expect(await homeOf((await start(as(ann))).chatId)).toBe(id);
-  });
+  }, 60_000);
 
   it('a home owned by Bob is not Ann\'s: her start writes nothing there and makes her own home', async () => {
     const { id } = await annsHome();
@@ -139,13 +141,13 @@ describe('startChat: the per-user pick is the owner\'s home', () => {
     expect(chatHome).not.toBe(id);
     expect(await db.memory.findUniqueOrThrow({ where: { id: chatHome } })).toMatchObject({ class: 'personal', userId: ann, appId, userMemoryOfAgentId: agentId });
     expect(await db.node.count({ where: { memoryId: id } })).toBe(before);
-  });
+  }, 60_000);
 
   it('Bob\'s start picks the home he owns, though Ann created it', async () => {
     const { id } = await annsHome();
     await moveTo(id);
     expect(await homeOf((await start(as(bob))).chatId)).toBe(id);
-  });
+  }, 60_000);
 
   it('a group row stamped with the Agent and created by the caller is never the pick', async () => {
     const group = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: `chathomeowner:g-${generateId().slice(-8).toLowerCase()}`, name: 'g', class: 'group', visibility: 'GROUP', userMemoryOfAgentId: agentId, appId, createdBy: ann } });

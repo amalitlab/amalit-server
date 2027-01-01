@@ -234,3 +234,4 @@ RegistryLinkTarget	registry_link_targets	fed	follows	the servers an account aske
 AppQuestionDeciderAudit	app_question_decider_audits	platform	listed	the recorded changes of an App's default question deciders (amalit-server#9576)
 SignInRemovalEvent	sign_in_removal_events	auth	follows	the insert-only record of a sign-in removal request (amalit-server#9907)
 SignInRemovalNotice	sign_in_removal_notices	auth	follows	the notice mailed to the account of a sign-in removal request (amalit-server#9907)
+PrivateQuestionHolder	private_question_holders	platform	listed	who held a worker when it asked a private question (amalit-server#9739 part 3)
