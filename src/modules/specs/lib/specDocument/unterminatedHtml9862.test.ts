@@ -168,24 +168,29 @@ describe('#9862 (2, F5) the outer quote\'s open fence across the item line', () 
   });
 });
 
-describe('#9862 (3, F6) NOT built here: many quoted examples in one code block, as they are today (KNOWN DEFECT rows: a fix of item 3 inverts them on purpose)', () => {
+describe('#9862 (3, F6) many quoted examples in one code block are left as they are, up to the probe budget', () => {
   const examples = (n: number) => `\`\`\`\`\n${Array.from({ length: n }, () => '> - i\n>   ```\n> <!--').join('\n\n')}\n\`\`\`\`\n\nprose <br> here`;
 
-  it('7 examples are left as they are', () => {
-    expect(losers(examples(7))).toEqual([]);
-    expect(neutraliseBodyEnd(examples(7), quiet)).toBe(examples(7));
+  it.each([7, 8, 20, 40, 64])('%i examples are left as they are (main rewrote them from 8)', (n) => {
+    expect(losers(examples(n))).toEqual([]);
+    expect(neutraliseBodyEnd(examples(n), quiet)).toBe(examples(n));
+    expect(referencePass(examples(n), quiet)).toBe(examples(n));
   });
 
-  it('KNOWN DEFECT: 8 examples are rewritten though nothing was lost (the probe cap fails closed on purpose)', () => {
-    expect(losers(examples(8))).toEqual([]);
-    expect(neutraliseBodyEnd(examples(8), quiet)).not.toBe(examples(8));
-    expect(neutraliseBodyEnd(examples(8), quiet)).toContain('<br>');
-    expect(referencePass(examples(8), quiet)).toBe(neutraliseBodyEnd(examples(8), quiet));
+  it('past the budget the probe fails closed: the examples are escaped (nothing is lost), never left to lose an anchor', () => {
+    const out = neutraliseBodyEnd(examples(100), quiet);
+    expect(losers(examples(100))).toEqual([]);
+    expect(losers(out)).toEqual([]);
+    expect(out).not.toBe(examples(100));
+    expect(referencePass(examples(100), quiet)).toBe(out);
   });
 
-  it('KNOWN DEFECT: 40 examples reach MAX_RESTARTS and every `<` is escaped, prose HTML included', () => {
-    expect(losers(examples(40))).toEqual([]);
-    expect(neutraliseBodyEnd(examples(40), quiet)).toContain('prose &lt;br> here');
-    expect(referencePass(examples(40), quiet)).toBe(neutraliseBodyEnd(examples(40), quiet));
+  it('a real opener below many fenced examples is still escaped', () => {
+    const body = `${examples(40)}\n\n> - i\n>   \`\`\`\n> <!--`;
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out.endsWith('> &lt;!--')).toBe(true);
+    expect(out.startsWith(examples(40).slice(0, 200))).toBe(true);
+    expect(losers(out)).toEqual([]);
+    expect(referencePass(body, quiet)).toBe(out);
   });
 });
