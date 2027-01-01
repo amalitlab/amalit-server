@@ -1,7 +1,11 @@
 /**
- * amalit-server#3628 item 3 (Xabat's contract stamp, issue comment 8288380976), point 2: a kept register row is INERT for every attendee kind while its Agent has no
- * installation in the App. A bare Agent attendee already reads nothing (`attendeeColumns` returns null); a worker of that Agent must read nothing too: workers survive an
- * uninstall (cor:agt:020:02) but read the App's data only through an installed Agent. The red-first probe is a worker of B reading a kept row after B's installation is gone.
+ * amalit-server#3628 item 3 (Xabat's contract stamp, issue comment 8288380976, and the ruling on the finding, comment after 8288466523; cor:dmo:090:04 rev 4, Proposed):
+ * a kept register row is INERT for every attendee kind while its Agent has no installation in the App, and live again, unchanged, when it is installed again.
+ *   - a bare Agent attendee reads nothing (as before); a worker attendee reads, and is woken by, nothing either (main answered the row: the red probe in the first commit);
+ *   - the Agent judged is the one whose columns are taken: the one the worker's open session was placed under, else `worker.agentId` (both pinned);
+ *   - one place judges it (`attendeeColumns`), so each reader inherits it: resolveRegister, collectRegisterRows, the wake read (collectWorkersRegisterRows), attendeeRegister, Worker.prompt;
+ *   - ROW and DERIVED installations both; a change to an inert row is refused AGENT_NOT_INSTALLED, a delete is not; nothing deletes, creates or edits the row on uninstall or reinstall;
+ *   - another App's or another Agent's worker is untouched.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -14,14 +18,38 @@ import { serveEveryAgent } from '../test/servedBootPrompt.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
+const Q = resolvers.Query as any;
+const W = (resolvers as any).Worker;
 const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 
 let org: { id: string; urn: string };
 let admin: { id: string };
 let app: { id: string; urn: string };
-let agent: { id: string; urn: string };
+let other: { id: string; urn: string };
+let a: { id: string; urn: string }; // the Agent installed for real
+let b: { id: string; urn: string }; // the Agent under test
+let c: { id: string; urn: string }; // another Agent, installed throughout
 let worker: { id: string };
-let channel: { id: string };
+let cWorker: { id: string };
+let memId: string;
+let kept: { id: string };
+let keptEntryId: string;
+
+async function agent(name: string) {
+  return db.agent.create({ data: { id: generateId(), organizationId: org.id, name, urn: `${org.urn}:${name}`, visibility: 'ORGANIZATION', personaRole: 'engineer' } });
+}
+const install = (appId: string, agentId: string) => db.appAgent.create({ data: { appId, agentId } });
+const uninstall = (appId: string, agentId: string) => db.appAgent.delete({ where: { appId_agentId: { appId, agentId } } });
+async function derive(parent: string, child: string) {
+  await db.agentOrgGrant.upsert({
+    where: { orgId_agentId: { orgId: org.id, agentId: child } },
+    create: { orgId: org.id, agentId: child, activatedAt: new Date(), revokedAt: null },
+    update: { activatedAt: new Date(), revokedAt: null },
+  });
+  await db.agentImport.create({ data: { parentAgentId: parent, importedAgentId: child, position: 100, required: true, agentOrgGrantOrgId: org.id, agentOrgGrantAgentId: child } });
+}
+const rowsOf = async (workerId: string) => ((await resolveRegister(db, { attendee: { workerId }, actor: ctx(admin.id) }))?.rows ?? []).map((r: any) => `${r.entry.namedBy}:${r.channel.loc}`).sort();
+const BOTH = ['AGENT:chats:kept', 'AGENT:chats:team'];
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -30,28 +58,116 @@ beforeEach(async () => {
   admin = await db.user.create({ data: { id: generateId(), githubId: 63280, githubUsername: `in-admin-${t}` } });
   await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
   app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } });
-  agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'agent', urn: `${org.urn}:agent`, visibility: 'ORGANIZATION', personaRole: 'engineer' } });
-  await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+  other = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } });
   await db.appMember.create({ data: { appId: app.id, userId: admin.id, role: 'admin' } });
-  const mem = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:team-shared`, name: 'shared', class: 'app', appId: app.id, sharedMemoryOfAgentId: agent.id } });
-  worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: agent.id, name: 'Iris', slug: 'iris', heldByUserId: admin.id } });
-  channel = (await ensureChannelWithRoot(db, { memoryId: mem.id, loc: 'chats:team', name: 'team', createdBy: admin.id, asDefaultOfAppId: app.id })).channel;
+  await db.appMember.create({ data: { appId: other.id, userId: admin.id, role: 'admin' } });
+  a = await agent('a'); b = await agent('b'); c = await agent('c');
+  await install(app.id, a.id); await install(app.id, b.id); await install(app.id, c.id); await install(other.id, b.id);
+  memId = (await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:team-shared`, name: 'shared', class: 'app', appId: app.id, sharedMemoryOfAgentId: a.id } })).id;
+  const otherMem = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:other-shared`, name: 'shared', class: 'app', appId: other.id, sharedMemoryOfAgentId: b.id } });
+  const mk = (appId: string, agentId: string, name: string) => db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId, agentId, name, slug: name.toLowerCase(), heldByUserId: admin.id } });
+  worker = await mk(app.id, b.id, 'Iris'); cWorker = await mk(app.id, c.id, 'Cleo');
+  await ensureChannelWithRoot(db, { memoryId: memId, loc: 'chats:team', name: 'team', createdBy: admin.id, asDefaultOfAppId: app.id });
+  await ensureChannelWithRoot(db, { memoryId: otherMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id, asDefaultOfAppId: other.id });
+  kept = (await ensureChannelWithRoot(db, { memoryId: memId, loc: 'chats:kept', name: 'kept', createdBy: admin.id })).channel;
+  keptEntryId = (await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: kept.id, attendeeRef: b.id, role: 'BOTH', description: 'kept row' } }, ctx(admin.id))).id;
   await serveEveryAgent(db);
 });
 
-const workerRows = async () => (await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) }))?.rows ?? [];
+describe('#3628 item 3: point 2, a worker of an uninstalled Agent reads and is woken by nothing', () => {
+  it('controls: installed, the worker reads the install default and the App-owned row; the bare Agent reads them too', async () => {
+    expect(await rowsOf(worker.id)).toEqual(BOTH);
+    expect((await resolveRegister(db, { attendee: { agentId: b.id, appId: app.id }, actor: ctx(admin.id) }))?.rows).toHaveLength(2);
+  });
 
-describe('#3628 item 3: the probe on main', () => {
-  it('a worker of an Agent whose installation is gone reads the App\'s register rows', async () => {
-    const kept = (await ensureChannelWithRoot(db, { memoryId: (await db.memory.findFirstOrThrow({ where: { appId: app.id } })).id, loc: 'chats:kept', name: 'kept', createdBy: admin.id })).channel;
-    await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: kept.id, attendeeRef: agent.id, role: 'BOTH' } }, ctx(admin.id));
-    expect((await workerRows()).map((r: any) => `${r.entry.namedBy}:${r.channel.loc}`).sort()).toEqual(['AGENT:chats:kept', 'AGENT:chats:team']); // control: installed
-    await db.appAgent.delete({ where: { appId_agentId: { appId: app.id, agentId: agent.id } } });
-    const bare = await resolveRegister(db, { attendee: { agentId: agent.id, appId: app.id }, actor: ctx(admin.id) });
-    expect(bare).toBeNull(); // today's behaviour for a bare Agent
-    expect((await workerRows()).map((r: any) => `${r.entry.namedBy}:${r.channel.loc}`)).toEqual([]); // the worker: inert too
+  it('ROW: each reader answers nothing after the installation is gone (and the bare Agent does, as before)', async () => {
+    await uninstall(app.id, b.id);
+    expect(await resolveRegister(db, { attendee: { agentId: b.id, appId: app.id }, actor: ctx(admin.id) })).toBeNull();
+    expect(await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) })).toBeNull();
     expect(await collectRegisterRows(db, { workerId: worker.id })).toBeNull();
-    expect((await collectWorkersRegisterRows(db, [worker.id])).get(worker.id) ?? []).toEqual([]);
-    void channel; void M;
+    expect((await collectWorkersRegisterRows(db, [worker.id])).get(worker.id)).toEqual([]); // the wake read
+    expect(await Q.attendeeRegister({}, { workerRef: worker.id }, ctx(admin.id))).toEqual([]);
+    const w = await db.worker.findUniqueOrThrow({ where: { id: worker.id } });
+    expect(await W.prompt(w, {}, ctx(admin.id)).catch(() => '')).not.toContain('## Channels (register)');
+  });
+
+  it('DERIVED: B derived from A reads while A is installed; A uninstalled leaves B with nothing; B physically installed again reads', async () => {
+    await uninstall(app.id, b.id);
+    await derive(a.id, b.id);
+    expect(await rowsOf(worker.id)).toEqual(BOTH); // control: B is a derived installation
+    expect((await collectWorkersRegisterRows(db, [worker.id])).get(worker.id)).toHaveLength(2);
+    await uninstall(app.id, a.id);
+    expect(await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) })).toBeNull();
+    expect((await collectWorkersRegisterRows(db, [worker.id])).get(worker.id)).toEqual([]);
+    await install(app.id, b.id); // B installed directly
+    expect(await rowsOf(worker.id)).toEqual(BOTH);
+  });
+
+  it('the placed Agent is the one judged: placed Agent uninstalled gives nothing, even with worker.agentId installed', async () => {
+    await db.session.create({ data: { id: generateId(), appId: app.id, userId: admin.id, workerId: worker.id, agentId: a.id, role: 'engineer', type: 'DEVELOPER', startedAt: new Date() } });
+    await uninstall(app.id, a.id);
+    expect(await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) })).toBeNull(); // worker.agentId (B) is installed, the placed Agent (A) is not
+    expect(await collectRegisterRows(db, { workerId: worker.id })).toBeNull();
+  });
+
+  it('the placed Agent is the one judged: placed Agent installed and worker.agentId not gives the placed Agent\'s rows, as today', async () => {
+    await db.session.create({ data: { id: generateId(), appId: app.id, userId: admin.id, workerId: worker.id, agentId: a.id, role: 'engineer', type: 'DEVELOPER', startedAt: new Date() } });
+    await uninstall(app.id, b.id);
+    const view = await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) });
+    expect(view).not.toBeNull();
+    expect(view?.rows.map((r: any) => r.channel.loc)).toContain('chats:team');
+  });
+
+  it('no cross-tenant effect: another Agent\'s worker, and the same Agent\'s worker in another App, read as before', async () => {
+    const otherWorker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: other.id, agentId: b.id, name: 'Otis', slug: 'otis', heldByUserId: admin.id } });
+    const cCh = (await ensureChannelWithRoot(db, { memoryId: memId, loc: 'chats:cleo', name: 'cleo', createdBy: admin.id })).channel;
+    await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: cCh.id, attendeeRef: c.id } }, ctx(admin.id));
+    const oCh = (await ensureChannelWithRoot(db, { memoryId: (await db.memory.findFirstOrThrow({ where: { appId: other.id } })).id, loc: 'chats:otis', name: 'otis', createdBy: admin.id })).channel;
+    await M.createRegisterEntry({}, { input: { ownerRef: other.urn, channelRef: oCh.id, attendeeRef: b.id } }, ctx(admin.id));
+    const before = { c: await rowsOf(cWorker.id), o: await rowsOf(otherWorker.id) };
+    await uninstall(app.id, b.id);
+    expect(await rowsOf(cWorker.id)).toEqual(before.c);
+    expect(await rowsOf(otherWorker.id)).toEqual(before.o);
+    expect(before.c.length).toBeGreaterThan(0);
+    expect(before.o.length).toBeGreaterThan(0);
+    const wake = await collectWorkersRegisterRows(db, [worker.id, cWorker.id, otherWorker.id]);
+    expect(wake.get(worker.id)).toEqual([]);
+    expect(wake.get(cWorker.id)!.length).toBe(before.c.length);
+    expect(wake.get(otherWorker.id)!.length).toBe(before.o.length);
+  });
+});
+
+describe('#3628 item 3: points 1, 3, 4, 5, the row is kept, a change is refused, a delete is not, reinstall brings the same row back once', () => {
+  const snapshot = async () => db.registerEntry.findMany({ where: { appId: app.id }, orderBy: { id: 'asc' } });
+
+  it('nothing deletes, creates or edits a row on uninstall; the same row is live again after reinstall, exactly once', async () => {
+    const before = await snapshot();
+    await uninstall(app.id, b.id);
+    expect(await snapshot()).toEqual(before); // kept: same ids, same content, same updatedAt
+    await install(app.id, b.id);
+    expect(await snapshot()).toEqual(before); // reinstall invents nothing, drops nothing
+    expect(before.filter((r) => r.id === keptEntryId)).toHaveLength(1);
+    expect(await rowsOf(worker.id)).toEqual(BOTH);
+  });
+
+  it('a change to an inert row is refused AGENT_NOT_INSTALLED and writes nothing', async () => {
+    await uninstall(app.id, b.id);
+    const before = await snapshot();
+    await expect(M.updateRegisterEntry({}, { ref: keptEntryId, input: { description: 'changed', role: 'WATCH' } }, ctx(admin.id))).rejects.toMatchObject({ extensions: { code: 'AGENT_NOT_INSTALLED' } });
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('a change to a live row still works (control), and a worker-attendee row of an uninstalled Agent is refused the same way', async () => {
+    await M.updateRegisterEntry({}, { ref: keptEntryId, input: { description: 'changed' } }, ctx(admin.id));
+    expect((await db.registerEntry.findUniqueOrThrow({ where: { id: keptEntryId } })).description).toBe('changed');
+    const wRow = await M.createRegisterEntry({}, { input: { ownerRef: app.urn, channelRef: kept.id, attendeeRef: worker.id, role: 'POST' } }, ctx(admin.id));
+    await uninstall(app.id, b.id);
+    await expect(M.updateRegisterEntry({}, { ref: wRow.id, input: { role: 'BOTH' } }, ctx(admin.id))).rejects.toMatchObject({ extensions: { code: 'AGENT_NOT_INSTALLED' } });
+  });
+
+  it('point 5: the existing delete door still removes an inert row (no new door)', async () => {
+    await uninstall(app.id, b.id);
+    expect(await M.deleteRegisterEntry({}, { ref: keptEntryId }, ctx(admin.id))).toBe(true);
+    expect((await db.registerEntry.findUniqueOrThrow({ where: { id: keptEntryId } })).deletedAt).not.toBeNull();
   });
 });
