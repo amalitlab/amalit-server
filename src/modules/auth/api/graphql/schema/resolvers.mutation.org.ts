@@ -174,7 +174,11 @@ export const orgMutations = {
       // server that holds it. The current handle is read under the lock below, so it is read once more BEFORE the transaction to reserve
       // the new name; the transaction checks that nothing moved in between.
       // #8959: the name to reserve is judged against the stored handle read here (a holder of a `tmp-` handle who sends it back is not
-      // renaming); it is judged again under the lock below, against the row as locked, and a change in between is RenameRaced.
+      // renaming); it is judged again under the lock below, against the row as locked, and a change in between that the reservation no longer supports is RenameRaced.
+      // One case answers differently: a held `tmp-` name that stopped being the stored one in between (two concurrent requests) is
+      // refused under the lock as a new `tmp-` claim (BAD_USER_INPUT, `reserved-word-slug`) before the RenameRaced test. Nothing is
+      // written, and no reservation was made for it (at the first read the name was the stored one, so it was no rename). The
+      // refusal wins, and a retry then sees the stored name.
       const before = handle !== undefined ? await ctx.db.user.findUnique({ where: { id: userId }, select: { handle: true, principalId: true } }) : null;
       const newHandle = handle !== undefined ? normalizeHandle(handle, before?.handle) : undefined;
       const beforeHandle = normalizeHandleOrNull(before?.handle ?? null);
@@ -617,6 +621,8 @@ export const orgMutations = {
           `;
           const oldUrn = locked?.urn;
           // The root is judged under the lock, with the held root passed in; refused before any write of this transaction.
+          // As for a handle above: a held `tmp-` root that stopped being the stored one in between is refused here (BAD_USER_INPUT)
+          // before the RenameRaced test below; nothing is written, and the refusal wins.
           validateOrgRoot(urn, oldUrn);
           const renaming = !!oldUrn && oldUrn !== urn;
           // A rename that was not reserved (the organization changed between the read and the lock), or one that moved on meanwhile.
