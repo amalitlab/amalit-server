@@ -675,3 +675,83 @@ describe('RegisterViewChannel name, loc and activity follow the viewer\'s host-m
     });
   });
 });
+
+/**
+ * The entry's description is owner-written text about the Channel, so the attendee view shows it only to a viewer who may read the host memory
+ * (Refs hadron-internal#301). The row, its disclosure and its reason stay (cor:dmo:090:05); the owner-side read is its own gate.
+ */
+describe('RegisterEntry.description in the attendee view follows the viewer\'s host-memory read', () => {
+  type GqlRow = ReturnType<typeof toGqlRegisterRows>[number];
+  const TEXT = 'triage the payroll escalations';
+  let outsider: { id: string };
+  let secret: { id: string };
+  let entryId: string;
+
+  beforeEach(async () => {
+    const t = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
+    outsider = await db.user.create({ data: { id: generateId(), githubId: 49411, githubUsername: `rd-outsider-${t}` } });
+    await db.appMember.create({ data: { appId: app.id, userId: outsider.id, role: 'member' } });
+    const orgMem = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:org-only-d`, name: 'org-only-d', class: 'knowledge', visibility: 'ORGANIZATION' } });
+    secret = (await ensureChannelWithRoot(db, { memoryId: orgMem.id, loc: 'chats:zz-desc', name: 'desc-channel', createdBy: admin.id })).channel;
+    const made = await M.createRegisterEntry({}, { input: { ownerRef: org.urn, channelRef: secret.id, attendeeRef: worker.id, role: 'WATCH', description: TEXT } }, ctx(admin.id)) as { id: string };
+    entryId = made.id;
+  });
+  const byId = (rows: GqlRow[], id: string) => rows.find((r) => r.channel.id === id)!;
+
+  it('a viewer who cannot read the host memory gets the row and its reason, and a null description', async () => {
+    const rows = await Q.attendeeRegister({}, { workerRef: worker.id }, ctx(outsider.id)) as GqlRow[];
+    const row = byId(rows, secret.id);
+    expect(row).toMatchObject({ canRead: true, canPost: true, disclosure: null, entry: { id: entryId, description: null } });
+    expect(JSON.stringify(rows)).not.toContain(TEXT);
+  });
+
+  it('a viewer who can read the host memory sees the description (the control)', async () => {
+    const rows = await Q.attendeeRegister({}, { workerRef: worker.id }, ctx(admin.id)) as GqlRow[];
+    expect(byId(rows, secret.id).entry).toMatchObject({ id: entryId, description: TEXT });
+  });
+
+  it('the owner side still reads the description', async () => {
+    const entry = await Q.registerEntry({}, { ref: entryId }, ctx(admin.id)) as { description: string | null };
+    expect(entry.description).toBe(TEXT);
+  });
+
+  it('keys on the viewer\'s read, not the attendee\'s', async () => {
+    const viewerDenied = toGqlRegisterRows((await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(outsider.id), accessActor: ctx(admin.id) }))!);
+    expect(byId(viewerDenied, secret.id)).toMatchObject({ canRead: true, entry: { description: null } });
+    const viewerAllowed = toGqlRegisterRows((await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id), accessActor: ctx(outsider.id) }))!);
+    expect(byId(viewerAllowed, secret.id)).toMatchObject({ canRead: false, disclosure: 'HOST_MEMORY_NOT_READABLE', entry: { description: TEXT } });
+  });
+
+  it('an impersonating caller who cannot read the host memory gets the row, its reason and no description', async () => {
+    // The impersonation read gate excludes App-internal memories, so the App's own Channel is the closed one.
+    await db.registerEntry.updateMany({ where: { channelId: channel.id }, data: { description: TEXT } });
+    const support = { ...ctx(admin.id), impersonation: { orgId: org.id, adminUserId: outsider.id } } as unknown as Context;
+    const view = (await resolveRegister(db, { attendee: { workerId: worker.id }, actor: support }))!;
+    expect(view.rows.find((r) => r.channel.id === channel.id)!.viewerCanRead).toBe(false);
+    const rows = toGqlRegisterRows(view);
+    expect(byId(rows, channel.id)).toMatchObject({ disclosure: 'HOST_MEMORY_NOT_READABLE', canPost: false, entry: { description: null } });
+    expect(JSON.stringify(byId(rows, channel.id))).not.toContain(TEXT);
+  });
+
+  it('AppRun.register: the same, for a run\'s snapshot', async () => {
+    const run = await mintAppRun(db, { owner: { organizationId: org.id }, appId: app.id, agentId: agent.id, userId: admin.id, triggerKind: 'MANUAL', entryNodeUrn: entry, publish: false });
+    // The snapshot's own rows are the attendee's; one of them names the closed Channel and carries the text.
+    const snap = run.registerSnapshot as { rows: Array<Record<string, unknown>> };
+    const injected = generateId();
+    const withText = { registerSnapshot: { ...snap, rows: [...snap.rows, { ...snap.rows[0], id: injected, channelId: secret.id, description: TEXT }] } };
+    const byEntry = (rows: GqlRow[]) => rows.find((r) => (r.entry as { id: string }).id === injected)!;
+    const asAdmin = await R.register(withText, {}, ctx(admin.id)) as GqlRow[];
+    expect(byEntry(asAdmin).entry.description).toBe(TEXT);
+    const rows = await R.register(withText, {}, ctx(outsider.id)) as GqlRow[];
+    expect(byEntry(rows)).toMatchObject({ channel: { id: secret.id }, entry: { description: null } });
+    expect(JSON.stringify(rows)).not.toContain(TEXT);
+  });
+
+  it('the briefing block carries the description for a reader and not for a non-reader', async () => {
+    const asAdmin = renderDerivedBlocks(await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) }));
+    expect(asAdmin).toContain(`\n  ${TEXT}`);
+    const asOutsider = renderDerivedBlocks(await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(outsider.id), accessActor: ctx(admin.id) }));
+    expect(asOutsider).not.toContain(TEXT);
+    expect(asOutsider).toContain(`- channel ${secret.id} \u2014 host memory hidden from this viewer: both`);
+  });
+});
