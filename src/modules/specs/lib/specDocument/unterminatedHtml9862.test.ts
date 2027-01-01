@@ -152,6 +152,16 @@ describe('#9862 (2, F5) the outer quote\'s open fence across the item line', () 
     expect(losers(neutraliseBodyEnd(body, quiet))).toEqual([]);
   });
 
+  // BLIND delta D1 (Beckett): an earlier item that a quote line ended must not judge a hit that belongs to a later item.
+  it.each<[string, string]>([
+    ['a later item with its fence on its marker line', '> - a\n> > q\n> - ```\n> <!--'],
+    ['a later item with an indented fence', '> - a\n> > q\n> - b\n>   ```\n> <!--'],
+  ])('an earlier item ended by a quote does not judge a later item\'s hit: %s', (_name, body) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(body.replace(/<!--$/, '&lt;!--'));
+    expect(referencePass(body, quiet)).toBe(neutraliseBodyEnd(body, quiet));
+    expect(losers(neutraliseBodyEnd(body, quiet))).toEqual([]);
+  });
+
   it('the plain item fence of #9816 is unchanged', () => {
     const body = '> - i\n>   ```\n> <!--';
     expect(neutraliseBodyEnd(body, quiet)).toBe('> - i\n>   ```\n> &lt;!--');
