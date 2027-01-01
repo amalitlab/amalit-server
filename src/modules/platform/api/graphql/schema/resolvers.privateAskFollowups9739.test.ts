@@ -322,6 +322,29 @@ describe('#9870 each re-check inside a private ask\'s transaction, alone (SECURI
     expect(await footprint()).toEqual(before);
   });
 
+  // #10021 (SECURITY F1 of #9949): the holding's own checks in `requirePrivateAskRight`, one change each, made while the ask waits on
+  // the anchor, after the holding was read and judged before the transaction. Measured by mutants (see the PR): the `class` change
+  // is pinned by `isPrivateQuestionPlace` alone (C reads neither `class` nor `appMemberHolding`, and nothing else refuses it). A
+  // soft-delete is refused FORBIDDEN by the write door's own memory access check even without `holding.deletedAt`, and an encryption
+  // by C (and the FOR SHARE anchor) even without `isEncrypted`, so those two checks are second lines: the deletion test pins the
+  // outcome, not the check, and the encryption check has no test of its own (it is the note below).
+
+  it('#10021 the member\'s memory is deleted while the ask waits: refused, nothing written (the outcome; the write door refuses it too)', async () => {
+    await askAs(as(mia.id));
+    const holding = (await holdingOf(rupali.id))!;
+    const before = await footprint();
+    expect(await askAcross(() => db.memory.update({ where: { id: holding.id }, data: { deletedAt: new Date() } }))).toBe('FORBIDDEN');
+    expect(await footprint()).toEqual(before);
+  });
+
+  it('#10021 the member\'s memory stops being a personal memory while the ask waits: refused as unavailable, nothing written', async () => {
+    await askAs(as(mia.id));
+    const holding = (await holdingOf(rupali.id))!;
+    const before = await footprint();
+    expect(await askAcross(() => db.memory.update({ where: { id: holding.id }, data: { class: 'private' } }))).toBe('QUESTION_PRIVATE_UNAVAILABLE');
+    expect(await footprint()).toEqual(before);
+  });
+
   // C, the encryption and mirror check of `writePrivateAsk`: neither change can land between A and C, because the ask holds the
   // memory's FOR SHARE anchor from before A to the end and an encryption or a mirror attach waits on it (§3.2, §5.4); one made
   // earlier is refused by A (encryption) or by C alone (a source, which A and the door gates never read: the case
