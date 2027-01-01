@@ -169,6 +169,8 @@ describe('#9842: a trigger that is not the guard\'s is re-created', () => {
 
   // #9874 (SECURITY F1): every state but 'O' is re-created, not only the disabled one. Mutant: `t.tgenabled = 'O'` widened to `<> 'D'`: the
   // REPLICA and ALWAYS rows are red (a trigger enabled only for replication, or one that fires even in a replica session, would be kept).
+  // Why 'A' is re-created too: the rule is that the source defines the trigger (ORIGIN, enabled), so any other state is put back as the source
+  // writes it, and the gate asked for these rows; keeping 'A' as a deliberate hardening would be its own change to the rule.
   const STATES = [
     ['disabled', 'DISABLE TRIGGER', 'D'],
     ['enabled for replication only', 'ENABLE REPLICA TRIGGER', 'R'],

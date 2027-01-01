@@ -163,10 +163,11 @@ END $$;
 -- kept only when every field that makes up its definition is the one the CREATE below writes: the function, ROW + BEFORE + INSERT +
 -- UPDATE (tgtype 1 + 2 + 4 + 16 = 23) and nothing else, no column list, no WHEN clause, no arguments, and enabled (tgenabled 'O'): a
 -- trigger switched off (DISABLE TRIGGER), or set to fire only in replica sessions (ENABLE REPLICA) or in every session (ENABLE ALWAYS),
--- is re-created as the CREATE writes it, so the guard stands exactly as this source defines it. BEFORE also rules out a constraint trigger, an internal one and transition tables, which are AFTER only.
--- Anything else, a missing trigger included, is dropped and created as every earlier run did. The fields are compared rather than pg_get_triggerdef's text: the DDL stands only in the two
--- EXECUTEs, which is where the post-push inventory reads DDL inside a DO block (scripts/db/postPushInventory.mjs), and the field
--- comparison does not depend on the caller's search_path. userMergeConsentGuardKeepTrigger9842.test.ts holds one row per field.
+-- is re-created as the CREATE writes it, so the guard stands exactly as this source defines it. BEFORE also rules out a constraint
+-- trigger, an internal one and transition tables, which are AFTER only. Anything else, a missing trigger included, is dropped and created
+-- as every earlier run did. The fields are compared rather than pg_get_triggerdef's text: the DDL stands only in the two EXECUTEs, which
+-- is where the post-push inventory reads DDL inside a DO block (scripts/db/postPushInventory.mjs), and the field comparison does not
+-- depend on the caller's search_path. userMergeConsentGuardKeepTrigger9842.test.ts holds one row per field.
 DO $$
 BEGIN
   IF EXISTS (
