@@ -47,6 +47,11 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('#9868 the nine calls made on a timer are charged', () => {
+  it('the list is the nine (the table owns it: a name moved out of it drops out of every row below, so the count is pinned here)', () => {
+    expect(TIMER_CALLED).toHaveLength(9);
+    expect(new Set(TIMER_CALLED).size).toBe(9);
+  });
+
   it.each(TIMER_CALLED)('%s adds one to the person\'s count-only WRITES counter', async (name) => {
     await call(name);
     expect(await used()).toBe(1);
@@ -88,7 +93,10 @@ describe('#9868 what counting them costs, with memory counting on and the class 
     const memory = await startRateMemoryCounting(db);
     try {
       const spies = spyOnDatabaseWork();
-      expect(spies.length, 'the spies cover the delegates too, not only the three statements').toBeGreaterThan(5);
+      const spied = new Set(spies.map(([name]) => name));
+      for (const name of ['rateLimitBucket.findMany', 'rateLimitBucket.upsert', 'rateLimitPolicy.findUnique', 'rateLimitPolicy.findMany']) {
+        expect(spied.has(name), `${name} is spied: the limiter's own model calls are seen`).toBe(true);
+      }
       // Each caller makes its nine calls at once in a round, as a poller's timers fire together; the 41 callers run together too.
       await Promise.all(Array.from({ length: 41 }, async () => {
         for (let round = 0; round < 3; round++) await Promise.all(TIMER_CALLED.map((name) => call(name)));
@@ -117,18 +125,17 @@ describe('#9868 the calls stay served', () => {
         where: { fieldClass: 'WRITES' },
         data: { principalLimit: before.principalLimit, keyLimit: before.keyLimit, ipLimit: before.ipLimit, enforcementMode: before.enforcementMode },
       });
-      expect(await db.rateLimitPolicy.findUniqueOrThrow({ where: { fieldClass: 'WRITES' } }), 'the WRITES policy row is back as it was').toMatchObject({ enforcementMode: before.enforcementMode, principalLimit: before.principalLimit });
+      expect(await db.rateLimitPolicy.findUniqueOrThrow({ where: { fieldClass: 'WRITES' } }), 'the WRITES policy row is back as it was')
+        .toMatchObject({ enforcementMode: before.enforcementMode, principalLimit: before.principalLimit, keyLimit: before.keyLimit, ipLimit: before.ipLimit });
     }
   }
 
   it('with the class ENFORCING and the limit at one, 41 callers making every one of the nine are all served and all counted', async () => {
     await withWritesEnforcing(async () => {
-      const served = await Promise.all(Array.from({ length: 41 }, async () => {
-        let count = 0;
-        for (const name of TIMER_CALLED) { await expect(call(name), name).resolves.toBeUndefined(); count += 1; }
-        return count;
+      await Promise.all(Array.from({ length: 41 }, async () => {
+        for (const name of TIMER_CALLED) await expect(call(name), name).resolves.toBeUndefined();
       }));
-      expect(served, 'every caller was served each of its nine').toEqual(Array.from({ length: 41 }, () => TIMER_CALLED.length));
+      // Every call was served (each `resolves` above), and every one was counted: 41 callers, nine calls each.
       expect(await used()).toBe(41 * TIMER_CALLED.length);
     });
   }, RATE_WINDOW_TEST_TIMEOUT_MS);

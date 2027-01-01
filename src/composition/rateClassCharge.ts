@@ -10,7 +10,7 @@
  *
  * A call that names many items counts once per item (#9613 and #9614, QAQO = A): `nodeBatch`, `amalit_get_nodes`, `updateNodes`,
  * `amalit_update_nodes` and `applyMemoryConfigTemplateToMemories` count each ref as sent, also ones that do not exist. A call that
- * names no list counts once (a call by memory and location is one, as `approveMemoryNodes`, which takes a `memoryRef` only, is), and so does
+ * names no list counts once (a call by memory is one, as `approveMemoryNodes`, which takes a `memoryRef` only, is), and so does
  * a call refused for naming too many. A list the table does not name in `ITEMS` is one unit however long it is: the host poller's
  * `acknowledgeWakes`, `acknowledgeDeliveryBatches` and `setHostWorkerTerminals` take a list and count once per call.
  *

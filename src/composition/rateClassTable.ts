@@ -19,10 +19,11 @@
  * call, and take the slower figure: that is for whoever decides the switch (#9868 leaves it).
  * The switch site is `count` in `modules/auth/lib/rateLimit/memoryCounts.ts` (a class this process last read as LOG_ONLY is added in
  * memory; any other is exact), called from `admitOperationRate`; `rateClassCharge9868.test.ts` pins the win (no transaction, no statement)
- * and the ENFORCING figure (exact). A process that has not read the policy yet (a cold start) and a policy store that cannot be read count
- * exactly too, and the call is served: the count-only row of a busy class never refuses (#9614 acceptance 6).
- * If a row that refuses is ever added to WRITES, decide whether the timer calls share the person's budget with it: they would, being
- * counted on the same person and class.
+ * and the ENFORCING figure (exact). A process that has not read the policy yet (a cold start) counts exactly too. With the policy store
+ * unreadable the exact path is tried, nothing is recorded and the call is served: the count-only row of a busy class never refuses
+ * (#9614 acceptance 6; the fail-open case of the test pins both).
+ * If a row that refuses is ever added to WRITES, the timer calls would not share its budget: a count-only call is counted in the bucket class
+ * `WRITES:count` (`admitRateInTx`, #9611), which no refusing call reads. Sharing it would take a change there, and a decision.
  *
  * MCP names are without `amalit_` in the data below. A tool that calls a field's resolver reaches the raw resolver map, which the
  * GraphQL endpoint's wrapper does not see, so a tool is charged by its own `MCP` row, once.
