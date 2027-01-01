@@ -14,7 +14,8 @@ import { redirectLogOutput } from '../../../shared/lib/log/index.js';
 import { setRegistryClientForTests } from './registryClient.js';
 import { refreshDirectory } from './directoryCopy.js';
 import { readRegistryState, setFeedCursor, setPrefixLength } from './registryState.js';
-import { AcceptLinkRefused, acceptLinkStart, cancelLinkStart, sha256Hex } from './acceptLinkStart.js';
+import { AcceptLinkRefused, acceptLinkStart, cancelLinkStart, fetchedAtFromAge, sha256Hex } from './acceptLinkStart.js';
+import { RegistryUnavailable } from '../../auth/lib/registry/registryUnavailable.js';
 
 const realFetch = globalThis.fetch;
 let fake: FakeRegistry;
@@ -344,5 +345,54 @@ describe('#8932 logs, the island and the cancel', () => {
     await cancelLinkStart(db, token, ceremony);
     expect(await db.registryPendingLink.count()).toBe(0);
     expect(await db.registryUsedLinkId.count()).toBe(1);
+  });
+});
+
+describe('#8932 the edges BLIND named (F1, F3, F5)', () => {
+  it('F1: a directory with no stored age is refused as REGISTRY_UNAVAILABLE, never passed on as an invalid date', () => {
+    expect(() => fetchedAtFromAge(null, Date.now())).toThrow(RegistryUnavailable);
+    expect(() => fetchedAtFromAge(Number.POSITIVE_INFINITY, Date.now())).toThrow(RegistryUnavailable);
+    expect(fetchedAtFromAge(10, 1_000_000).getTime()).toBe(990_000);
+  });
+
+  it('F3: if removing the pending row fails, the caller still gets the refusal, and the failure is logged', async () => {
+    const pat = await personAtA();
+    const { privateKey } = generateKeyPairSync('ed25519');
+    const forged = await linkFor(pat, { key: { kid: a.kid, privateJwk: privateKey.export({ format: 'jwk' }) } });
+    const original = db.$transaction.bind(db) as (...args: unknown[]) => Promise<unknown>;
+    let calls = 0;
+    // The first transaction stores the pending row; the second is the cleanup after the refusal.
+    const spy = vi.spyOn(db, '$transaction').mockImplementation(((...args: unknown[]) =>
+      ++calls === 2 ? Promise.reject(new Error('database gone')) : original(...args)) as typeof db.$transaction);
+    try {
+      expect(await refusal(acceptLinkStart(db, forged))).toBe('LINK_REFUSED');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(calls).toBe(2);
+    expect(events().find((e) => e.event === 'fed.link.pending_cleanup_failed')).toMatchObject({ error: 'Error' });
+  });
+
+  it('F5: a start that outlives its link is refused after the checks, and leaves no pending row', async () => {
+    const pat = await personAtA();
+    const token = await linkFor(pat);
+    const exp = (JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString()) as { exp: number }).exp;
+    const toFake = globalThis.fetch;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now());
+    try {
+      // The clock passes the link's exp while the prefix query (the last call) is out.
+      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const response = await toFake(input, init);
+        // After the answer: the registry signed and checked the call at the real time.
+        if (String(input instanceof Request ? input.url : input).endsWith('/v1/identities/suspended')) vi.setSystemTime(exp * 1000 + 1000);
+        return response;
+      }) as typeof fetch;
+      expect(await refusal(acceptLinkStart(db, token))).toBe('LINK_REFUSED');
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(registryCalls()).toContain('POST /v1/identities/suspended');
+    expect(await db.registryPendingLink.count()).toBe(0);
   });
 });

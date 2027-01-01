@@ -129,10 +129,18 @@ async function prefixLength(db: PrismaClient): Promise<number> {
   return info.prefixLength;
 }
 
-/** When the directory just fetched was fetched, by the clock that stamped it (a 304 renews it; a shared in-flight fetch is older). */
+/**
+ * When the directory just fetched was fetched, by the clock that stamped it (a 304 renews it; a shared in-flight fetch is older).
+ * No stored age means no stamp to trust: the link cannot be checked against a directory of known age, so it is refused as for a
+ * registry that is down, never handed to the verifier as an invalid date (BLIND F1).
+ */
+export function fetchedAtFromAge(directoryAgeSeconds: number | null, now: number): Date {
+  if (directoryAgeSeconds == null || !Number.isFinite(directoryAgeSeconds)) throw new RegistryUnavailable();
+  return new Date(now - directoryAgeSeconds * 1000);
+}
+
 async function fetchedAt(db: PrismaClient): Promise<Date> {
-  const { directoryAgeSeconds } = await registryStateAges(db);
-  return new Date(Date.now() - (directoryAgeSeconds ?? Number.POSITIVE_INFINITY) * 1000);
+  return fetchedAtFromAge((await registryStateAges(db)).directoryAgeSeconds, Date.now());
 }
 
 /** Step 8: the name in this server's own pool. Null when the person may go on; otherwise the log event that says why not. */
@@ -202,7 +210,10 @@ export async function acceptLinkStart(db: PrismaClient, linkToken: unknown): Pro
   let verified: VerifiedLink;
   let directory: Directory;
   try {
-    // 5. The directory, fetched for this link. The background copy is not used, whatever its age.
+    // 5. The directory, fetched for this link. The background copy is not used, whatever its age. `refreshDirectory` shares a fetch
+    // already in flight, which may have left before the pending row was stored (BLIND F2). That is safe: the row guards against a
+    // suspension of the person, and that is asked by the prefix query, which always leaves after the row; a server revoked or
+    // suspended is in whichever directory comes back, at most as old as the in-flight fetch, and `directoryFetchedAt` says how old.
     try {
       directory = await refreshDirectory(db);
     } catch (error) {
@@ -265,7 +276,11 @@ export async function acceptLinkStart(db: PrismaClient, linkToken: unknown): Pro
     if (Date.now() >= verified.exp * 1000) throw new AcceptLinkRefused('LINK_REFUSED');
   } catch (error) {
     // A refused link leaves no pending row; its used `jti` stays until `exp`.
-    await deletePending(db, shape.jti, shape.sub);
+    // The original refusal is what the caller gets, even if the cleanup fails (BLIND F3); the row then ends with the sweep at its
+    // `expires_at`, at most 300 seconds on.
+    await deletePending(db, shape.jti, shape.sub).catch((cleanup: unknown) => {
+      log.error({ event: 'fed.link.pending_cleanup_failed', error: cleanup instanceof Error ? cleanup.name : 'unknown' });
+    });
     throw error;
   }
 
