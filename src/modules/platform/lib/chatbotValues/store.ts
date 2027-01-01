@@ -710,25 +710,37 @@ export async function moveChatbotValuesOfSplitChat(
     ORDER BY id FOR UPDATE`;
   // The preview refused a row of another App (`CHATBOT_VALUE_APP_CONFLICT`) and the proof holds the rows; refuse again here.
   if (rows.some((r) => r.app_id !== move.app.from)) throw new Error('SPLIT_CHATBOT_VALUE_APP_CONFLICT');
-  for (const row of rows) {
-    let plain: unknown = row.value;
-    // A sealed value never lands in plaintext (the split refuses the downgrade before it gets here; refuse again).
-    if (row.is_encrypted && !move.destination.isEncrypted) throw new Error('SPLIT_DESTINATION_DOWNGRADE');
-    if (row.is_encrypted) {
-      if (!move.sourceKey || !isAuthenticatedDataEnvelope(row.value, move.sourceKey)) throw new Error('SPLIT_CHATBOT_VALUE_UNREADABLE');
-      plain = decryptNodeFieldsWithKey({ data: row.value }, move.sourceKey).data;
-    }
-    const stored = move.destination.isEncrypted ? sealChatbotValue(plain, move.destination.key!) : plain;
+  // A sealed value never lands in plaintext (the split refuses the downgrade in its preview; refuse again), judged on every row BEFORE
+  // the first write, so a refusal leaves nothing half moved even before the transaction rolls back (#10046, Xenophon's gate (a)).
+  if (!move.destination.isEncrypted && rows.some((r) => r.is_encrypted)) throw new Error('SPLIT_DESTINATION_DOWNGRADE');
+  // The preview refuses an occupied destination (`CHATBOT_VALUE_DESTINATION_OCCUPIED`); should the place index still refuse, the
+  // driver's detail names the key columns, so it is replaced by a code that carries none (Jamir BLIND P2-2).
+  const place = async (write: () => Promise<unknown>): Promise<void> => {
     try {
-      await tx.$executeRaw`UPDATE chatbot_values SET value = ${JSON.stringify(stored ?? null)}::jsonb,
-        is_encrypted = ${move.destination.isEncrypted}, memory_id = ${move.toMemoryId}, app_id = ${move.app.to} WHERE id = ${row.id}`;
+      await write();
     } catch (e) {
-      // The preview refuses an occupied destination (`CHATBOT_VALUE_DESTINATION_OCCUPIED`); should the place index still
-      // refuse, the driver's detail names the key columns, so it is replaced by a code that carries none (Jamir BLIND P2-2).
       const err = e as { code?: unknown; meta?: { code?: unknown } };
       if (err.code === 'P2010' && err.meta?.code === '23505') throw new Error('SPLIT_CHATBOT_VALUE_PLACE_TAKEN');
       throw e;
     }
+  };
+  for (const row of rows) {
+    // The branch is the ROW's own `is_encrypted` and the destination, never the shape of the value (#10046 F7, AT0.20109.1.90).
+    if (!row.is_encrypted && !move.destination.isEncrypted) {
+      // Plaintext to plaintext: the value and `is_encrypted` stay as stored, byte for byte (no round trip through JSON.stringify and
+      // `::jsonb`, which would rewrite it); only the place and the App change.
+      await place(() => tx.$executeRaw`UPDATE chatbot_values SET memory_id = ${move.toMemoryId}, app_id = ${move.app.to} WHERE id = ${row.id}`);
+      continue;
+    }
+    let plain: unknown = row.value;
+    if (row.is_encrypted) {
+      if (!move.sourceKey || !isAuthenticatedDataEnvelope(row.value, move.sourceKey)) throw new Error('SPLIT_CHATBOT_VALUE_UNREADABLE');
+      plain = decryptNodeFieldsWithKey({ data: row.value }, move.sourceKey).data;
+    }
+    // Here the destination is encrypted (an encrypted row to a plaintext one was refused above): opened plaintext or re-opened, sealed.
+    const stored = sealChatbotValue(plain, move.destination.key!);
+    await place(() => tx.$executeRaw`UPDATE chatbot_values SET value = ${JSON.stringify(stored ?? null)}::jsonb,
+        is_encrypted = ${move.destination.isEncrypted}, memory_id = ${move.toMemoryId}, app_id = ${move.app.to} WHERE id = ${row.id}`);
   }
   return { moved: rows.length };
 }
