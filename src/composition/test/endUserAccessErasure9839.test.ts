@@ -1,0 +1,99 @@
+/**
+ * amalit-server#9839 item 1 (hrn:node:hadronmemory.com:specs:cor:aut:020:05, QASE answer a): when an account is erased while its
+ * access-ended notice still waits, the notice is not sent and the address in it is removed. The rule is built in the deletion's own
+ * transaction: every PENDING notice whose audit names the erased person is FAILED, with `recipientCiphertext`, `leaseUntil` and
+ * `claimToken` cleared. The audit row stays (the record outlives the account). Another person's notice, and a notice that is no longer
+ * PENDING, are left as they are. A merge leaves a waiting notice alone: it does not run the erasure.
+ *
+ * Real database; the sender is a stub, the delivery after the act fails.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+
+const { db } = await import('../../shared/integrations/db/client.js');
+const { generateId } = await import('../../shared/lib/id.js');
+const { cleanDb } = await import('../../shared/test/helpers.js');
+const { endUserAccess } = await import('../../modules/platform/controller/operations/endUserAccess.js');
+const { deleteUserAccount } = await import('../../modules/auth/controller/operations/deleteUser.js');
+const { processUserAccessEndNotices } = await import('../../modules/auth/jobs/sendUserDeletionNotices.js');
+
+let admin: { id: string };
+let sue: { id: string; email: string | null };
+let tom: { id: string; email: string | null };
+const mkUser = (handle: string, over: Record<string, unknown> = {}) =>
+  db.user.create({ data: { id: generateId(), handle, email: `${handle}@example.test`, roles: ['READER'], ...over } });
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const tag = generateId().slice(-8).toLowerCase();
+  admin = await db.user.create({ data: { id: generateId(), handle: `adm-${tag}`, email: `adm-${tag}@example.test`, roles: ['ADMIN'] } });
+  sue = await mkUser(`sue-${tag}`);
+  tom = await mkUser(`tom-${tag}`);
+});
+
+/** End access with the delivery after the commit failing: the notice stays PENDING with its encrypted address. */
+const endAccessDeliveryFails = (targetUserId: string) =>
+  endUserAccess(db, { actorUserId: admin.id, targetUserId, reason: 'x', deliverNotices: async () => { throw new Error('mail is down'); } });
+const noticeOf = async (targetUserId: string) => {
+  const audit = await db.userAccessEndAudit.findFirstOrThrow({ where: { targetUserId }, include: { notice: true } });
+  return audit.notice!;
+};
+const sentTo = async () => {
+  const sent: string[] = [];
+  await processUserAccessEndNotices(db, { configured: () => true, send: async (to) => { sent.push(to); } });
+  return sent;
+};
+
+describe('#9839 item 1: erasing a person settles the notice that still waits', () => {
+  it('end access with the sender failing, erase the person, run the sender: nothing is sent, no address is left, the audit row stays', async () => {
+    await endAccessDeliveryFails(sue.id);
+    const before = await noticeOf(sue.id);
+    expect(before.status).toBe('PENDING');
+    expect(before.recipientCiphertext).not.toBeNull();
+
+    await deleteUserAccount(db, { targetUserId: sue.id, actorUserId: admin.id, reason: 'erasure after an End access' });
+
+    const after = await noticeOf(sue.id);
+    expect(after).toMatchObject({ status: 'FAILED', recipientCiphertext: null, leaseUntil: null, claimToken: null });
+    // The sender finds nothing to send: not to the erased address, not to any.
+    expect(await sentTo()).toEqual([]);
+    // No address is left anywhere in the row, and the audit stays.
+    expect(JSON.stringify(await db.userAccessEndNotice.findMany())).not.toContain(sue.email!);
+    expect(await db.userAccessEndAudit.count({ where: { targetUserId: sue.id } })).toBe(1);
+  });
+
+  it('a lease or a claim the sender held is cleared with the address', async () => {
+    await endAccessDeliveryFails(sue.id);
+    const n = await noticeOf(sue.id);
+    await db.userAccessEndNotice.update({ where: { auditId: n.auditId }, data: { leaseUntil: new Date(Date.now() + 60_000), claimToken: 'claim-1' } });
+    await deleteUserAccount(db, { targetUserId: sue.id, actorUserId: admin.id, reason: 'erasure while claimed' });
+    expect(await noticeOf(sue.id)).toMatchObject({ status: 'FAILED', recipientCiphertext: null, leaseUntil: null, claimToken: null });
+  });
+
+  it('every waiting notice of the person is settled, and another person\'s notice is left waiting', async () => {
+    await endAccessDeliveryFails(sue.id);
+    await endAccessDeliveryFails(sue.id);
+    await endAccessDeliveryFails(tom.id);
+    await deleteUserAccount(db, { targetUserId: sue.id, actorUserId: admin.id, reason: 'erasure' });
+    const sues = await db.userAccessEndNotice.findMany({ where: { audit: { targetUserId: sue.id } } });
+    expect(sues.map((n) => n.status)).toEqual(['FAILED', 'FAILED']);
+    expect(sues.every((n) => n.recipientCiphertext === null)).toBe(true);
+    const toms = await noticeOf(tom.id);
+    expect(toms.status).toBe('PENDING');
+    expect(toms.recipientCiphertext).not.toBeNull();
+    expect(await sentTo()).toEqual([tom.email]);
+  });
+
+  it('a notice that was already sent stays sent; its audit too', async () => {
+    await endAccessDeliveryFails(sue.id);
+    const n = await noticeOf(sue.id);
+    await db.userAccessEndNotice.update({ where: { auditId: n.auditId }, data: { status: 'SENT', recipientCiphertext: null } });
+    await deleteUserAccount(db, { targetUserId: sue.id, actorUserId: admin.id, reason: 'erasure after it was sent' });
+    expect((await noticeOf(sue.id)).status).toBe('SENT');
+  });
+
+  it('a person erased with no notice waiting erases as before', async () => {
+    await deleteUserAccount(db, { targetUserId: tom.id, actorUserId: admin.id, reason: 'no End access before' });
+    expect(await db.userAccessEndNotice.count()).toBe(0);
+    expect(await db.user.count({ where: { id: tom.id, deletedAt: { not: null } } })).toBe(1);
+  });
+});
