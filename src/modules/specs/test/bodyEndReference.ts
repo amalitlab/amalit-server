@@ -1123,11 +1123,14 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   // alike after it. Any other line there may be read otherwise by marked: a `</pre>` or `<prex>` line is paragraph text to marked and a block to CommonMark, and a `=`
   // or `-` line under a paragraph holding an indented line is an underline to CommonMark and text to marked (#9701), so a tag after it starts no block in marked.
   // Under a paragraph holding an indented line a bare `-` is an empty item to marked, so the tag line must also stand left of its content column (two past the `-`).
+  // A one-line block (`<?x?>`, which marked ends at the line holding `?>`) leaves the lines after it to be read again, so no later line may be a tag line to CommonMark
+  // and the walk that starts no HTML block in marked either ({@link markedTextTagLineFrom}: `<prex>`, `</pre>`; PR #9965 BLIND delta at 18ba91d4).
   const markedBlockAfter = (dashLine: string, lineEnd: number): boolean => {
     if (lineEnd >= n) return false;
     const e = text.indexOf('\n', lineEnd + 1);
     const next = text.slice(lineEnd + 1, e === -1 ? n : e).replace(/\r$/, '');
-    return MARKED_HTML_START_LINE.test(next) && (!paraIndented || dashLine.trim() !== '-' || /^ */.exec(next)![0].length < /^ */.exec(dashLine)![0].length + 2);
+    return MARKED_HTML_START_LINE.test(next) && (!paraIndented || dashLine.trim() !== '-' || /^ */.exec(next)![0].length < /^ */.exec(dashLine)![0].length + 2) &&
+      (e === -1 || !markedTextTagLineFrom(text.slice(e + 1).split('\n'), 0));
   };
   let fence: OpenFence | null = null;
   let fenceContainers: Container[] = [];

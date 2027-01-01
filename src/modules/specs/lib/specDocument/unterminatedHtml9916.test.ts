@@ -169,6 +169,21 @@ describe('#9916 item 2: a paragraph holding an indented line, then a `-` line', 
     expect(referencePass(body, quiet)).toBe(out);
   });
 
+  // The BLIND delta at 18ba91d4 (1,040,456 bodies): a one-line block right after the `-` (`<?x?>`, which marked ends at the `?>`) passes the line-after test,
+  // and the `<prex>` line after it is text to marked and a block to CommonMark, so the later lines are scanned too. At 18ba91d4 the body came back unchanged
+  // and marked lost the anchor; main writes these closers and every reader keeps it.
+  it.each<[string, string, string]>([
+    ['`<?x?>` then `<prex>` after a bare `-`', 'p\n-\n<?x?>\n<prex>\n~~~', 'p\n-\n<?x?>\n<prex>\n~~~\n\n-\n  ~~~'],
+    ['the same with a backtick fence', 'p\n-\n<?x?>\n<prex>\n```x', 'p\n-\n<?x?>\n<prex>\n```x\n```~`'],
+    ['the same over two paragraph lines', 'p\nc\n-\n<?x?>\n<prex>\n~~~', 'p\nc\n-\n<?x?>\n<prex>\n~~~\n\n-\n  ~~~'],
+  ])('BLIND delta: main\'s closer kept, marked needs it: %s', (_name, body, expected) => {
+    expect(losers(body)).toContain('marked');
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out).toBe(expected);
+    expect(losers(out)).toEqual([]);
+    expect(referencePass(body, quiet)).toBe(out);
+  });
+
   it('a tag line left of the empty item\'s content column still starts a block: no closer', () => {
     const body = 'p\n    c\n-\n <y>\n~~~';
     expect(losers(body)).toEqual([]);
