@@ -648,16 +648,6 @@ export async function moveChatbotValuesOfChat(
 }
 
 /**
- * #6332 A6 (item 13; QAOG; plan amendment 2, issue comment 8267809093): the offline App-member split moves a chat to the
- * destination memory (`applyMemberSplitGroup`), so the chat's values kept with the memory it leaves, `channel.` and
- * `channel.user.` alike, move with it in the split's transaction: opened under the source's key, sealed under the
- * destination's. The split holds `chatbot_values` in EXCLUSIVE mode, counted these rows into its proof, and refused in its
- * preview a sealed row that does not open under the source key (`CHATBOT_VALUE_UNREADABLE`), so one that does not open here
- * throws and the whole split rolls back. An encrypted source never lands on a plaintext destination (the split refuses the
- * downgrade). A row of the chat kept with a third memory is that memory's and stays. Raw, so `updated_at` is not restamped:
- * a move is not a write. Answers the count moved; no value, key or place is logged or returned.
- */
-/**
  * #6332 A6: the rows the offline App-member split judges, hashes into its proof and counts: the values of `channelIds` kept
  * with one of `memoryIds`, whole (a sealed value as its ciphertext), in id order. The split's preview and apply only.
  */
@@ -668,6 +658,16 @@ export async function chatbotValuesOfSplitChats(
   return tx.chatbotValue.findMany({ where: { channelId: { in: channelIds }, memoryId: { in: memoryIds } }, orderBy: { id: 'asc' } });
 }
 
+/**
+ * #6332 A6 (item 13; QAOG; plan amendment 2, issue comment 8267809093): the offline App-member split moves a chat to the
+ * destination memory (`applyMemberSplitGroup`), so the chat's values kept with the memory it leaves, `channel.` and
+ * `channel.user.` alike, move with it in the split's transaction: opened under the source's key, sealed under the
+ * destination's. The split holds `chatbot_values` in EXCLUSIVE mode, counted these rows into its proof, and refused in its
+ * preview a sealed row that does not open under the source key (`CHATBOT_VALUE_UNREADABLE`), so one that does not open here
+ * throws and the whole split rolls back. An encrypted source never lands on a plaintext destination (the split refuses the
+ * downgrade). A row of the chat kept with a third memory is that memory's and stays. Raw, so `updated_at` is not restamped:
+ * a move is not a write. Answers the count moved; no value, key or place is logged or returned.
+ */
 export async function moveChatbotValuesOfSplitChat(
   tx: Prisma.TransactionClient,
   move: { channelId: string; fromMemoryId: string; toMemoryId: string; sourceKey?: EncryptionKey; destination: { isEncrypted: boolean; key?: EncryptionKey } },

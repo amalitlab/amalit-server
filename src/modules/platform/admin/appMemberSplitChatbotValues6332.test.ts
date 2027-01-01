@@ -157,6 +157,33 @@ describe('#6332 A6: the offline App-member split moves a chat\'s values with it'
     expect((await db.chatbotValue.findUniqueOrThrow({ where: { id: topic } })).memoryId).toBe(source);
   });
 
+  it('refuses as SPLIT_CHATBOT_VALUE_DRIFT when the apply would move a different count than the manifest promised; nothing moves', async () => {
+    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+    expect(p.manifest.movedChatValues[0].count).toBe(2);
+    // Past the proof check, inside the apply's own transaction: a third value of the chat the manifest never counted.
+    const extra = generateId();
+    await expect(applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash, onStage: async (stage, tx) => {
+      if (stage === 'destinations') await tx.chatbotValue.create({ data: { id: extra, appId: b, scope: 'CHANNEL', channelId, memoryId: source, key: 'mood', value: 'sunny', writtenByKind: 'AGENT' } });
+    } })).rejects.toThrow('SPLIT_CHATBOT_VALUE_DRIFT');
+    expect((await db.channel.findUniqueOrThrow({ where: { id: channelId } })).memoryId).toBe(source);
+    expect((await db.chatbotValue.findMany({ where: { id: { in: [topic, goal] } } })).map((v) => v.memoryId)).toEqual([source, source]);
+    expect(await db.chatbotValue.count({ where: { id: extra } })).toBe(0);
+  });
+
+  it('leaves a value of the chat kept with a third memory where it is, and does not count it', async () => {
+    const third = (await db.memory.create({ data: { name: 'third', urn: `third-${generateId()}.example:m`, class: 'knowledge', organizationId: orgId, createdBy: owner, appId: b } })).id;
+    const kept = (await db.chatbotValue.create({ data: { appId: b, scope: 'CHANNEL', channelId, memoryId: third, userId: owner, shared: false, key: 'note', value: 'third', writtenByKind: 'AGENT' } })).id;
+    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+    expect(p.manifest.blockers).toEqual([]);
+    expect(p.manifest.movedChatValues).toEqual([{ sourceMemoryId: source, channelId, appId: b, count: 2 }]);
+    const r = await applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash });
+    const target = r.destinations.find((d) => d.appId === b)!.memoryId;
+    const v = await valuesOf();
+    expect([v[topic].memoryId, v[goal].memoryId]).toEqual([target, target]);
+    expect(v[kept].memoryId).toBe(third);
+    expect(v[kept].value).toBe('third');
+  });
+
   it('fences chatbot_values: a writer holding the table refuses the apply as SPLIT_TABLES_BUSY and nothing moves', async () => {
     expect(SPLIT_LOCKED_TABLES).toContain('chatbot_values');
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
