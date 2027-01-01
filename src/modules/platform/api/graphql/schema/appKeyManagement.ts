@@ -1,7 +1,7 @@
 /** #1744 / cor:dmo:050:05: App credential inventory and issuance share the manager predicate. */
 import { randomBytes } from 'node:crypto';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
-import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js';
+import { APP_KEY_PREFIX, APP_PRIVATE_READ_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js';
 import { managesApp, lockAppManagerMemberships, type AppManagerAct } from '../../../lib/auth/appManagement.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
@@ -87,16 +87,18 @@ export async function lockAppKeyManagerMemberships(tx: Prisma.TransactionClient,
  * under createAppKey's gate, hrn:node:hadronmemory.com:specs:cor:agt:070:07). The raw key is `hdr_app_` and 64 hex
  * characters (256 bits); only its hash and a preview are stored. The caller returns the raw key once and never logs it.
  */
-export function newAppKeyMaterial(): { rawKey: string; keyHash: string; keyPreview: string } {
-  const rawKey = APP_KEY_PREFIX + randomBytes(32).toString('hex');
+export function newAppKeyMaterial(readsPrivateMemory = false): { rawKey: string; keyHash: string; keyPreview: string } {
+  // #9906: the key that reads its owner's private memory (and writes nothing) shows as `hdr_appr_`; an older server refuses that prefix.
+  const rawKey = (readsPrivateMemory ? APP_PRIVATE_READ_KEY_PREFIX : APP_KEY_PREFIX) + randomBytes(32).toString('hex');
   return { rawKey, keyHash: hashAppKey(rawKey), keyPreview: rawKey.slice(0, 12) + '...' + rawKey.slice(-4) };
 }
 
 export function createAppKeyRow(
   tx: Prisma.TransactionClient,
-  a: { appId: string; label: string | null; createdBy: string | null; material: { keyHash: string; keyPreview: string } },
+  a: { appId: string; label: string | null; createdBy: string | null; material: { keyHash: string; keyPreview: string }; readsPrivateMemory?: boolean },
 ) {
+  // #9906: `readsPrivateMemory` is fixed here, when the key is made, and never written again (a static test lists the writers of the column).
   return tx.appKey.create({
-    data: { appId: a.appId, keyHash: a.material.keyHash, keyPreview: a.material.keyPreview, label: a.label, createdBy: a.createdBy },
+    data: { appId: a.appId, keyHash: a.material.keyHash, keyPreview: a.material.keyPreview, label: a.label, createdBy: a.createdBy, readsPrivateMemory: a.readsPrivateMemory ?? false },
   });
 }

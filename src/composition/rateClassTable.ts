@@ -49,7 +49,7 @@ export type Block = readonly [RateStatus, FieldClass | null, RateWhere, readonly
 
 const BLOCKS: readonly Block[] = [
   ['charged', 'CREDENTIALS', 'Mutation', [
-    'acceptInvitation', 'approveMergeUsersConsent', 'createAgentWebhook', 'createAppKey', 'createUserApiKey',
+    'acceptInvitation', 'approveMergeUsersConsent', 'createAgentWebhook', 'createAppKey', 'createAppKeyReadingPrivateMemory', 'createUserApiKey',
     'regenerateAppKey', 'rotateAgentWebhook', 'startConnection', 'startImpersonation',
   ]],
   ['charged', 'OUTBOUND', 'Mutation', [

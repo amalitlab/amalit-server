@@ -11419,6 +11419,22 @@ model NodeEdgeRemoval {
 /// - The code only inserts rows. No trigger enforces that, and no API returns the rows.
 ///
 /// Rule: hrn:node:hadronmemory.com:specs:cor:dmo:060:15. Background: #1667.
+/// amalit-server#9906 slice C (hrn:node:hadronmemory.com:specs:cor:dmo:060:20; Xabat's condition 13): one row each time the owner makes the App key that
+/// reads their private memory: who, for which App, which key, when. Written in the transaction that creates the key, by the one door
+/// (`createAppKeyReadingPrivateMemory`); no API returns it.
+///
+/// Relationships: none by foreign key; the ids are plain values, so the record outlives the key, the App and the account. The raw key is never here.
+model AppKeyPrivateReadAudit {
+  id          String   @id @map("id")
+  appId       String   @map("app_id")
+  appKeyId    String   @map("app_key_id")
+  actorUserId String   @map("actor_user_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([appId, createdAt])
+  @@map("app_key_private_read_audits")
+}
+
 model AssetPublicLinkAudit {
   id                String   @id @map("id")
   assetId           String   @map("asset_id")

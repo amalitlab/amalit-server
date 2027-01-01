@@ -3107,6 +3107,8 @@ const restTypeDefs = `#graphql
     hostUses(first: Int): [HostKeyUse!]!
     "#5061 — what this key did as a host, one page, newest first (usedAt, then id): the paged sibling of hostUses (hrn:node:hadronmemory.com:specs:cor:api:120:04, hrn:node:hadronmemory.com:specs:cor:agt:070:07). Whoever manages the App only, refused exactly as hostUses is, before anything is counted. limit omitted is 20, 0 is count-only, a negative limit is 0, a limit over 200 is served as 200 (never a refusal); a negative offset is 0. Continue with offset; hasMore says whether rows remain past this page."
     hostUsesPage(limit: Int, offset: Int): HostKeyUsePage!
+    "#9906 (hrn:node:hadronmemory.com:specs:cor:dmo:060:20): true for the key that reads its owner's private memory and writes nothing (shown as hdr_appr_...), false for an ordinary key. Fixed when the key is made."
+    readsPrivateMemory: Boolean!
   }
 
   "#1749 — a scope an App key holds. A closed list: attention:deliver, (#1709) host:operate, and (#5321) grant:read, which lets a pure key read through the memory.read grants its App holds (hrn:node:hadronmemory.com:specs:cor:acl:140:02)."
@@ -3160,6 +3162,8 @@ const restTypeDefs = `#graphql
   type AppKeyCreated {
     key: AppKey!
     rawKey: String!
+    "#9906: whether the key reads the owner's private memory right now. It does only while the owner is the App's only member; null for an ordinary key."
+    readsNow: Boolean
   }
 
 
@@ -14081,6 +14085,13 @@ const restTypeDefs = `#graphql
     Accepts the entity's ID or URN.
     """
     createAppKey(appRef: ID!, label: String): AppKeyCreated!
+    """
+    #9906 (hrn:node:hadronmemory.com:specs:cor:dmo:060:20): makes the App key that reads the owner's private memory, and writes nothing (key shown as hdr_appr_...). Only the owner of a
+    person's own App, signed in as themselves with a fresh sign-in (no more than ten minutes old); a user API key, an App key, a worker session, a run and an impersonation are refused, and so
+    is anyone else or an App that is not the caller's, with one answer. It reads only while the owner is the App's only member and ends with any of the endings of cor:dmo:060:20; the answer
+    says whether it reads now. The raw key is returned once.
+    """
+    createAppKeyReadingPrivateMemory(appRef: ID!, label: String): AppKeyCreated!
     """
     Revoke an AppKey. Only whoever manages the App, as themselves, or through their held worker on a validated
     \`instruction\` (hrn:node:hadronmemory.com:specs:cor:dmo:050:12 S6; hrn:node:hadronmemory.com:specs:cor:dmo:050:05;

@@ -68,6 +68,7 @@ const EXACT: Readonly<Record<string, string>> = {
   'worker_ticker_exclusions.ended_subscription_id': 'ticker_subscriptions',
   'worker_availability.context_reset_id': 'context_resets',
   'asset_public_link_audits.asset_id': 'assets',
+  'app_key_private_read_audits.app_key_id': 'app_keys', // #9906: the key this row records, no foreign key
   'memory_remote_images_audits.memory_id': 'memories',
   'chat_message_mention_keys.channel_id': 'channels',
   'chatbot_values.source_channel_id': 'channels', // #6332: the chat a value came from, provenance only (no foreign key)

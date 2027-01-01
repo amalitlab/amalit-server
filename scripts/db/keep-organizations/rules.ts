@@ -270,6 +270,7 @@ export const RULES: Readonly<Record<string, Rule>> = {
   user_api_key_deletions: 'none',
   app_keys: need({ app_id: 'credential_apps' }),
   app_key_scopes: need({ app_key_id: 'app_keys' }),
+  app_key_private_read_audits: need({ app_key_id: 'app_keys' }), // #9906: the creation audit of a key that reads private memory; no foreign key, kept with its key
   app_key_wake_reads: 'none',
   // A credential ends when the user key or sign-in it was issued from is gone, and those all go: workers bind again.
   worker_session_credentials: 'none',
