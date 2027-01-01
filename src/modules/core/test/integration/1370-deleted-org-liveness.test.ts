@@ -14,7 +14,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 import { requireOrgRole, isOrgMemberOrAdmin } from '../../api/graphql/schema/resolvers.helpers.js';
 import { softDeleteOrganizationCore } from '../../../auth/controller/operations/softDeleteOrganization.js';
 import { getMemberOrgIds } from '../../../auth/lib/auth/memberOrgIds.js';

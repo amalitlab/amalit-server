@@ -229,9 +229,12 @@ export async function liveReadSnapshotContext<C extends AuthRequestBase>(ctx: C,
 
 async function readLiveContext<C extends AuthRequestBase>(ctx: C, tx: Prisma.TransactionClient, lockCredentials: boolean): Promise<TxContext<C>> {
   const actor = ctx.userId
-    ? await tx.user.findUnique({ where: { id: ctx.userId }, select: { roles: true, deletedAt: true } })
+    ? await tx.user.findUnique({ where: { id: ctx.userId }, select: { roles: true, deletedAt: true, accessEpoch: true } })
     : null;
   if (ctx.userId && (!actor || actor.deletedAt)) throw authorizationDenied();
+  // amalit-server#9637 (End access): a sign-in token whose account's access was ended while this request waited decides
+  // nothing. End access holds the person's authority anchor exclusively, so a writer holding it shared reads the new number.
+  if (actor && ctx.signInCredential && (ctx.signInAccessEpoch ?? 0) < actor.accessEpoch) throw authorizationDenied();
   // Middleware authenticated this particular hdr_user_ key before the
   // transaction began. Its owner can revoke it while this request waits on
   // the user anchor, so validate the presented credential again here. The

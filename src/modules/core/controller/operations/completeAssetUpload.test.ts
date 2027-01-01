@@ -13,7 +13,7 @@ import { sessionKeyCache } from '../../lib/sessionKeyCache.js';
 import { generateDataKey, parseDataKey } from '../../../../shared/lib/crypto.js';
 import { isEncryptedStorageKey } from '../../lib/asset/encryption.js';
 import { completeAssetUpload } from './completeAssetUpload.js';
-import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers } from '../../../../composition/memoryOnly/resolvers.js';
 
 const headObjectMock = vi.hoisted(() => vi.fn());
 const deleteObjectMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));

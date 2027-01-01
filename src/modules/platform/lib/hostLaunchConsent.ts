@@ -33,7 +33,8 @@ import type { Context, ContextBase } from '../../core/api/graphql/schema/resolve
 import { appsHolderMayNotHold, mayHoldWorkerOfApp, type WorkerSessionCredentialEnd } from './workerSessionCredential.js';
 
 /** Why a permission was withdrawn. Closed set, the same as `chk_host_launch_consent_shape`'s. */
-export type HostLaunchConsentEnd = 'withdrawn' | 'host-removed' | 'holder-may-not-hold' | 'app-uninstalled';
+/** Why a permission ended. Closed set, the same as `chk_host_launch_consent_shape`'s; `access-ended` is End access (#9637). */
+export type HostLaunchConsentEnd = 'withdrawn' | 'host-removed' | 'holder-may-not-hold' | 'app-uninstalled' | 'access-ended';
 
 export type HostLaunchConsentRow = Prisma.HostLaunchConsentGetPayload<Record<string, never>>;
 
@@ -133,6 +134,19 @@ export async function endHostLaunchConsentsHolderMayNotHold(
   if (ids.length === 0) return 0;
   await tx.$queryRaw`SELECT id FROM host_launch_consents WHERE id = ANY(${ids}) ORDER BY id FOR UPDATE`;
   return endConsents(tx, ids, 'holder-may-not-hold');
+}
+
+/**
+ * amalit-server#9637 (End access): every live permission of this person, in every App and for every host, ends
+ * (`access-ended`); a credential issued under one is refused from then on (its check reads the permission), and a launch or
+ * relaunch grant cannot be redeemed (redeeming takes a live permission). Final, as a withdrawal is: the person gives a new one
+ * after a new sign-in. The worker sessions stay open. The caller holds the person's authority anchor exclusively, which a
+ * giving holds shared. Returns how many ended.
+ */
+export async function endHostLaunchConsentsOfHolder(tx: Prisma.TransactionClient, holderUserId: string): Promise<number> {
+  const live = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM host_launch_consents WHERE holder_user_id = ${holderUserId} AND withdrawn_at IS NULL ORDER BY id FOR UPDATE`;
+  return endConsents(tx, live.map((r) => r.id), 'access-ended');
 }
 
 /** The caller's own permissions, newest first: what there is to take back (FIT delta 5). */

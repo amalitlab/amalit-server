@@ -180,12 +180,31 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 /**
+ * Whether an answer is the wrapped form `{ value, person?, item? }`: it has `value` and no key but those three. One definition, for
+ * {@link readFieldAnswer} and {@link saidNothing}.
+ */
+function isWrappedAnswer(raw: unknown): raw is { value: unknown; person?: unknown; item?: unknown } {
+  return isRecord(raw) && Object.prototype.hasOwnProperty.call(raw, 'value')
+    && Object.keys(raw).every(k => k === 'value' || k === 'person' || k === 'item');
+}
+
+/**
+ * #9820: whether the model said nothing for a field: a null or missing answer, or the wrapped form with a null or missing `value`
+ * (whatever person or item it carries). Nothing is saved and nothing is reported, so a wrapped null is a null, never a value of
+ * "null" in the store (a list item under a new key, a log entry): the rule is that no value to store is not a value that is null.
+ * Falsy values that are said (0, false, the empty string) are not nothing.
+ */
+export function saidNothing(raw: unknown): boolean {
+  const value = isWrappedAnswer(raw) ? raw.value : raw;
+  return value === null || value === undefined;
+}
+
+/**
  * Read one answer. `severalPeople` is whether the chat has more than one person now: then a value about a person must name
  * one. With one person, a bare value is about that person, and a named one is still checked.
  */
 export function readFieldAnswer(field: TurnField, raw: unknown, severalPeople: boolean): FieldAnswer {
-  const wrapped = isRecord(raw) && Object.prototype.hasOwnProperty.call(raw, 'value')
-    && Object.keys(raw).every(k => k === 'value' || k === 'person' || k === 'item');
+  const wrapped = isWrappedAnswer(raw);
   const value = wrapped ? raw.value : raw;
   const person = field.aboutPerson && wrapped && typeof raw.person === 'string' ? raw.person : null;
   const item = field.store === 'list' && wrapped && typeof raw.item === 'string' ? raw.item : null;

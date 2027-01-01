@@ -21,7 +21,7 @@ import { normalizeUrnForLookup } from '../../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../../shared/lib/entityRef/workerUrn.js';
 import { emitEntityUrnV2, emitEventCodeUrnV2, registerEntryCode } from '../../../shared/lib/urnEmit.js';
 import { portalUrlForUrn } from '../../../shared/lib/portalUrl.js';
-import { userUrn } from '../../auth/lib/userHandle.js';
+import { personUrn } from '../../auth/lib/userHandle.js';
 import { signingSurfacePolicy } from '../../auth/lib/signing/surface.js';
 import { openThreadCounts, type CommentCounts } from '../lib/comments/summary.js';
 import { loadSignatureStatuses, type NodeSignatureStatusView } from '../lib/signing/status.js';
@@ -257,12 +257,22 @@ export async function batchReadableTaskRefs(
   return new Map(refs);
 }
 
+const PERSON_URN_ROW = { id: true, handle: true, deletedAt: true, mergedInto: { select: { sourceUserId: true } } } as const;
+type PersonUrnRow = { id: string; handle: string | null; deletedAt: Date | null; mergedInto: object | null };
+const personUrnMap = (users: readonly PersonUrnRow[]): Map<string, string> =>
+  new Map(users.flatMap((u): Array<[string, string]> => { const urn = personUrn(u); return urn ? [[u.id, urn]] : []; }));
+async function personUrnOfId(id: string): Promise<string | null> {
+  const user = await db.user.findFirst({ where: { id, deletedAt: null }, select: PERSON_URN_ROW });
+  return user ? personUrn(user) : null;
+}
+
+/** The user ids to person URNs (#9817): a person with no URN (erased, merged away, or a legacy handle that cannot form one) is left out. */
 export async function batchHumanNames(nodes: readonly ReadProjectionNode[], extraUserIds: readonly string[] = []): Promise<Map<string, string>> {
   // #1591: approvers render by handle too, from the same lookup; #1632 signers too.
   const ids = [...new Set([...nodes.flatMap((n) => [n.authoredByHuman, n.approvedBy]), ...extraUserIds].filter((id): id is string => !!id))];
   if (ids.length === 0) return new Map();
-  const users = await db.user.findMany({ where: { id: { in: ids }, deletedAt: null }, select: { id: true, handle: true } });
-  return new Map(users.filter((user) => !!user.handle).map((user) => [user.id, user.handle!]));
+  const users = await db.user.findMany({ where: { id: { in: ids }, deletedAt: null }, select: PERSON_URN_ROW });
+  return personUrnMap(users);
 }
 
 export const SIGNATURE_LINE_ORDER = ['CURRENT', 'PENDING', 'EARLIER', 'CANCELLED'] as const;
@@ -278,13 +288,9 @@ export async function renderSignatureLine(status: NodeSignatureStatusView, names
   if (status.signatures.length === 0 && status.integrityProblems === 0) return 'Signatures: none';
   const missing = status.signatures.map((sig) => sig.signerId).filter((id) => !names?.has(id));
   const looked = missing.length
-    ? new Map((await db.user.findMany({ where: { id: { in: missing }, deletedAt: null }, select: { id: true, handle: true } }))
-      .filter((u) => !!u.handle).map((u) => [u.id, u.handle!]))
+    ? personUrnMap(await db.user.findMany({ where: { id: { in: missing }, deletedAt: null }, select: PERSON_URN_ROW }))
     : new Map<string, string>();
-  const who = (id: string) => {
-    const handle = names?.get(id) ?? looked.get(id);
-    return (handle ? userUrn(handle) : null) ?? 'a former user';
-  };
+  const who = (id: string) => names?.get(id) ?? looked.get(id) ?? 'a former user';
   const parts: string[] = [];
   for (const state of SIGNATURE_LINE_ORDER) {
     const sigs = status.signatures.filter((sig) => sig.state === state);
@@ -628,12 +634,10 @@ export async function renderNodeReadProjection(
       ? `Authored by task: ${taskRef} @ revision ${node.authoredByRevision}`
       : 'Authored by task: restricted';
   } else if (node.authorshipKind === 'HUMAN' && node.authoredByHuman) {
-    const handle = opts.batch
+    const humanUrn = opts.batch
       ? opts.batch.humanNames.get(node.authoredByHuman)
-      : (await db.user.findFirst({
-          where: { id: node.authoredByHuman, deletedAt: null }, select: { handle: true },
-        }))?.handle;
-    authorshipLine = handle ? `Authored by human: ${userUrn(handle)}` : 'Authored by human';
+      : await personUrnOfId(node.authoredByHuman);
+    authorshipLine = humanUrn ? `Authored by human: ${humanUrn}` : 'Authored by human';
   }
   const report = opts.batch
     ? (opts.batch.reports.get(node.id) ?? null)
@@ -654,13 +658,11 @@ export async function renderNodeReadProjection(
   // the stored principal info.
   let approvalLine = opts.encryptedMemory ? 'Approval: not applicable (encrypted memory)' : `Approval: not approved (r${revision})`;
   if (!opts.encryptedMemory && node.approvedRevNo != null && node.approvedAt && node.approvalHash !== null) {
-    const handle = node.approvedBy
-      ? (opts.batch
-        ? opts.batch.humanNames.get(node.approvedBy)
-        : (await db.user.findFirst({ where: { id: node.approvedBy, deletedAt: null }, select: { handle: true } }))?.handle)
+    const approverUrn = node.approvedBy
+      ? (opts.batch ? opts.batch.humanNames.get(node.approvedBy) : await personUrnOfId(node.approvedBy))
       : null;
-    // userUrn is null for a grandfathered, non-URN-legal handle (@copilot, PR #1592).
-    const approver = (handle ? userUrn(handle) : null) ?? node.approvedByInfo ?? 'a former user';
+    // No URN for a grandfathered, non-URN-legal handle (@copilot, PR #1592), nor an erased or merged-away approver (#9817).
+    const approver = approverUrn ?? node.approvedByInfo ?? 'a former user';
     const record = `r${node.approvedRevNo} by ${approver} at ${node.approvedAt.toISOString()}`;
     // #1611: valid until the hashed text changes; metadata-only revisions keep it.
     approvalLine = node.contentRevSeq <= node.approvedRevNo

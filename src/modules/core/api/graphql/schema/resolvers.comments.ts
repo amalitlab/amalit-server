@@ -34,7 +34,7 @@ import {
   requireMemoryWriteAccess,
 } from './resolvers.helpers.js';
 import { canSeeUserPersonalFieldsMany } from '../../../../auth/lib/auth/userVisibility.js';
-import { userUrn } from '../../../../auth/lib/userHandle.js';
+import { personUrn } from '../../../../auth/lib/userHandle.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveNodeUrnField } from './resolvers.typeFields.js';
@@ -1144,14 +1144,14 @@ export function loadCommentActor(ctx: Context, kind: 'user' | 'worker' | 'agent'
       if (kind === 'user') {
         // Nobody is named to a caller with neither a user nor an App key (hadron-internal#195, QXH B).
         if (!mayNameUsers(ctx)) return null;
-        const user = await ctx.db.user.findUnique({ where: { id }, select: { id: true, name: true, handle: true, deletedAt: true } });
+        const user = await ctx.db.user.findUnique({ where: { id }, select: { id: true, name: true, handle: true, deletedAt: true, mergedInto: { select: { sourceUserId: true } } } });
         if (!user) return null;
         // hadron-internal#139 (cor:acl:070:01): a name is the person's, a platform admin's and a co-member's; null for anyone else.
         const nameVisible = await canSeeUserPersonalFieldsMany(ctx, [user.id]);
         // amalit-server#9745: the person's canonical URN, built by the shared builder from the very handle this ref returns, here and
         // nowhere else (every user ref of a comment, a question and a task comes through this function). Null when that handle cannot
         // form a URN, and for an erased person, whose kept row carries a tombstone handle that WOULD form one.
-        return { id: user.id, name: nameVisible.has(user.id) ? user.name : null, handle: user.handle, urn: user.deletedAt ? null : userUrn(user.handle) };
+        return { id: user.id, name: nameVisible.has(user.id) ? user.name : null, handle: user.handle, urn: personUrn(user) }; // #9817: the one rule; no URN for an erased person (deletedAt) or one emptied by a merge (a user_merges row, no deletedAt)
       }
       // A worker, an Agent and an App each answer as their own read does, null when it refuses (actorRefGate.ts).
       const ref = await loadGatedActorRef(ctx, kind, id);

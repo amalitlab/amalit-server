@@ -14,8 +14,8 @@ beforeEach(async () => { vi.stubEnv('RATE_LIMIT_KEYRING', JSON.stringify(ring));
 afterEach(() => vi.unstubAllEnvs());
 afterAll(async () => { await cleanDb(db); });
 
-/** A row of a class a later release adds: valid as that release defines it (900 s window, log-only). */
-const addUnknownRow = (fieldClass = 'SESSION_CREDENTIALS') => db.$executeRaw`
+/** A row of a class a later release adds: valid as that release would define it (900 s window, log-only). */
+const addUnknownRow = (fieldClass = 'NEWER_CLASS') => db.$executeRaw`
   INSERT INTO rate_limit_policies (field_class, principal_limit, key_limit, ip_limit, window_seconds, retention_seconds, enforcement_mode)
   VALUES (${fieldClass}, 200, 200, 400, 900, 86400, 'LOG_ONLY')`;
 
@@ -31,12 +31,20 @@ describe('#9631 a table with a row of a class this release does not know', () =>
   it('seedRateConfig leaves the row as it was', async () => {
     await addUnknownRow();
     await db.$transaction(seedRateConfig);
-    expect(await db.rateLimitPolicy.count({ where: { fieldClass: 'SESSION_CREDENTIALS' } })).toBe(1);
+    expect(await db.rateLimitPolicy.count({ where: { fieldClass: 'NEWER_CLASS' } })).toBe(1);
     expect(await db.rateLimitPolicy.count()).toBe(RATE_CLASSES.length + 1);
   });
 });
 
 describe('#9631 what still refuses', () => {
+  it('#9763: a fresh database (no manifest) holding only a row of an unknown class still refuses: the seed counts every row there', async () => {
+    // Deliberate and unpinned until now: with no manifest this release cannot tell the row is a newer release's, so a table that is not empty is not fresh.
+    await cleanDb(db);
+    await addUnknownRow();
+    expect(await db.rateLimitManifest.count()).toBe(0);
+    await expect(db.$transaction(seedRateConfig)).rejects.toBeInstanceOf(RateConfigurationError);
+    expect(await db.rateLimitManifest.count(), 'refused with nothing seeded').toBe(0);
+  });
   it('a known class with no row, even when an unknown row makes the count right', async () => {
     await addUnknownRow();
     await db.$executeRaw`DELETE FROM rate_limit_policies WHERE field_class = 'OTHER_READS'`;

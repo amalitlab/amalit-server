@@ -24,8 +24,8 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { isEmailSenderConfigured, sendAccountDeletionNotice } from '../auth/email.js';
+import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import { isEmailSenderConfigured, sendAccessEndNotice, sendAccountDeletionNotice } from '../auth/email.js';
 import { decryptToken } from '../../../shared/lib/tokenCrypto.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
@@ -40,6 +40,30 @@ export interface NoticeSender {
 }
 
 const emailSender: NoticeSender = { configured: isEmailSenderConfigured, send: sendAccountDeletionNotice };
+const accessEndEmailSender: NoticeSender = { configured: isEmailSenderConfigured, send: sendAccessEndNotice };
+
+/** A notice intent's row: the same columns in `user_deletion_notices` and `user_access_end_notices` (#9637). */
+interface NoticeRow { auditId: string; recipientCiphertext: string | null; attempts: number }
+/**
+ * The two calls a pass makes on a notice table. The two tables have the same columns, but Prisma's delegates are two types,
+ * so each table gets an adapter that states its own argument types: no cast, and a column that changed in one table
+ * stops compiling here.
+ */
+interface NoticeTable {
+  findMany(args: { where: { status: 'PENDING' }; orderBy: { createdAt: 'asc' }; take: number }): Promise<NoticeRow[]>;
+  updateMany(args: { where: NoticeWhere; data: NoticeData }): Promise<{ count: number }>;
+}
+type NoticeWhere = Prisma.UserDeletionNoticeWhereInput & Prisma.UserAccessEndNoticeWhereInput;
+type NoticeData = Prisma.UserDeletionNoticeUpdateManyMutationInput & Prisma.UserAccessEndNoticeUpdateManyMutationInput;
+
+const deletionNoticeTable = (db: PrismaClient): NoticeTable => ({
+  findMany: (args) => db.userDeletionNotice.findMany(args),
+  updateMany: (args) => db.userDeletionNotice.updateMany(args),
+});
+const accessEndNoticeTable = (db: PrismaClient): NoticeTable => ({
+  findMany: (args) => db.userAccessEndNotice.findMany(args),
+  updateMany: (args) => db.userAccessEndNotice.updateMany(args),
+});
 
 /** One pass over the PENDING intents. Returns how many reached a terminal state. */
 export async function processUserDeletionNotices(
@@ -47,7 +71,23 @@ export async function processUserDeletionNotices(
   sender: NoticeSender = emailSender,
   now: () => Date = () => new Date(),
 ): Promise<number> {
-  const pending = await db.userDeletionNotice.findMany({
+  return processNoticeIntents(deletionNoticeTable(db), sender, now);
+}
+
+/**
+ * amalit-server#9637: one pass over the PENDING notices of End access (`user_access_end_notices`), with the same states,
+ * lease and tries as the deletion notices. Returns how many reached a terminal state.
+ */
+export async function processUserAccessEndNotices(
+  db: PrismaClient,
+  sender: NoticeSender = accessEndEmailSender,
+  now: () => Date = () => new Date(),
+): Promise<number> {
+  return processNoticeIntents(accessEndNoticeTable(db), sender, now);
+}
+
+async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, now: () => Date): Promise<number> {
+  const pending = await table.findMany({
     where: { status: 'PENDING' },
     orderBy: { createdAt: 'asc' },
     take: 100,
@@ -56,7 +96,7 @@ export async function processUserDeletionNotices(
   const terminalData = { recipientCiphertext: null, leaseUntil: null, claimToken: null };
   for (const notice of pending) {
     if (!notice.recipientCiphertext || !sender.configured()) {
-      const done = await db.userDeletionNotice.updateMany({
+      const done = await table.updateMany({
         where: { auditId: notice.auditId, status: 'PENDING', OR: [{ leaseUntil: null }, { leaseUntil: { lt: now() } }] },
         data: { status: 'UNAVAILABLE', ...terminalData },
       });
@@ -66,7 +106,7 @@ export async function processUserDeletionNotices(
     const at = now();
     // The ceiling: an expired lease on the last try is a crashed final attempt. No further send.
     if (notice.attempts >= MAX_NOTICE_ATTEMPTS) {
-      const done = await db.userDeletionNotice.updateMany({
+      const done = await table.updateMany({
         where: { auditId: notice.auditId, status: 'PENDING', attempts: { gte: MAX_NOTICE_ATTEMPTS }, OR: [{ leaseUntil: null }, { leaseUntil: { lt: at } }] },
         data: { status: 'FAILED', ...terminalData },
       });
@@ -74,7 +114,7 @@ export async function processUserDeletionNotices(
       continue;
     }
     const token = randomBytes(12).toString('hex');
-    const claimed = await db.userDeletionNotice.updateMany({
+    const claimed = await table.updateMany({
       where: {
         auditId: notice.auditId,
         status: 'PENDING',
@@ -89,7 +129,7 @@ export async function processUserDeletionNotices(
     } catch {
       // Only the owner of this claim settles its failure: the last try is FAILED, an earlier one releases the lease.
       const last = notice.attempts + 1 >= MAX_NOTICE_ATTEMPTS;
-      const done = await db.userDeletionNotice.updateMany({
+      const done = await table.updateMany({
         where: { auditId: notice.auditId, status: 'PENDING', claimToken: token },
         data: last ? { status: 'FAILED', ...terminalData } : { leaseUntil: null, claimToken: null },
       });
@@ -98,7 +138,7 @@ export async function processUserDeletionNotices(
     }
     // Delivered: SENT whichever claim this is, and never overwritten after. A late ack may follow a FAILED settled by a
     // newer claim's failure; the truth is that it was sent.
-    const sent = await db.userDeletionNotice.updateMany({
+    const sent = await table.updateMany({
       where: { auditId: notice.auditId, status: { in: ['PENDING', 'FAILED'] } },
       data: { status: 'SENT', ...terminalData },
     });
@@ -109,6 +149,8 @@ export async function processUserDeletionNotices(
 
 /** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
 export const USER_DELETION_NOTICE_JOB = 'user-deletion-notice';
+/** #9637: the name of the End access notices' pass line. */
+export const USER_ACCESS_END_NOTICE_JOB = 'user-access-end-notice';
 
 /** Start the recurring pass (every minute, first run after 30s): resumes PENDING intents after a restart or a failed try. */
 export function startUserDeletionNoticeLoop(
@@ -122,6 +164,12 @@ export function startUserDeletionNoticeLoop(
       await runJobPass(USER_DELETION_NOTICE_JOB, () => processUserDeletionNotices(db));
     } catch (err) {
       console.error('[user-deletion-notice] pass failed:', err);
+    }
+    // #9637: End access's notices ride the same loop, in a try of their own, so a failed deletion pass does not skip them.
+    try {
+      await runJobPass(USER_ACCESS_END_NOTICE_JOB, () => processUserAccessEndNotices(db));
+    } catch (err) {
+      console.error('[user-access-end-notice] pass failed:', err);
     }
   };
   return setTimeout(() => {

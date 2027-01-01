@@ -1,7 +1,7 @@
 import { createHash, createHmac } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient, RateLimitPolicy, RateLimitManifest } from '../../../../generated/prisma/index.js';
-import { DEFAULTS, RATE_CLASSES, RateConfigurationError, readRateKeys, keyFingerprint, seedLimits, readCredentialsSeedMode, type FieldClass, type EnforcementMode } from './config.js';
+import { DEFAULTS, RATE_CLASSES, RateConfigurationError, isClosedClass, readRateKeys, keyFingerprint, seedLimits, readCredentialsSeedMode, type FieldClass, type EnforcementMode } from './config.js';
 import { normalizeRateAddress, type RateIdentity } from './identity.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { runJobPass } from '../../../../shared/lib/telemetry/jobLine.js';
@@ -29,7 +29,7 @@ function storeUnavailable(error: unknown): boolean {
 }
 function unknownMode(fieldClass: FieldClass): RateDecision {
   observe(fieldClass,'store','UNKNOWN');
-  if (fieldClass === 'CREDENTIALS' || fieldClass === 'OUTBOUND') {
+  if (isClosedClass(fieldClass)) {
     // Holger #1793: unreadable policy refuses fail-closed classes even during LOG_ONLY; never use a cached mode.
     throw new RateLimited(fieldClass, DEFAULTS[fieldClass].windowSeconds);
   }
@@ -104,8 +104,9 @@ export async function seedRateConfig(tx: RateTx): Promise<{ credentialsModeDiffe
     }
   }
   // #9631: a row of a class this release does not know is another release's (a newer one's, during a rolling deploy or after a rollback):
-  // it is not counted, not validated and not served. Every class this release knows must be present, once.
-  if (await tx.rateLimitPolicy.count({ where: { fieldClass: { in: [...RATE_CLASSES] } } }) !== RATE_CLASSES.length) throw new RateConfigurationError();
+  // it is not counted, not validated and not served. Every class this release knows is present, once, here: the loop above refuses a missing
+  // one when a manifest exists and creates it when none did, and the primary key on field_class forbids a second row. (#9763 removed a final
+  // count of the known rows that could no longer fire.)
   validateManifest(await tx.rateLimitManifest.findUnique({ where: { id: 'global' } }));
   return { credentialsModeDiffers };
 }
@@ -240,7 +241,7 @@ export async function admitRateInTx(tx: RateTx, fieldClass: FieldClass, identity
   const snapshot=await policySnapshot(tx,fieldClass);
   if (!snapshot) return unknownMode(fieldClass);
   const {p,manifest,keys}=snapshot;
-  const closed = fieldClass === 'CREDENTIALS' || fieldClass === 'OUTBOUND';
+  const closed = isClosedClass(fieldClass);
   if (!identity.ip && !identity.internal) {
     observe(fieldClass, 'ip', p.enforcementMode);
     if (closed && p.enforcementMode === 'ENFORCING' && !countOnly) throw new RateLimited(fieldClass, p.windowSeconds);
@@ -373,9 +374,11 @@ export function rateMemoryStore(db: PrismaClient): RateMemoryStore {
     async write(batch: readonly PendingCount[], policies: ReadonlyMap<FieldClass, MemoryPolicy> | null, options?: { timeoutMs?: number }): Promise<void> {
       if (batch.length === 0) return;
       await db.$transaction(async tx => {
-        // #9709: a write the shutdown gave a budget is ended by the database itself shortly after it: a statement that waits (the fence, a
-        // lock, a slow table) is cancelled, which a Prisma transaction timeout does not do (it only fails the transaction after the
-        // statement returns), so the disconnect that follows the stop does not wait for it. The grace lets the caller's own timer win.
+        // #9709: a write the shutdown gave a budget has a statement timeout and a lock timeout, PER STATEMENT (not per transaction), set
+        // transaction-locally (`true`): the connection is back to its defaults at commit or rollback, and the pool never carries them
+        // into another request. A statement that waits (the fence, a lock, a slow table) is cancelled by the database, which a Prisma
+        // transaction timeout does not do (it only fails the transaction after the statement returns), so the disconnect that follows
+        // the stop does not wait for it. The grace lets the caller's own timer win.
         if (options?.timeoutMs) {
           const ms = String(Math.max(1, Math.ceil(options.timeoutMs)) + STOP_WRITE_GRACE_MS);
           await tx.$executeRaw`SELECT set_config('statement_timeout', ${ms}, true), set_config('lock_timeout', ${ms}, true)`;
@@ -610,8 +613,8 @@ export async function admitInvitationLookupRate(db: PrismaClient, identity: Rate
 
 /** #9648: the retry hint of a call refused because the limit store could not be read: short, as the outage is not the window. */
 export const STORE_UNREADABLE_RETRY_SECONDS = 5;
-/** The constant-window admission the regex throttle, the chat turn and the access record share: keyed, aliased, locked buckets. `failClosed`: an unreadable store refuses. */
-async function admitConstantWindow(db: PrismaClient, fieldClass: ConstantWindowClass, perWindow: number, windowSeconds: number, identity: RateIdentity, failClosed = false): Promise<void> {
+/** The constant-window admission the regex throttle, the chat turn and the access record share: keyed, aliased, locked buckets. `failClosed`: an unreadable store refuses. Exported for the test of that refusal's retry clamp (#9753): no caller passes a window under it. */
+export async function admitConstantWindow(db: PrismaClient, fieldClass: ConstantWindowClass, perWindow: number, windowSeconds: number, identity: RateIdentity, failClosed = false): Promise<void> {
   readRateKeys();
   validateIdentity(identity);
   const dim = identity.principal ? 'principal' as const : 'ip' as const;

@@ -560,7 +560,9 @@ describe('#3951 blind P2 2: the own-chat exclusion holds on the vector leg and t
     expect(context()).toContain('wombat fact one');
     expect(context()).toContain('wombat fact two');
     expect(out.retrieval.degraded).toBeNull();
-  });
+  },
+  // Seeds one vector per node and runs the turn twice: on a loaded CI shard it ran past the 5 s default (shard 4/12 of amalit-server#9775, 2026-12-31).
+  60_000);
 
   it('a loc with _ or % excludes exactly its own subtree, on the keyword and the vector leg', async () => {
     process.env.EMBEDDING_API_URL = 'http://stub.local/api/embed';

@@ -13,7 +13,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
 const read = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
-const MIGRATION = read('migrations/20261231060000_user_merge_consent_guard/migration.sql');
+const MIGRATION = read('migrations/20261231140000_user_merge_consent_guard_keep_trigger/migration.sql');
 const SOURCE = read('user-merge-record-invariants.sql');
 const FN = 'public.hadron_record_user_merge';
 

@@ -22,7 +22,7 @@ const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknow
 const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context => ({ workerCredential: null, db, userId, roles });
 let n = 0;
 let api: ApolloServer<Context>;
-const who = {} as Record<'ada' | 'legacy' | 'erased' | 'caller', { id: string; handle: string }>;
+const who = {} as Record<'ada' | 'legacy' | 'erased' | 'caller' | 'outsider' | 'merged' | 'lookalike', { id: string; handle: string }>;
 const ids = {} as Record<'app' | 'agent' | 'worker' | 'memory' | 'target', string>;
 let adminCtx: Context;
 
@@ -44,6 +44,14 @@ beforeEach(async () => {
   // What erasure leaves behind (deleteUser.ts: the row is kept, handle `deleted-<12 hex>`, name null, deletedAt set).
   who.erased = await user('erased', `deleted-${(n + 0xabcdef000000).toString(16).slice(-12)}`, { name: null, deletedAt: new Date() });
   who.caller = await user('caller', `caller-${n}`);
+  // #9764: a signed-in person who shares no organization with anyone above: the ref names Ada to them (a handle) but not her name.
+  who.outsider = await user('outsider', `outsider-${n}`);
+  // #9764: what a merge leaves of its source (mergeUsers.ts: handle `merged-<16 hex>`, NOT soft-deleted, a user_merges row), and a live person
+  // whose handle only looks like it (no merge row), which keeps its URN.
+  const hex16 = (k: number) => (n * 10 + k).toString(16).padStart(16, '0');
+  who.merged = await user('merged', `merged-${hex16(1)}`, { name: null });
+  who.lookalike = await user('lookalike', `merged-${hex16(2)}`);
+  await db.userMerge.create({ data: { sourceUserId: who.merged.id, targetUserId: who.ada.id } });
   const org = await db.organization.create({ data: { id: generateId(), name: 'U9745', urn: `u9745-${n}.example` } });
   await db.orgMember.createMany({ data: [
     { organizationId: org.id, userId: who.ada.id, role: 'ADMIN' },
@@ -86,6 +94,37 @@ describe('#9745 the person ref carries the user URN, from the handle it returns 
     const ref = await loadCommentActor(ctx(who.caller.id), 'user', who.erased.id);
     expect(ref?.id).toBe(who.erased.id);
     expect(ref?.urn).toBeNull();
+  });
+
+  // #9764 (the portal relies on this): the URN follows the handle, not the name. Whoever is told the handle is told the URN, whether or not they may see the name.
+  it('a signed-in person who cannot see the name (no shared organization) still gets the handle and the URN, the name null', async () => {
+    const ref = await loadCommentActor(ctx(who.outsider.id), 'user', who.ada.id);
+    expect(ref).toEqual({ id: who.ada.id, name: null, handle: who.ada.handle, urn: `ama:user:${who.ada.handle}` });
+  });
+
+  it('an App-key caller (no user) likewise: the handle and the URN, the name null', async () => {
+    const ref = await loadCommentActor({ workerCredential: null, db, appId: ids.app, roles: [] } as Context, 'user', who.ada.id);
+    expect(ref).toEqual({ id: who.ada.id, name: null, handle: who.ada.handle, urn: `ama:user:${who.ada.handle}` });
+  });
+
+  it('a co-member sees the name too, and the URN is the same value (the name does not decide it)', async () => {
+    const ref = await loadCommentActor(ctx(who.caller.id), 'user', who.ada.id);
+    expect(ref).toEqual({ id: who.ada.id, name: 'ada', handle: who.ada.handle, urn: `ama:user:${who.ada.handle}` });
+  });
+
+  // #9764: a merge leaves its source as a tombstone like an erased person (handle `merged-<16 hex>`, name null), but does not soft-delete it:
+  // the merge row is what says it. Its URN would name a dead account, so it is withheld as an erased person's is; the handle still comes back.
+  it('a person emptied by a merge: the handle comes back, the URN is null (the tombstone is the merge row, not the deletedAt)', async () => {
+    const row = await db.user.findUniqueOrThrow({ where: { id: who.merged.id } });
+    expect(row.deletedAt, 'harness control: a merge does not soft-delete the source').toBeNull();
+    expect(userUrn(who.merged.handle), 'harness control: the tombstone handle alone WOULD form a URN').not.toBeNull();
+    const ref = await loadCommentActor(ctx(who.caller.id), 'user', who.merged.id);
+    expect(ref).toEqual({ id: who.merged.id, name: null, handle: who.merged.handle, urn: null });
+  });
+
+  it('a live person whose handle only looks like a merge tombstone (no merge row) keeps the URN', async () => {
+    const ref = await loadCommentActor(ctx(who.caller.id), 'user', who.lookalike.id);
+    expect(ref).toMatchObject({ handle: who.lookalike.handle, urn: `ama:user:${who.lookalike.handle}` });
   });
 
   it('a caller the ref is withheld from (no user, no App key) is told nothing: no ref, so no URN', async () => {

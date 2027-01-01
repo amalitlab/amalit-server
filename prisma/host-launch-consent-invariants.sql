@@ -1,12 +1,13 @@
 -- amalit-server#8996 (S5 of #1880): a person's standing permission for one host of one App to start the workers they
--- hold. One source, shipped verbatim by migration 20261227120000_host_launch_consent (pinned by
--- src/modules/platform/lib/hostLaunchConsent8996.test.ts).
+-- hold. One source, shipped verbatim by migration 20261227120000_host_launch_consent and, with `access-ended` added to the
+-- reasons (amalit-server#9637, End access), by migration 20261231090000_user_access_end (pinned by
+-- src/composition/test/hostLaunchConsent8996.test.ts).
 
 -- The withdrawal is set whole or not at all, with a reason from the closed set.
 ALTER TABLE host_launch_consents DROP CONSTRAINT IF EXISTS chk_host_launch_consent_shape;
 ALTER TABLE host_launch_consents ADD CONSTRAINT chk_host_launch_consent_shape CHECK (
   (withdrawn_at IS NULL) = (withdrawn_reason IS NULL)
-  AND (withdrawn_reason IS NULL OR withdrawn_reason IN ('withdrawn', 'host-removed', 'holder-may-not-hold', 'app-uninstalled'))
+  AND (withdrawn_reason IS NULL OR withdrawn_reason IN ('withdrawn', 'host-removed', 'holder-may-not-hold', 'app-uninstalled', 'access-ended'))
   AND length(host_id) > 0
 );
 

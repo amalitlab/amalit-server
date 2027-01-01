@@ -17,6 +17,7 @@ import { DEFAULT_OMITTED_PAGE_SIZE, OMITTED_PAGE_SIZE, QUERY_TOO_COMPLEX, QueryT
 import { FULL_ADMISSION_TABLES } from './fullAdmissionTables.js';
 
 const REVIEWED_PAGED_FIELDS = [
+  "AccountLinkOptions.servers", // #8931: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "Agent.appAgentsPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "Agent.extendedBy",
   "Agent.importedByPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
@@ -192,6 +193,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.tickersPage",
   "Query.usageEvents",
   "Query.usageEventsPage",
+  "Query.userAccessEndRecords", // #9637: first default 50, cap 200; the omitted bound 100 is conservative.
   "Query.users",
   "Query.validateMemory",
   "Query.webPolls", // #4123: bounded compatibility list.

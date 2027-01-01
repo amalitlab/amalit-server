@@ -133,7 +133,7 @@ describe('#9613 over the real entrances', () => {
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
 
-describe('#9613 a call that names many items counts once per item (QAQO = A)', () => {
+describe('#9613 a call that names many items counts once per item (count-only: each named item is one unit counted)', () => {
   const node = (args: string) => `query { nodeBatch(${args}) { __typename } }`;
 
   it('nodeBatch counts the refs as sent, also ones that do not exist', async () => {
@@ -150,6 +150,12 @@ describe('#9613 a call that names many items counts once per item (QAQO = A)', (
     const out = await post(node(`refs:[${refs(201)}]`));
     expect(out.errors?.[0]?.extensions?.code).toBe('BAD_USER_INPUT');
     expect(await used()).toBe(1);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('amalit_get_nodes over the cap of 200 counts once (the tool schema sets no cap, so the gate sees it)', async () => {
+    await tool('amalit_get_nodes', { refs: Array.from({ length: 201 }, (_, i) => `ama:node:none:none:r${i}`) });
+    expect(await used()).toBe(1);
+    expect(await used('FAN_OUT_READS')).toBe(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('nodeBatch with a memory and a location counts once', async () => {
@@ -182,22 +188,32 @@ describe('#9613 count-only (acceptances 3, 5 and 6)', () => {
     await db.rateLimitPolicy.update({ where: { fieldClass: 'FAN_OUT_READS' }, data: { principalLimit: 2, keyLimit: 2, ipLimit: 2, enforcementMode: 'ENFORCING' } });
     for (let i = 0; i < 4; i += 1) {
       const out = await post(search);
-      expect(out.errors?.[0]?.extensions?.code).not.toBe('RATE_LIMITED');
+      expect(out.errors).toBeUndefined();
+      expect(out.data?.globalSearch).not.toBeNull();
+      expect(out.data?.globalSearch).toBeDefined();
     }
     const older = await post('query { findNodes(query:"x") { __typename } }');
-    expect(older.errors?.[0]?.extensions?.code).not.toBe('RATE_LIMITED');
+    expect(older.errors).toBeUndefined();
+    expect(older.data?.findNodes).not.toBeNull();
+    expect(older.data?.findNodes).toBeDefined();
     expect(await used()).toBe(4);
     expect(await used('FAN_OUT_READS')).toBe(1);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('effectiveAccess past the limit under ENFORCING leaves effectiveAccesses served, and its own refusal as it was', async () => {
     await db.rateLimitPolicy.update({ where: { fieldClass: 'FAN_OUT_READS' }, data: { principalLimit: 2, keyLimit: 2, ipLimit: 2, enforcementMode: 'ENFORCING' } });
-    for (let i = 0; i < 4; i += 1) expect((await post(access())).errors?.[0]?.extensions?.code).not.toBe('RATE_LIMITED');
+    const answers = [];
+    for (let i = 0; i < 4; i += 1) answers.push(await post(access()));
+    // Every call is answered the one way, past the limit or not: the counting changes no answer.
+    expect(answers.map((a) => JSON.stringify(a))).toEqual(Array(4).fill(JSON.stringify(answers[0])));
+    expect(answers[0]!.errors?.[0]?.extensions?.code).not.toBe('RATE_LIMITED');
     const many = () => post(`query { effectiveAccesses(user:"${userId}", resources:["missing"]) { __typename } }`);
-    const codes: unknown[] = [];
-    for (let i = 0; i < 3; i += 1) codes.push((await many()).errors?.[0]?.extensions?.code);
-    expect(codes.slice(0, 2)).not.toContain('RATE_LIMITED');
-    expect(codes[2]).toBe('RATE_LIMITED');
+    const results: Array<Awaited<ReturnType<typeof many>>> = [];
+    for (let i = 0; i < 3; i += 1) results.push(await many());
+    // The first two calls are served: no error at all (a code-less error would pass a check on the code alone).
+    expect(results[0]!.errors).toBeUndefined();
+    expect(results[1]!.errors).toBeUndefined();
+    expect(results[2]!.errors?.[0]?.extensions?.code).toBe('RATE_LIMITED');
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('a call with no person, App or address is not counted and reaches its own sign-in check', async () => {
@@ -236,6 +252,17 @@ describe('#9613 count-only (acceptances 3, 5 and 6)', () => {
 
   it('the call is served when the limit store cannot be read', async () => {
     await expectServedWithFailedReads(breakPolicyReads());
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('control: with memory counting on and its policy readable, the same call is counted in memory (so the test below would see it)', async () => {
+    const memory = await startRateMemoryCounting(db);
+    try {
+      const out = await post(search);
+      expect(out.errors).toBeUndefined();
+      expect(memory.counter.size).toBeGreaterThan(0);
+    } finally {
+      await memory.stop();
+    }
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('with memory counting on and its policy never read, the call takes the exact path and is served', async () => {

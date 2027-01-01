@@ -3,7 +3,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { softDeleteAsset } from './softDeleteAsset.js';
-import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers } from '../../../../composition/memoryOnly/resolvers.js';
 import { isOrgAdminForCaller } from '../../api/graphql/schema/resolvers.helpers.js';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 const isAdminFor = isOrgAdminForCaller({});

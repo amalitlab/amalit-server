@@ -1318,7 +1318,7 @@ export const coreTypeDefs = `#graphql
     urn: String
   }
 
-  "hadron-internal#139 (hrn:node:hadronmemory.com:specs:cor:acl:070:01) — public identity of a Ticker's owner or a subscription's creator. Same as ActorRef, except that a person's name is null unless the reader is that person, a platform admin or someone who shares an organization with them; the id, handle and urn are always returned."
+  "hrn:node:hadronmemory.com:specs:cor:acl:070:01 — public identity of a Ticker's owner or a subscription's creator. Same as ActorRef, except that a person's name is null unless the reader is that person, a platform admin or someone who shares an organization with them; the id, handle and urn are always returned."
   type TickerActorRef {
     id: ID!
     "A person's name, or null when the reader may not see it: the handle is not put in its place. When the reader may see it but it is unset, the handle is returned. A Worker's name is never withheld."
@@ -1353,7 +1353,7 @@ export const coreTypeDefs = `#graphql
     name: String
     "Users only."
     handle: String
-    "The canonical URN, when it can be composed. A worker, an agent or an App: its own. A person (#9745): the user URN built from the handle this ref returns; null for a handle that cannot form one and for an erased person."
+    "The canonical URN, when it can be composed. A worker, an agent or an App: its own. A person: the user URN built from the handle this ref returns, whether or not the caller may see the name; null for a handle that cannot form one, for an erased person and for an account emptied by a merge."
     urn: String
   }
 
@@ -4645,7 +4645,7 @@ export const coreTypeDefs = `#graphql
     tombstone, or recreate a node there so it folds, then re-run.
 
     A caller who holds the platform ADMIN or OWNER role must also read the source in their own right; the role alone
-    does not admit it (hadron-internal#157; hrn:node:hadronmemory.com:specs:cor:acl:010:01). It is asked again in
+    does not admit it (hrn:node:hadronmemory.com:specs:cor:acl:010:01). It is asked again in
     every batch, so a read that ends mid-merge refuses the next batch, as a partial merge.
 
     The merge commits in batches, and is resumable. A refusal raised after
@@ -4773,7 +4773,7 @@ export const coreTypeDefs = `#graphql
       orgRef: ID
       name: String!
       """
-      #5203: the slug to store, when the caller chose one. It is validated, not derived: a reserved word or a malformed slug is BAD_USER_INPUT, and a slug a memory already holds is refused MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it, naming no URN or slug (hadron-internal#71; a deleted holder the caller may reclaim is reclaimed instead). Omitted or null: the slug is derived from name, and a derived slug never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled).
+      #5203: the slug to store, when the caller chose one. It is validated, not derived: a reserved word or a malformed slug is BAD_USER_INPUT, and a slug a memory already holds is refused MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it, naming no URN or slug (amalit-server#8637; a deleted holder the caller may reclaim is reclaimed instead). Omitted or null: the slug is derived from name, and a derived slug never refuses the create: it skips a reserved word and any taken slug, a deleted holder's included, and an address a URN alias still forwards (#5609), as base, base-2, base-3 (an empty or blank name is BAD_USER_INPUT; a name that yields no slug uses the base untitled).
       """
       slug: String
       shortDescription: String
@@ -4848,7 +4848,7 @@ export const coreTypeDefs = `#graphql
     The refusal follows the access check, so a caller who may not manage the
     memory never receives it. Its display name (\`name\`) can still be changed.
 
-    A \`urn\` a memory already holds refuses MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it and whenever it took the address, naming no URN or slug (hadron-internal#71); a deleted holder the caller may reclaim is reclaimed instead.
+    A \`urn\` a memory already holds refuses MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it and whenever it took the address, naming no URN or slug (amalit-server#8637); a deleted holder the caller may reclaim is reclaimed instead.
 
     Spec 033 FR-026: enabling \`vectorIndexEnabled\` on an \`isEncrypted\` memory
     requires \`acknowledgeVectorInversionRisk: true\` in the same call. Without
@@ -4949,11 +4949,11 @@ export const coreTypeDefs = `#graphql
     Authorization: the SOURCE side requires (personal/private →
     owner only; knowledge/group → source-org memory.clone grant). The caller must also be a
     non-reader member of the target org (any target, the source's own org included);
-    reusing the URN of a soft-deleted org-owned memory additionally requires memory.create there; a caller without it is refused MEMORY_NAME_UNAVAILABLE, as for any other holder (hadron-internal#254). system/app-class sources and encrypted memories are rejected.
+    reusing the URN of a soft-deleted org-owned memory additionally requires memory.create there; a caller without it is refused MEMORY_NAME_UNAVAILABLE, as for any other holder (amalit-server#8861). system/app-class sources and encrypted memories are rejected.
     A caller who holds the platform ADMIN or OWNER role must also read the source in their own right, or hold memory.clone without the role; the role alone
-    does not admit it (hadron-internal#157; hrn:node:hadronmemory.com:specs:cor:acl:010:01).
+    does not admit it (hrn:node:hadronmemory.com:specs:cor:acl:010:01).
     A personal or private source that holds a spec refuses SPEC_NOT_ALLOWED_IN_MEMORY, as the clone may hold none (#6248).
-    A targetUrn a memory already holds refuses MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it and whenever it took the address, naming no URN or slug (hadron-internal#71); a deleted holder the caller may reclaim is reclaimed instead.
+    A targetUrn a memory already holds refuses MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it and whenever it took the address, naming no URN or slug (amalit-server#8637); a deleted holder the caller may reclaim is reclaimed instead.
     """
     cloneMemory(ref: ID!, targetUrn: String!): Memory!
 
@@ -4985,14 +4985,14 @@ export const coreTypeDefs = `#graphql
     NODE_NOT_FOUND). For knowledge/group sources the caller needs the SOURCE
     org's memory.clone grant (an export) AND the destination org's memory.create
     (plus a non-reader membership for a cross-org drop); a personal/private
-    extract instead requires the owner to be a non-reader member of the destination org; reusing the URN of a soft-deleted org-owned memory additionally requires memory.create there; a caller without it is refused MEMORY_NAME_UNAVAILABLE, as for any other holder (hadron-internal#254).
+    extract instead requires the owner to be a non-reader member of the destination org; reusing the URN of a soft-deleted org-owned memory additionally requires memory.create there; a caller without it is refused MEMORY_NAME_UNAVAILABLE, as for any other holder (amalit-server#8861).
     'move' additionally requires source write access and must leave a live
     node outside the extracted subtree; otherwise it would empty the source
     (clone + deleteMemory instead). The guard uses node membership, not the
     source memory's mutable name.
     Encrypted and system/app-class sources are rejected.
     A caller who holds the platform ADMIN or OWNER role must also read the source in their own right; the role alone
-    does not admit it (hadron-internal#157; hrn:node:hadronmemory.com:specs:cor:acl:010:01).
+    does not admit it (hrn:node:hadronmemory.com:specs:cor:acl:010:01).
     From a personal or private source, a subtree that holds a spec refuses
     SPEC_NOT_ALLOWED_IN_MEMORY, as the new memory may hold none (#6248).
 
@@ -5015,7 +5015,7 @@ export const coreTypeDefs = `#graphql
     unresolved PendingEdges within the subtree are dropped.
     A deadlock this call loses answers the retryable MEMORY_WRITE_CONFLICT
     (re-run the same call).
-    A targetUrn a memory already holds refuses MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it and whenever it took the address, naming no URN or slug (hadron-internal#71); a deleted holder the caller may reclaim is reclaimed instead.
+    A targetUrn a memory already holds refuses MEMORY_NAME_UNAVAILABLE, the same answer whoever holds it and whenever it took the address, naming no URN or slug (amalit-server#8637); a deleted holder the caller may reclaim is reclaimed instead.
     """
     extractParentNodeToMemory(parentRef: ID!, targetUrn: String!, move: Boolean = false): Memory!
 

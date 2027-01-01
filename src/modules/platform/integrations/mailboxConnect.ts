@@ -11,7 +11,7 @@
  * (authorize URL, redirect URI) and the emailClient dispatch key — the
  * provider tool holds the client secret and does the code exchange.
  */
-import type { PrismaClient, Role } from '../../../generated/prisma/index.js';
+import type { Prisma, PrismaClient, Role } from '../../../generated/prisma/index.js';
 import crypto from 'crypto';
 import { buildAuthRateAdmission } from '../../auth/auth/authRate.js';
 import express, { type Express, type Response } from 'express';
@@ -25,7 +25,7 @@ import {
   redeemExchangeStartNonce,
   type ExchangeStartOrigin,
 } from '../../auth/auth/authHandoff.js';
-import { verifyAuthenticatedJwt } from '../../auth/auth/index.js';
+import { signInTokenEnded, verifyAuthenticatedJwt, type AmalitJwtPayload } from '../../auth/auth/index.js';
 import { getCurrentPrincipal } from '../../auth/middleware/auth.js';
 import { ACCOUNT_SUSPENDED_BODY, isSuspendedHere } from '../../auth/lib/registry/credentialSuspension.js';
 import { authorizationDenied, AUTHORIZATION_DENIED_CODE } from '../../auth/lib/auth/authorizationDenied.js';
@@ -223,6 +223,13 @@ export async function issueConnectStart(
      * hint). Judged BEFORE the flow row or the nonce exists: a refused hint writes nothing.
      */
     accountHint?: unknown;
+    /**
+     * amalit-server#9839 (SECURITY delta F5): the caller's credential, judged AGAIN inside the transaction that writes the nonce,
+     * after the person's authority anchor is held shared. End access holds that anchor exclusively and deletes the person's
+     * unredeemed nonces, so a start either committed before it (and its nonce is deleted there) or judges the new access number
+     * here and throws. Required: a start that skipped it could mint a nonce after End access.
+     */
+    judgeCaller: (tx: Prisma.TransactionClient) => Promise<void>;
   },
 ): Promise<ConnectStart> {
   await requireOrgRole({ workerCredential: null, db, userId: args.userId, roles: args.roles }, args.orgId, 'ADMIN');
@@ -234,26 +241,38 @@ export async function issueConnectStart(
       ? undefined
       : await judgeAccountHint(cfg, args, args.accountHint);
   const issuedAt = Date.now();
-  // #2913: a GraphQL start also opens the flow row its caller will read. Created before the nonce, so a nonce that
-  // exists always names a flow that does. Expired rows are swept here, never on a read (a read writes nothing).
-  let flowId: string | null = null;
-  if (args.origin === 'graphql') {
-    flowId = crypto.randomBytes(16).toString('hex');
-    await db.connectionFlow.deleteMany({ where: { startedAt: { lt: new Date(issuedAt - CONNECTION_FLOW_RETENTION_MS) } } });
-    await db.connectionFlow.create({
-      data: { id: flowId, userId: args.userId, organizationId: args.orgId, provider: cfg.provider },
-    });
-  }
-  const nonce = await issueExchangeStartNonce({
-    userId: args.userId,
-    orgId: args.orgId,
-    redirect: args.redirect,
-    provider: cfg.provider,
-    origin: args.origin,
-    flowId: flowId ?? undefined,
-    loginHint,
+  return db.$transaction(async (tx) => {
+    await lockAuthorityAnchors(tx, [{ kind: 'user', id: args.userId }], 'shared');
+    await args.judgeCaller(tx);
+    // #2913: a GraphQL start also opens the flow row its caller will read. Created before the nonce, so a nonce that
+    // exists always names a flow that does. Expired rows are swept here, never on a read (a read writes nothing).
+    let flowId: string | null = null;
+    if (args.origin === 'graphql') {
+      flowId = crypto.randomBytes(16).toString('hex');
+      await tx.connectionFlow.deleteMany({ where: { startedAt: { lt: new Date(issuedAt - CONNECTION_FLOW_RETENTION_MS) } } });
+      await tx.connectionFlow.create({
+        data: { id: flowId, userId: args.userId, organizationId: args.orgId, provider: cfg.provider },
+      });
+    }
+    const nonce = await issueExchangeStartNonce({
+      userId: args.userId,
+      orgId: args.orgId,
+      redirect: args.redirect,
+      provider: cfg.provider,
+      origin: args.origin,
+      flowId: flowId ?? undefined,
+      loginHint,
+    }, tx);
+    return { nonce, expiresAt: new Date(issuedAt + EXCHANGE_START_TTL_MS), flowId };
   });
-  return { nonce, expiresAt: new Date(issuedAt + EXCHANGE_START_TTL_MS), flowId };
+}
+
+/** The REST start's token was ended (End access) or its account deleted between the first judgment and the nonce's write: the bad-token answer. */
+export class ConnectStartCallerEndedError extends Error {
+  constructor() {
+    super('connect start caller ended');
+    this.name = 'ConnectStartCallerEndedError';
+  }
 }
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -414,8 +433,9 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
     }
     let userId: string;
     let roles: Role[] | undefined;
+    let payload: AmalitJwtPayload;
     try {
-      const payload = await verifyAuthenticatedJwt(authHeader.slice(7), db);
+      payload = await verifyAuthenticatedJwt(authHeader.slice(7), db);
       // Admin impersonation: read-only sessions cannot start a mailbox
       // connection (a state-changing OAuth flow as the target).
       if (payload.imp) {
@@ -441,7 +461,8 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       res.status(500).json({ error: 'Could not verify the account' });
       return;
     }
-    if (current === null) {
+    // amalit-server#9637 (End access): a token signed before the access was ended gets the bad-token answer (the same row).
+    if (current === null || signInTokenEnded(payload, current)) {
       res.status(401).json({ error: 'Invalid or expired token' });
       return;
     }
@@ -481,9 +502,20 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
     // revoked (soft-deleted) members. The gate and the provider-bound nonce
     // are the shared start (#2897), the same one GraphQL `startConnection` uses.
     try {
-      const { nonce } = await issueConnectStart(cfg, { userId, roles, orgId, redirect, origin: 'portal', accountHint: body.accountHint });
+      const { nonce } = await issueConnectStart(cfg, {
+        userId, roles, orgId, redirect, origin: 'portal', accountHint: body.accountHint,
+        // The token's number against the row's, read under the anchor (the first judgment above held no lock).
+        judgeCaller: async (tx) => {
+          const row = await tx.user.findFirst({ where: { id: userId, deletedAt: null }, select: { accessEpoch: true } });
+          if (!row || signInTokenEnded(payload, row)) throw new ConnectStartCallerEndedError();
+        },
+      });
       res.json({ nonce });
     } catch (err) {
+      if (err instanceof ConnectStartCallerEndedError) {
+        res.status(401).json({ error: 'Invalid or expired token' });
+        return;
+      }
       if (err instanceof ConnectProviderNotConfiguredError) {
         res.status(503).json({ error: `${cfg.routeName} connections are not configured on this server` });
         return;
