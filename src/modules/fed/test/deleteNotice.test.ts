@@ -121,6 +121,13 @@ describe('#8936 the mail after an administrator deletes the account', () => {
     expect((await noticeOf()).linkedServersCiphertext).toBeNull();
   });
 
+  it('an island stores no list even when link rows exist', async () => {
+    const ana = await linked('s11-kit');
+    for (const name of ['REGISTRY_URL', 'REGISTRY_SERVER_ID', 'REGISTRY_SERVER_KEYRING']) vi.stubEnv(name, '');
+    await adminDelete(ana.id);
+    expect((await noticeOf()).linkedServersCiphertext).toBeNull();
+  });
+
   it('a self-delete sends no mail and stores no list', async () => {
     const fa = await linked('s11-fa');
     await selfDelete(fa.id);
