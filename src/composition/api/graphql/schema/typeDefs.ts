@@ -512,17 +512,20 @@ const restTypeDefs = `#graphql
     EVERYONE
   }
 
-  "The Channel half of a register view row; the host memory's URN only when the viewer may read it."
+  "The Channel half of a register view row. Its name, loc, host memory and activity are there only when the viewer may read the host memory; the id, kind and deleted flag always are, so the row still comes back with its reason."
   type RegisterViewChannel {
     id: ID!
-    name: String!
+    "Null when the viewer may not read the host memory."
+    name: String
     kind: ChannelKind!
-    loc: String!
+    "Null when the viewer may not read the host memory."
+    loc: String
     hostMemoryUrn: String
     "The host memory's id — like the URN, only when the viewer may read it."
     hostMemoryId: ID
-    "The Channel's watermark — the highest seq issued, not a count."
-    lastSeq: Int!
+    "The Channel's watermark — the highest seq issued, not a count. Null when the viewer may not read the host memory."
+    lastSeq: Int
+    "Null when there is no message, or when the viewer may not read the host memory."
     lastMessageAt: DateTime
     deleted: Boolean!
   }
@@ -533,7 +536,7 @@ const restTypeDefs = `#graphql
   never unioned), the Channel's watermark, and the ATTENDEE's real standing on
   the host memory — canRead / canPost are the existing gates, the register
   grants nothing. A row the attendee cannot act on is returned with its reason,
-  never dropped. Host memory identifiers remain gated for the VIEWER.
+  never dropped. The Channel's name, loc and activity, and the host memory's identifiers, are gated on the VIEWER's read of the host memory.
   """
   type RegisterViewRow {
     entry: RegisterEntry!

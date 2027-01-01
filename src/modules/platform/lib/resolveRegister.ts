@@ -89,6 +89,11 @@ export interface RegisterViewRow {
   /** Phase 7 — the attendee's cursor; null until read-state lands. */
   readState: { lastSeenSeq: number } | null;
   canRead: boolean;
+  /**
+   * Whether the VIEWER (not the attendee) may read the host memory: the gate the outward projection puts on the Channel's name, loc and activity,
+   * as it is on `hostMemoryUrn` and `hostMemoryId`. Internal callers act as their own viewer and read the channel whole.
+   */
+  viewerCanRead: boolean;
   /** `UNKNOWN` when no access subject was supplied. */
   canPost: boolean | 'UNKNOWN';
   /** S5 — why the access subject cannot act, when it cannot. */
@@ -545,6 +550,7 @@ export async function resolveRegister(db: DbClient, args: ResolveRegisterArgs): 
       },
       readState: cursors.has(c.id) ? { lastSeenSeq: cursors.get(c.id)! } : null,
       canRead,
+      viewerCanRead,
       canPost,
       disclosure,
       attendeeUrn: columns.attendeeUrn,
@@ -614,16 +620,25 @@ export function snapshotRowsAsEntries(snap: RunRegisterSnapshot): EntryRow[] {
 
 /** The view as the GraphQL `RegisterViewRow` list: the raw entry row for the nested `RegisterEntry` field. */
 export function toGqlRegisterRows(view: RegisterView) {
-  return view.rows.map((r) => ({
+  // A Channel whose host memory the VIEWER cannot read keeps its id, kind and deleted flag and the row its reason (cor:dmo:090:05), and loses
+  // the name, loc and activity, as `RegisterEntry.channel` does for the same viewer (cor:acl:110:02). The id and the deleted flag are not gated.
+  const rows = view.rows.map((r) => ({
     entry: r.raw,
     namedBy: r.entry.namedBy,
-    channel: r.channel,
+    channel: r.viewerCanRead
+      ? r.channel
+      : { ...r.channel, name: null, loc: null, lastSeq: null, lastMessageAt: null },
     lastSeenSeq: r.readState?.lastSeenSeq ?? null,
     canRead: r.canRead,
     canPost: r.canPost === 'UNKNOWN' ? null : r.canPost,
     disclosure: r.disclosure,
     attendeeUrn: r.attendeeUrn,
+    // Not in the schema: only the order below reads it.
+    sortLoc: r.viewerCanRead ? r.channel.loc : '',
   }));
+  // The order is the loc's, for the rows whose loc is shown; a hidden loc must not order its row, or the order tells the viewer what it hides.
+  rows.sort((a, b) => a.sortLoc.localeCompare(b.sortLoc) || a.channel.id.localeCompare(b.channel.id));
+  return rows.map(({ sortLoc: _sortLoc, ...row }) => row);
 }
 
 /** S5's reason as one human line. */
