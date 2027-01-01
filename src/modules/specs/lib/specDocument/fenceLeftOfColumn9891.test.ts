@@ -9,7 +9,7 @@ import MarkdownIt from 'markdown-it';
 import { marked } from 'marked';
 import { parseHTML } from 'linkedom';
 import { describe, expect, it } from 'vitest';
-import { neutraliseBodyEnd } from './unterminatedHtml.js';
+import { deepLineAfterEndedItem, neutraliseBodyEnd } from './unterminatedHtml.js';
 import { neutraliseBodyEnd as referencePass } from '../../test/bodyEndReference.js';
 
 const parser = new commonmark.Parser();
@@ -63,6 +63,21 @@ const asWritten: Array<[string, string]> = [
   ['limit 1: an outer item still open (the heading ends only the inner one)', `- a\n  - b\n  # q\n     ${F}\n  ${F}`],
   ['limit 2: an HTML block still open (`<div>` with no blank line)', `- a\n<div>\n    ${F}\n  ${F}`],
 ];
+/** The helper's own answer for the deep line of each body: a limit that is taken away turns its row red (the pass alone would not show it, its later checks refuse the closer too). */
+describe('#9891 the two limits, asked of the helper itself', () => {
+  const deepAt = (body: string): [string[], number] => { const lines = body.split('\n'); return [lines, lines.findIndex((l) => /^ {4,}~~~/.test(l))]; };
+  it.each(asWritten)('%s: the deep line is still a fence', (_n, body) => {
+    const [lines, k] = deepAt(body);
+    expect(k).toBeGreaterThan(0);
+    expect(deepLineAfterEndedItem(lines, k)).toBe(false);
+  });
+  it.each(lost.filter(([n]) => !/quote with no paragraph|quote holding/.test(n)).map(([n, b]) => [n, b] as [string, string]))('%s: the deep line is no fence', (_n, body) => {
+    const [lines, k] = deepAt(body);
+    expect(k).toBeGreaterThan(0);
+    expect(deepLineAfterEndedItem(lines, k)).toBe(true);
+  });
+});
+
 describe('#9891 the two limits', () => {
   it.each(asWritten)('%s: unchanged, the readers keep the anchor', (_n, body) => {
     for (const [name, render] of Object.entries(readers)) expect(keepsAnchor(body, render), `${name}`).toBe(true);

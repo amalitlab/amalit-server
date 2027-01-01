@@ -3666,7 +3666,8 @@ export const SETTLED_FOR_TESTS = SETTLED;
  * that {@link closeFenceAfterEndedItem} asks an item to hold. Two limits: the four columns count only where no item is open at the line (a new marker line between, or an outer item the nearest
  * marker is enclosed by, leaves the line as it was), and nothing is taken while an HTML block is open at the line ({@link htmlBlockOpenAt}: its lines are raw HTML, code to no reader).
  */
-function deepLineAfterEndedItem(lines: string[], k: number): boolean {
+/** Exported for the limit rows of fenceLeftOfColumn9891.test.ts: the closer that the pass would append is refused downstream too, so only the helper's own answer is red without a limit. */
+export function deepLineAfterEndedItem(lines: string[], k: number): boolean {
   const line = lines[k]!;
   if (!/^[ \t]*(?:`{3,}|~{3,})/.test(line) || columnAfter(/^[ \t]*/.exec(line)![0]) < 4) return false;
   let j = k - 1;
