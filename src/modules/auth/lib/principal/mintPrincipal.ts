@@ -40,8 +40,8 @@ export function isAmalitRoot(name: string): boolean {
   return name.toLowerCase().startsWith(AMALIT_ROOT_PREFIX);
 }
 
-/** The one amalit.* root an organization may take: the platform's own new name. Written as the URN it is, never as a host. */
-const PLATFORM_RENAME_TARGET = 'hrn:org:amalit.ai'.slice('hrn:org:'.length);
+/** The one amalit.* root an organization may take: the platform's own new name. */
+const PLATFORM_RENAME_TARGET = 'amalit.ai';
 
 /**
  * The platform organization's own rename (amalit-server#9896, the gate's ruling): allowed iff the organization being renamed holds,
