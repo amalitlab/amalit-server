@@ -59,7 +59,8 @@ describe('#9839 item 1: erasing a person settles the notice that still waits', (
     // The sender finds nothing to send: not to the erased address, not to any.
     expect(await sentTo()).toEqual([]);
     // No address is left anywhere in the row, and the audit stays.
-    expect(JSON.stringify(await db.userAccessEndNotice.findMany())).not.toContain(sue.email!);
+    // The stored value is the encrypted address, so the plain address never appears in a dump; what must be gone is that ciphertext.
+    expect(JSON.stringify(await db.userAccessEndNotice.findMany())).not.toContain(before.recipientCiphertext!);
     expect(await db.userAccessEndAudit.count({ where: { targetUserId: sue.id } })).toBe(1);
   });
 
@@ -116,6 +117,28 @@ describe('#9839 item 1: erasing a person settles the notice that still waits', (
     const n = await noticeOf(sue.id);
     expect(n.status).toBe('PENDING');
     expect(n.recipientCiphertext).not.toBeNull();
+  });
+
+  it('the scope is the erased person as the TARGET: a notice the erased administrator caused for someone else stays PENDING and is sent', async () => {
+    const admin2 = await db.user.create({ data: { id: generateId(), handle: `adm2-${generateId().slice(-8).toLowerCase()}`, email: `adm2-${generateId().slice(-8)}@example.test`, roles: ['ADMIN'] } });
+    await endAccessDeliveryFails(sue.id); // the actor is `admin`
+    await deleteUserAccount(db, { targetUserId: admin.id, actorUserId: admin2.id, reason: 'erasing the administrator who ended Sue\'s access' });
+    const n = await noticeOf(sue.id);
+    expect(n.status).toBe('PENDING');
+    expect(n.recipientCiphertext).not.toBeNull();
+    expect(await sentTo()).toEqual([sue.email]);
+  });
+
+  it('a notice that is not PENDING stays as it is, FAILED and UNAVAILABLE as much as SENT; only the waiting one is settled', async () => {
+    for (let i = 0; i < 4; i += 1) await endAccessDeliveryFails(sue.id);
+    const ns = await db.userAccessEndNotice.findMany({ where: { audit: { targetUserId: sue.id } }, orderBy: { createdAt: 'asc' } });
+    const states = ['SENT', 'FAILED', 'UNAVAILABLE'] as const;
+    for (const [i, s] of states.entries()) await db.userAccessEndNotice.update({ where: { auditId: ns[i]!.auditId }, data: { status: s, recipientCiphertext: null } });
+    await deleteUserAccount(db, { targetUserId: sue.id, actorUserId: admin.id, reason: 'erasure with every state' });
+    const after = await db.userAccessEndNotice.findMany({ where: { audit: { targetUserId: sue.id } }, orderBy: { createdAt: 'asc' } });
+    expect(after.map((n) => n.status)).toEqual(['SENT', 'FAILED', 'UNAVAILABLE', 'FAILED']);
+    expect(after[3]).toMatchObject({ recipientCiphertext: null, leaseUntil: null, claimToken: null });
+    expect(after[2]!.status).toBe('UNAVAILABLE');
   });
 
   it('a person erased with no notice waiting erases as before', async () => {
