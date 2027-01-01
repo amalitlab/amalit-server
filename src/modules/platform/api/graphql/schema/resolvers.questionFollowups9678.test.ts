@@ -139,6 +139,9 @@ describe('#9678 (3, 8) setAppQuestionDeciders', () => {
     await createDbWorkerAttribution(db, admin.id, 'worker-9678');
     const asWorker = runAsActor({ workerId: 'worker-9678', agentId: null, userId: admin.id }, () => set(as(admin.id)));
     expect(await codeOf(asWorker)).toBe('QUESTION_FORBIDDEN');
+    // An Agent session carries an agentId and no workerId; only the `agentId == null` arm of actsAsPerson refuses it.
+    const asAgent = runAsActor({ workerId: null, agentId: 'agent-9678', userId: admin.id }, () => set(as(admin.id)));
+    expect(await codeOf(asAgent)).toBe('QUESTION_FORBIDDEN');
     expect(await codeOf(set(as(admin.id, { appKeyId: generateId() })))).toBe('QUESTION_FORBIDDEN');
     expect(await db.appQuestionDeciderAudit.count({ where: { appId } })).toBe(0);
   });
