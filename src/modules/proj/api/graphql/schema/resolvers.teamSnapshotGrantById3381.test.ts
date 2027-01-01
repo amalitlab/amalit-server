@@ -1,5 +1,4 @@
 /** #3381: person-only single-row metadata read; conceal all unauthorized ids, including revoked grants. */
-import { ApolloServer } from '@apollo/server';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { McpServer } from '@modelcontextprotocol/server';
 import { withPositionalTool } from '../../../../../shared/mcp/amalitMcpServer.js';
@@ -12,16 +11,16 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
 import { requestActorStorage, runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { registerAutomationTeamSnapshotGrantTools } from '../../../mcp/automationTeamSnapshotGrantTools.js';
 import { createMcpServerInstance } from '../../../../../composition/mcp/server.js';
-import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 const FIELDS = 'id appId triggerKind triggerId grantedBy createdAt revokedAt revokedBy';
 const QUERY = `query($id:ID!){automationTeamSnapshotGrant(id:$id){${FIELDS}}}`;
-const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError, includeStacktraceInErrorResponses: false });
-beforeAll(() => server.start());
-afterAll(() => server.stop());
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 afterEach(() => vi.restoreAllMocks());
 async function fixture() {
   const user = () => db.user.create({ data: { handle: `read-${generateId()}`, roles: ['READER'] } });
@@ -51,9 +50,7 @@ let f: Awaited<ReturnType<typeof fixture>>;
 beforeEach(async () => { await cleanDb(db); f = await fixture(); });
 const ctx = (userId = f.admin.id, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], workerCredential: null, ...extra });
 async function graphql(id: string, c: Context) {
-  const result = await server.executeOperation({ query: QUERY, variables: { id } }, { contextValue: c });
-  if (result.body.kind !== 'single') throw Error('incremental');
-  return JSON.parse(JSON.stringify(result.body.singleResult));
+  return JSON.parse(JSON.stringify(await served.run(QUERY, c, { id })));
 }
 async function mcp(id: string, c: Context) {
   const s = withPositionalTool(new McpServer({ name: '3381', version: '1' }));

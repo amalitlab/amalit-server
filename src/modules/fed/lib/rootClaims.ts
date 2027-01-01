@@ -15,6 +15,7 @@ import { ReservationExpired } from '../../auth/lib/registry/reservationExpired.j
 import { ensureFeedCursor } from './feedCursor.js';
 import { RegistryReceiptRefused, RenameClaimOpen, RenameNotOnHolder, type RootHolder } from '../../auth/lib/registry/renameRefusals.js';
 import { callRegistry } from './registryClient.js';
+import { within } from './within.js';
 import { deleteReceipt, readReceipt, storeReceipt } from './receiptStore.js';
 
 /**
@@ -64,29 +65,6 @@ export async function reserveRoot(name: string, opts?: { renameOfPrincipalId?: s
       throw err.code === 'NAME_TAKEN' ? new RootNameTakenError(name) : new RootNameInvalidError(name);
     }
     throw err;
-  }
-}
-
-/**
- * `run`'s answer, or `RegistryUnavailable` when it takes longer than `ms`. At the limit the signal handed to `run` is aborted, so the
- * request is cut off here instead of left to finish; an answer that still arrives is never read as a confirm (amalit-server#9393). A
- * registry that had already committed the confirm keeps it: closing that is the claim job's (#8927).
- */
-async function within<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const controller = new AbortController();
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(new RegistryUnavailable());
-    }, ms);
-  });
-  const call = run(controller.signal);
-  call.catch(() => {});
-  try {
-    return await Promise.race([call, late]);
-  } finally {
-    clearTimeout(timer);
   }
 }
 

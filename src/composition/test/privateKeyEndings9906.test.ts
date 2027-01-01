@@ -54,7 +54,9 @@ describe('#9906 B: the ways the key ends, by the door production uses', () => {
     const other = await db.user.create({ data: { handle: `o${generateId().slice(-6)}` } });
     await createDbAppMember(db, w.appId, other.id, 'member');
     await expectEnded(k);
-    await db.appMember.delete({ where: { appId_userId: { appId: w.appId, userId: other.id } } });
+    // The member leaves through the door (removeAppMember), as the owner of the App removes them; the row is gone, not hand-deleted.
+    expect(await M.removeAppMember({}, { appRef: w.appId, userRef: other.id }, await portalPersonCtx(db, w.ownerId))).toBe(true);
+    expect(await db.appMember.findUnique({ where: { appId_userId: { appId: w.appId, userId: other.id } } })).toBeNull();
     await expectReads(k);
   }, 600000);
 
@@ -84,9 +86,11 @@ describe('#9906 B: the ways the key ends, by the door production uses', () => {
 
   it('the App is uninstalled; reinstalled, the key reads again (the App is the same, so is its owner)', async () => {
     const k = await makeReadKey(w);
-    await db.app.update({ where: { id: w.appId }, data: { uninstalledAt: new Date() } });
+    expect(await M.uninstallApp({}, { ref: w.appId }, await portalPersonCtx(db, w.ownerId))).toBe(true);
+    expect((await db.app.findUniqueOrThrow({ where: { id: w.appId } })).uninstalledAt).not.toBeNull();
     await expectEnded(k);
-    await db.app.update({ where: { id: w.appId }, data: { uninstalledAt: null } });
+    expect(await M.reinstallApp({}, { ref: w.appId }, await portalPersonCtx(db, w.ownerId))).toBe(true);
+    expect((await db.app.findUniqueOrThrow({ where: { id: w.appId } })).uninstalledAt).toBeNull();
     await expectReads(k);
   }, 600000);
 
@@ -120,11 +124,14 @@ describe('#9906 B: revocation is independent (condition 12)', () => {
     const reading = await makeReadKey(w);
     const ordinary = await makeReadKey(w, { prefix: 'hdr_app_', readsPrivateMemory: false });
     const canUse = async (k: ReadKey) => (await Q.apps(null, {}, k.ctx)).items?.length !== undefined;
-    await db.appKey.update({ where: { id: reading.id }, data: { revokedAt: new Date() } });
+    const owner = await portalPersonCtx(db, w.ownerId);
+    expect(await M.revokeAppKey({}, { id: reading.id }, owner)).toBe(true);
+    expect((await db.appKey.findUniqueOrThrow({ where: { id: reading.id } })).revokedAt).not.toBeNull();
     await expectEnded(reading, false);
     expect(await canUse(ordinary)).toBe(true);
-    await db.appKey.update({ where: { id: reading.id }, data: { revokedAt: null } });
-    await db.appKey.update({ where: { id: ordinary.id }, data: { revokedAt: new Date() } });
-    await expectReads(reading);
+    // No door un-revokes a key (a revocation is for good); the second half starts from a fresh reading key, and the ordinary key is revoked through its door.
+    const again = await makeReadKey(w);
+    expect(await M.revokeAppKey({}, { id: ordinary.id }, owner)).toBe(true);
+    await expectReads(again);
   }, 600000);
 });

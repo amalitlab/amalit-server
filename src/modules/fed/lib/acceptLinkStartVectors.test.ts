@@ -4,8 +4,9 @@
  * the clock is the vector's (only `Date` is faked); this server is the vector's `self` with its published key.
  *
  * A bad vector is refused (`LINK_REFUSED`) and leaves no pending row. When it reached the checks, the server's one log line names the
- * vector's check. A vector the start step refuses before the checks (its shape does not parse: an `org` receipt, a `bind` that is not
- * one entry, an oversize token; or its `jti` is already used) sends nothing to the registry. Every good vector is accepted.
+ * vector's check, and one refused at checks 1 to 6 never had a pending row at all (#9908 item 1: the row is written at check 7). A
+ * vector the start step refuses before the checks (its shape does not parse: an `org` receipt, a `bind` that is not one entry, an
+ * oversize token) sends nothing to the registry. Every good vector is accepted.
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -42,13 +43,13 @@ const keys = JSON.parse(readFileSync(join(VECTORS, 'keys.json'), 'utf8')) as { s
 const realFetch = globalThis.fetch;
 let lines: string[];
 let restoreLog: () => void;
-let requests: Array<{ path: string; body: string }>;
+let requests: Array<{ path: string; body: string; pending: number }>;
 
 /** The registry, for one vector: its directory, an `info`, and its prefix answer. */
 function stubRegistry(v: LinkVector): typeof fetch {
   return (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
-    requests.push({ path: url.pathname, body: typeof init?.body === 'string' ? init.body : '' });
+    requests.push({ path: url.pathname, body: typeof init?.body === 'string' ? init.body : '', pending: await db.registryPendingLink.count() });
     const json = (body: unknown, headers: Record<string, string> = {}) =>
       new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json', ...headers } });
     if (url.pathname === '/v1/directory') return json(v.directory, { etag: '"v1"' });
@@ -125,13 +126,15 @@ describe('#8932 every published link vector, through acceptLinkStart', () => {
       // Reached the checks: the server's line names the vector's check, and only a link past checks 1 to 6 was asked about.
       expect(line.check).toBe(v.expect.check);
       expect(requests.some((r) => r.path === '/v1/identities/suspended')).toBe(v.expect.check! >= 7);
+      // #9908 item 1: a link refused at checks 1 to 6 had no pending row at any request, so it never held a merge off.
+      if (v.expect.check! <= 6) expect(requests.map((r) => r.pending)).toEqual(requests.map(() => 0));
     } else {
       // Refused before the checks: nothing was sent to the registry.
       expect(requests).toEqual([]);
     }
   });
 
-  it('the vectors refused before the checks are only those whose shape does not parse or whose id was used', async () => {
+  it('the vectors refused before the checks are only those whose shape does not parse', async () => {
     const early: string[] = [];
     for (const v of vectors.filter((x) => x.expect !== 'ok')) {
       await cleanDb(db);
@@ -148,9 +151,10 @@ describe('#8932 every published link vector, through acceptLinkStart', () => {
       vi.unstubAllEnvs();
     }
     // The hop's claims are not a link's; an `org` receipt has no `sub`; a `bind` that is not one well-formed entry (the shape step parses
-    // it with the package's own `bindClaimSchema`); a `jti` already used. None of them stores a row or reaches the registry.
+    // it with the package's own `bindClaimSchema`). None of them stores a row or reaches the registry. A `jti` already used is refused
+    // at check 2 since #9908 (the pending row no longer comes before the checks), after the directory fetch.
     expect(early.sort()).toEqual([
-      'bad-1-hop-as-link', 'bad-2-jti-seen', 'bad-3-receipt-org', 'bad-7-id-blocked-and-bad-bind',
+      'bad-1-hop-as-link', 'bad-3-receipt-org', 'bad-7-id-blocked-and-bad-bind',
       'bad-8-apple-empty-team', 'bad-8-apple-no-team', 'bad-8-digest-too-long', 'bad-8-digest-too-short', 'bad-8-extra-member',
       'bad-8-missing-bind', 'bad-8-team-on-google', 'bad-8-team-too-long', 'bad-8-two-entries', 'bad-8-unknown-method',
     ]);

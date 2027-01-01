@@ -12,7 +12,7 @@ import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { setUserSuspendedHere } from '../../../../auth/controller/operations/suspendUserHere.js';
 import { processUserAccessEndNotices } from '../../../../auth/jobs/sendUserDeletionNotices.js';
-import { endUserAccess, type AccessEndCounts } from '../../../controller/operations/endUserAccess.js';
+import { deliverNoticesAfterCommit, endUserAccess, type AccessEndCounts } from '../../../controller/operations/endUserAccess.js';
 
 const forbidden = () => new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
 
@@ -40,8 +40,7 @@ async function suspensionDoor(
   const trimmed = auditReason(reason, suspend ? 'suspend an account' : 'lift a suspension');
   const { id: targetUserId } = await resolveUserRef(ctx.db, userRef);
   const result = await setUserSuspendedHere(ctx.db, { actorUserId, targetUserId, reason: trimmed, suspend });
-  // The committed notice goes to the sender now, best effort; the recurring loop resumes anything this misses.
-  void deliverNotices(ctx.db).catch((err) => { console.error('[user-suspension-notice] post-commit send failed:', err); });
+  deliverNoticesAfterCommit(deliverNotices, ctx.db);
   return result;
 }
 

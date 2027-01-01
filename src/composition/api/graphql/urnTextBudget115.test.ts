@@ -155,6 +155,24 @@ describe('the operator setting and /mcp, with a small budget', () => {
     expect(over).not.toContain('a'.repeat(100)); // never quotes the URN back
   });
 
+  // #9971 (#9440 Rico P2-5 remainder): `amalit_run_task` reads its `memory` hint through `parseUrnInput`; the budget's refusal is the
+  // caller's, not a "no match" (runTools.ts: `if (e instanceof UrnTextBudgetError) throw e`).
+  it('amalit_run_task: a memory hint over the budget is refused with the budget code, not read as "No memory matches"; one inside it is ranked as before', async () => {
+    const user = await db.user.findFirstOrThrow({ where: { handle: 'u115-reader' } });
+    const org = await db.organization.create({ data: { id: generateId(), name: 'Acme 9971', urn: `acme-${generateId().slice(-8).toLowerCase()}.example` } });
+    await db.memory.create({ data: { id: generateId(), organizationId: org.id, name: 'Mine', urn: `${org.urn}:mine-9971`, class: 'personal', userId: user.id } });
+    const sid = await session();
+    const run = async (memory: string): Promise<string> =>
+      (await mcp({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name: 'amalit_run_task', arguments: { memory } } }, sid)).text();
+    const over = await run(`hrn:mem:acme.example:${'a'.repeat(BUDGET + 10)}`);
+    expect(over).toContain('too much URN text');
+    expect(over).toContain('limit: urn-text');
+    expect(over).not.toContain('a'.repeat(100));
+    const inside = await run('hrn:mem:acme.example:nothing-like-it');
+    expect(inside).not.toContain('too much URN text');
+    expect(inside).toContain('No memory matches');
+  });
+
   it('each MCP call has its own budget: a refused call does not refuse the next', async () => {
     const sid = await session();
     expect(await call(sid, `hrn:node:acme.example:notes:${'a'.repeat(BUDGET + 10)}`)).toContain('too much URN text');
