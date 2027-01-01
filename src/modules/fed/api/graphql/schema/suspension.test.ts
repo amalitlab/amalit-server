@@ -60,19 +60,28 @@ describe('suspendIdentity and unsuspendIdentity', () => {
     await suspend(ctxOf(admin));
     const handle = (await db.user.findUniqueOrThrow({ where: { id: person } })).handle;
     await db.user.update({ where: { id: person }, data: { deletedAt: new Date() } });
-    await expect(suspend(ctxOf(admin))).rejects.toThrow(/USER_NOT_FOUND/);
+    await expect(suspend(ctxOf(admin))).rejects.toMatchObject({ extensions: { code: 'NOT_FOUND' } });
     expect(await M.unsuspendIdentity!(null, { userRef: handle ?? person }, ctxOf(admin))).toEqual({ userId: person, state: 'active' });
   });
 
-  it('an unknown user is a UserNotFoundError (the client sees USER_NOT_FOUND through formatError) (by id, handle or email), a platform OWNER may suspend, and a stale sign-in, an App key or an impersonation is refused on unsuspend too', async () => {
+  it('an unknown user is NOT_FOUND (by id, handle or email), a platform OWNER may suspend, and a stale sign-in, an App key or an impersonation is refused on unsuspend too', async () => {
     for (const ref of ['no-such-id', 'no-such-handle', 'nobody@example.test']) {
-      await expect(suspend(ctxOf(admin), ref)).rejects.toMatchObject({ name: 'UserNotFoundError' });
-      await expect(M.unsuspendIdentity!(null, { userRef: ref }, ctxOf(admin))).rejects.toMatchObject({ name: 'UserNotFoundError' });
+      await expect(suspend(ctxOf(admin), ref)).rejects.toMatchObject({ extensions: { code: 'NOT_FOUND' } });
+      await expect(M.unsuspendIdentity!(null, { userRef: ref }, ctxOf(admin))).rejects.toMatchObject({ extensions: { code: 'NOT_FOUND' } });
     }
     const owner = (await db.user.create({ data: { email: 'owner@example.test', handle: 'own', roles: ['OWNER'] } })).id;
     expect(await suspend(ctxOf(owner, {}, 0, ['OWNER']))).toEqual({ userId: person, state: 'suspended' });
     for (const ctx of [ctxOf(admin, {}, 11 * 60_000), ctxOf(admin, { appKeyId: 'a' }), ctxOf(admin, { impersonation: { actorUserId: 'x' } })]) {
       await expect(M.unsuspendIdentity!(null, { userRef: person }, ctx)).rejects.toBeTruthy();
+    }
+  });
+
+  it('a blank ref and an email that names two accounts are BAD_USER_INPUT on both mutations', async () => {
+    await db.user.create({ data: { email: 'Twin@example.test', handle: 'twin-a' } });
+    await db.user.create({ data: { email: 'twin@example.test', handle: 'twin-b' } });
+    for (const ref of ['  ', 'TWIN@example.test']) {
+      await expect(suspend(ctxOf(admin), ref)).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+      await expect(M.unsuspendIdentity!(null, { userRef: ref }, ctxOf(admin))).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
     }
   });
 
