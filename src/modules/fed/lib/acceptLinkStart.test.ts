@@ -17,6 +17,7 @@ import { readRegistryState, setFeedCursor, setPrefixLength } from './registrySta
 import { AcceptLinkRefused, acceptLinkStart, cancelLinkStart, fetchedAtFromAge, sha256Hex } from './acceptLinkStart.js';
 import { RegistryUnavailable } from '../../auth/lib/registry/registryUnavailable.js';
 import { userWithIdentity } from '../test/registryFixture.js';
+import { PrismaClient } from '../../../generated/prisma/index.js';
 
 const realFetch = globalThis.fetch;
 let fake: FakeRegistry;
@@ -486,5 +487,35 @@ describe('#8932 the writer rule of #9595 and the row\'s length (LOCAL P2, P3)', 
     expect(row.expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + 300_000);
     expect(row.expiresAt.getTime()).toBeGreaterThanOrEqual(before + 300_000 - 1000);
     expect(row.expiresAt.getTime()).toBeLessThan(issued.getTime() + 300_000);
+  });
+});
+
+describe('#8932 the stored times are UTC whatever the session\'s zone (train 460)', () => {
+  // `expires_at` of both tables is a TIMESTAMP without a zone that the client and the sweep read as UTC. A raw parameter is
+  // converted by the session's zone; orca1's cluster runs Europe/Berlin, and train 460 saw the row an hour late. Each start here
+  // runs through a client whose own connection carries the zone (the #3174 harness); the shared session is never changed.
+  const clients: PrismaClient[] = [];
+  const zoneClient = (zone: string) => {
+    const url = new URL(process.env.DATABASE_URL!);
+    url.searchParams.set('options', `-c TimeZone=${zone}`);
+    const client = new PrismaClient({ datasourceUrl: url.toString() });
+    clients.push(client);
+    return client;
+  };
+  afterEach(async () => { await Promise.all(clients.splice(0).map((c) => c.$disconnect())); });
+
+  it.each(['UTC', 'Europe/Berlin', 'Asia/Tokyo', 'America/Los_Angeles'])('%s: the pending row and the used id end when the link says', async (zone) => {
+    const pat = await personAtA();
+    const token = await linkFor(pat);
+    const exp = (JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString()) as { exp: number }).exp;
+    const zoned = zoneClient(zone);
+    expect((await zoned.$queryRaw<Array<{ TimeZone: string }>>`SHOW TIME ZONE`)[0]!.TimeZone).toBe(zone);
+    const before = Date.now();
+    await acceptLinkStart(zoned, token);
+    const row = await db.registryPendingLink.findFirstOrThrow();
+    // min(exp, start + 300 s), never an offset away.
+    expect(row.expiresAt.getTime()).toBeLessThanOrEqual(Math.min(exp * 1000, Date.now() + 300_000));
+    expect(row.expiresAt.getTime()).toBeGreaterThanOrEqual(Math.min(exp * 1000, before + 300_000) - 1000);
+    expect((await db.registryUsedLinkId.findFirstOrThrow()).expiresAt.getTime()).toBe(exp * 1000);
   });
 });

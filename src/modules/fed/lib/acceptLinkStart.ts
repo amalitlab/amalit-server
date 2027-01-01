@@ -196,11 +196,14 @@ export async function acceptLinkStart(db: PrismaClient, linkToken: unknown): Pro
     await lockIdentityAccount(tx, shape.sub);
     const used = await tx.registryUsedLinkId.findUnique({ where: { jti: shape.jti }, select: { jti: true } });
     if (used) return false;
-    const inserted = await tx.$executeRaw`
-      INSERT INTO registry_pending_links (jti, identity_id, expires_at, link_hash, ceremony_hash, proof_method)
-      VALUES (${shape.jti}, ${shape.sub}, ${expiresAt}, ${sha256Hex(token)}, ${sha256Hex(ceremony)}, ${shape.method})
-      ON CONFLICT (jti) DO NOTHING`;
-    return inserted === 1;
+    // Through the client, not raw SQL: `expires_at` is a TIMESTAMP without a zone, read as UTC everywhere (the client, the sweep). A
+    // raw parameter is converted by the session's time zone, so a database not on UTC would store it shifted (train 460). The
+    // client writes UTC; `skipDuplicates` is `ON CONFLICT DO NOTHING`.
+    const { count } = await tx.registryPendingLink.createMany({
+      data: [{ jti: shape.jti, identityId: shape.sub, expiresAt, linkHash: sha256Hex(token), ceremonyHash: sha256Hex(ceremony), proofMethod: shape.method }],
+      skipDuplicates: true,
+    });
+    return count === 1;
   });
   if (!stored) {
     log.info({ event: 'fed.link.refused_early', reason: 'seen', issuer: SERVER_ID.test(shape.iss) ? shape.iss : null });
@@ -230,9 +233,9 @@ export async function acceptLinkStart(db: PrismaClient, linkToken: unknown): Pro
         directoryFetchedAt: await fetchedAt(db),
         now: new Date(),
         claimJti: async (jti, exp) => {
-          const claimed = await db.$executeRaw`
-            INSERT INTO registry_used_link_ids (jti, expires_at) VALUES (${jti}, ${new Date(exp * 1000)}) ON CONFLICT (jti) DO NOTHING`;
-          return claimed === 1;
+          // Through the client for the same reason as the pending row: the stored time is UTC whatever the session's zone.
+          const { count } = await db.registryUsedLinkId.createMany({ data: [{ jti, expiresAt: new Date(exp * 1000) }], skipDuplicates: true });
+          return count === 1;
         },
         fetchBlocked: async (id) => {
           const length = await prefixLength(db);
