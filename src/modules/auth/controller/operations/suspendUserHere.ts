@@ -21,6 +21,7 @@
 import { GraphQLError } from 'graphql';
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import { toNaiveUtc } from '../../../../shared/lib/naiveUtc.js';
 import { notFoundError } from '../../../../shared/lib/refusals.js';
 import { retryOnSerializationFailure } from '../../../../shared/lib/serializableRetry.js';
 import { lockAuthorityAnchorsMixed } from '../../lib/auth/authorityAnchors.js';
@@ -75,7 +76,10 @@ export async function setUserSuspendedHere(
     }
     const suspendedAt = suspend ? (target.local_suspended_at ?? now) : null;
     if (changed) {
-      await tx.$executeRaw`UPDATE users SET local_suspended_at = ${suspendedAt}, updated_at = ${now} WHERE id = ${targetUserId}`;
+      // The columns are `timestamp` without a zone: bind naive UTC text, as Prisma's own writes store them. A JS Date binds as
+      // `timestamptz` and would be converted through the session's zone (findings:prisma-naive-timestamp-raw-sql).
+      const at = suspendedAt ? toNaiveUtc(suspendedAt) : null;
+      await tx.$executeRaw`UPDATE users SET local_suspended_at = ${at}::timestamp, updated_at = ${toNaiveUtc(now)}::timestamp WHERE id = ${targetUserId}`;
     }
     await recordAccessEnd(tx, {
       recordId, act: suspend ? 'suspend' : 'lift', actorUserId, targetUserId, reason, accessEpoch: target.access_epoch,

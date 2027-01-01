@@ -21,6 +21,7 @@ import { isSuspendedHere } from '../registry/credentialSuspension.js';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { forbiddenError, notFoundError } from '../../../../shared/lib/refusals.js';
 import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
+import { toNaiveUtc } from '../../../../shared/lib/naiveUtc.js';
 
 /** The `sign_ins.end_reason` End access writes. */
 export const ACCESS_ENDED_SIGN_IN_REASON = 'access-ended';
@@ -76,12 +77,12 @@ export async function endPersonAccessInAuth(
     SELECT email FROM users WHERE id = ${targetUserId} AND deleted_at IS NULL FOR UPDATE`;
   if (!target) throw notFoundError('USER_NOT_FOUND', 'User not found');
   const [{ access_epoch: accessEpoch }] = await tx.$queryRaw<Array<{ access_epoch: number }>>`
-    UPDATE users SET access_epoch = access_epoch + 1, updated_at = ${now} WHERE id = ${targetUserId} RETURNING access_epoch`;
+    UPDATE users SET access_epoch = access_epoch + 1, updated_at = ${toNaiveUtc(now)}::timestamp WHERE id = ${targetUserId} RETURNING access_epoch`;
 
   // One statement revokes and names what it revoked, so the two counts come from the same rows (a read
   // before the update could count a key another transaction revoked meanwhile, and the difference go negative).
   const revoked = await tx.$queryRaw<Array<{ issued_via: string | null }>>`
-    UPDATE user_api_keys SET revoked_at = ${now} WHERE user_id = ${targetUserId} AND revoked_at IS NULL RETURNING issued_via`;
+    UPDATE user_api_keys SET revoked_at = ${toNaiveUtc(now)}::timestamp WHERE user_id = ${targetUserId} AND revoked_at IS NULL RETURNING issued_via`;
   const connected = revoked.filter((k) => k.issued_via?.startsWith('oauth:')).length;
   const keys = revoked.length;
 
