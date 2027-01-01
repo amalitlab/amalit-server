@@ -302,6 +302,7 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // that would take them; the rest must be emptied here.
   await db.registryRefusedLink.deleteMany();
   await db.registryLinkTarget.deleteMany();
+  await db.registryAdminAction.deleteMany();
   await db.registryReceipt.deleteMany();
   await db.registryClaim.deleteMany();
   await db.registryPendingLink.deleteMany();

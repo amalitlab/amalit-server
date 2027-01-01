@@ -80,8 +80,9 @@ const BLOCKS: readonly Block[] = [
     'createAgentTask', 'createAgentTasks', 'createSecret', 'deleteSecret', 'recordAppAction', 'setAppPiiAccessList',
     'setAppSecurityReviewers', 'setSecretProtected', 'updateSecret', 'withdrawSecretChangeRequest',
   ]],
+  // #8935: the registry's own limit of 60 suspends an hour per server is the control (and the caller is a platform admin on a fresh sign-in).
   ['elsewhere', null, 'Mutation', [
-    'joinWaitingList', 'sendContactMessage',
+    'joinWaitingList', 'sendContactMessage', 'suspendIdentity', 'unsuspendIdentity',
   ]],
   ['elsewhere', null, 'Query', [
     'invitation',

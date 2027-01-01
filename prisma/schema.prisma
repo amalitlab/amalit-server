@@ -1684,6 +1684,7 @@ model Node {
   compiledPromptRevisions  CompiledPromptRevision[]
   /// #1606 — present iff `nodeType = 'comment'` (deferred DB trigger).
   commentMeta              CommentMeta?                  @relation("CommentMetaNode")
+  privateQuestionHolder    PrivateQuestionHolder?
   /// #1606 — the comments (top-level and replies) whose target is this node.
   commentsOn               CommentMeta[]                 @relation("CommentMetaTarget")
   contentValidationReports NodeContentValidationReport[]
@@ -12560,6 +12561,23 @@ model RegistryLinkTarget {
   @@map("registry_link_targets")
 }
 
+/// amalit-server#8935 (S10) — one row per use of an admin action on the registry that changes the network (`suspend`, `unsuspend`; S13 adds its own):
+/// who did it and to which local user. **No identity id**, and no reason (the registry is sent none). `actorUserId` and `targetUserId` are user ids
+/// kept as plain text, not relations: the record of who did what outlives either account. `detail` holds the outcome of the attempt (`attempted`, then `applied`, `failed` or `unknown`).
+model RegistryAdminAction {
+  id           String   @id @default(cuid())
+  actorUserId  String   @map("actor_user_id")
+  action       String
+  targetUserId String?  @map("target_user_id")
+  detail       Json?
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([actorUserId])
+  @@index([targetUserId])
+  @@index([createdAt])
+  @@map("registry_admin_actions")
+}
+
 /// #9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:01): one row per change of an App's default question deciders: who, what it was, what it is now, why.
 /// `actorId` is NULL for the one-time move of the logs' lists up to the App (migration 20261230170000).
 model AppQuestionDeciderAudit {
@@ -12574,4 +12592,21 @@ model AppQuestionDeciderAudit {
 
   @@index([appId, createdAt])
   @@map("app_question_decider_audits")
+}
+
+/// #9739 part 3 (hrn:node:hadronmemory.com:specs:cor:dmo:140:05, Holger's QASN = b): who held the worker when it asked a PRIVATE
+/// question, one row per such question, written in the ask's own transaction from the worker row (never from the request).
+/// A worker's private question is read by the member, by this person (whoever holds the worker now) and by the worker only while
+/// its current holder is this person; a new holder does not read it. No row = the holder is unknown: the question is closed to
+/// every holder and open to the member only (fail closed; nothing is back-filled from the current holder).
+/// A side table, not a key in the question's data, because the question schemas are strict: an older image cannot parse a new key
+/// and would answer not-found to its own askers mid-deploy, while it ignores a table it does not know (expand-safe).
+/// `holderUserId` names no foreign key (as the question's stored asker ids do): a user's erasure never waits on it.
+model PrivateQuestionHolder {
+  nodeId       String   @id @map("node_id")
+  holderUserId String   @map("holder_user_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+  node         Node     @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+
+  @@map("private_question_holders")
 }

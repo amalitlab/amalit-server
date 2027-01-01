@@ -95,9 +95,35 @@ describe('#9523 a column-0 fence after a list item with an indented fence line',
       // the item above and the pass appends a closer to a body that keeps the anchor (#7716).
       '- a\n  ```\n- - -\n<x>\np\n  ~~~',
       '- a\n  ~~~\n- - -\n<x>\np\n  ```',
+      // #9900: the break above the tag, in every spelling a list marker could be read for ("- - -", "* * *", the longer, wider, tab-separated and
+      // indented forms): the clause is what keeps these bodies as they are. Removing both break predicates from it turns every row of this group red.
+      '- a\n  ```\n* * *\n<x>\np\n  ~~~',
+      '- a\n  ```\n- - - -\n<x>\np\n  ~~~',
+      '- a\n  ```\n-  -  -\n<x>\np\n  ~~~',
+      '- a\n  ```\n-\t-\t-\n<x>\np\n  ~~~',
+      '- a\n  ~~~\n* * *\n<x>\np\n  ```',
+      '1. a\n   ```\n- - -\n<x>\np\n  ~~~',
+      '1. a\n   ```\n   - - -\n<x>\np\n  ~~~',
     ];
     for (const body of kept) {
       it(JSON.stringify(body), () => {
+        expect(losers(body)).toEqual([]);
+        expect(neutraliseBodyEnd(body, () => {})).toBe(body);
+        expect(referencePass(body, () => {})).toBe(body);
+      });
+    }
+    // #9900: the spellings the clause is never asked about (no space, or an underscore): `---` and `***` are no list marker and `___`, `_ _ _` are
+    // neither marker nor plain text, so the guard before the break test is already false for them. These rows hold under every mutant of the clause;
+    // they are the neighbours that must stay byte for byte, NOT a pin of the clause. The no-space and underscore rules of the break regex are pinned
+    // where they decide: fenceAfterBreak7767.test.ts and bodyEndLookups153.test.ts turn red when SOLID_BREAK_LINE loses its underscore or its no-space form.
+    const neighbours = [
+      '- a\n  ```\n---\n<x>\np\n  ~~~',
+      '- a\n  ```\n***\n<x>\np\n  ~~~',
+      '- a\n  ```\n___\n<x>\np\n  ~~~',
+      '- a\n  ```\n_ _ _\n<x>\np\n  ~~~',
+    ];
+    for (const body of neighbours) {
+      it(`neighbour ${JSON.stringify(body)}`, () => {
         expect(losers(body)).toEqual([]);
         expect(neutraliseBodyEnd(body, () => {})).toBe(body);
         expect(referencePass(body, () => {})).toBe(body);

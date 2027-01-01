@@ -164,7 +164,7 @@ describe('one resolver for a field, at both endpoints', () => {
       RenameServer: ['state'],
       User: [
         'appleId', 'email', 'externalAppId', 'externalId', 'githubId', 'googleId', 'identityProvider', 'linkedAt',
-        'maxReferrals', 'name', 'organizationMemberships', 'organizationMembershipsWithheld', 'policy', 'renameServer', 'roles',
+        'maxReferrals', 'name', 'organizationMemberships', 'organizationMembershipsWithheld', 'policy', 'registrySuspended', 'renameServer', 'roles',
         'sharedOrganizations', 'urn',
       ],
     };
