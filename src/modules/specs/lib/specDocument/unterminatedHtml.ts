@@ -4134,7 +4134,7 @@ function closeMarkedOnlyFenceAtEnd(text: string): string {
  * Not where marked holds a top-level fence open too ({@link markedTopFenceOpenAtEnd}): that is #9683's case (both open), and a closer for each is needed. Only appends to the
  * author's lines, with the body's own line ending; a body whose `G` is closed comes back as the same string, and {@link closedCommonmarkOnlyPair} leaves the output as it is, so a second pass writes nothing.
  */
-function closeCommonmarkOnlyFenceAtEnd(pre: string, closedFence: string, closed: string): string {
+function closeCommonmarkOnlyFenceAtEnd(pre: string, fenceClosed: string, closed: string): string {
   const g = topFenceOpenPastItems(closed, false, true);
   if (g === null || /\r(?!\n)/.test(closed)) return closed;
   // Only G: where marked holds a top-level fence open too, the pair is #9683's (both open) and a closer for each is needed: left as the passes above wrote it.
@@ -4144,8 +4144,8 @@ function closeCommonmarkOnlyFenceAtEnd(pre: string, closedFence: string, closed:
     return `${base}${base.endsWith('\n') ? '' : eol}${g}x${eol}${g}`;
   };
   // The text before the closer, where the walk names the same `G` there: the closer the passes above wrote leaves `G` open and is dropped.
-  // Only where the marked passes wrote nothing (`closed` is `closeFenceAtEnd`'s output): their closers are not the pass's to drop.
-  const lead = pre !== closedFence && closed === closedFence && topFenceOpenPastItems(pre, false, true) === g && !/\r(?!\n)/.test(pre) ? pre : null;
+  // Only where the marked passes wrote nothing (`fenceClosed` is `closeFenceAtEnd`'s output, `closed` the text after the marked passes): their closers are not the pass's to drop.
+  const lead = pre !== fenceClosed && closed === fenceClosed && topFenceOpenPastItems(pre, false, true) === g && !/\r(?!\n)/.test(pre) ? pre : null;
   // Where the body itself ends on `G`, the pair closes it.
   if (lead !== null && lead.replace(/\r?\n$/, '').split('\n').pop()!.replace(/\r$/, '') === g) return pairOn(lead);
   // Else the closer of the passes above stays: it may be marked's (it closes a fence marked holds open at the end: `~~~js`, a run with a character after it), and the pair goes after it.
@@ -4160,7 +4160,8 @@ function closedCommonmarkOnlyPair(text: string): boolean {
   const run = lines[n - 1]!;
   if (!/^(?:`{3,}|~{3,})$/.test(run) || lines[n - 2] !== `${run}x`) return false;
   const base = lines.slice(0, n - 2).join('\n');
-  // The writer refuses where marked holds a top-level fence open (#9683's case): the same refusal, so the pair is no settled output there.
+  // The writer's refusals, the same here: a bare CR (a line end to the readers and not to the walk), and a top-level fence marked holds open (#9683's case). The pair is no settled output there.
+  if (/\r(?!\n)/.test(text)) return false;
   return topFenceOpenPastItems(base, false, true) === run && markedTopFenceOpenAtEnd(base) === null;
 }
 

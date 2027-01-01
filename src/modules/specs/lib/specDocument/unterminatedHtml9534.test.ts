@@ -130,10 +130,11 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
     expect(neutraliseBodyEnd(out, quiet)).toBe(out);
   });
 
-  // Marked holds a fence open as well (#9683, "both open"): the pair is no answer, the body comes back as main returns it, the same readers losing it.
+  // Marked holds a fence open as well (#9683, "both open"): the pair is no answer, the body comes back as main returns it, the listed readers losing it (none for the rows that main\'s closer or the author\'s own pair already settles).
   it.each<[string, string, string, string[]]>([
     ['a top-level fence marked holds open at the end (the last line opens it)', '1. a\n ```\n<x/>\n`````~\n   ~~~', '1. a\n ```\n<x/>\n`````~\n   ~~~', all],
     ['the pair is no settled output where marked holds a top-level fence open: an author body that ends `Gx`, `G` still gets main\'s closer', '1. a\n ```\n<x/>\n`````~\n   ~~~\n```x\n```', '1. a\n ```\n<x/>\n`````~\n   ~~~\n```x\n```\n\n-\n  ~~~~~', []],
+    ['an author body ending `Gx`, `G` with a bare CR inside the open fence: the settled check refuses it as the writer does (the output is the same either way here: equivalent mutant)', '# h\n````  \nx\ry\n `````~\n- i\n  ```\n  ~~~\n````x\n````', '# h\n````  \nx\ry\n `````~\n- i\n  ```\n  ~~~\n````x\n````', []],
     ['a bare CR is a line end to the readers and not to the walk: left to the other passes', '# h\r````  \r `````~\r- i\r  ```\r  ~~~', '# h\r````  \r `````~\r- i\r  ```\r  ~~~', ['commonmark', 'markdownIt']],
   ])('only G does not reach: %s (#9682)', (_name, body, out, lost) => {
     expect(neutraliseBodyEnd(body, quiet)).toBe(out);
