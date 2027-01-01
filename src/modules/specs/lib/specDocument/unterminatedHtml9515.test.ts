@@ -84,11 +84,12 @@ describe('#9515 the bounded corpus run', () => {
   it.each<[number, number, number, number]>([
     // [seed, ceiling of the bodies that lose the anchor after the pass, ceiling of those in the comment family, outputs a second pass changes]
     // On main at e5d44ff5a6: 195/35, 160/29, 161/34, 199/43, 175/26; with #9514 on main (24eab0f490) the second pass changes 2, 0, 0, 0, 1.
-    [9101, 128, 20, 2],
-    [424242, 115, 21, 0],
-    [7777, 116, 23, 0],
-    [31337, 137, 36, 1],
-    [88, 127, 19, 1],
+    // #9975: 41/2, 41/6, 26/5, 37/8, 34/2 (59/4, 55/8, 46/10, 55/12, 47/3 on main at 18842db7c3), no second-pass change.
+    [9101, 41, 2, 0],
+    [424242, 41, 6, 0],
+    [7777, 26, 5, 0],
+    [31337, 37, 8, 0],
+    [88, 34, 2, 0],
   ])('seed %i', (seed, lost, familyLost, secondPass) => {
     const next = generator(seed);
     let lostAfter = 0;

@@ -99,11 +99,13 @@ describe('#9514 the bounded corpus run', () => {
     // #9515 (an escaped opener is a plain line to topFenceOpenPastItems) lowered the counts and moved one second-pass change to seed 31337: a body
     // that loses the anchor on main and there, with main's output, which a second pass now closes (two in the full run: 51 became 53).
     // #9512 (its item reading drops a closer for a fence an item's end already closed) lowered every count and took the second-pass changes to 0.
-    [9101, 84, 43, 0, 0, 10],
-    [424242, 79, 31, 0, 0, 7],
-    [7777, 71, 35, 0, 0, 9],
-    [31337, 92, 39, 0, 2, 17],
-    [88, 76, 37, 0, 0, 15],
+    // #9975 (the models of marked's and CommonMark's open fences close both families): 41/23, 41/15, 26/13, 37/20, 34/17 lose the anchor (59/36, 55/23, 46/25, 55/29, 47/25 on main at 18842db7c3),
+    // the bodies kept as written and changed are the same 9, 7, 9, 13, 14 and none of them is lost after the pass.
+    [9101, 41, 23, 0, 0, 9],
+    [424242, 41, 15, 0, 0, 7],
+    [7777, 26, 13, 0, 0, 9],
+    [31337, 37, 20, 0, 0, 13],
+    [88, 34, 17, 0, 0, 14],
   ])('seed %i', (seed, lost, familyLost, secondPass, keptThenLost, keptThenChanged) => {
     const next = generator(seed);
     let lostAfter = 0;

@@ -68,11 +68,12 @@ describe('#9658 a bare list marker, then fences', () => {
       expect(neutraliseBodyEnd(body, () => {})).toBe(body);
       expect(referencePass(body, () => {})).toBe(body);
     });
-    // A setext underline (a lone dash under a paragraph) is not a marker: the walk answers nothing and the body stays as it was.
-    it('a lone dash under a paragraph is a setext underline, left as it is', () => {
+    // A setext underline (a lone dash under a paragraph) is not a marker: the walk answers nothing. #9975: the line-by-line models of the two families read it
+    // (the fence marked holds open and the one CommonMark holds open are both the last line's run), so the run is closed once.
+    it('a lone dash under a paragraph is a setext underline: the run both families hold open is closed (#9975)', () => {
       const body = `    ${F}\nx\n-\n  ${F}`;
-      expect(neutraliseBodyEnd(body, () => {})).toBe(body);
-      expect(referencePass(body, () => {})).toBe(body);
+      expect(neutraliseBodyEnd(body, () => {})).toBe(`${body}\n${F}`);
+      expect(referencePass(body, () => {})).toBe(`${body}\n${F}`);
     });
   });
 

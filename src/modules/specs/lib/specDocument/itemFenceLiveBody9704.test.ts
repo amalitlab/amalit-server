@@ -112,14 +112,16 @@ describe('#9721 item 3: a closeOnce that finds no closer', { timeout: 120_000 },
   // no body the readers keep as written reaches the warning (measured: 600,000 bodies of this table, 316 with no closer, none live as written).
   it.each([
     // #9682: the two bodies this test used (an item fence, a less indented tilde, a longer run; four backticks in the item, tildes after it) are closed now: the fence only
-    // CommonMark and markdown-it hold open gets `Gx`, `G` (unterminatedHtml9534.test.ts pins them). The body is #9683's (both open): no closer works for it yet.
-    ['a tag-free item fence, then two backtick fences at the top: both readers hold one open (#9683)', '- i\n```~\n```~\n   ~~~'],
-  ])('%s: returned as written, one warning, and it loses the anchor', (_name, body) => {
+    // CommonMark and markdown-it hold open gets `Gx`, `G` (unterminatedHtml9534.test.ts pins them). The body is #9683's (both open): #9975's models read it, and the
+    // closers for both families are written (`G`, `Fx`, `F`); the warning is closeOnce's own, it still finds no closer of its kind.
+    ['a tag-free item fence, then two backtick fences at the top: both readers hold one open (#9683, #9975)', '- i\n```~\n```~\n   ~~~'],
+  ])('%s: closed for both families, one warning from the closeOnce', (_name, body) => {
     let warned = 0;
     const out = neutraliseBodyEnd(body, () => { warned += 1; });
-    expect(out).toBe(body);
+    expect(out).toBe(`${body}\n\`\`\`\n~~~x\n~~~`);
     expect(warned).toBe(1);
     expect(losers(body)).not.toEqual([]);
+    expect(losers(out)).toEqual([]);
     let mirrorWarned = 0;
     expect(reference.neutraliseBodyEnd(body, () => { mirrorWarned += 1; })).toBe(out);
     expect(mirrorWarned).toBe(1);

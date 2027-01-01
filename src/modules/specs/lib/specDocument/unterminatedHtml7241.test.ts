@@ -109,9 +109,11 @@ describe('#7241 item 1: where the body is not rewritten', () => {
     expect(out).not.toMatch(/&#(?:96|126);/);
     expect(losers(out)).toEqual([]);
   });
-  // The blank-line half of the guard: an item's fence above may still be open, so the opener is its code and stays as written.
-  it.each([['- ```\n#x\n  ~~~\n\nprose'], ['- ```\n#x\n  ~~~\n']])('leaves %j as authored', body => {
-    expect(neutraliseBodyEnd(body)).toBe(body);
+  // The blank-line half of the guard: an item's fence above may still be open, so the opener is its code and is not escaped. #9975: the models read the `#x` line
+  // as ending the item in marked, so the run after it is a top-level fence in marked and in CommonMark, and a closer is appended (nothing escaped).
+  it.each([['- ```\n#x\n  ~~~\n\nprose', '- ```\n#x\n  ~~~\n\nprose\n~~~'], ['- ```\n#x\n  ~~~\n', '- ```\n#x\n  ~~~\n~~~']])('does not escape %j: the run is closed', (body, out) => {
+    expect(neutraliseBodyEnd(body)).toBe(out);
+    expect(losers(out)).toEqual([]);
   });
 });
 
