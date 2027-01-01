@@ -762,6 +762,8 @@ describe('#9839 (2): pins the first review of End access left open', () => {
       for (const value of ['sentinel-9901', undefined]) {
         vi.stubEnv('RESEND_API_KEY', value);
         await expect(withSendingOffAndQuiet(async () => {
+          // After an await, so a helper that returns body() unawaited runs its finally first and this check fails.
+          await Promise.resolve();
           expect([process.env.RESEND_API_KEY, vi.isMockFunction(console.error)]).toEqual(['', true]);
           throw new Error('a throw inside the notice loop (#9901)');
         })).rejects.toThrow('a throw inside the notice loop (#9901)');
