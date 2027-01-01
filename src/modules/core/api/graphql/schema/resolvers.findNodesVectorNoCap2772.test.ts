@@ -14,8 +14,8 @@ import type { EmbeddingClient } from '../../../lib/embedding/index.js';
 import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../../lib/embedding/index.js';
 import { setIterativeScanSupportForTests, resetIterativeScanLogForTests } from '../../../services/embedding/vectors.js';
 import { getRetrievalProvider } from '../../../lib/retrieval/postgres.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { createTestableMcpServer } from '../../../../../composition/memoryOnly/testable.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 import { setVectorSmallScopeRowsForTests as __smallScope } from '../../../services/embedding/vectors.js';
 import { beforeEach as __be, afterEach as __ae } from 'vitest';
 // #2772: these pins are about the ITERATIVE index scan; their small fixtures would otherwise be ranked exactly
