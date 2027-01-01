@@ -1062,6 +1062,10 @@ const TAG_ONLY_LINE = /^ {0,3}<\/?(?!(?:script|style|pre|textarea)[\s/>])[A-Za-z
 let equalsGateOn = true;
 /** #9919: set when the refused-paragraph reading made a `=` line paragraph text, so the closing pass asks the second question only for such a body. */
 let equalsGateUsed = false;
+/** #9942: set where the dash-underline reading (a tag-only line in the paragraph above a `--`: CommonMark's underline, marked's block start) decided a line. */
+let dashGateUsed = false;
+/** #9942: on only while {@link tryCloseFenceAtEnd} asks whether a body is settled; every other reading of the walk is main's (a body the new reading changes elsewhere lost anchors in the seed runs). */
+let dashGateOn = false;
 /** #9534 — set only while {@link liveInItemReading} is asked to (`endOnCut`), for {@link closePastItemFence}: an item's continuation-line fence that a less indented line cuts then ends its item in the walk. */
 let itemEndsOnCut = false;
 /** #7593 — set while the closer found with {@link itemContinuationFences} is checked to be a fixed point of a second pass. */
@@ -1090,8 +1094,11 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   // Elsewhere the walk's reading of what follows the underline is not the readers', and the old reading's closer is what kept marked's fence closed. A bare `-` keeps the old reading
   // (it writes a closer no reader needs: #9916). Each condition has a row in unterminatedHtml9873.test.ts that fails without it.
   let plainText: boolean | undefined; // read once, and only where a `--` line is reached
-  const plainForUnderline = (): boolean => (plainText ??= !/^ {0,3}>/m.test(text) && !/^ {0,3}(?:(?:[*+]|\d{1,9}[.)])(?:[ \t]|$)|-[ \t]+\S)/m.test(text) &&
-    (text.match(/^ {0,3}-+[ \t]*$/gm)?.length ?? 0) <= 1 && !/^ {0,3}\[[^\]]*\]:/m.test(text) && !/\r(?!\n)/.test(text));
+  // #9942: the conditions but the count of `-` lines, which a paragraph that holds a tag-only line lifts (the readers read the second `--` there as an underline).
+  let plainExceptCount: boolean | undefined;
+  const plainExceptDashCount = (): boolean => (plainExceptCount ??= !/^ {0,3}>/m.test(text) && !/^ {0,3}(?:(?:[*+]|\d{1,9}[.)])(?:[ \t]|$)|-[ \t]+\S)/m.test(text) &&
+    !/^ {0,3}\[[^\]]*\]:/m.test(text) && !/\r(?!\n)/.test(text));
+  const plainForUnderline = (): boolean => (plainText ??= plainExceptDashCount() && (text.match(/^ {0,3}-+[ \t]*$/gm)?.length ?? 0) <= 1);
   let firstLtAt: number | undefined;
   let fence: OpenFence | null = null;
   let fenceContainers: Container[] = [];
@@ -1236,6 +1243,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     const depth = (l: readonly Container[]): number => l.filter((c) => c.quote).length;
     return depth(lineContainers) <= depth(containersOf(before).list);
   };
+  // Whether the line before the one at `lineFrom` sits in a block quote: a tag line under it is the quote paragraph's lazy continuation, not a block start.
+  const lineAboveQuoted = (): boolean => lineFrom !== 0 && containersOf(text.slice(text.lastIndexOf('\n', lineFrom - 2) + 1, lineFrom - 1)).list.some((c) => c.quote);
   // A tag runs to the next blank line only where it opens an HTML block (a type 6 name, or a type 1 start tag); anywhere else it is inline
   // HTML, which no block boundary lets through, even at the head of a line.
   // Inside an HTML block (types 1 to 7) Markdown reads no fence, code span, backslash escape or indented code: the lines are raw HTML, and
@@ -1532,7 +1541,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
           return depth === listDepth && lineCols >= listCol;
         };
         const prevKindBefore: LineKind = prev;
-        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove() && !(model === 'marked' && equalsGateOn && paraRefused && (equalsGateUsed = true))) || (/^ {0,3}--+ *$/.test(innerNoCr) && plainForUnderline() && ((firstLtAt ??= text.indexOf('<')) === -1 || firstLtAt >= i) && !paraIndented && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/.test(inner)
+        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove() && !(model === 'marked' && equalsGateOn && paraRefused && (equalsGateUsed = true))) || (/^ {0,3}--+ *$/.test(innerNoCr) && ((plainForUnderline() && ((firstLtAt ??= text.indexOf('<')) === -1 || firstLtAt >= i)) || (dashGateOn && model === 'commonmark' && paraRefused && plainExceptDashCount() && (dashGateUsed = true))) && !paraIndented && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/.test(inner)
           ? (prev === 'other' ? 'other' : 'marker')
           : prev === 'marker' && indent >= markerWidth + 4 ? 'marker' : 'other';
         if (prev === 'marker' && indent < 4) markerWidth = inner.trim().length + 1;
@@ -1800,7 +1809,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       // The tag is complete on one line and nothing but blanks follows it there (#5465: one condition for both type 7 branches).
       const aloneOnItsLine = !text.slice(i, tagEnd).includes('\n') && text.slice(tagEnd, lineEndAt(tagEnd)).trim() === '';
       if (BLOCK6_NAMES.has(name) && startsBlock) raw(containerEnd(i, true));
-      else if ((!TYPE1_NAMES.has(name) || (isEnd && model === 'commonmark')) && aloneOnItsLine && !interrupts()) {
+      // #9942 (marked): a paragraph ends before a tag line that a dash line follows (the dashes may be a table's delimiter row), so the tag line starts the block.
+      else if ((!TYPE1_NAMES.has(name) || (isEnd && model === 'commonmark')) && aloneOnItsLine && (!interrupts() || (dashGateOn && model === 'marked' && lineContainers.length === 0 && !lineAboveQuoted() && /^ {0,3}--+ *\r?$/.test(text.slice(lineEndAt(tagEnd) + 1, lineEndAt(lineEndAt(tagEnd) + 1))) && (dashGateUsed = true)))) {
         raw(containerEnd(i, true));
       } else if (isEnd && model === 'marked' && i >= rawUntil && lineContainers.length === 0 && aloneOnItsLine && !interrupts()) {
         // #5323 — reached for a type 1 end tag alone on its line (any other name took the branch above): it starts a type 7 block in
@@ -3689,6 +3699,22 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
     closeScans += 1;
     return fenceHides(t, model);
   };
+  // #9942 (Victor's FIT): a paragraph that holds a tag-only line, then a `--` line and a tag line: the readers read the dashes as an underline (CommonMark,
+  // markdown-it) or end the paragraph before the tag line, which starts an HTML block that holds the fence (marked), so the fence line is text and the body
+  // keeps the anchor as written. Asked only here and only where both walks then find nothing hidden (the body stays byte for byte): where they still find
+  // something hidden the pass goes on with main's reading, so no closer is chosen by it.
+  // Not where a raw-text tag (`script`, `style`, `pre`, `textarea`, start or end) stands in the body: the readers' own rules for those blocks (marked's type 1) are read by the walk's own branches.
+  if (/^ {0,3}--+ *\r?$/m.test(text) && /^ {0,3}<\/?[A-Za-z]/m.test(text) && !/<\/?(?:script|style|pre|textarea)[\s/>]/i.test(text)) {
+    dashGateOn = true;
+    dashGateUsed = false;
+    let settled: boolean;
+    try {
+      settled = !hidden(text, 'commonmark') && !hidden(text, 'marked') && dashGateUsed;
+    } finally {
+      dashGateOn = false;
+    }
+    if (settled) return text;
+  }
   const hiddenCm = hidden(text, 'commonmark');
   equalsGateUsed = false;
   const hiddenMk = hidden(text, 'marked');

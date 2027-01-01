@@ -3,8 +3,9 @@
  * lines above the second `--` are a heading, and the second `</x>` starts an HTML block that holds the fence line) and in marked (which ends the
  * paragraph before a tag line that a dash line follows, the dashes being possibly a table's delimiter row, so the tag line starts an HTML block that
  * holds the fence line). The walk read neither, and the pass appended a closer no reader needed. Only a dash underline, never `===`: marked reads that
- * as paragraph text (#9919), and the closer #9947 gave those bodies stays. Where the walk's two models still disagree about the fence the dash
- * reading brought in, the plain closer closes it for both.
+ * as paragraph text (#9919), and the closer #9947 gave those bodies stays. The new reading is asked in one place, whether the body is settled, and where
+ * it finds something hidden the pass goes on with main's reading: a body that is not settled gets the closer it got before (each row below the first group).
+ * Not where a raw-text tag stands in the body (the seed run found four bodies lost there).
  */
 import * as commonmark from 'commonmark';
 import MarkdownIt from 'markdown-it';
@@ -52,7 +53,12 @@ const PLAIN: Array<[string, string, string]> = [
   ['the = twin with --, as #9947 has it', L('--', '</x>', '===', '</x>', '```x'), '\n```'],
   ['the = twin with a tilde fence', L('--', '</x>', '===', '</x>', '~~~x'), '\n~~~'],
   ['no tag line, two dash lines (the count still holds)', L('p', '--', 'q', '--', '```x'), '\n```'],
+  ['no tag line above the first dash line, a tag after the second (the count still holds)', L('p', '--', 'q', '--', '</x>', '```x'), '\n```'],
+  ['a tag line, text, then a second dash line', L('p', '--', '</x>', 'q', '--', '</x>', '```x'), '\n```'],
   ['a tag line that is not directly above the dashes', L('p', '</x>', 'q', '--', '</x>', '```x'), '\n```'],
+  ['a raw-text end tag in the body (the new reading is not asked)', L('</textarea>', '---', '- b', '--', '</x>', '-- ', '```x'), '\n```~`'],
+  ['a raw-text end tag, minimal', L('---', '</textarea>', '- a', '</x>', '-- ', ' ```'), '\n```~`'],
+  ['a quote above the tag line', L('> q', '</x>', '--', '</x>', '```x'), '\n```'],
   ['a quote line in the body', L('p', '</x>', '--', '> q', '```x'), '\n```'],
 ];
 
