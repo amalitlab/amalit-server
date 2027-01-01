@@ -58,6 +58,15 @@ describe('#9906 B: the ways the key ends, by the door production uses', () => {
     await expectReads(k);
   }, 600000);
 
+  it('the owner is suspended on this server by an administrator (#9738); the lift brings it back (ruling 6)', async () => {
+    const k = await makeReadKey(w);
+    await expectReads(k);
+    await M.suspendUserHere({}, { userRef: w.ownerId, reason: 'abuse report' }, await portalPersonCtx(db, admin.id));
+    await expectEnded(k);
+    await M.liftUserSuspensionHere({}, { userRef: w.ownerId, reason: 'resolved' }, await portalPersonCtx(db, admin.id));
+    await expectReads(k);
+  }, 600000);
+
   it('End access on the owner: the key is revoked by the act and answers nothing afterwards (ruling 6, cor:aut:020:05)', async () => {
     const k = await makeReadKey(w);
     await expectReads(k);
