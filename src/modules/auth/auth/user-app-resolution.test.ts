@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
+import { FORMER_ORG_ROOTS } from '../../../shared/lib/urnScheme.js';
+import { UrnTextBudgetError, withUrnTextBudget } from '../../../shared/lib/urnTextBudget.js';
 import {
   resolveUserApps,
   resolveAppForRequest,
@@ -297,6 +299,47 @@ describe('resolveUserApps', () => {
         expect(r.app.id).not.toBe(historyId);
         expect(r.app.role).toBe('owner');
       }
+    });
+
+    it('#9440: reads the identifier through the shared parser (ama: and hrn: prefixes, a memory URN names no App)', async () => {
+      const id = await createAppWithMember('alpha', user.id);
+      for (const form of [`ama:app:${org.urn}:alpha`, `hrn:app:${org.urn}:alpha`, `  ama:app:${org.urn}:alpha `]) {
+        const r = await resolveAppIdentifier(form, user.id, db);
+        expect(r.kind, form).toBe('resolved');
+        if (r.kind === 'resolved') expect(r.app.id).toBe(id);
+      }
+      // The same bare value under another kind is not the App's URN.
+      expect(await resolveAppIdentifier(`ama:mem:${org.urn}:alpha`, user.id, db)).toEqual({ kind: 'not-found' });
+      expect(await resolveAppIdentifier(`ama:node:${org.urn}:alpha:x`, user.id, db)).toEqual({ kind: 'not-found' });
+    });
+
+    it('#9440: text the parser refuses names no App (not-found, never a database error)', async () => {
+      await createAppWithMember('alpha', user.id);
+      for (const bad of ['hrn:app:', 'a:b:c:d:e:f:g:h', `${org.urn}::`]) {
+        expect(await resolveAppIdentifier(bad, user.id, db), JSON.stringify(bad)).toEqual({ kind: 'not-found' });
+      }
+    });
+
+    it('#9440: a former organization root (#8229) and a urn:app: prefix resolve as the current App, prefixed and bare', async () => {
+      // An App whose stored URN sits under the current root; a client (a released CLI) may still send it under a former one.
+      const [formerRoot, currentRoot] = [...FORMER_ORG_ROOTS.entries()][0]!;
+      const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'former', urn: `${currentRoot}:former9440` } });
+      await db.appMember.create({ data: { appId: app.id, userId: user.id, role: 'owner' } });
+      const id = app.id;
+      const former = `${formerRoot}:former9440`;
+      for (const form of [`ama:app:${former}`, `hrn:app:${former}`, `urn:app:${former}`, `urn:app:${currentRoot}:former9440`, former]) {
+        const r = await resolveAppIdentifier(form, user.id, db);
+        expect(r.kind, form).toBe('resolved');
+        if (r.kind === 'resolved') expect(r.app.id).toBe(id);
+      }
+    });
+
+    it('#9440: the text budget\'s refusal is rethrown, not read as "names no App"; only a shape refusal is not-found', async () => {
+      await createAppWithMember('alpha', user.id);
+      const text = `ama:app:${org.urn}:alpha`;
+      await expect(withUrnTextBudget(4, () => resolveAppIdentifier(text, user.id, db))).rejects.toBeInstanceOf(UrnTextBudgetError);
+      // The same text under a roomy budget resolves, so the refusal above came from the budget alone.
+      expect((await withUrnTextBudget(1 << 20, () => resolveAppIdentifier(text, user.id, db))).kind).toBe('resolved');
     });
 
     it('returns not-found when the URN names no real App', async () => {
