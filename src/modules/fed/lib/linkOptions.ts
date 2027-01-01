@@ -57,7 +57,7 @@ export async function linkContext(db: Reader, userId: string): Promise<LinkConte
   if (!config) return { ok: false as const, options: UNAVAILABLE('ISLAND') };
   const user = await db.user.findFirst({
     where: { id: userId, deletedAt: null },
-    select: { principalId: true, identityId: true, googleId: true, githubId: true, appleId: true, email: true, emailCodeVerifiedAt: true, registrySuspendedAt: true },
+    select: { principalId: true, identityId: true, googleId: true, githubId: true, appleId: true, email: true, emailCodeVerifiedAt: true, registrySuspendedAt: true, localSuspendedAt: true },
   });
   if (!user) throw new GraphQLError('Sign in to read this.', { extensions: { code: 'UNAUTHENTICATED' } });
   if (isSuspendedHere(user)) return { ok: false as const, options: UNAVAILABLE('ACCOUNT_SUSPENDED') };

@@ -421,6 +421,7 @@ async function runDeletionTxn(
           policy: Prisma.DbNull,
           identityId: null,
           registrySuspendedAt: null,
+          localSuspendedAt: null,
           emailCodeVerifiedAt: null,
           // releasePrincipal tombstones the pool row but leaves detaching to
           // the caller — clear the FK so the scrubbed user no longer points
@@ -462,6 +463,14 @@ async function runDeletionTxn(
       await tx.passkeyRegistrationNotice.updateMany({
         where: { userId: targetUserId, sentAt: null, failedAt: null },
         data: { failedAt: now, cancelTokenEnc: null, leaseUntil: null, claimToken: null },
+      });
+      // amalit-server#9839 (cor:aut:020:05): an access-ended notice that still waits is not sent once the person is erased, and the
+      // address in it goes: the notices whose audit names the person are settled FAILED with the encrypted address, the lease and the
+      // claim cleared. The audit row stays (it outlives the account). A merge does not run this transaction and leaves a waiting notice alone.
+      // A send already in flight is the one exception: it cannot be recalled, so it is delivered and its own acknowledgement ends the row SENT (no address is left).
+      await tx.userAccessEndNotice.updateMany({
+        where: { status: 'PENDING', audit: { targetUserId } },
+        data: { status: 'FAILED', recipientCiphertext: null, leaseUntil: null, claimToken: null },
       });
 
       return { afterConnections, afterOrganizations, limitChanges, afterOwnedData };

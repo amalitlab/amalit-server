@@ -870,8 +870,8 @@ async function canReadMemoryRowAsHolder(
     if (auth.appId && auth.sessionId && !auth.userId && !auth.impersonation) {
       return (opts.access ?? await getMemoryAccess(db, auth)).has(memory.id);
     }
-    if (memory.class === 'personal' &&
-      (opts.personalAppKeyIds ?? new Set(await memoryAccessRules().personalKeyReach.reach({ db, caller: auth, onlyId: memory.id }))).has(memory.id)) return true;
+    // #9906: the rule names a private row only for the App key that reads private memory; a run never gets here for a private row (above).
+    if ((opts.personalAppKeyIds ?? new Set(await memoryAccessRules().personalKeyReach.reach({ db, caller: auth, onlyId: memory.id }))).has(memory.id)) return true;
     // #6352: a MemoryShare grantee acting as themselves, at either role (see shareAdmits).
     if (await shareAdmits(db, auth, memory, opts, false)) return true;
     if (auth.userId !== memory.userId || auth.impersonation) return false;
@@ -1097,7 +1097,7 @@ export async function filterReadableMemoryIds(
     ? await memoryAccessRules().readGrantReach.reach({ db, caller: auth, onlyIds: memories.map((memory) => memory.id) }) : undefined;
   // #7552: handed in by a caller, it is used whether or not a row is personal; the row gate reads it only for a personal row
   // (`memory.class === 'personal' && ...`), so it changes no answer.
-  const personalAppKeyIds = opts.personalAppKeyIds ?? (memories.some(memory => memory.class === 'personal')
+  const personalAppKeyIds = opts.personalAppKeyIds ?? (memories.some(memory => memory.class === 'personal' || memory.class === 'private')
     ? new Set(await memoryAccessRules().personalKeyReach.reach({ db, caller: auth })) : undefined);
   const ownCandidates = memories.filter((memory) => memoryAccessRules().ownAppIdMemory.mayBe(auth, memory));
   const ownAppIds = ownCandidates.length

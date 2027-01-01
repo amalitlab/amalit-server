@@ -83,9 +83,10 @@ describe('#6899 PR 2: server.ts is built from the frame', () => {
     // The frame calls `plugins` once per endpoint (pinned below); here the full server's function builds the list in
     // its own body, as main built it per endpoint: complexityAdmissionPlugin(admission) and memoryPressurePlugin().
     // The list is main 2bddb8e47b's, word for word and in the same order (LOCAL P3 F2 on #7992: the order was unpinned).
+    // #9906: `readOnlyKeyPlugin` follows `impersonationReadOnlyPlugin`, the other read-only gate; nothing else moved.
     // #6899 PR 4: the admission plugin is handed the full server's cost tables (`fullAdmissionTables.ts`), which it read from
     // `modules.ts` itself before; the list and its order are unchanged.
-    expect(server).toContain('plugins: () => [sentryApolloPlugin, impersonationReadOnlyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, workerCredentialSurfacePlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission, FULL_ADMISSION_TABLES), memoryPressurePlugin(), requestTelemetryPlugin],');
+    expect(server).toContain('plugins: () => [sentryApolloPlugin, impersonationReadOnlyPlugin, readOnlyKeyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, workerCredentialSurfacePlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission, FULL_ADMISSION_TABLES), memoryPressurePlugin(), requestTelemetryPlugin],');
   });
 });
 

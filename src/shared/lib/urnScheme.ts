@@ -179,10 +179,10 @@ const FORMER_ROOT_AT_START = new RegExp(`^((?:${ANY_SCHEME_PATTERN_IN_ANY_CASE}:
 const FORMER_ROOT_QUALIFIER = new RegExp(`(?<=::(?:(?:${[...TYPE_MARKERS].map(inAnyCase).join('|')}):)?)(${FORMER_ROOT_PATTERN})(?=:[^:])`, 'g');
 
 /** The root a former root (any letter case) is read as; `undefined` for any other text. */
-export const currentRootOf = (root: string): string | undefined => FORMER_ORG_ROOTS.get(root.toLowerCase());
+export const rootReadAs = (root: string): string | undefined => FORMER_ORG_ROOTS.get(root.toLowerCase());
 
 /** Whether `name` is a former root: reserved forever, so never minted as a principal again. */
-export const isFormerOrgRoot = (name: string): boolean => currentRootOf(name) !== undefined;
+export const isFormerOrgRoot = (name: string): boolean => rootReadAs(name) !== undefined;
 
 /**
  * A URN or ref as a client sent it, in the current form: a former root in root position is read as the root it stands
@@ -193,8 +193,8 @@ export const isFormerOrgRoot = (name: string): boolean => currentRootOf(name) !=
  */
 export const inCurrentForm = (input: string): string =>
   input
-    .replace(FORMER_ROOT_AT_START, (_match, head: string, root: string) => `${head}${currentRootOf(root)}`)
-    .replace(FORMER_ROOT_QUALIFIER, (_match, root: string) => currentRootOf(root)!);
+    .replace(FORMER_ROOT_AT_START, (_match, head: string, root: string) => `${head}${rootReadAs(root)}`)
+    .replace(FORMER_ROOT_QUALIFIER, (_match, root: string) => rootReadAs(root)!);
 
 /**
  * Text with every URN under a former root rewritten to the root it is read as, and the count of rewrites: the matcher of
@@ -215,18 +215,18 @@ export const rewriteFormerRootsInText = (text: string, bareSlugs: ReadonlySet<st
   const schemeForm = new RegExp(`(?<![A-Za-z0-9_.@-])(${ANY_SCHEME_PATTERN_IN_ANY_CASE}:(?:${TYPE_WORD}:)?)(${FORMER_ROOT_PATTERN})(?![A-Za-z0-9_~-]|\\.[A-Za-z0-9])`, 'g');
   let out = text.replace(schemeForm, (_m, head: string, root: string) => {
     count += 1;
-    return `${head}${currentRootOf(root)}`;
+    return `${head}${rootReadAs(root)}`;
   });
   out = out.replace(FORMER_ROOT_QUALIFIER, (_m, root: string) => {
     count += 1;
-    return currentRootOf(root)!;
+    return rootReadAs(root)!;
   });
   if (bareSlugs.size > 0) {
     const bareForm = new RegExp(`(?<![A-Za-z0-9_.@:/-])(${FORMER_ROOT_PATTERN})(::?)([a-z0-9][a-z0-9-]*)(?![A-Za-z0-9_-])`, 'g');
     out = out.replace(bareForm, (match, root: string, sep: string, slug: string) => {
       if (!bareSlugs.has(slug)) return match;
       count += 1;
-      return `${currentRootOf(root)}${sep}${slug}`;
+      return `${rootReadAs(root)}${sep}${slug}`;
     });
   }
   return { text: out, count };
