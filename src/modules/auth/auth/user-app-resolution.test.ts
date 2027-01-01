@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { CURRENT_ORG_ROOT } from '../../../shared/lib/urnScheme.js';
+import { FORMER_ORG_ROOTS } from '../../../shared/lib/urnScheme.js';
 import { UrnTextBudgetError, withUrnTextBudget } from '../../../shared/lib/urnTextBudget.js';
 import {
   resolveUserApps,
@@ -321,12 +321,13 @@ describe('resolveUserApps', () => {
     });
 
     it('#9440: a former organization root (#8229) and a urn:app: prefix resolve as the current App, prefixed and bare', async () => {
-      // An App whose stored URN sits under the CURRENT root; a client may still send it under the former one.
-      const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'former', urn: `${CURRENT_ORG_ROOT}:former9440` } });
+      // An App whose stored URN sits under the current root; a client (a released CLI) may still send it under a former one.
+      const [formerRoot, currentRoot] = [...FORMER_ORG_ROOTS.entries()][0]!;
+      const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'former', urn: `${currentRoot}:former9440` } });
       await db.appMember.create({ data: { appId: app.id, userId: user.id, role: 'owner' } });
       const id = app.id;
-      const former = 'hadronmemory.com:former9440';
-      for (const form of [`ama:app:${former}`, `hrn:app:${former}`, `urn:app:${former}`, `urn:app:${CURRENT_ORG_ROOT}:former9440`, former]) {
+      const former = `${formerRoot}:former9440`;
+      for (const form of [`ama:app:${former}`, `hrn:app:${former}`, `urn:app:${former}`, `urn:app:${currentRoot}:former9440`, former]) {
         const r = await resolveAppIdentifier(form, user.id, db);
         expect(r.kind, form).toBe('resolved');
         if (r.kind === 'resolved') expect(r.app.id).toBe(id);
