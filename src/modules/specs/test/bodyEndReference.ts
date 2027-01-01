@@ -1062,7 +1062,7 @@ const TAG_ONLY_LINE = /^ {0,3}<\/?(?!(?:script|style|pre|textarea)[\s/>])[A-Za-z
 let equalsGateOn = true;
 /** #9919: set when the refused-paragraph reading made a `=` line paragraph text, so the closing pass asks the second question only for such a body. */
 let equalsGateUsed = false;
-/** #9942: set where the dash-underline reading (a tag-only line in the paragraph above a `--`: CommonMark's underline, marked's block start) decided a line. */
+/** #9942: set where the dash-underline reading (CommonMark's underline under a paragraph that holds a tag-only line; marked's block start at a tag line above a dash line) decided a line in the walk that read it; read by the settled check, which returns a body as it is only where that reading did the deciding. */
 let dashGateUsed = false;
 /** #9942: on only while {@link tryCloseFenceAtEnd} asks whether a body is settled; every other reading of the walk is main's (a body the new reading changes elsewhere lost anchors in the seed runs). */
 let dashGateOn = false;
@@ -1245,8 +1245,6 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     const depth = (l: readonly Container[]): number => l.filter((c) => c.quote).length;
     return depth(lineContainers) <= depth(containersOf(before).list);
   };
-  // Whether the line before the one at `lineFrom` sits in a block quote: a tag line under it is the quote paragraph's lazy continuation, not a block start.
-  const lineAboveQuoted = (): boolean => lineFrom !== 0 && containersOf(text.slice(text.lastIndexOf('\n', lineFrom - 2) + 1, lineFrom - 1)).list.some((c) => c.quote);
   // A tag runs to the next blank line only where it opens an HTML block (a type 6 name, or a type 1 start tag); anywhere else it is inline
   // HTML, which no block boundary lets through, even at the head of a line.
   // Inside an HTML block (types 1 to 7) Markdown reads no fence, code span, backslash escape or indented code: the lines are raw HTML, and
@@ -1812,7 +1810,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const aloneOnItsLine = !text.slice(i, tagEnd).includes('\n') && text.slice(tagEnd, lineEndAt(tagEnd)).trim() === '';
       if (BLOCK6_NAMES.has(name) && startsBlock) raw(containerEnd(i, true));
       // #9942 (marked): a paragraph ends before a tag line that a dash line follows (the dashes may be a table's delimiter row), so the tag line starts the block.
-      else if ((!TYPE1_NAMES.has(name) || (isEnd && model === 'commonmark')) && aloneOnItsLine && (!interrupts() || (dashGateOn && model === 'marked' && lineContainers.length === 0 && !lineAboveQuoted() && /^ {0,3}--+ *\r?$/.test(text.slice(lineEndAt(tagEnd) + 1, lineEndAt(lineEndAt(tagEnd) + 1))) && (dashGateUsed = true)))) {
+      else if ((!TYPE1_NAMES.has(name) || (isEnd && model === 'commonmark')) && aloneOnItsLine && (!interrupts() || (dashGateOn && model === 'marked' && /^ {0,3}--+ *\r?$/.test(text.slice(lineEndAt(tagEnd) + 1, lineEndAt(lineEndAt(tagEnd) + 1))) && (dashGateUsed = true)))) {
         raw(containerEnd(i, true));
       } else if (isEnd && model === 'marked' && i >= rawUntil && lineContainers.length === 0 && aloneOnItsLine && !interrupts()) {
         // #5323 — reached for a type 1 end tag alone on its line (any other name took the branch above): it starts a type 7 block in
@@ -3705,8 +3703,10 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
   // markdown-it) or end the paragraph before the tag line, which starts an HTML block that holds the fence (marked), so the fence line is text and the body
   // keeps the anchor as written. Asked only here and only where both walks then find nothing hidden (the body stays byte for byte): where they still find
   // something hidden the pass goes on with main's reading, so no closer is chosen by it.
-  // Not where a raw-text tag (`script`, `style`, `pre`, `textarea`, start or end) stands in the body: the readers' own rules for those blocks (marked's type 1) are read by the walk's own branches.
-  if (/^ {0,3}--+ *\r?$/m.test(text) && /^ {0,3}<\/?[A-Za-z]/m.test(text) && !/<\/?(?:script|style|pre|textarea)[\s/>]/i.test(text)) {
+  // Only in a plain body: no raw-text tag (`script`, `style`, `pre`, `textarea`, start or end: the readers' own rules for those blocks are read by the walk's own branches),
+  // no quote, bullet, ordered or definition line and no lone carriage return (the walk's reading of a fence in a container is its own, and main's closers saved bodies it got wrong).
+  if (/^ {0,3}--+ *\r?$/m.test(text) && /^ {0,3}<\/?[A-Za-z]/m.test(text) && !/<\/?(?:script|style|pre|textarea)[\s/>]/i.test(text) && !/^ {0,3}>/m.test(text) &&
+    !/^ {0,3}(?:(?:[*+]|\d{1,9}[.)])(?:[ \t]|$)|-[ \t]+\S)/m.test(text) && !/^ {0,3}\[[^\]]*\]:/m.test(text) && !/\r(?!\n)/.test(text)) {
     dashGateOn = true;
     dashGateUsed = false;
     let settled: boolean;

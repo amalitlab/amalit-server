@@ -41,6 +41,8 @@ const KEEP: Array<[string, string]> = [
   ['two tag lines above (only the second starts the block)', L('p', '</x>', '</x>', '--', '</x>', '```x')],
   ['three spaces before the dashes', L('p', '</x>', '   --', '</x>', '```x')],
   ['blanks after the dashes', L('p', '</x>', '-- ', '</x>', '```x')],
+  ['five dashes', L('p', '</x>', '-----', '</x>', '```x')],
+  ['a body with carriage returns', L('p', '</x>', '--', '</x>', '```x').replace(/\n/g, '\r\n')],
   ['an open tag with an attribute', L('p', '<x a>', '--', '</x>', '```x')],
 ];
 const PLAIN: Array<[string, string, string]> = [
@@ -59,6 +61,8 @@ const PLAIN: Array<[string, string, string]> = [
   ['a raw-text end tag in the body (the new reading is not asked)', L('</textarea>', '---', '- b', '--', '</x>', '-- ', '```x'), '\n```~`'],
   ['a raw-text end tag, minimal', L('---', '</textarea>', '- a', '</x>', '-- ', ' ```'), '\n```~`'],
   ['a quote above the tag line', L('> q', '</x>', '--', '</x>', '```x'), '\n```'],
+  ['an ordered item after the dashes (the body is not plain: the new reading is not asked)', L('code', '</x>', '-- ', '===', '1. i', '   ```', ' `````~', ' ```', '==='), '\n`````'],
+  ['a quote above and a quote below (the body is not plain)', L('```', '    indented', '   ````~', '> q', '</x>', '   --', '    indented', '> q', '```'), '\n````~`'],
   ['a quote line in the body', L('p', '</x>', '--', '> q', '```x'), '\n```'],
 ];
 
