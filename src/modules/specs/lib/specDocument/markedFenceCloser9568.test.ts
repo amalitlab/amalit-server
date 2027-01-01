@@ -1,18 +1,18 @@
 /**
  * #9568 (part 2 of the follow-ups to #9549; cor:spc:030:02 (b)): the rows the review seats of the held-fence closer (#9529) asked for. No behaviour of the
- * pass changes here.
+ * pass changes in #9568; the F1 rows were pinned as they were and #9758 flipped the direct ones.
  *
  * What each row pins: the rows call `neutraliseBodyEnd`, the whole pipeline, and on most shapes the held-fence closer (#9529) and #9530's walk write the
- * SAME line, so a row names the mutant that turns it red only where it can: the lookback, the two CR rows, the bare-CR guard and the info-string row tell the
- * held closer apart (made to return its text, those fail); the F1 marker-shape rows pin the output of the pipeline and go red under a refusal made in BOTH
- * marker readers (`itemContentColumn` and `markerContentColumn`), not under one of them. The measure behind F1 (generator and refusal patch) is in
- * https://github.com/amalitlab/amalit-server/issues/9758.
+ * SAME line, so a row names the mutant that turns it red only where it can: the lookback and the two CR rows tell the held closer
+ * apart (made to return its text, those fail); the bare-CR guard row and the info-string row go red only when their own guard is removed (each guard has its
+ * own mutant); the F1 marker-shape rows pin the output of the pipeline. The measure behind F1 (generator and results) is in
+ * https://github.com/amalitlab/amalit-server/issues/9758, and the rule it led to is #9758's (see markedFenceCloser9758.test.ts).
  *
  * F1, decided: the closers read a marker line whose content is a heading or a thematic break, or that has four or more spaces after the marker, as an
  * item, and rewrite a body that all three readers keep as written (the anchor is kept either way). A refusal of those lines alone is NOT safe: over
  * 14,400 generated bodies (5 markers, 5 gaps, 9 contents, extra lines, two tags, four fence indents, two runs) it turns 444 bodies per heading content
  * that the closer fixes today into ones that lose the anchor in marked, and a blanket refusal of a thematic-break content does the same to 132 per
- * shape (7,680 bodies). So the rows below pin what the pass does, and the narrower rule (the marker line directly above the tag) is #9758.
+ * shape (7,680 bodies). #9758 then built the narrower rule (the marker line directly above the tag), so the heading and four-space rows below now come back as they came.
  */
 import * as commonmark from 'commonmark';
 import MarkdownIt from 'markdown-it';
@@ -42,9 +42,8 @@ const losers = (body: string) => Object.entries(readers).filter(([, render]) => 
 const pass = (body: string) => neutraliseBodyEnd(body, () => undefined);
 
 describe('#9568 F1: the marker line of the item decides whether the closer writes', () => {
-  // Pinned as it is (see the header): the body is rewritten although all three readers keep the anchor; the anchor is still kept, and the body is kept
-  // whole. Mutant: a refusal of these marker lines in BOTH `itemContentColumn` and `markerContentColumn`: every row is red (the body comes back as it came), and
-  // the follow-up flips them on purpose.
+  // #9758: the closing tag stands directly under the marker line, so the readers end the item there and all three keep the anchor as written: the body
+  // comes back as it came. Mutant: `marksNoParagraph` removed from the held closer's M1 loop AND from the walk of #9530: every row is red (the run is appended).
   it.each([
     ['a heading is the item\'s content', '- # h\n</div>\n~~~'],
     ['a level 2 heading', '- ## h\n</div>\n~~~'],
@@ -52,13 +51,12 @@ describe('#9568 F1: the marker line of the item decides whether the closer write
     ['four spaces after the marker', '-    b\n</div>\n~~~'],
     ['five spaces after the marker (the content is code)', '-     b\n</div>\n~~~'],
     ['four spaces after a numbered marker', '1.    b\n</div>\n~~~'],
-  ])('%s: all three readers keep the anchor as written, and the closer rewrites it anyway (known, not fixed here)', (_name, body) => {
+  ])('%s: all three readers keep the anchor as written, and the body comes back as it came (#9758)', (_name, body) => {
     expect(losers(body)).toEqual([]);
-    expect(pass(body)).toBe(`${body}\n~~~`);
-    expect(losers(pass(body))).toEqual([]);
+    expect(pass(body)).toBe(body);
   });
 
-  // The same, with a line between the item and the tag: marked loses the anchor and the closer is needed, which is why a blanket refusal is not safe.
+  // With a line between the item and the tag: marked loses the anchor and the closer is needed, which is why the refusal is the narrower rule (#9758) and no blanket one.
   it('a heading item with an indented paragraph line before the tag: marked loses the anchor and the closer keeps it', () => {
     const body = '- # h\n  p\n</div>\n~~~';
     expect(losers(body)).toEqual(['marked']);

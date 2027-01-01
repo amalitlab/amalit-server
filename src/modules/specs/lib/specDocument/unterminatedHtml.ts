@@ -1102,6 +1102,14 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   const look = new Lookups(text, meter);
   const hiddenCtx = (): HiddenContext => (blocks ??= hiddenContext(text, look));
   const n = text.length;
+  // #9873: a `--` line (spaces only after it) is read as a setext underline, as every reader reads it, only in a plain text: no block quote line, bullet line, link definition or bare carriage
+  // return, at most one `-` line (this one), nothing above it that starts a tag (`firstLtAt`) and no paragraph line indented four or more above it (marked refuses the heading there, #9701).
+  // Elsewhere the walk's reading of what follows the underline is not the readers', and the old reading's closer is what kept marked's fence closed. A bare `-` keeps the old reading
+  // (it writes a closer no reader needs: #9916). Each condition has a row in unterminatedHtml9873.test.ts that fails without it.
+  let plainText: boolean | undefined; // read once, and only where a `--` line is reached
+  const plainForUnderline = (): boolean => (plainText ??= !/^ {0,3}>/m.test(text) && !/^ {0,3}(?:(?:[*+]|\d{1,9}[.)])(?:[ \t]|$)|-[ \t]+\S)/m.test(text) &&
+    (text.match(/^ {0,3}-+[ \t]*$/gm)?.length ?? 0) <= 1 && !/^ {0,3}\[[^\]]*\]:/m.test(text) && !/\r(?!\n)/.test(text));
+  let firstLtAt: number | undefined;
   let fence: OpenFence | null = null;
   let fenceContainers: Container[] = [];
   // #9512 — the content column of the list item the item reading (#7593) placed the open fence in, or -1.
@@ -1117,6 +1125,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   // type 7 tag at the line head starts a block, but an indented line after it is the item's content. Content four
   // columns past the marker is code in the item; it is still read (more `<` are judged), and leaves no paragraph open.
   let prev: LineKind = 'blank';
+  // #9873: the paragraph the walk is in holds a line indented four or more (marked's setext heading refuses it: #9701), read per line.
+  let paraIndented = false;
   // The kind of the line before the one being read (`prev` is already the current line's kind once its head is handled).
   let prevBefore: LineKind = 'blank';
   // A link reference definition may spread over lines: its destination (and then its title) can sit on the next line. 1: the line before was a
@@ -1622,10 +1632,12 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
           // The item is open here (nothing between the paragraph line and this one can close it), so `listCol` is the item's content column and needs no `> 0` test.
           return depth === listDepth && lineCols >= listCol;
         };
-        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/.test(inner)
+        const prevKindBefore: LineKind = prev;
+        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove()) || (/^ {0,3}--+ *$/.test(innerNoCr) && plainForUnderline() && ((firstLtAt ??= text.indexOf('<')) === -1 || firstLtAt >= i) && !paraIndented && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/.test(inner)
           ? (prev === 'other' ? 'other' : 'marker')
           : prev === 'marker' && indent >= markerWidth + 4 ? 'marker' : 'other';
         if (prev === 'marker' && indent < 4) markerWidth = inner.trim().length + 1;
+        paraIndented = prev === 'other' && inner.trim() !== '' && (indent >= 4 || (prevKindBefore === 'other' && paraIndented));
       }
     }
     const c = text[i];
@@ -4058,6 +4070,22 @@ function itemContentColumn(line: string): number {
   return m === null || THEMATIC_BREAK.test(line) ? -1 : m[1]!.length + m[2]!.length + (m[3]!.length > 4 ? 1 : m[3]!.length);
 }
 /**
+ * #9758: a marker line the readers hold NO paragraph for a closing tag to be a lazy line of: its content is a heading, or four or more spaces follow the
+ * marker (the content is code). When the closing tag stands directly under such a line (nothing between), the readers end the item at the tag and all
+ * three keep the anchor as written, so the closers read no item there. With a line between (a paragraph the heading item does not hold) marked still
+ * holds the fence, and the item is read as before.
+ */
+function marksNoParagraph(line: string, tagLine: string, above: string | null): boolean {
+  const m = ITEM_MARKER.exec(line);
+  if (m === null) return false;
+  // A numbered marker other than 1 cannot interrupt a paragraph: under a text line it is paragraph text, no item (QA F1 at 1c589d7f): left to the closer as before.
+  if (above !== null && above.trim() !== '' && /^\d+[.)]$/.test(m[2]!) && !/^1[.)]$/.test(m[2]!)) return false;
+  // A tag indented to the item's content column is a line of the item (the fence below stays held): the rule applies only left of that column.
+  if (/^ */.exec(tagLine)![0].length >= itemContentColumn(line)) return false;
+  const content = line.slice(m[1]!.length + m[2]!.length + m[3]!.length);
+  return m[3]!.length > 3 || /^#{1,6}(?:[ \t]|$)/.test(content);
+}
+/**
  * #9529 (cor:spc:030:02 (b)) — marked holds a fence open that CommonMark ends with a list item, and the pass otherwise appends nothing (its walks
  * read the text as CommonMark does, where no fence is open). Two shapes, each ending in a fence opener on the body's last line:
  *  - M1: a closing tag of an HTML block of type 6 (`</div>`) under a list item. A type 6 block may interrupt a paragraph, so CommonMark and
@@ -4071,9 +4099,9 @@ function itemContentColumn(line: string): number {
  * What stays as it was (marked still loses the anchor there; each needs its own reading and its own corpus run, amalit-server#9568 and #9530): a fence
  * opener that is not the last line, a line between the closing tag and the fence (a heading, a rule, a quote, text, another tag), an earlier fence in
  * the body, an M2 under a numbered item, and a nested item. A top-level item indented one to three spaces is read as nested, so it stays as it is
- * too (marked keeps losing the anchor there; #9568 pins it). A marker line whose content is a heading or a thematic break, or with four or more spaces
- * after the marker, is read as an item all the same; the closer then rewrites a body that all three readers keep as written (#9568 pins it, with the
- * measure that a refusal of those lines alone is not safe).
+ * too (marked keeps losing the anchor there; #9568 pins it). A marker line whose content is a heading, or with four or more spaces
+ * after the marker, is no item when the closing tag stands directly under it (#9758, {@link marksNoParagraph}): the readers end the item at the tag. With a line
+ * between, or with a thematic break as the content, it is read as an item, as marked holds the fence there.
  */
 function closeMarkedHeldFenceAtEnd(text: string): string {
   const eol = /\r?\n$/.exec(text);
@@ -4101,7 +4129,11 @@ function closeMarkedHeldFenceAtEnd(text: string): string {
       for (let k = n - 3; k >= 0; k -= 1) {
         const col = itemContentColumn(lines[k]!);
         // An indented marker may be a nested item, whose content column is not the one marked takes the fence against: left to the other passes.
-        if (col !== -1) return /^ /.test(lines[k]!) ? null : { column: col, m2: false };
+        if (col !== -1) {
+          // #9758: the closing tag directly under a heading or code item: no item holds it (the M2 reading below may still apply).
+          if (k === n - 3 && marksNoParagraph(lines[k]!, lines[n - 2]!, k > 0 ? lines[k - 1]! : null)) break;
+          return /^ /.test(lines[k]!) ? null : { column: col, m2: false };
+        }
         if (ANY_MARKER.test(lines[k]!) || THEMATIC_BREAK.test(lines[k]!) || !PLAIN_ITEM_LINE.test(lines[k]!)) break;
       }
     }
@@ -4233,8 +4265,9 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
   let markerOrFenceSeen = false;
   // The rule took a tag line as paragraph text: a later `<` or list marker line is read differently by the readers and by this walk (a second pass could write again): not modelled.
   let paragraphTagTaken = false;
-  for (const raw of text.split('\n')) {
-    const line = raw.replace(/\r$/, '');
+  const textLines = text.split('\n');
+  for (let at = 0; at < textLines.length; at += 1) {
+    const line = textLines[at]!.replace(/\r$/, '');
     const blank = line.trim() === '';
     if (paragraphTagTaken && (line.includes('<') || ANY_MARKER.test(line))) return null;
     if (!markerOrFenceSeen && (ANY_MARKER.test(line) || /`{3}|~{3}/.test(line))) markerOrFenceSeen = true;
@@ -4293,7 +4326,8 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
       else if (column > 0) {
         // An indented marker may be a nested item, whose content column is not the one marked reads the fence against (#9529): not modelled.
         if (indent > 0) return null;
-        itemColumn = column;
+        // #9758: a heading or code item with the closing tag directly under it holds no paragraph: not an item here (the tag then returns null).
+        itemColumn = marksNoParagraph(line, (textLines[at + 1] ?? '').replace(/\r$/, ''), at > 0 ? textLines[at - 1]!.replace(/\r$/, '') : null) && CLOSING_TAG_LINE.test((textLines[at + 1] ?? '').replace(/\r$/, '')) ? 0 : column;
         itemClosingTag = false;
       }
       else if (blankAbove && indent < itemColumn) itemColumn = 0;

@@ -7,25 +7,15 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
-import { db } from '../../src/shared/integrations/db/client.js';
-import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../src/shared/test/helpers.js';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import * as mod from './moveOrgRoot.js';
-import { type ApplyReport, type ApplyResult, applyExitCode, applyReport, expectedOf, planMove, readExpected } from './moveOrgRoot.js';
+import { type ApplyReport, type ApplyResult, applyExitCode, applyReport } from './moveOrgRoot.js';
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const SCRIPT = 'scripts/rename/move-org-root.ts';
 const RUNBOOK = 'docs/runbooks/move-org-root.md';
-const OLD = 'hadronmemory.com';
 
-describe('#9610 (1) the documented dry run round-trips through readExpected', () => {
-  beforeEach(async () => {
-    await cleanDb(db);
-    const { org, graph } = await createDbOrgAndGraph(db, { orgName: OLD, graphName: 'dev' });
-    const principal = await db.principal.create({ data: { name: OLD, kind: 'org' } });
-    await db.organization.update({ where: { id: org.id }, data: { principalId: principal.id } });
-    await createDbNode(db, { memoryId: graph.id, loc: 'notes:a', name: 'A', content: `See hrn:node:${OLD}:dev:notes:b.` });
-  });
+describe('#9610 (1) the documented dry run', () => {
 
   it('the header and the runbook name `pnpm -s tsx` and never the bare `pnpm tsx` (a banner on stdout)', () => {
     for (const file of [SCRIPT, RUNBOOK]) {
@@ -35,17 +25,17 @@ describe('#9610 (1) the documented dry run round-trips through readExpected', ()
     }
   });
 
-  it('the invocation the header documents prints the report alone: stdout parses, and is the plan --expect compares', () => {
+  // amalit-server#9653: the script has no move to make, so the documented dry run now refuses: exit 5, the reason on
+  // stderr, nothing on stdout (a plan.json redirect stays empty, so no stale plan can feed --expect).
+  it('the invocation the header documents refuses with exit 5 and prints nothing to stdout (#9653)', () => {
     const header = readFileSync(`${repo}${SCRIPT}`, 'utf8').split('\n').find((l) => l.includes('> plan.json'))!;
     const command = header.replace(/^\s*\*\s*/, '').split('>')[0]!.trim().split(/\s+/); // pnpm -s tsx scripts/rename/move-org-root.ts
     expect(command.slice(0, 3)).toEqual(['pnpm', '-s', 'tsx']);
     const run = spawnSync(command[0]!, command.slice(1), { cwd: repo, encoding: 'utf8', env: process.env, timeout: 120_000 });
-    expect(run.status, run.stderr).toBe(0);
-    expect(run.stdout.trimStart().startsWith('{'), 'stdout holds nothing before the JSON').toBe(true);
-    return planMove(db, { residue: true }).then((plan) => {
-      expect(readExpected(run.stdout)).toEqual(expectedOf(plan));
-    });
-    // A real `pnpm -s tsx` start (cold transpile, a database connection): far over vitest's 5 s default on a CI runner.
+    expect(run.status, run.stderr).toBe(5);
+    expect(run.stdout).toBe('');
+    expect(run.stderr).toMatch(/no move to make/);
+    // A real `pnpm -s tsx` start (cold transpile): far over vitest's 5 s default on a CI runner.
   }, 120_000);
 });
 

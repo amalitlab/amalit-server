@@ -550,6 +550,18 @@ describe('#8888 item 3: every door conceals a Channel the caller cannot read', (
   });
 });
 
+describe('#9905 myChannelMembership: a missing and an unreadable Channel answer identically', () => {
+  it('the error is equal in code and message; a readable non-member is null, not an error', async () => {
+    const fail = (p: Promise<unknown>) => p.then(() => { throw new Error('expected a refusal'); }, (e: { message: string; extensions: { code: string } }) => e);
+    const missing = await fail(Q.myChannelMembership({}, { channelRef: '00000000-0000-4000-8000-000000000000' }, ctx(stranger.id)));
+    const unreadable = await fail(Q.myChannelMembership({}, { channelRef: pc.id }, ctx(stranger.id)));
+    expect(missing.extensions.code).toBe('CHANNEL_NOT_FOUND');
+    expect(unreadable.extensions.code).toBe('CHANNEL_NOT_FOUND');
+    expect(unreadable.message).toBe(missing.message);
+    expect(await Q.myChannelMembership({}, { channelRef: pc.id }, ctx(reader.id))).toBeNull();
+  });
+});
+
 describe('#8888 the reads', () => {
   it('myChannelMembership answers your row, or null', async () => {
     expect(await Q.myChannelMembership({}, { channelRef: pc.id }, ctx(reader.id))).toBeNull();
