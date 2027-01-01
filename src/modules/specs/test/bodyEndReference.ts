@@ -1054,6 +1054,12 @@ const BLANK_REST = /[ \t]*\r?(?=\n|$)/y;
  * item's continuation line in the item, as the readers do. Everywhere else the walk keeps its older reading, which other pins rely on.
  */
 let itemContinuationFences = false;
+/** #9919: a line that is a tag and nothing else (`</x>`, `<x a>`), the one kind of line marked's `lheading` refuses that the walk reads here; a declaration, a comment, a processing instruction and the raw-text tags (`script`, `style`, `pre`, `textarea`: their own rules read them) are not. */
+const TAG_ONLY_LINE = /^ {0,3}<\/?(?!(?:script|style|pre|textarea)[\s/>])[A-Za-z][A-Za-z0-9-]*(?:[ \t][^\n>]*)?\/?>[ \t]*$/;
+/** #9919: the refused-paragraph reading of a `=` line is on; the closing pass turns it off for one read, to see whether a body is hidden only through it. */
+let equalsGateOn = true;
+/** #9919: set when the refused-paragraph reading made a `=` line paragraph text, so the closing pass asks the second question only for such a body. */
+let equalsGateUsed = false;
 /** #9534 — set only while {@link liveInItemReading} is asked to (`endOnCut`), for {@link closePastItemFence}: an item's continuation-line fence that a less indented line cuts then ends its item in the walk. */
 let itemEndsOnCut = false;
 /** #7593 — set while the closer found with {@link itemContinuationFences} is checked to be a fixed point of a second pass. */
@@ -1102,6 +1108,9 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   let prev: LineKind = 'blank';
   // #9873: the paragraph the walk is in holds a line indented four or more (marked's setext heading refuses it: #9701), read per line.
   let paraIndented = false;
+  // #9919: the paragraph the walk is in holds a line marked's `lheading` refuses (a line that is only a tag, `LHEADING_REFUSES`), so marked reads no setext heading in it and a `=` line
+  // after it is paragraph text, not an underline (CommonMark and markdown-it read the underline). Only this paragraph counts, read per line.
+  let paraRefused = false;
   // The kind of the line before the one being read (`prev` is already the current line's kind once its head is handled).
   let prevBefore: LineKind = 'blank';
   // A link reference definition may spread over lines: its destination (and then its title) can sit on the next line. 1: the line before was a
@@ -1519,11 +1528,12 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
           return depth === listDepth && lineCols >= listCol;
         };
         const prevKindBefore: LineKind = prev;
-        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove()) || (/^ {0,3}--+ *$/.test(innerNoCr) && plainForUnderline() && ((firstLtAt ??= text.indexOf('<')) === -1 || firstLtAt >= i) && !paraIndented && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/.test(inner)
+        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove() && !(model === 'marked' && equalsGateOn && paraRefused && (equalsGateUsed = true))) || (/^ {0,3}--+ *$/.test(innerNoCr) && plainForUnderline() && ((firstLtAt ??= text.indexOf('<')) === -1 || firstLtAt >= i) && !paraIndented && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/.test(inner)
           ? (prev === 'other' ? 'other' : 'marker')
           : prev === 'marker' && indent >= markerWidth + 4 ? 'marker' : 'other';
         if (prev === 'marker' && indent < 4) markerWidth = inner.trim().length + 1;
         paraIndented = prev === 'other' && inner.trim() !== '' && (indent >= 4 || (prevKindBefore === 'other' && paraIndented));
+        paraRefused = prev === 'other' && (((innerNoCr.charCodeAt(0) === 60 || /^ {1,3}</.test(innerNoCr.slice(0, 4))) && TAG_ONLY_LINE.test(innerNoCr)) || paraRefused);
       }
     }
     const c = text[i];
@@ -3592,6 +3602,7 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
     return fenceHides(t, model);
   };
   const hiddenCm = hidden(text, 'commonmark');
+  equalsGateUsed = false;
   const hiddenMk = hidden(text, 'marked');
   if (!hiddenCm && !hiddenMk) return text;
   // #6580: a fence opened at column 0 and never closed holds every later line as code, whatever the lines in it look like.
@@ -3607,6 +3618,28 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
   const trimmed = text.replace(/\r?\n$/, '');
   const blankFirst = !legacy && DANGLING_LINK_LABEL.test(trimmed.slice(trimmed.lastIndexOf('\n') + 1)) && !lastBlockMayHoldHtml(trimmed);
   const sep = (closer: string): string => (text.endsWith('\n') ? '' : '\n') + (blankFirst && closer.includes('\n') ? '\n' : '');
+  // #9919 (Victor's FIT): a body only marked hides, and only through the refused-paragraph reading of `=` (marked's `lheading` refuses a paragraph that
+  // holds a tag-only line, so the `=` after it is no underline, and the `</x>` after that opens no HTML block around the fence): CommonMark and markdown-it
+  // read the fence line as the block's text and need nothing, so the plain closer, the fence character three times alone on its own line, is taken,
+  // and none of the closers that answer a fence the two readers hold differently.
+  if (!hiddenCm && hiddenMk && equalsGateUsed) {
+    equalsGateOn = false;
+    let hiddenWithoutGate: boolean;
+    try {
+      hiddenWithoutGate = hidden(text, 'marked');
+    } finally {
+      equalsGateOn = true;
+    }
+    if (!hiddenWithoutGate) {
+      let longest = 3;
+      for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > longest) longest = m[0].length;
+      for (const ch of ['`', '~']) {
+        const t = `${text}${sep(ch.repeat(longest))}${ch.repeat(longest)}`;
+        if (!hidden(t, 'commonmark') && !hidden(t, 'marked')) return t;
+      }
+      return null;
+    }
+  }
   if (container === true) {
     // #7453: asked only here, where the body would be left as it is, so no body that gets a closer today gets another one.
     const run = legacy ? null : topFenceOpenPastItems(text);

@@ -73,6 +73,9 @@ describe('#9919 a = line under a paragraph that holds a tag-only line is no unde
       ['a paragraph, a tag line and a second paragraph under their own underline', L('p', '--', '</x>', 'p', '===', '</x>', '```x')],
       ['a = underline directly under plain text', L('p', '===', '</x>', '```x')],
       ['a tag inside a text line', L('a </b> c', '===', '</x>', '```x')],
+      ['a raw-text end tag line (read by its own rules) above the underline', L('</textarea>', '===', '</x>', '---', '</textarea>', '> q', '    ~~~  ', '~~~')],
+      ['a tag-only line in an earlier block, then a blank line', L('</x>', '', 'p', '===', '</x>', '```x')],
+      ['a tag-only line in an earlier block, a heading between', L('p', '</x>', '', '# h', 'q', '===', '</x>', '```x')],
     ];
     for (const [name, body] of kept) {
       describe(name, () => {
