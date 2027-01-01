@@ -1,9 +1,9 @@
 /**
  * hadron-server#8229, amalit-server#9653 (cor:urn:030:01): a former organization root (`us.amalit.ai`) is reserved forever.
  * The parsers read it as the root it stands for (`hadronmemory.com`), so a principal minted under it could never be
- * addressed: the mint and the availability probe refuse it as taken, in any letter case and under every policy (the move
- * script's `forRootMove` included), before the pool is read. The root itself is refused at every ordinary door too (the
- * change manager's condition on #9653): only `forRootMove` mints it.
+ * addressed: the mint and the availability probe refuse it as taken, in any letter case and under every policy, before the
+ * pool is read. The root itself is refused at every door too (the change manager's condition on #9653); no option lifts
+ * that since amalit-server#9938 deleted the move script and its mint mode.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { authNeeds } from '../../needs.js';
@@ -25,7 +25,7 @@ describe('#8229 a former root is never minted again', () => {
     await expect(mintPrincipal(untouchedPool, { kind: 'user', name: OLD })).rejects.toBeInstanceOf(RootNameTakenError);
   });
 
-  // Security F1 on #8274: a former-root ref is read as the root, so nobody but the move may mint the root: on a server
+  // Security F1 on #8274: a former-root ref is read as the root, so nobody may mint the root: on a server
   // without the organization, a principal under it would answer refs meant for another tenant's organization.
   it('the root is refused at the probe and the mint, for an organization and a user', async () => {
     await expect(checkRootAvailable(untouchedPool, ROOT)).resolves.toBe('taken');
@@ -44,7 +44,7 @@ describe('#8229 a former root is never minted again', () => {
 
 // #8928 made the reserved-word list mode-dependent: on a server that has joined a registry, the registry's list decides and
 // RESERVED_ROOT_NAMES is not read. A former root must stay refused there too (the parsers still read it as the root),
-// and so must the root outside the move. Red on the textual merge of #8928, which left the former roots only on that list.
+// and so must the root it is read as. Red on the textual merge of #8928, which left the former roots only on that list.
 describe('#8229 on a server that has joined a registry', () => {
   afterEach(() => vi.restoreAllMocks());
   const inRegistryMode = () => {
@@ -57,10 +57,9 @@ describe('#8229 on a server that has joined a registry', () => {
     inRegistryMode();
     await expect(checkRootAvailable(untouchedPool, name)).resolves.toBe('taken');
     await expect(mintPrincipal(untouchedPool, { kind: 'org', name })).rejects.toBeInstanceOf(RootNameTakenError);
-    await expect(mintPrincipal(untouchedPool, { kind: 'org', name, forRootMove: true })).rejects.toBeInstanceOf(RootNameTakenError);
   });
 
-  it('the probe and the mint still refuse the root outside the move', async () => {
+  it('the probe and the mint still refuse the root', async () => {
     inRegistryMode();
     await expect(checkRootAvailable(untouchedPool, ROOT)).resolves.toBe('taken');
     await expect(mintPrincipal(untouchedPool, { kind: 'user', name: ROOT })).rejects.toBeInstanceOf(RootNameTakenError);

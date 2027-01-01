@@ -69,8 +69,8 @@ describe('#8274 F1, #9653: the root and its former root are not mintable by an o
     expect(await db.principal.findUniqueOrThrow({ where: { id: principalId! }, select: { name: true, status: true } }))
       .toEqual({ name: NEW, status: 'active' });
   });
-  // #8290 item 17: after the move the organization holds the current root, and the reservation must not stand in its way.
-  describe('after the move, the organization that holds the current root', () => {
+  // #8290 item 17: the reservation must not stand in the way of the organization that already holds the root.
+  describe('the organization that already holds the root', () => {
     const moved = async () => {
       const principal = await db.principal.create({ data: { name: NEW, kind: 'org' } });
       const org = await db.organization.create({ data: { id: generateId(), name: 'Moved', urn: NEW, principalId: principal.id } });

@@ -197,9 +197,9 @@ export const inCurrentForm = (input: string): string =>
     .replace(FORMER_ROOT_QUALIFIER, (_match, root: string) => currentRootOf(root)!);
 
 /**
- * Text with every URN under a former root rewritten to the root it is read as, and the count of rewrites: the matcher of
- * the move script (hadron-server#8229), which has no move to make since #9653 and refuses to run. It shares the root,
- * type and qualifier patterns with {@link inCurrentForm}, but not its
+ * Text with every URN under a former root rewritten to the root it is read as, and the count of rewrites: the matcher
+ * written for the move script (hadron-server#8229), which amalit-server#9938 deleted; only tests call it now. It shares
+ * the root, type and qualifier patterns with {@link inCurrentForm}, but not its
  * edges: the parser reads one whole input, so a root ends at `:`, `#` or the end; text has neighbours, so here a root
  * must not run on into a word or a further label, and must not follow a word, a dot or an `@`. On a whole URN the two
  * agree (`urnRoot8229.test.ts` holds that for its table); on other text only this one applies. Rewritten:
@@ -232,5 +232,5 @@ export const rewriteFormerRootsInText = (text: string, bareSlugs: ReadonlySet<st
   return { text: out, count };
 };
 
-/** Whether `text` still holds a former root anywhere, in any form or letter case: the dry run's residue count. */
+/** Whether `text` still holds a former root anywhere, in any form or letter case. Only tests call it. */
 export const mentionsFormerRoot = (text: string): boolean => new RegExp(FORMER_ROOT_PATTERN).test(text);
