@@ -9,8 +9,9 @@
  *   resolver map, not this wrapper, so a tool is charged by its own table row, once, never through the field it calls.
  *
  * A call that names many items counts once per item (#9613 and #9614, QAQO = A): `nodeBatch`, `amalit_get_nodes`, `updateNodes`,
- * `amalit_update_nodes` and `applyMemoryConfigTemplateToMemories` count each ref as sent, also ones that do not exist. A call by
- * memory and location counts once, and so does a call refused for naming too many.
+ * `amalit_update_nodes` and `applyMemoryConfigTemplateToMemories` count each ref as sent, also ones that do not exist. A call that
+ * names no list counts once (a call by memory and location is one, as `approveMemoryNodes` is), and so does a call
+ * refused for naming too many.
  *
  * Terms. A *busy class* (FAN_OUT_READS, WRITES, OTHER_READS) is one counted in memory and written in batches while memory counting runs
  * (else exactly, in the database); CREDENTIALS and OUTBOUND are *closed* classes, counted exactly. A *count-only* row (`countOnly`, every

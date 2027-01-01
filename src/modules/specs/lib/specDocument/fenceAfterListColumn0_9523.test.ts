@@ -42,6 +42,10 @@ describe('#9523 a column-0 fence after a list item with an indented fence line',
     ['a quote ends the item, a fence with an info string', `- a\n> q\n${F}js\n  ~~~\ncode`],
     ['an ordered item, a tilde closer', `1. a\n# h\n ~~~\n  ${F}`],
     ['a nested item above the fence', `- a\n  - b\n${F}\n  ~~~`],
+    ['an opener longer than three characters: the closer is the whole run, four backticks', `- a\n> q\n${F4}\n  ${F}`],
+    ['a long tilde opener under an ordered item', `1. a\n# h\n~~~~~~\n  ~~~`],
+    // The scan up from the fence does not stop at a blank line (#9843): a blank line does not end the list, and stopping there loses the anchor.
+    ['a blank line between the list and the fence', `> q\n- b\n# h\n\n ${F}\n~~~\n  ~~~`],
   ];
   for (const [name, body] of rows) {
     it(`${name}: every reader loses the anchor as written, none after the pass, which appends the open fence's run; a second pass leaves it`, () => {
@@ -60,8 +64,18 @@ describe('#9523 a column-0 fence after a list item with an indented fence line',
     expect(neutraliseBodyEnd(`p\n- a\n${F}\n  ~~~`, () => {})).toBe(`p\n- a\n${F}\n  ~~~\n${F}`);
   });
 
-  // LOCAL F2: the list-marker guard of the column 0-1 branch is not observable on a list-free body (main's step closes the same fence with the same
-  // run), so no pin tells it from "any column 0-1 fence"; it keeps the branch to its family (a list item above) and nothing more.
+  // The list-marker guard of the column 0-1 branch (#9843): a fence at column 0 or 1 with NO list item above it is not this branch's, even when an
+  // item stands below it. These bodies are left as written and lose the anchor in every reader (a known limit, not a wish: without the guard the pass
+  // closes them, and on the five seeds x 60,000 it would fix 273 more bodies with no new loss, which is #9844's to judge).
+  describe('a column-0 fence with a list item only below it is left as written', () => {
+    for (const body of [` \`\` x\n${F}\n- b\n  ~~~`, `  \`\`  \n\`\`\`\`\`~\n- a\n  ${F}`]) {
+      it(JSON.stringify(body), () => {
+        expect(losers(body)).toEqual(ALL);
+        expect(neutraliseBodyEnd(body, () => {})).toBe(body);
+        expect(referencePass(body, () => {})).toBe(body);
+      });
+    }
+  });
 
   // The shapes that were left after #9523 (several fences above the opener, an HTML type 1/6 line between the list and the fence) were closed by the
   // sibling steps that landed after it (#9562, #9599, #9664), so no body is pinned as left here; the corpus rerun on the merge counts what is left.
@@ -76,6 +90,11 @@ describe('#9523 a column-0 fence after a list item with an indented fence line',
       '1. a\n   ~~~\n\n> q\n\t~~~',
       '- b\n  ````\n- b\n> q\n  ~~~\n~~~~\n',
       '- b\r\n  ~~~\r\n- b\r\n~~~\r\n1. a\r\n~~~~',
+      // The type-7 clause of fenceStandsOutsideItem: a lone tag (`<x>`) right after a spaced thematic break (`- - -`) starts an HTML block (a rule is no paragraph
+      // text, which a type-7 line cannot interrupt), so the fence line under it is the block's text. Without the clause the line reads as a lazy line of
+      // the item above and the pass appends a closer to a body that keeps the anchor (#7716).
+      '- a\n  ```\n- - -\n<x>\np\n  ~~~',
+      '- a\n  ~~~\n- - -\n<x>\np\n  ```',
     ];
     for (const body of kept) {
       it(JSON.stringify(body), () => {
