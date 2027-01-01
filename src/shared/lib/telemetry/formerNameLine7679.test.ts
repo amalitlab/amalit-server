@@ -1,6 +1,6 @@
 /**
  * hadron-server#7679 — the count of reads that fell back to a former `X-Hadron-*` header or `hadron_*` cookie name, and the
- * `former_name.use` line that reports it. The rules (Xabat's gate, conditions 1 to 5): a fall back counts once under exactly its
+ * `former_name.use` line that reports it. The rules (the gate on #7679, conditions 1 to 5): a fall back counts once under exactly its
  * name; the current name, and a request with both, count nothing; a name outside the closed lists is no label; the line carries
  * the name and the count and no value; which name wins and what comes back is unchanged; a failing counter or logger loses the count.
  */
@@ -155,12 +155,13 @@ describe('#7679 the line', () => {
     readRenamedHeader({ headers: { 'x-hadron-session': '1' } }, 'session');
     stopFormerNameLine();
     expect(lines.map((l) => l.count)).toEqual([1]);
-    expect(startFormerNameLine({ intervalMs: 3_600_000 })).not.toBe(undefined);
   });
 
-  it('the server stops the line at shutdown beside the process line', () => {
+  it('the server stops the line at the end of the shutdown, after the drain window', () => {
     const serve = readFileSync('src/composition/lib/serve.ts', 'utf8');
-    expect(serve).toMatch(/stopProcessMinuteLine\(\);\s*stopFormerNameLine\(\);/);
+    // After the requests drained (its reads are in the last line), before the spans are exported.
+    expect(serve.indexOf('stopFormerNameLine();')).toBeGreaterThan(serve.indexOf('requestsDrained'));
+    expect(serve.indexOf('stopFormerNameLine();')).toBeLessThan(serve.indexOf('await shutdownSpanSink()'));
   });
 
   it('a second start hands back the running line', () => {

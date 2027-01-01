@@ -77,8 +77,8 @@ export function readRenamedHeader(req: Pick<Request, 'headers'>, name: RenamedHe
   return former;
 }
 
-/** A cookie's current name: `amalit_token`, or `_amalit_csrf`. */
-export type RenamedCookie = `amalit_${string}` | '_amalit_csrf';
+/** A cookie's current name, one of {@link RENAMED_COOKIES}: a cookie missing from the list does not compile, so it cannot go uncounted. */
+export type RenamedCookie = (typeof RENAMED_COOKIES)[number];
 
 /** The name `cookie` had before: `hadron_token` for `amalit_token`. */
 function formerCookie(cookie: RenamedCookie): string {

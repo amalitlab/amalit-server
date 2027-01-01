@@ -1,6 +1,6 @@
 /**
  * hadron-server#7679 — how often clients still use the former `X-Hadron-*` headers and `hadron_*` cookies, so the date they
- * stop being accepted can be set from data (Holger, QAUD, 2027-01-01: count first, then set the date from the count).
+ * stop being accepted can be set from data (decision recorded on #7679: count first, then set the date from the count).
  *
  * One `former_name.use` line per former name per interval (default 60 s), and none for a name nothing read in the interval.
  * Each line carries the `surface` (`header` or `cookie`), the former `name`, the `count` of reads that fell back to it since
