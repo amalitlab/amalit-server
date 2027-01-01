@@ -16,7 +16,7 @@ import { startRateMemoryCounting } from '../modules/auth/lib/rateLimit/index.js'
 import { signJwt } from '../modules/auth/auth/jwt.js';
 import { createServer } from './server.js';
 import { resolvers } from './api/graphql/schema/resolvers.js';
-import { RATE_CLASS_TABLE, rateKey } from './rateClassTable.js';
+import { RATE_CLASS_TABLE, TIMER_CALLED, rateKey } from './rateClassTable.js';
 import { chargeToolClass, withRootFieldClassCharge } from './rateClassCharge.js';
 
 const MUTATIONS = `endUserAccess emailCategorizeMessage emailDeleteMessage emailFlagMessage emailMarkRead emailSaveDraft emailUpdateDraft
@@ -90,8 +90,6 @@ request_signature resolve_comment_thread restore_node retire_spec retract_questi
 revoke_automation_team_snapshot_grant set_asset_public_link set_automation_team_snapshot_grant start_session
 unlock_memory update_edge update_node update_node_data update_object update_review update_scope update_task
 web_poll_cancel withdraw_question withdraw_signing_request`.split(/\s+/).map((n) => `amalit_${n}`);
-const TIMER_CALLED = `registerHost collectHostOperations reportHostOperation acknowledgeWakes acknowledgeDeliveryBatches
-setHostWorkerTerminals setHostWorkerAvailability reportHostSessionModel recordHostSweepRun`.split(/\s+/);
 const ROWS = [...MUTATIONS.map((n) => rateKey('Mutation', n)), ...TOOLS.map((n) => rateKey('MCP', n))];
 /** The charged WRITES rows: the issue's list and, since #9868, the nine calls made on a timer. */
 const WRITES_ROWS = [...ROWS, ...TIMER_CALLED.map((n) => rateKey('Mutation', n))];
