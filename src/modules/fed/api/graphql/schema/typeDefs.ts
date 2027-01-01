@@ -30,7 +30,8 @@ export const fedTypeDefs = `#graphql
 
   """
   What the signed-in person may do about taking their account to another server (amalit-server#8931). When 'available' is false,
-  'reason' says why: ISLAND, REGISTRY_CLAIM_OPEN, ACCOUNT_SUSPENDED or COPIES_STALE. The list of reasons grows (a client reads one it does not
+  'reason' says why: ISLAND, REGISTRY_CLAIM_OPEN, ACCOUNT_SUSPENDED, COPIES_STALE or RECEIPT_REPLACED (the registry has replaced the key
+  the account's receipt is signed with: link it again from its home server). The list of reasons grows (a client reads one it does not
   know as 'not available'), and 'servers' and 'proofs' are empty then.
   """
   type AccountLinkOptions {

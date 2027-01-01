@@ -4,13 +4,13 @@
  * and nothing but receipts this server holds (`held`), the names it held and deleted (`gone`) and the names of stored receipts
  * whose holder is revoked (`orphaned`). No name, identity id or receipt goes into a log line or an error.
  */
-import { decodeJwt, decodeProtectedHeader } from 'jose';
+import { decodeJwt } from 'jose';
 import { RegistryClientError, verifyReceipt, type Directory, type ReissueHeldResult, type ReissueInput } from '@amalit/registry-client';
 import type { PrismaClient, RegistryReceipt } from '../../../generated/prisma/index.js';
 import { log } from '../../../shared/lib/log/index.js';
 import { activeRegistryConfig } from '../../../shared/lib/registryConfig.js';
 import { CopiesStale, directoryCopy, refreshDirectory } from './directoryCopy.js';
-import { storeReceipt } from './receiptStore.js';
+import { receiptKid, storeReceipt } from './receiptStore.js';
 import { callRegistry } from './registryClient.js';
 import { clearReissueState, readRegistryState, setReissueDone, startReissueState } from './registryState.js';
 
@@ -47,15 +47,6 @@ const batches = <T>(list: readonly T[]): T[][] =>
 const present = (input: ReissueInput) => callRegistry((c) => c.reissue(input), { keep: KEEP });
 
 const codeOf = (error: unknown): string | null => (error instanceof RegistryClientError ? error.code : null);
-
-/** The registry key a receipt is signed with, or null where it cannot be read. */
-export function receiptKid(receipt: string): string | null {
-  try {
-    return decodeProtectedHeader(receipt).kid ?? null;
-  } catch {
-    return null;
-  }
-}
 
 /** The receipts this server holds that are still signed with `oldKid`. */
 async function heldUnder(db: PrismaClient, serverId: string, oldKid: string): Promise<RegistryReceipt[]> {

@@ -6,9 +6,10 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { fillFedSlots } from '../fill.js';
 import { refreshDirectory } from '../lib/directoryCopy.js';
-import { storeReceipt } from '../lib/receiptStore.js';
+import { linkOptions } from '../lib/linkOptions.js';
+import { receiptKid, storeReceipt } from '../lib/receiptStore.js';
 import { setRegistryClientForTests } from '../lib/registryClient.js';
-import { receiptKid, runReissue } from '../lib/reissue.js';
+import { runReissue } from '../lib/reissue.js';
 
 const realFetch = globalThis.fetch;
 let fake: FakeRegistry;
@@ -174,6 +175,16 @@ describe('#8938 S14 reissue', () => {
     expect(await row(alice)).toMatchObject({ receipt: old, reissueStatus: 'lost' });
     expect(await db.registryState.findUniqueOrThrow({ where: { id: 1 } })).toMatchObject({ reissueOldKid: null, reissueDoneAt: null });
     expect((await step()).step).toBe('idle');
+  });
+
+  it('a chain that ends in the old receipt is not offered for a link, on a server that is not the holder', async () => {
+    const principalId = await keep('bruno', await receiptFrom(us, 'bruno'), 'us');
+    const user = await db.user.create({ data: { handle: 'bruno', principalId, identityId: '1'.repeat(32) } });
+    await refreshDirectory(db);
+    expect((await linkOptions(db, user.id)).available).toBe(true);
+    fake.openReissue();
+    await refreshDirectory(db);
+    expect(await linkOptions(db, user.id)).toMatchObject({ available: false, reason: 'RECEIPT_REPLACED' });
   });
 
   it('more than 100 names go in several calls', async () => {
