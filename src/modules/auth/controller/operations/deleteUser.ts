@@ -451,6 +451,13 @@ async function runDeletionTxn(
         where: { userId: targetUserId, sentAt: null, failedAt: null },
         data: { failedAt: now, cancelTokenEnc: null, leaseUntil: null, claimToken: null },
       });
+      // amalit-server#9839 (cor:aut:020:05): an access-ended notice that still waits is not sent once the person is erased, and the
+      // address in it goes: the notices whose audit names the person are settled FAILED with the encrypted address, the lease and the
+      // claim cleared. The audit row stays (it outlives the account). A merge does not run this transaction and leaves a waiting notice alone.
+      await tx.userAccessEndNotice.updateMany({
+        where: { status: 'PENDING', audit: { targetUserId } },
+        data: { status: 'FAILED', recipientCiphertext: null, leaseUntil: null, claimToken: null },
+      });
 
       return { afterConnections, afterOrganizations, limitChanges, afterOwnedData };
     },
