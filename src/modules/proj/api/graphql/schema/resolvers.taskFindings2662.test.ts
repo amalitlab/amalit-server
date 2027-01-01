@@ -1,13 +1,17 @@
 /** #2662, cor:agt:050:30 / ruling0013A: immutable findings, shape only; events count, never text. */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { buildSchema } from 'graphql'; // the SDL-shape test reads the schema text; the execution goes through the served schema
 import { readFileSync } from 'node:fs';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 const R = resolvers as any, M = R.Mutation;
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 let app: any, owner: any, assignee: any, task: any;
 const ctx = (userId = assignee.id) => ({ db, userId, roles: ['READER'] });
 const finish = (findings?: unknown, extra = {}) => M.finishAgentTask({}, { taskRef: task.id, result: { outcome: 'succeeded', summary: 'S', evidence: 'E', ...(findings === undefined ? {} : { findings }), ...extra } }, ctx());
@@ -84,12 +88,10 @@ describe('#2662 findings on finish', () => {
 });
 
 it('GraphQL finish and paged read expose the typed findings; invalid severity writes nothing', async()=>{
- const schema=buildSchema(typeDefs);
- const fieldResolver=(parent:any,args:any,c:any,info:any)=>{const fn=R[info.parentType.name]?.[info.fieldName];return typeof fn==='function'?fn(parent,args,c,info):defaultFieldResolver(parent,args,c,info);};
  const before=await stored();
- const bad=await graphql({schema,source:'mutation($id:ID!){finishAgentTask(taskRef:$id,result:{outcome:"done",findings:[{severity:critical,text:"x"}]}){id}}',variableValues:{id:task.id},contextValue:ctx(),fieldResolver});
+ const bad=await served.run('mutation($id:ID!){finishAgentTask(taskRef:$id,result:{outcome:"done",findings:[{severity:critical,text:"x"}]}){id}}',ctx(),{id:task.id});
  expect(bad.errors).toBeDefined();expect(await stored()).toEqual(before);expect(await events()).toHaveLength(0);
- const good=await graphql({schema,source:'mutation($id:ID!){finishAgentTask(taskRef:$id,result:{outcome:"done",findings:[{severity:P2,text:"wire text"}]}){result{outcome findings(limit:1){total hasMore items{id severity text}}}}}',variableValues:{id:task.id},contextValue:ctx(),fieldResolver});
+ const good=await served.run('mutation($id:ID!){finishAgentTask(taskRef:$id,result:{outcome:"done",findings:[{severity:P2,text:"wire text"}]}){result{outcome findings(limit:1){total hasMore items{id severity text}}}}}',ctx(),{id:task.id});
  expect(good.errors).toBeUndefined();expect(good.data).toEqual({finishAgentTask:{result:{outcome:'done',findings:{total:1,hasMore:false,items:[{id:'F1',severity:'P2',text:'wire text'}]}}}});
 });
 it('database refuses findings on an open task and replacement after finish',async()=>{

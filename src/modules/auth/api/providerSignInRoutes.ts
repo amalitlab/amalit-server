@@ -45,7 +45,7 @@ import { isSignInProviderConfigured } from '../auth/signInProviders.js';
 import { isServerLocalPath } from '../auth/server-local-path.js';
 import { RegistryUnavailable } from '../lib/registry/registryUnavailable.js';
 import { GithubAccountDeletedError, resolveGithubUser } from '../auth/userProvision.js';
-import { GOOGLE_UNLINKED_TEXT, completeCeremonyLeg } from './freshSignInRoutes.js';
+import { completeCeremonyLeg } from './freshSignInRoutes.js';
 import { completeConnectCallback } from './signInLinkRoutes.js';
 
 /** Answers the friendly failure page (403) and returns true when the account is suspended and this server blocks; false otherwise. */
@@ -420,8 +420,10 @@ export function mountProviderSignInRoutes(app: Express): void {
       // #1631 PR1b: a passkey ceremony's sign-in leg. #9920 (QATQ = A, cor:aut:040:09): Google cannot be asked to re-authenticate, so
       // the leg sent the account chooser and the person's pick counts as fresh, as for GitHub and Apple; what stays is this leg's own
       // state and nonce (checked above), its browser binding (at Confirm), single use and the 10 minutes. Lookup by the Google id
-      // only: no email link, no creation. A Google id no live account holds gets the page that says so (`unlinkedText`), the same
-      // for every such id, so the page tells the chooser nothing about any other account.
+      // only: no email link, no creation. A Google id no live account holds gets the page that says so (`unlinked`), the same
+      // for every such id, so it cannot tell an id that never existed from a deleted account. A Google id that ANOTHER live account holds is not
+      // told apart here (the callback knows no session user): it goes on to Confirm as that account and is refused at the step that
+      // spends it, which says it was another account (#10008; Victor on #9945: the chooser could learn as much by signing in with it).
       if (pending.ceremonyNonceHash) {
         // amalit-server#9061: the same browser binding may belong to a connection; its callback is never a fresh sign-in.
         if (await completeConnectCallback(req, res, {
@@ -430,7 +432,7 @@ export function mountProviderSignInRoutes(app: Express): void {
         await completeCeremonyLeg(req, res, {
           provider: 'google', ceremonyNonceHash: pending.ceremonyNonceHash,
           lookup: () => db.user.findFirst({ where: { googleId: identity.sub, deletedAt: null }, select: { id: true } }),
-          unlinkedText: GOOGLE_UNLINKED_TEXT,
+          unlinked: 'google',
         });
         return;
       }

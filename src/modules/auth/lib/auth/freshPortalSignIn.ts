@@ -2,7 +2,7 @@ import { GraphQLError } from 'graphql';
 import type { AuthContext } from '../../middleware/auth.js';
 import type { ActConfirmationCompletion } from '../actConfirmation/requests.js';
 import { isLoginMethod } from '../../auth/jwt.js';
-import { requirePersonAsThemselves, type PersonGateContext } from './personAsThemselves.js';
+import { refuseKeyOrApp, requirePersonAsThemselves, type PersonGateContext } from './personAsThemselves.js';
 
 /** hrn:node:hadronmemory.com:specs:cor:aut:040:09: a fresh sign-in is no more than ten minutes old. */
 export const FRESH_SIGN_IN_MAX_AGE_MS = 10 * 60_000;
@@ -45,7 +45,7 @@ export function freshSignInRequired(): GraphQLError {
  * link counts as a sign-in.
  */
 export async function requireFreshPortalPerson(ctx: FreshPortalSignInContext): Promise<string> {
-  if (ctx.apiKeyId || ctx.appId || ctx.appKeyId || ctx.sessionId) throw freshSignInRequired();
+  refuseKeyOrApp(ctx, freshSignInRequired);
   const userId = await requirePersonAsThemselves(ctx, freshSignInRequired);
   if (ctx.actConfirmation) return userId;
   if (ctx.portalHumanUserId !== userId) throw freshSignInRequired();
