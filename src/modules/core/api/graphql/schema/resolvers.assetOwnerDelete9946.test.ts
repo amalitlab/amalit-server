@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { assetMutations } from './resolvers.mutation.asset.js';
 import type { Context } from './resolvers.helpers.js';
 import { headObject } from '../../../integrations/objectstore/index.js';
+import { reloadOwnerDefaultLimitsForTests } from '../../../../auth/lib/ownerLimits/defaults.js';
 import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 
 vi.mock('../../../integrations/objectstore/index.js', async (importOriginal) => ({
@@ -41,9 +42,9 @@ beforeEach(async () => {
 });
 
 const ctxOf = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], apiKeyId: generateId(), workerCredential: null, ...extra });
-async function asset(uploadedBy: string | null, over: { memoryId?: string; deletedAt?: Date | null; isEncrypted?: boolean } = {}) {
+async function asset(uploadedBy: string | null, over: { memoryId?: string; deletedAt?: Date | null; isEncrypted?: boolean; sizeBytes?: number; scanStatus?: 'CLEAN' | 'BLOCKED' } = {}) {
   const id = generateId();
-  await db.asset.create({ data: { id, memoryId: over.memoryId ?? memoryId, filename: 'f.pdf', mimeType: 'application/pdf', sizeBytes: 10, storageKey: over.isEncrypted ? `enc:v1:${id}` : `k/${id}.pdf`, scanStatus: 'CLEAN', uploadedBy, deletedAt: over.deletedAt ?? null } });
+  await db.asset.create({ data: { id, memoryId: over.memoryId ?? memoryId, filename: 'f.pdf', mimeType: 'application/pdf', sizeBytes: over.sizeBytes ?? 10, storageKey: over.isEncrypted ? `enc:v1:${id}` : `k/${id}.pdf`, scanStatus: over.scanStatus ?? 'CLEAN', uploadedBy, deletedAt: over.deletedAt ?? null } });
   return id;
 }
 const deletedAtOf = async (id: string) => (await db.asset.findUniqueOrThrow({ where: { id } })).deletedAt;
@@ -173,5 +174,36 @@ describe('#9946 restoreAsset: the owner is judged again in the final transaction
     });
     await expect(assetMutations.restoreAsset({}, { assetId: id }, ctxOf(owner.id))).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
     expect(await deletedAtOf(id)).toBeInstanceOf(Date);
+  });
+});
+
+// Diego's BLIND P2 on #9967: restore's file-bytes cap (#5017, judged against the counts-for owner, #5506) is newly reachable for a
+// user-owned memory. The cap is pinned here at the door the portal calls, for the owner and for the uploader.
+describe('#9946 restoreAsset on a user-owned memory: the owner\'s assetBytes cap', () => {
+  const KB = 1024;
+  const CAP = 1_048_576;
+  afterEach(() => { reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: '' }); });
+  const restore = (userId: string, id: string) => assetMutations.restoreAsset({}, { assetId: id }, ctxOf(userId));
+
+  it('refuses a restore that takes the memory owner over the cap, changes nothing, and admits it with headroom', async () => {
+    reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: JSON.stringify({ user: { assetBytes: CAP } }) });
+    vi.mocked(headObject).mockResolvedValue({ exists: true, contentLength: 600 * KB, contentType: 'application/pdf' } as never);
+    const live = await asset(owner.id, { sizeBytes: 600 * KB });
+    const gone = await asset(uploader.id, { sizeBytes: 600 * KB, deletedAt: new Date() });
+    await expect(restore(owner.id, gone)).rejects.toMatchObject({ extensions: { code: 'OWNER_LIMIT_REACHED', limitKey: 'assetBytes' } });
+    await expect(restore(uploader.id, gone)).rejects.toMatchObject({ extensions: { code: 'OWNER_LIMIT_REACHED', limitKey: 'assetBytes' } });
+    expect(await deletedAtOf(gone)).toBeInstanceOf(Date);
+    await db.asset.update({ where: { id: live }, data: { deletedAt: new Date() } });
+    await restore(uploader.id, gone);
+    expect(await deletedAtOf(gone)).toBeNull();
+  });
+
+  it('does not count a BLOCKED file: its restore is admitted at the cap', async () => {
+    reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: JSON.stringify({ user: { assetBytes: CAP } }) });
+    vi.mocked(headObject).mockResolvedValue({ exists: true, contentLength: 900 * KB, contentType: 'application/pdf' } as never);
+    await asset(owner.id, { sizeBytes: 600 * KB });
+    const blocked = await asset(uploader.id, { sizeBytes: 900 * KB, scanStatus: 'BLOCKED', deletedAt: new Date() });
+    await restore(owner.id, blocked);
+    expect(await deletedAtOf(blocked)).toBeNull();
   });
 });
