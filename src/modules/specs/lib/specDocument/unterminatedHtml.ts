@@ -3627,6 +3627,9 @@ function fenceEndsEmptyItem(lines: string[], e: number): boolean {
 /** #9524: the answer of {@link closeFenceAfterEndedItem} in `settledOnly` mode for a text that needs no closer. */
 const SETTLED = '\u0000settled';
 
+// TEST-ONLY EXPORTS (#9686): the five below (`itemLinesScannedForTests` over its counter `itemLinesScanned`, `itemContinuationFencesForTests`,
+// `closeFenceAfterEndedItemForTests` and `SETTLED_FOR_TESTS`) exist for the tests and nothing else: no caller of the pass reads them. Keep them as
+// they are; whether the counter should move into a wrapper module or be injected is a separate decision (#9686).
 /** #9634: how many lines {@link fenceStandsOutsideItem} has read in all (a counter for the linearity test, which counts lines instead of reading a clock). */
 let itemLinesScanned = 0;
 export const itemLinesScannedForTests = (): number => itemLinesScanned;
