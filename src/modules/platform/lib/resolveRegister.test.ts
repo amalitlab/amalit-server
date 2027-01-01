@@ -631,4 +631,31 @@ describe('RegisterViewChannel name, loc and activity follow the viewer\'s host-m
     // The two closed rows come first, by id (their locs sort 'aaa' < 'zz-secret', which the viewer must not learn), then the readable row.
     expect(ids).toEqual([aaa.id, secret.id].sort().concat(open.id));
   });
+
+  describe('the register block in the briefing (renderDerivedBlocks: the Worker prompt, the recovery reads and amalit_whoami)', () => {
+    const leaks = (text: string) => ['secret', 'zz-secret', 'seq 7', 'channel is at', 'new since', 'nothing new'].filter((w) => text.includes(w));
+
+    it('a non-reader sees the row, its role, its standing and the reason, and no name, loc or sequence', async () => {
+      const block = renderDerivedBlocks(await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(outsider.id), accessActor: ctx(admin.id) }));
+      expect(leaks(block)).toEqual([]);
+      expect(block).toContain(`- channel ${secret.id} \u2014 host memory hidden from this viewer: both; read + post`);
+      // The readable row of the same register prints as before.
+      expect(block).toContain(`- team \u2014 ama:mem:${appMem.urn}:chats:team: both, install default; read + post; no messages yet`);
+    });
+
+    it('a reader sees the block as it was', async () => {
+      const block = renderDerivedBlocks(await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) }));
+      expect(block).toContain('- secret \u2014 ama:mem:');
+      expect(block).toContain(':chats:zz-secret: both; read + post; nothing new (at seq 7)');
+    });
+
+    it('Worker.prompt for a non-reader carries none of it either', async () => {
+      await serveAgentBootPrompt(db, agent.id, 'You are {{worker.name}}, the {{worker.role}}.');
+      const w = await db.worker.findUniqueOrThrow({ where: { id: worker.id } });
+      const prompt = await W.prompt(w, {}, ctx(outsider.id));
+      expect(prompt).toContain('## Channels (register)');
+      expect(leaks(prompt)).toEqual([]);
+      expect(prompt).toContain(`- channel ${secret.id} \u2014 host memory hidden from this viewer`);
+    });
+  });
 });

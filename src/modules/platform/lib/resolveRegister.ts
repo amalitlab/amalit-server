@@ -680,8 +680,12 @@ export function renderDerivedBlocks(view: RegisterView | null, opts?: { workingM
 function renderChannelsBlock(view: RegisterView | null): string {
   if (!view || view.rows.length === 0) return '';
   const lines = view.rows.map((r) => {
+    // A Channel whose host memory this VIEWER cannot read is named by its id alone: its name, loc and watermark are the fields the outward
+    // projection withholds (`toGqlRegisterRows`), and this text reaches the same reader by the Worker prompt, the recovery reads and `amalit_whoami`.
+    const open = r.viewerCanRead;
     const loc = collapseLineBreaks(r.channel.loc);
-    const where = r.channel.hostMemoryUrn ? `${collapseLineBreaks(r.channel.hostMemoryUrn)}:${loc}` : `${loc} (host memory hidden from this viewer)`;
+    const where = !open ? 'host memory hidden from this viewer'
+      : r.channel.hostMemoryUrn ? `${collapseLineBreaks(r.channel.hostMemoryUrn)}:${loc}` : `${loc} (host memory hidden from this viewer)`;
     let standing: string;
     if (r.disclosure === 'UNKNOWN_ACTOR' && r.canPost === false) {
       standing = 'no eligible driver (read + post unavailable)';
@@ -698,7 +702,9 @@ function renderChannelsBlock(view: RegisterView | null): string {
           ? `new since seq ${seen} (channel is at ${r.channel.lastSeq})`
           : `nothing new (at seq ${r.channel.lastSeq})`
         : 'no messages yet';
-    return `- ${collapseLineBreaks(r.channel.name)} — ${where}: ${flags}; ${standing}; ${water}${r.entry.description ? `\n  ${collapseLineBreaks(r.entry.description)}` : ''}`;
+    const description = r.entry.description ? `\n  ${collapseLineBreaks(r.entry.description)}` : '';
+    if (!open) return `- channel ${r.channel.id} \u2014 ${where}: ${flags}; ${standing}${description}`;
+    return `- ${collapseLineBreaks(r.channel.name)} \u2014 ${where}: ${flags}; ${standing}; ${water}${description}`;
   });
   return `## Channels (register)\n${lines.join('\n')}`;
 }
