@@ -111,7 +111,10 @@ export async function previewOrganizationRename(
     const { agents, apps } = await planOrganizationPlatformUrns(tx, organizationId, currentUrn, newUrn, { lock: false });
     const blockers: OrganizationRenamePreview['blockers'] = [];
     if (problem === 'taken') blockers.push({ reason: 'TAKEN', subject: 'NAME', count: 1 });
-    const taken = await takenAddresses(tx, memories, agents, apps);
+    // A name that is taken stops the rename before any address is compared; comparing anyway would tell whether another
+    // owner's rows exist under it (a memory or Agent slug the caller cannot read). So the addresses are judged only under a
+    // name that is free.
+    const taken = problem === 'taken' ? 0 : await takenAddresses(tx, memories, agents, apps);
     if (taken > 0) blockers.push({ reason: 'TAKEN', subject: 'ADDRESS', count: taken });
     return {
       ...empty,
