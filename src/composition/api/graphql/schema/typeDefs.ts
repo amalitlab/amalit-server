@@ -4894,6 +4894,8 @@ const restTypeDefs = `#graphql
     not refuse this caller for this item (hrn:node:hadronmemory.com:specs:cor:dmo:050:09). Read from the same gate the mutation
     checks (the right on the Agent, and the attach gate at read), so the two cannot drift. Only the caller's own capability;
     false, never null, for a caller who can read the item but not change it.
+    A hint for showing or hiding a control, never an authorization: every mutation re-runs the gate, and within one request a later
+    mutation root can read an answer built before an earlier root changed a right.
     """
     viewerMayChange: Boolean!
     createdAt: DateTime!
