@@ -48,6 +48,14 @@ describe('suspendIdentity and unsuspendIdentity', () => {
     }
   });
 
+  it('a non-admin naming an unknown email, an unknown handle or a real user gets FORBIDDEN on both, before any user lookup', async () => {
+    const reader = ctxOf(admin, {}, 0, ['READER']);
+    for (const ref of ['nobody@example.test', 'no-such-handle', person]) {
+      await expect(M.suspendIdentity!(null, { userRef: ref }, reader)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+      await expect(M.unsuspendIdentity!(null, { userRef: ref }, reader)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    }
+  });
+
   it('an admin cannot suspend themselves', async () => {
     await expect(suspend(ctxOf(admin), admin)).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
   });

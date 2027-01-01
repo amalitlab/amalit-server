@@ -180,4 +180,14 @@ describe('the flag follows the feed (one writer)', () => {
     await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person });
     expect(await flag(who.person)).toBeNull();
   });
+
+  it('an unsuspend answered active never clears the flag itself: with the feed silenced, the flag stays set (the wipe of the gate condition)', async () => {
+    await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person });
+    expect(await flag(who.person)).not.toBeNull();
+    ctx.fake.failNext('/v1/identities/changes', 'internal');
+    expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'active' });
+    expect(await flag(who.person)).not.toBeNull();
+    await pullFeed(db);
+    expect(await flag(who.person)).toBeNull();
+  });
 });
