@@ -22,6 +22,7 @@ import { FakeRegistry } from '@amalit/registry-client/fake';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
+import { FORMER_ORG_ROOTS } from '../../shared/lib/urnScheme.js';
 import { authNeeds } from '../../modules/auth/needs.js';
 import {
   checkRootAvailable, ensureOrgPrincipal, ensureUserPrincipal, isAmalitRoot, mintPrincipal, RootNameTakenError,
@@ -126,6 +127,36 @@ describe('#9896 with a registry', () => {
   });
 });
 
+describe('#9896 the platform\'s own rename with a registry', () => {
+  it('succeeds at the registry too (the new root is reserved and confirmed there), while another organization is still refused', async () => {
+    const fake = new FakeRegistry();
+    const { privateJwk, kid } = await fake.addServer({ id: 'eu' });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = fake.fetch;
+    try {
+      vi.stubEnv('REGISTRY_URL', fake.url);
+      vi.stubEnv('REGISTRY_SERVER_ID', 'eu');
+      vi.stubEnv('REGISTRY_SERVER_KEYRING', JSON.stringify([{ ...privateJwk, kid }]));
+      setRegistryClientForTests(null);
+      fillFedSlots();
+      expect(authNeeds.use('registryMode')()).toBe('registry');
+      const admin = await person('reg-admin');
+      // The platform organization as a server that moved the root holds it: claimed at the registry under a free name, then stored as the platform root.
+      const created = await resolvers.Mutation.createOrganization({}, { name: 'Platform', urn: 'platformreg' }, ctxFor(admin.id)) as { id: string };
+      const other = await resolvers.Mutation.createOrganization({}, { name: 'Other', urn: 'otherreg' }, ctxFor(admin.id)) as { id: string };
+      const refused = await failureOf(() => resolvers.Mutation.updateOrganization({}, { ref: other.id, urn: AMALIT }, ctxFor(admin.id)));
+      expect(refused?.extensions?.code).toBe('CONFLICT');
+      expect(fake.nameState(AMALIT)).not.toBe('active');
+      await db.organization.update({ where: { id: created.id }, data: { urn: PLATFORM } });
+      await resolvers.Mutation.updateOrganization({}, { ref: created.id, urn: AMALIT }, ctxFor(admin.id));
+      expect((await db.organization.findUniqueOrThrow({ where: { id: created.id } })).urn).toBe(AMALIT);
+      expect(fake.nameState(AMALIT)).toBe('active');
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+});
+
 describe('#9896 every claiming door refuses', () => {
   it('createOrganization refuses amalit.ai, amalit.com and amalit.eu.example with CONFLICT and creates nothing', async () => {
     const owner = await person('owner');
@@ -135,7 +166,9 @@ describe('#9896 every claiming door refuses', () => {
       expect(err?.message, urn).not.toMatch(/reserved/i);
     }
     // An upper-case root never reaches the pool (the org-root rule refuses it first): still a refusal, nothing created.
-    expect(await failureOf(() => resolvers.Mutation.createOrganization({}, { name: 'X', urn: 'Amalit.AI' }, ctxFor(owner.id)))).not.toBeNull();
+    const upper = await failureOf(() => resolvers.Mutation.createOrganization({}, { name: 'X', urn: 'Amalit.AI' }, ctxFor(owner.id)));
+    expect(upper?.name).toBe('UrnParseError'); // the org-root grammar refuses upper case before the pool is asked
+    expect(upper?.message).toMatch(/must be lowercase/);
     expect(await db.organization.count()).toBe(0);
     await resolvers.Mutation.createOrganization({}, { name: 'Y', urn: 'amalitlab.com' }, ctxFor(owner.id));
     expect(await principalCount('amalitlab.com')).toBe(1);
@@ -157,7 +190,9 @@ describe('#9896 every claiming door refuses', () => {
     // pool is asked, and the pool's own refusal (above) is the backstop behind it. Either way the claim fails and nothing changes.
     const user = await person('plain-user');
     for (const handle of ['amalit.bot', 'Amalit.Bot', 'AMALIT.AI']) {
-      expect(await failureOf(() => resolvers.Mutation.updateMyProfile({}, { handle }, ctxFor(user.id))), handle).not.toBeNull();
+      const err = await failureOf(() => resolvers.Mutation.updateMyProfile({}, { handle }, ctxFor(user.id)));
+      expect(err?.name, handle).toBe('UrnParseError'); // the handle grammar has no dot
+      expect(err?.message, handle).toMatch(/must not contain a "."/);
     }
     expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).handle).toBe('plain-user');
     expect(await principalCount('amalit.bot')).toBe(0);
@@ -201,7 +236,7 @@ describe('#9896 the platform organization\'s own rename', () => {
     await expect(mintPrincipal(db, { kind: 'org', name: PLATFORM })).rejects.toBeInstanceOf(RootNameTakenError);
     const back = await failureOf(() => resolvers.Mutation.updateOrganization({}, { ref: org.id, urn: PLATFORM }, ctxFor(admin.id)));
     expect(back?.extensions?.code).toBe('CONFLICT');
-    expect(await failureOf(() => resolvers.Mutation.createOrganization({}, { name: 'Z', urn: AMALIT }, ctxFor(other.id)))).not.toBeNull();
+    expect((await failureOf(() => resolvers.Mutation.createOrganization({}, { name: 'Z', urn: AMALIT }, ctxFor(other.id))))?.extensions?.code).toBe('CONFLICT');
   });
 
   it('is recognized by the stored current root only: no caller, role or flag decides it', async () => {
@@ -236,9 +271,71 @@ describe('#9896 the platform organization\'s own rename', () => {
     const member = await person('just-a-member');
     await db.orgMember.create({ data: { organizationId: org.id, userId: member.id, role: 'READER' } });
     const err = await failureOf(() => resolvers.Mutation.updateOrganization({}, { ref: org.id, urn: AMALIT }, ctxFor(member.id)));
-    expect(err).not.toBeNull();
+    expect(err?.extensions?.code).toBe('FORBIDDEN');
     expect((await db.organization.findUniqueOrThrow({ where: { id: org.id } })).urn).toBe(PLATFORM);
     expect(await principalCount(AMALIT)).toBe(0);
+  });
+});
+
+describe('#9896 the pool\'s own reading of renamingOrganizationId (it is not a permission)', () => {
+  const adminOf = () => person('pool-admin');
+
+  it('allows exactly: kind org, name amalit.ai, and an organization whose STORED root is the platform\'s', async () => {
+    const platform = await orgHolding(PLATFORM, await adminOf());
+    const ok = await mintPrincipal(db, { kind: 'org', name: AMALIT, renamingOrganizationId: platform.id });
+    expect(ok.id).toBeTruthy();
+    expect(await principalCount(AMALIT)).toBe(1);
+  });
+
+  it('refuses every other pairing with the typed taken error and writes nothing', async () => {
+    const platform = await orgHolding(PLATFORM, await adminOf());
+    const ordinary = await orgHolding('ordinary.test', await person('pool-admin-2'));
+    const cases: Array<[string, Parameters<typeof mintPrincipal>[1]]> = [
+      ['kind user with the platform id', { kind: 'user', name: AMALIT, renamingOrganizationId: platform.id }],
+      ['an ordinary organization\'s id', { kind: 'org', name: AMALIT, renamingOrganizationId: ordinary.id }],
+      ['a nonexistent id', { kind: 'org', name: AMALIT, renamingOrganizationId: 'no-such-org' }],
+      ['an empty id', { kind: 'org', name: AMALIT, renamingOrganizationId: '' }],
+      ['another amalit.* name with the platform id', { kind: 'org', name: 'amalit.com', renamingOrganizationId: platform.id }],
+      ['the former root us.amalit.ai with the platform id', { kind: 'org', name: 'us.amalit.ai', renamingOrganizationId: platform.id }],
+      ['the upper-case name (the pool stores lower case; the rename target is exact)', { kind: 'org', name: 'AMALIT.AI', renamingOrganizationId: ordinary.id }],
+    ];
+    for (const [label, opts] of cases) {
+      await expect(mintPrincipal(db, opts), label).rejects.toBeInstanceOf(RootNameTakenError);
+    }
+    expect(await principalCount(AMALIT)).toBe(0);
+    expect(await principalCount('amalit.com')).toBe(0);
+  });
+
+  it('a soft-deleted organization holding the platform root is refused', async () => {
+    const platform = await orgHolding(PLATFORM, await adminOf());
+    await db.organization.update({ where: { id: platform.id }, data: { deletedAt: new Date() } });
+    await expect(mintPrincipal(db, { kind: 'org', name: AMALIT, renamingOrganizationId: platform.id })).rejects.toBeInstanceOf(RootNameTakenError);
+    expect(await principalCount(AMALIT)).toBe(0);
+  });
+
+  it('a db without the organization table is refused (fail closed)', async () => {
+    const platform = await orgHolding(PLATFORM, await adminOf());
+    await expect(mintPrincipal({ principal: db.principal } as never, { kind: 'org', name: AMALIT, renamingOrganizationId: platform.id })).rejects.toBeInstanceOf(RootNameTakenError);
+  });
+
+  it('the rule reads the platform\'s root from the move table: exactly one, the root the parser reads the former name as', () => {
+    expect([...new Set(FORMER_ORG_ROOTS.values())]).toEqual([PLATFORM]);
+  });
+
+  it('only the organization rename passes the id, and nothing else in src or scripts names the option', () => {
+    const root = fileURLToPath(new URL('../../..', import.meta.url));
+    const hits: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        if (name === 'generated' || name === 'node_modules') continue;
+        const full = join(dir, name);
+        if (statSync(full).isDirectory()) { walk(full); continue; }
+        if (!/\.(ts|mjs)$/.test(name) || name.endsWith('.test.ts')) continue;
+        if (/\brenamingOrganizationId\b/.test(readFileSync(full, 'utf8'))) hits.push(relative(root, full).split(sep).join('/'));
+      }
+    };
+    walk(join(root, 'src')); walk(join(root, 'scripts'));
+    expect(hits.sort()).toEqual(['src/modules/auth/lib/org/renameOrganizationRoot.ts', 'src/modules/auth/lib/principal/mintPrincipal.ts']);
   });
 });
 
@@ -278,26 +375,28 @@ describe('#9896 the seed and a fresh stack', () => {
 
 describe('#9896 who calls the pool\'s claim functions', () => {
   it('only the doors listed here claim a root; a new door must go through the shared predicate and be added', () => {
-    const root = fileURLToPath(new URL('../..', import.meta.url));
+    const top = fileURLToPath(new URL('../../..', import.meta.url));
     const hits: string[] = [];
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {
         if (name === 'generated' || name === 'node_modules') continue;
         const full = join(dir, name);
         if (statSync(full).isDirectory()) { walk(full); continue; }
-        if (!name.endsWith('.ts') || name.endsWith('.test.ts') || full.includes('/test/')) continue;
-        const src = readFileSync(full, 'utf8');
-        const n = (src.match(/\b(?:mintPrincipal|checkRootAvailable)\(/g) ?? []).length;
-        if (n > 0) hits.push(`${relative(root, full).split(sep).join('/')}:${n}`);
+        if (!/\.(ts|mjs)$/.test(name) || name.endsWith('.test.ts') || full.includes('/test/')) continue;
+        // Comments are not calls: a doc line that names the function must not move the count.
+        const src = readFileSync(full, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+        const n = (src.match(/\b(?:mintPrincipal|checkRootAvailable)\s*\(/g) ?? []).length;
+        if (n > 0) hits.push(`${relative(top, full).split(sep).join('/')}:${n}`);
       }
     };
-    walk(root);
+    walk(join(top, 'src')); walk(join(top, 'scripts'));
     expect(hits.sort()).toEqual([
-      'modules/auth/api/graphql/schema/resolvers.mutation.org.ts:1', // createOrganization
-      'modules/auth/lib/org/renameOrganizationRoot.ts:1', // updateOrganization and the open-claims job
-      'modules/auth/lib/principal/mintPrincipal.ts:4', // the pool: the definitions, the doc lines, the ensure* recordings
-      'modules/auth/lib/user/renameUserHandle.ts:1', // the handle rename
-      'modules/auth/lib/userHandle.ts:1', // the probe behind generated names and the availability check
+      'scripts/rename/moveOrgRoot.ts:1', // the root move: `forRootMove`, which no amalit.* name is (it has no move to make, #9653)
+      'src/modules/auth/api/graphql/schema/resolvers.mutation.org.ts:1', // createOrganization
+      'src/modules/auth/lib/org/renameOrganizationRoot.ts:1', // updateOrganization and the open-claims job
+      'src/modules/auth/lib/principal/mintPrincipal.ts:4', // the pool: the probe's and the claim's definitions, and the ensure* recordings' call
+      'src/modules/auth/lib/user/renameUserHandle.ts:1', // the handle rename
+      'src/modules/auth/lib/userHandle.ts:1', // the probe behind generated names and the availability check
     ]);
   });
 });

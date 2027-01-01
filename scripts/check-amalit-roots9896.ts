@@ -11,31 +11,29 @@
  *
  * Exit 0 when nothing holds such a root, 3 when something does (the lines say what).
  */
-import '../src/composition/hooks.js';
+import '../src/composition/hooks.js'; // AGENTS.md: a stand-alone entry point that uses the shared client starts with it
 import { pathToFileURL } from 'node:url';
 import type { PrismaClient } from '../src/generated/prisma/index.js';
-
-/** The prefix the rule refuses (`AMALIT_ROOT_PREFIX` in the pool), matched in any letter case. */
-const PATTERN = 'amalit.%';
+import { AMALIT_ROOT_PREFIX } from '../src/modules/auth/lib/principal/mintPrincipal.js';
 
 export async function listAmalitRoots(
   db: Pick<PrismaClient, 'principal' | 'user' | 'organization'>,
   out: (line: string) => void = console.log,
 ): Promise<number> {
-  const principals = await db.principal.findMany({ where: { name: { startsWith: 'amalit.', mode: 'insensitive' } }, orderBy: { name: 'asc' }, select: { name: true, kind: true, status: true } });
-  const users = await db.user.findMany({ where: { handle: { startsWith: 'amalit.', mode: 'insensitive' } }, orderBy: { handle: 'asc' }, select: { id: true, handle: true } });
-  const orgs = await db.organization.findMany({ where: { urn: { startsWith: 'amalit.', mode: 'insensitive' } }, orderBy: { urn: 'asc' }, select: { id: true, urn: true } });
+  const principals = await db.principal.findMany({ where: { name: { startsWith: AMALIT_ROOT_PREFIX, mode: 'insensitive' } }, orderBy: { name: 'asc' }, select: { name: true, kind: true, status: true } });
+  const users = await db.user.findMany({ where: { handle: { startsWith: AMALIT_ROOT_PREFIX, mode: 'insensitive' } }, orderBy: { handle: 'asc' }, select: { id: true, handle: true } });
+  const orgs = await db.organization.findMany({ where: { urn: { startsWith: AMALIT_ROOT_PREFIX, mode: 'insensitive' } }, orderBy: { urn: 'asc' }, select: { id: true, urn: true } });
   out(['source', 'root', 'kind_or_id', 'status'].join('\t'));
   for (const p of principals) out(['principal', p.name, p.kind, p.status].join('\t'));
   for (const u of users) out(['user', u.handle ?? '-', u.id, '-'].join('\t'));
   for (const o of orgs) out(['organization', o.urn, o.id, '-'].join('\t'));
-  out(`pattern ${PATTERN}: ${principals.length} principals, ${users.length} users, ${orgs.length} organizations`);
+  out(`prefix ${AMALIT_ROOT_PREFIX} (any case): ${principals.length} principal rows (every status), ${users.length} user handles, ${orgs.length} organization roots; a held name appears once as a principal and once as its owner`);
   return principals.length + users.length + orgs.length;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { db } = await import('../src/shared/integrations/db/client.js');
-  const found = await listAmalitRoots(db);
-  await db.$disconnect();
+  let found = 0;
+  try { found = await listAmalitRoots(db); } finally { await db.$disconnect(); }
   process.exit(found === 0 ? 0 : 3);
 }
