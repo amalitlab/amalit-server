@@ -244,3 +244,33 @@ and asks the person to confirm. It creates no account and tells the registry not
   `fed.link.refused_early` with `reason` (`shape` or `seen`; for `seen`, the issuer's id), and no check number.
 - **The receipt's issuer** must equal `REGISTRY_URL` exactly (check 3). A deployment whose `REGISTRY_URL` differs from the registry's own
   `REGISTRY_PUBLIC_URL` refuses every link at check 3, and the `fed.link.refused` line says so.
+
+## Suspending an identity
+
+A platform admin of a server the registry permits to suspend (`can_suspend`, D-2026-12-25-005) can suspend a local user's identity across the
+network and lift that suspension again (amalit-server#8935, S10): `suspendIdentity(userRef)` and `unsuspendIdentity(userRef)` (`userRef`: the user's id, handle or email; an unknown one is `NOT_FOUND`, a blank one or an email naming two accounts `BAD_USER_INPUT`).
+
+- **Who may.** A platform admin (`ADMIN` or `OWNER`) who is a person on a **fresh portal sign-in** (the ten minutes of cor:aut:020:03, as
+  `deleteUser` and `issueAccountLink`). An API key, an App key, a session, an impersonation and a worker's credential are refused. The server
+  does not guess the permission: a server without `can_suspend` gets `REGISTRY_NOT_PERMITTED` from the registry's own answer. An admin cannot
+  suspend themselves (`BAD_USER_INPUT`; lifting their own is allowed, and a user deleted here since can still be lifted); a user with no identity at the registry gets `NO_IDENTITY`.
+- **What is sent.** One `POST` with the identity id in its body, and nothing else: no reason, no name, no user id. These two are the only requests
+  that carry a whole identity id (`test/noWholeId.test.ts`). The registry learns which server suspended which id, because it must let only that
+  server lift it. The action table `registry_admin_actions` records the actor, the action and the local user (never an identity
+  id), one row per use, suspended twice included. The row is written before the call (`detail.outcome` `attempted`, then `applied`, `failed` (the registry refused) or `unknown` (it could not be reached)), so a change the
+  registry applied is never unrecorded.
+- **What it does.** It reaches every joined server, this one included. Each server decides what a suspension does there (the policy of S9: `block`
+  refuses a new sign-in and ends no session; `ignore` does nothing). **An admin of a server set to `ignore` should know the person can still sign in
+  there.** A suspension deletes nothing, here or anywhere, and is reversible.
+- **Lifting.** A server lifts only its own suspension. While another server's, or the operator's, still stands, `unsuspendIdentity` answers
+  `state: suspended` and the local flag stays. Only this server or Amalit can lift a suspension this server set.
+- **The local flag has one writer.** `suspendFromHere.ts` never writes `users.registry_suspended_at`. After the call it pulls the feed from the
+  cursor and S9's `applyChanges` writes the flag in the feed's order; if the pull fails, the registry's push does it a moment later. (A write from the
+  answer would go around the order: an unsuspend answered `active` followed by another server's suspension would be wiped for good.) The answer's
+  `state` is the registry's, the flag follows.
+- **Failures.** The registry down: `REGISTRY_UNAVAILABLE` and nothing changed locally (the attempt is still recorded, as `unknown`: the registry may have applied it before the answer was lost). The registry's limit of 60 suspends an hour per
+  server: `REGISTRY_RATE_LIMITED` ("try again later"; `callRegistry(fn, { keep: [...] })` lets `NOT_PERMITTED`, `IDENTITY_UNKNOWN` and `RATE_LIMITED` through
+  instead of folding the last into `REGISTRY_UNAVAILABLE`). `IDENTITY_UNKNOWN` for a local user means this server's data and the registry's disagree: it is an internal error, logged
+  as `fed.suspend.identity_unknown` (no id), and nothing is cleared. An island: `ISLAND`, no outbound call.
+- **Read side.** `User.registrySuspended: Boolean` says whether the identity is suspended in the network, from the feed. It does not say who suspended
+  it. It answers the person themselves and a platform admin; for everyone else (an impersonation included) it is `null`, not an error.

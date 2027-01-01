@@ -1334,7 +1334,14 @@ export const PRIVATE_QUESTION_LOG_LOC = 'questions';
 const privateUnavailable = () => questionError('QUESTION_PRIVATE_UNAVAILABLE', 'This member\'s personal memory in the App cannot hold a private question now; ask in the App\'s shared log, or ask them to set it up.');
 const privateEncrypted = () => questionError('QUESTION_LOG_ENCRYPTED', 'This member\'s personal memory in the App is encrypted, and a question never lives in an encrypted memory (it is verified by re-rendering its plaintext): ask in the App\'s shared log.');
 
-/** #9642: the refusal of a private ask by a session of another App (#9074, SECOND F1). */
+/**
+ * #9642: the refusal `QUESTION_PRIVATE_ASKER_REFUSED` of a private ask by a caller that is no member of the App or worker acting for
+ * one. Every shape it answers (#9870, BLIND F4):
+ * - {@link refusePrivateAskerShape}, before anything is read: no signed-in user behind the request, an App key, a run, a connection
+ *   bound to several actors that named none (an ambiguous actor) and an Agent session (an agent with no worker);
+ * - `askPrivateQuestion`, once the shared log's App is known: a session of another App (#9074, SECOND F1).
+ * The text names the shapes a client can recognise and leaves out the ambiguous actor and the no-user case, which no honest client sends.
+ */
 const privateAskerRefused = () => questionError('QUESTION_PRIVATE_ASKER_REFUSED', 'Only a member of the App, or a worker acting for one, can ask a member privately: not an App key, a run, an Agent session or a session of another App.');
 
 /**
@@ -1391,8 +1398,16 @@ interface PrivateAsk {
   sharedMemoryId: string; memberId: string; appId: string;
 }
 
-/** The plan of the first question in a holding with no log yet: the log's own key, and its first code. */
-const FIRST_PRIVATE_PLAN: EntryPlan = { keys: [PRIVATE_QUESTION_LOG_LOC], candidate: questionLoc(PRIVATE_QUESTION_LOG_LOC, questionCode(DEFAULT_QUESTION_PREFIX, 1)) };
+/**
+ * The plan of the first question in a holding with no log yet: the log's own key, and its first code. FROZEN, one object for every
+ * call (#9870, BLIND F3): it depends on nothing of the ask (the log's loc and the default prefix are constants), and the entry
+ * helpers only read a plan (`withQuestionEntry` maps its keys, `writePrivateAsk` reads its candidate), so sharing it cannot leak one
+ * ask's state into another; the freeze makes a later write to it throw instead of changing every first ask.
+ */
+const FIRST_PRIVATE_PLAN: EntryPlan = Object.freeze({
+  keys: Object.freeze([PRIVATE_QUESTION_LOG_LOC]),
+  candidate: questionLoc(PRIVATE_QUESTION_LOG_LOC, questionCode(DEFAULT_QUESTION_PREFIX, 1)),
+});
 
 /**
  * #9642 (part B of #9576; QAQA, QAQV a, QAQW a): ask ONE member of the App privately. The question goes into the log at

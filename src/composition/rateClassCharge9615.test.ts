@@ -319,6 +319,7 @@ describe('#9615 count-only (acceptances 4 and 5)', () => {
     const memory = await startRateMemoryCounting(db, { settings: onlyFlushNow() });
     try {
       await db.rateLimitPolicy.update({ where: { fieldClass: 'OTHER_READS' }, data: { principalLimit: 1, keyLimit: 1, ipLimit: 1, enforcementMode: 'ENFORCING' } });
+      expect(memory.counter.modeOf('OTHER_READS'), 'memory has not read ENFORCING yet').toBe('LOG_ONLY');
       for (let i = 0; i < 3; i += 1) expect((await post('{ me { id } }')).errors, `call ${i + 1}`).toBeUndefined();
       expect(await db.rateLimitBucket.count(), 'no row before the write of memory').toBe(0);
       await memory.flushNow();
