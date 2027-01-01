@@ -29,7 +29,12 @@ export class AccountSuspended extends GraphQLError {
  * would let a suspended person sign in again through the other. With `ignore` a suspension blocks no sign-in, so it blocks no merge; on an
  * island the column is never set. Reads the two rows the caller already holds: no query and no registry call.
  */
-export function mergeBlockedBySuspension(source: { registrySuspendedAt: Date | null }, target: { registrySuspendedAt: Date | null }): boolean {
+export function mergeBlockedBySuspension(
+  source: { registrySuspendedAt: Date | null; localSuspendedAt: Date | null },
+  target: { registrySuspendedAt: Date | null; localSuspendedAt: Date | null },
+): boolean {
+  // amalit-server#9738: this server's own suspension refuses a merge everywhere, for the same reason as the registry's.
+  if (source.localSuspendedAt != null || target.localSuspendedAt != null) return true;
   if (authNeeds.use('registryMode')() === 'island') return false;
   if (registrySuspensionPolicy() === 'ignore') return false;
   return source.registrySuspendedAt != null || target.registrySuspendedAt != null;
@@ -47,9 +52,11 @@ export function resetSignInGateLogForTests(): void {
  * An account that is not flagged signs in as usual; while the feed is silent, one line a minute says the check was skipped (no identity id).
  */
 export async function assertMayStartSignIn(db: PrismaClient | Prisma.TransactionClient, userId: string): Promise<void> {
+  const row = await db.user.findUnique({ where: { id: userId }, select: { registrySuspendedAt: true, localSuspendedAt: true } });
+  // amalit-server#9738: this server's own suspension refuses a new sign-in everywhere, also on an island and under `ignore`.
+  if (row?.localSuspendedAt) throw new AccountSuspended();
   if (authNeeds.use('registryMode')() === 'island') return;
   if (registrySuspensionPolicy() === 'ignore') return;
-  const row = await db.user.findUnique({ where: { id: userId }, select: { registrySuspendedAt: true } });
   if (row?.registrySuspendedAt) throw new AccountSuspended();
   if (await authNeeds.use('registryFeedSilent')(db)) {
     const now = Date.now();

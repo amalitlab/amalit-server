@@ -5,6 +5,7 @@
  *
  * These functions do not decide WHO is asking: a door calls them only for the signed-in person acting as themselves.
  */
+import { isSuspendedHere } from '../registry/credentialSuspension.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -32,7 +33,9 @@ const refused = (reason: SignInLinkRefusal): SignInLinkResult => ({ refused: rea
 async function lockedUser(tx: Prisma.TransactionClient, userId: string) {
   await lockAuthorityAnchors(tx, [{ kind: 'user', id: userId }], 'exclusive');
   await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
-  return tx.user.findFirst({ where: { id: userId, deletedAt: null } });
+  const user = await tx.user.findFirst({ where: { id: userId, deletedAt: null } });
+  // amalit-server#9738: a person suspended here (or by the registry, where that blocks) changes no sign-in of theirs.
+  return isSuspendedHere(user) ? null : user;
 }
 
 const sha256Hex = (v: string) => createHash('sha256').update(v).digest('hex');

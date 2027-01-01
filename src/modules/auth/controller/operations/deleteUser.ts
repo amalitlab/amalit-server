@@ -409,6 +409,7 @@ async function runDeletionTxn(
           policy: Prisma.DbNull,
           identityId: null,
           registrySuspendedAt: null,
+          localSuspendedAt: null,
           emailCodeVerifiedAt: null,
           // releasePrincipal tombstones the pool row but leaves detaching to
           // the caller — clear the FK so the scrubbed user no longer points

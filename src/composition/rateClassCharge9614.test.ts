@@ -19,7 +19,8 @@ import { resolvers } from './api/graphql/schema/resolvers.js';
 import { RATE_CLASS_TABLE, TIMER_CALLED, rateKey } from './rateClassTable.js';
 import { chargeToolClass, withRootFieldClassCharge } from './rateClassCharge.js';
 
-const MUTATIONS = `endUserAccess emailCategorizeMessage emailDeleteMessage emailFlagMessage emailMarkRead emailSaveDraft emailUpdateDraft
+// amalit-server#9738 adds suspendUserHere and liftUserSuspensionHere, charged as endUserAccess is (419 + 2).
+const MUTATIONS = `endUserAccess suspendUserHere liftUserSuspensionHere emailCategorizeMessage emailDeleteMessage emailFlagMessage emailMarkRead emailSaveDraft emailUpdateDraft
 exchangeMoveMessage processChatResponse runTask sendChatMessage startChat triggerAppRun
 applyMemoryConfigTemplateToMemories approveMemoryNodes cloneMemory correctUsageCosts deleteMemory encryptMemory
 extractParentNodeToMemory mergeMemories purgeDeletedAgents renumberSpec replaceSubtree retryFailedEmbeddings
@@ -140,7 +141,7 @@ const message = 'mutation { createTeamChatMessage(appRef:"missing", body:"x") { 
 
 describe('#9614 the table (acceptance 1)', () => {
   it('every field and tool of the issue is charged as WRITES, count-only, and no other row of the class is', () => {
-    expect(ROWS).toHaveLength(419);
+    expect(ROWS).toHaveLength(421);
     for (const k of ROWS) expect(RATE_CLASS_TABLE.get(k), k).toEqual({ status: 'charged', fieldClass: 'WRITES', countOnly: true });
     const charged = [...RATE_CLASS_TABLE].filter(([, r]) => r.status === 'charged' && r.fieldClass === 'WRITES').map(([k]) => k);
     expect(charged.sort()).toEqual([...WRITES_ROWS].sort());
