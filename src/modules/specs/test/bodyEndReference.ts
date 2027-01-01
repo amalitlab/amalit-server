@@ -1059,6 +1059,19 @@ let itemEndsOnCut = false;
 /** #7593 — set while the closer found with {@link itemContinuationFences} is checked to be a fixed point of a second pass. */
 let verifyingStable = false;
 
+/**
+ * #9916 (PR #9965, LOCAL seat): what starts an HTML block in marked (its `html` block rule, types 1 to 7, spaces only before it). Marked's type 7 refuses any
+ * name that starts with `script`, `pre`, `style` or `textarea` (`</pre>`, `<prex>`: paragraph text to marked, a block to CommonMark), and its type 6 list is its
+ * own (it has `meta`) and wants a space, `>`, `/>` or the line end after the name.
+ */
+const MARKED_HTML_START = '<(?:script|pre|style|textarea)[\\s>]|<!--|<\\?|<![a-z]|<!\\[CDATA\\[' +
+  '|</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?: +|/?>|$)' +
+  '|<(?!script|pre|style|textarea)[a-z][\\w-]*(?: +[a-z:_][\\w.:-]*(?: *= *"[^"]*"| *= *\'[^\']*\'| *= *[^\\s"\'=<>`]+)?)*? */?>[ \\t]*$' +
+  '|</(?!script|pre|style|textarea)[a-z][\\w-]*\\s*>[ \\t]*$';
+const MARKED_HTML_START_LINE = new RegExp(`^ {0,3}(?:${MARKED_HTML_START})`, 'i');
+/** #9916: a line that starts with `<` (at most three spaces in) and starts no HTML block in marked. Global, for {@link Lookups.match}. */
+const MARKED_TEXT_TAG_LINE = new RegExp(`^ {0,3}(?!(?:${MARKED_HTML_START}))<`, 'gim');
+
 /** The index of the `<` that opens the first unterminated construct at or after `from`, or -1, as `model` reads the text. */
 function firstUnterminated(text: string, from: number, model: ReaderModel = 'commonmark', itemEndCloses = false): number {
   scansRun += 1;
@@ -1081,13 +1094,27 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   // return, at most one `-` line (this one), nothing above it that starts a tag (`firstLtAt`) and no paragraph line indented four or more right above it (marked refuses the heading there, #9701).
   // Elsewhere the walk's reading of what follows the underline is not the readers', and the old reading's closer is what kept marked's fence closed. #9916: a bare `-` (nothing after it) is
   // read so too, over an indented line as well (marked takes it for an empty item, and the tag after it starts a block), and a `--` under a paragraph line that is not indented is an
-  // underline although a line above that one is (marked's heading starts after the indented line). Each condition has a row in unterminatedHtml9873.test.ts or unterminatedHtml9916.test.ts that fails without it.
+  // underline although a line above that one is (marked's heading starts after the indented line); both only where marked reads the lines after it as the walk does (`markedBlockAfter`). Each condition has a row in unterminatedHtml9873.test.ts or unterminatedHtml9916.test.ts that fails without it.
   let plainText: boolean | undefined; // read once, and only where a `--` line is reached
   const plainForUnderline = (): boolean => (plainText ??= !/^ {0,3}>/m.test(text) && !/^ {0,3}(?:(?:[*+]|\d{1,9}[.)])(?:[ \t]|$)|-[ \t]+\S)/m.test(text) &&
     (text.match(/^ {0,3}-+[ \t]*$/gm)?.length ?? 0) <= 1 && !/^ {0,3}\[[^\]]*\]:/m.test(text) && !/\r(?!\n)/.test(text));
   let firstLtAt: number | undefined;
   // #9916: the readings #9916 adds hold only in a text with no form feed (marked reads no tag with one in it, where CommonMark does).
   let noFormFeed: boolean | undefined;
+  // #9916 (PR #9965, LOCAL seat): the readings #9916 adds drop main's closer only where marked reads the lines after the `-` line as the walk does. No line
+  // from there on may start with `<` and start no HTML block in marked ({@link MARKED_TEXT_TAG_LINE}): a `</pre>` or `<prex>` line is a block to CommonMark
+  // (and to the walk) but paragraph text to marked, and the fence after it opens. Under a paragraph holding an indented line a bare `-` is an empty item to
+  // marked, so there the next line must also start such a block, left of the item's content column (two past the `-`): a line indented to it, or a text line, is the item's.
+  const markedBlockAfter = (dashLine: string, lineEnd: number): boolean => {
+    if (lineEnd >= n) return false;
+    if (paraIndented && dashLine.trim() === '-') {
+      const e = text.indexOf('\n', lineEnd + 1);
+      const next = text.slice(lineEnd + 1, e === -1 ? n : e).replace(/\r$/, '');
+      if (!MARKED_HTML_START_LINE.test(next) || /^ */.exec(next)![0].length >= /^ */.exec(dashLine)![0].length + 2) return false;
+    }
+    MARKED_TEXT_TAG_LINE.lastIndex = 0;
+    return !MARKED_TEXT_TAG_LINE.test(text.slice(lineEnd));
+  };
   let fence: OpenFence | null = null;
   let fenceContainers: Container[] = [];
   // #9512 — the content column of the list item the item reading (#7593) placed the open fence in, or -1.
@@ -1524,7 +1551,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
           return depth === listDepth && lineCols >= listCol;
         };
         const prevKindBefore: LineKind = prev;
-        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove()) || (/^ {0,3}(?:--+ *|-)$/.test(innerNoCr) && plainForUnderline() && ((firstLtAt ??= text.indexOf('<')) === -1 || firstLtAt >= i) && ((!paraIndented && innerNoCr.trim() !== '-') || (noFormFeed ??= !text.includes('\f'))) && (!paraIndented || !paraLastIndented || innerNoCr.trim() === '-') && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/.test(inner)
+        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove()) || (/^ {0,3}(?:--+ *|-)$/.test(innerNoCr) && plainForUnderline() && ((firstLtAt ??= text.indexOf('<')) === -1 || firstLtAt >= i) && ((!paraIndented && innerNoCr.trim() !== '-') || ((noFormFeed ??= !text.includes('\f')) && markedBlockAfter(innerNoCr, end))) && (!paraIndented || !paraLastIndented || innerNoCr.trim() === '-') && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/.test(inner)
           ? (prev === 'other' ? 'other' : 'marker')
           : prev === 'marker' && indent >= markerWidth + 4 ? 'marker' : 'other';
         if (prev === 'marker' && indent < 4) markerWidth = inner.trim().length + 1;
