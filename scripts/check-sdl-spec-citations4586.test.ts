@@ -9,7 +9,8 @@ import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
+import { SDL_PART_FILES } from './sdl-part-files.mjs';
 import {
   SPECS_MEMORY,
   escapeAnnotationData,
@@ -99,8 +100,9 @@ describe('#4586 — range tails', () => {
 function sandbox(files: { snapshot?: string | null; baseline?: string | null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sdl4586-'));
   mkdirSync(join(dir, 'scripts'));
-  mkdirSync(join(dir, 'src/api/graphql/schema'), { recursive: true });
-  for (const f of ['check-sdl-spec-citations.mjs', 'refresh-sdl-spec-citation-snapshot.mjs']) {
+  mkdirSync(join(dir, 'src/composition/api/graphql/schema'), { recursive: true });
+  // #6153: the gate reads every part of the schema text from the list beside it, so the list and each part go with it.
+  for (const f of ['check-sdl-spec-citations.mjs', 'refresh-sdl-spec-citation-snapshot.mjs', 'sdl-part-files.mjs']) {
     copyFileSync(join(root, 'scripts', f), join(dir, 'scripts', f));
   }
   const put = (name: string, body: string | null | undefined, fallback: string) => {
@@ -109,7 +111,12 @@ function sandbox(files: { snapshot?: string | null; baseline?: string | null } =
   };
   put('sdl-spec-citations-snapshot.txt', files.snapshot, 'cor:agt:130:04\n');
   put('sdl-spec-citations-baseline.txt', files.baseline, '');
-  writeFileSync(join(dir, 'src/api/graphql/schema/typeDefs.ts'), '// clean\n');
+  writeFileSync(join(dir, 'src/composition/api/graphql/schema/typeDefs.ts'), '// clean\n');
+  for (const part of SDL_PART_FILES) {
+    if (part === 'src/composition/api/graphql/schema/typeDefs.ts') continue;
+    mkdirSync(dirname(join(dir, part)), { recursive: true });
+    writeFileSync(join(dir, part), '// clean\n');
+  }
   const git = (...a: string[]) => {
     const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, encoding: 'utf8' });
     expect(r.status, `git ${a.join(' ')}: ${r.stderr}`).toBe(0);
@@ -160,7 +167,7 @@ describe('#4586 F6 — main() failure branches', () => {
   it('an unparseable range tail fails the gate', () => {
     const s = sandbox();
     try {
-      writeFileSync(join(s.dir, 'src/api/graphql/schema/typeDefs.ts'), `// ${P}cor:agt:130:04–:170\n`);
+      writeFileSync(join(s.dir, 'src/composition/api/graphql/schema/typeDefs.ts'), `// ${P}cor:agt:130:04–:170\n`);
       const r = check(s.dir);
       expect(r.status).toBe(1);
       expect(r.stderr).toContain('range tail');
@@ -170,11 +177,11 @@ describe('#4586 F6 — main() failure branches', () => {
 
 describe('#4586 F7/N1 — the refresh script\'s messages', () => {
   const list = [{ citation: 'cor:agt:130:04', updatedAt: '2026-11-05T00:00:00Z' }];
-  /** Put a stub `hadron` first on PATH; it prints the fixtures for `spec list` / `spec describe`. */
+  /** Put a stub `amalit` first on PATH; it prints the fixtures for `spec list` / `spec describe`. */
   function stub(dir: string) {
     const bin = join(dir, 'bin');
     mkdirSync(bin);
-    const f = join(bin, 'hadron');
+    const f = join(bin, 'amalit');
     writeFileSync(f, `#!/usr/bin/env node\nconst a = process.argv.slice(2);\nconsole.log(JSON.stringify(a[1] === 'list' ? ${JSON.stringify(list)} : { placeholders: [] }));\n`);
     chmodSync(f, 0o755);
     return bin;
@@ -207,21 +214,21 @@ describe('#4586 F7/N1 — the refresh script\'s messages', () => {
       expect(r.stderr).not.toContain('differs');
     } finally { s.done(); }
   });
-  it('--check on a missing snapshot says so even where the hadron CLI is absent', () => {
+  it('--check on a missing snapshot says so even where the amalit CLI is absent', () => {
     const s = sandbox({ snapshot: null });
     try {
       const r = run(s.dir, { ...process.env, PATH: '/nonexistent' }, '--check');
       expect(r.status).toBe(1);
       expect(r.stderr).toContain('missing');
-      expect(r.stderr).not.toContain('`hadron` CLI');
+      expect(r.stderr).not.toContain('`amalit` CLI');
     } finally { s.done(); }
   });
-  it('a missing hadron binary gets its own message, not a stack trace', () => {
+  it('a missing amalit binary gets its own message, not a stack trace', () => {
     const s = sandbox();
     try {
       const r = run(s.dir, { ...process.env, PATH: '/nonexistent' }, '--check');
       expect(r.status).toBe(1);
-      expect(r.stderr).toContain('`hadron` CLI');
+      expect(r.stderr).toContain('`amalit` CLI');
       expect(r.stderr).not.toMatch(/\n\s+at /);
     } finally { s.done(); }
   });

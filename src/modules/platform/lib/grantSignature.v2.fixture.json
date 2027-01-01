@@ -1,0 +1,35 @@
+{
+  "tag": "amalit-grant-signature-v2",
+  "cases": [
+    {
+      "name": "worked-example-zero-nonce",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "termsHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "attempt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "payloadUtf8": "amalit-grant-signature-v2\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash 0000000000000000000000000000000000000000000000000000000000000000\nrequest Q2hhbGxlbmdlUmVxdWVzdA\nattempt AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
+      "challengeHex": "e278bab8971b5765c8dc920c946126d9dffcff31134f064f7f9676e7565febad"
+    },
+    {
+      "name": "worked-example-ff-nonce",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "termsHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "attempt": "__________________________________________8",
+      "payloadUtf8": "amalit-grant-signature-v2\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash 0000000000000000000000000000000000000000000000000000000000000000\nrequest Q2hhbGxlbmdlUmVxdWVzdA\nattempt __________________________________________8\n",
+      "challengeHex": "cc4b57c125b11672afc05fdcbbee84439f61a6494f5108e3aba8f641b705f172"
+    },
+    {
+      "name": "version-7",
+      "grantId": "01a10408afb6716c80d6944e8845467b",
+      "recordVersion": 7,
+      "termsHash": "7391e20fe5092d1ebd324f6025b5f77610cae6fd16eb61677b0ed6e7186f46f3",
+      "requestId": "AAAAAAAAAAAAAAAAAAA-_w",
+      "attempt": "4OHi4-Tl5ufo6err7O3u7_Dx8vP09fb3-Pn6-_z9_v8",
+      "payloadUtf8": "amalit-grant-signature-v2\ngrant 01a10408afb6716c80d6944e8845467b\nversion 7\nterms-hash 7391e20fe5092d1ebd324f6025b5f77610cae6fd16eb61677b0ed6e7186f46f3\nrequest AAAAAAAAAAAAAAAAAAA-_w\nattempt 4OHi4-Tl5ufo6err7O3u7_Dx8vP09fb3-Pn6-_z9_v8\n",
+      "challengeHex": "26bf3e2d77a365e49d3a39f83eaf0156a8d580439555327fe8f4a7239d4afb6c"
+    }
+  ]
+}

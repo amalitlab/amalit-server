@@ -22,10 +22,10 @@ try {
   const out = await generateText({
     model,
     system: 'You are executing one step of an automation flow.',
-    prompt: 'Look up the node "triage:alerts" using the hadron_read_node tool, then reply with one sentence summarizing it.',
+    prompt: 'Look up the node "triage:alerts" using the amalit_read_node tool, then reply with one sentence summarizing it.',
     tools: {
-      hadron_read_node: tool({
-        description: 'Read a Hadron node by loc. Returns its content.',
+      amalit_read_node: tool({
+        description: 'Read an Amalit node by loc. Returns its content.',
         inputSchema: jsonSchema({ type: 'object', properties: { loc: { type: 'string' } }, required: ['loc'] }),
         execute: async ({ loc }) => {
           calls.push(loc);

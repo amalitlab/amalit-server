@@ -15,13 +15,13 @@ function server(all: unknown[]) {
   };
   return { run, seen };
 }
-const count = (all: unknown[]) => countOpenTasks(server(all).run, 'hadron', 'app1', 'w1');
+const count = (all: unknown[]) => countOpenTasks(server(all).run, 'amalit', 'app1', 'w1');
 
 describe('countOpenTasks (#2613)', () => {
   it('asks for the delivered worker in the wake App, PENDING and STARTED only', () => {
     const s = server(rows(1));
-    expect(countOpenTasks(s.run, 'hadron', 'app1', 'w1')).toBe(1);
-    expect(s.seen).toEqual([['hadron', 'api', OPEN_TASKS_QUERY, 'app1', 'w1', '0']]);
+    expect(countOpenTasks(s.run, 'amalit', 'app1', 'w1')).toBe(1);
+    expect(s.seen).toEqual([['amalit', 'api', OPEN_TASKS_QUERY, 'app1', 'w1', '0']]);
     expect(OPEN_TASKS_QUERY).toContain('status:[PENDING,STARTED]');
     expect(OPEN_TASKS_QUERY).toContain('assignee:{worker:$w}');
   });
@@ -44,7 +44,7 @@ describe('countOpenTasks (#2613)', () => {
     expect(count(rows(201))).toBe(201);
     expect(count(rows(401))).toBe(401);
     const s = server(rows(200));
-    countOpenTasks(s.run, 'hadron', 'app1', 'w1');
+    countOpenTasks(s.run, 'amalit', 'app1', 'w1');
     expect(s.seen.map((r) => r[5])).toEqual(['0', '200']);
   });
 
@@ -64,17 +64,17 @@ describe('countOpenTasks (#2613)', () => {
       w('', 1), w('not json'), w('{}'), w('{"data":{"agentTasks":null}}'), w('{"data":{"agentTasks":{}}}'),
       w('{"errors":[{"message":"x"}],"data":{"agentTasks":[]}}'), w('{"error":{"code":"x"}}'),
       () => { throw new Error('spawn'); },
-    ]) expect(countOpenTasks(run, 'hadron', 'app1', 'w1')).toBeNull();
+    ]) expect(countOpenTasks(run, 'amalit', 'app1', 'w1')).toBeNull();
     // A later page failing after a full first page is also unknown.
     let n = 0;
     const second = () => (++n === 1 ? { code: 0, stdout: JSON.stringify({ data: { agentTasks: rows(200) } }) } : { code: 1, stdout: '' });
-    expect(countOpenTasks(second, 'hadron', 'app1', 'w1')).toBeNull();
+    expect(countOpenTasks(second, 'amalit', 'app1', 'w1')).toBeNull();
   });
 
   it('an unbound worker or unresolved App reads nothing', () => {
     const s = server(rows(3));
-    expect(countOpenTasks(s.run, 'hadron', '', 'w1')).toBeNull();
-    expect(countOpenTasks(s.run, 'hadron', 'app1', '')).toBeNull();
+    expect(countOpenTasks(s.run, 'amalit', '', 'w1')).toBeNull();
+    expect(countOpenTasks(s.run, 'amalit', 'app1', '')).toBeNull();
     expect(s.seen).toEqual([]);
   });
 });
@@ -88,49 +88,49 @@ describe('the count is time-bounded (#2613 LOCAL P2-2)', () => {
       t += 2_000; // every page takes two seconds
       return { code: 0, stdout: JSON.stringify({ data: { agentTasks: rows(200) } }) };
     };
-    expect(countOpenTasks(run, 'hadron', 'app1', 'w1', 5_000, () => t)).toBeNull();
+    expect(countOpenTasks(run, 'amalit', 'app1', 'w1', 5_000, () => t)).toBeNull();
     expect(seen).toEqual([5_000, 3_000, 1_000]); // a fourth page is never asked for
   });
 
   it('a call that finishes inside the budget still counts', () => {
     let t = 0;
     const run = () => { t += 100; return { code: 0, stdout: JSON.stringify({ data: { agentTasks: rows(2) } }) }; };
-    expect(countOpenTasks(run, 'hadron', 'app1', 'w1', 5_000, () => t)).toBe(2);
+    expect(countOpenTasks(run, 'amalit', 'app1', 'w1', 5_000, () => t)).toBe(2);
   });
 
   it('a late answer is unknown even when it is the short final page', () => {
     let t = 0;
     const run = () => { t += 6_000; return { code: 0, stdout: JSON.stringify({ data: { agentTasks: rows(1) } }) }; };
-    expect(countOpenTasks(run, 'hadron', 'app1', 'w1', 5_000, () => t)).toBeNull();
+    expect(countOpenTasks(run, 'amalit', 'app1', 'w1', 5_000, () => t)).toBeNull();
   });
 
   it("never outlives the caller's own deadline: a read 2 ms before the pass ends is unknown, not a fresh 5 s", () => {
     let t = 1_000;
     const seen: Array<number | undefined> = [];
     const run = (_a: string[], timeoutMs?: number) => { seen.push(timeoutMs); t += 5; return { code: 0, stdout: JSON.stringify({ data: { agentTasks: rows(1) } }) }; };
-    expect(countOpenTasks(run, 'hadron', 'app1', 'w1', 5_000, () => t, 1_002)).toBeNull();
+    expect(countOpenTasks(run, 'amalit', 'app1', 'w1', 5_000, () => t, 1_002)).toBeNull();
     expect(seen).toEqual([2]); // handed the 2 ms the pass had left, not 5 s
     t = 1_000;
-    expect(countOpenTasks(() => { t += 1; return { code: 0, stdout: JSON.stringify({ data: { agentTasks: rows(1) } }) }; }, 'hadron', 'app1', 'w1', 5_000, () => t, 1_500)).toBe(1);
+    expect(countOpenTasks(() => { t += 1; return { code: 0, stdout: JSON.stringify({ data: { agentTasks: rows(1) } }) }; }, 'amalit', 'app1', 'w1', 5_000, () => t, 1_500)).toBe(1);
   });
 
   it('a zero budget reads nothing', () => {
     const s = server(rows(3));
-    expect(countOpenTasks(s.run, 'hadron', 'app1', 'w1', 0)).toBeNull();
+    expect(countOpenTasks(s.run, 'amalit', 'app1', 'w1', 0)).toBeNull();
     expect(s.seen).toEqual([]);
   });
 });
 
 describe('openTaskLine (#2613)', () => {
-  const line = (all: unknown[]) => openTaskLine(server(all).run, 'hadron', 'app1', 'w1');
+  const line = (all: unknown[]) => openTaskLine(server(all).run, 'amalit', 'app1', 'w1');
   it('names the count and the command, singular and plural', () => {
-    expect(line(rows(1))).toBe(' You have 1 open task (as read when this was sent); run `hadron team task mine`.');
-    expect(line(rows(3))).toBe(' You have 3 open tasks (as read when this was sent); run `hadron team task mine`.');
+    expect(line(rows(1))).toBe(' You have 1 open task (as read when this was sent); run `amalit team task mine`.');
+    expect(line(rows(3))).toBe(' You have 3 open tasks (as read when this was sent); run `amalit team task mine`.');
   });
   it('is empty for zero and for unknown', () => {
     expect(line([])).toBe('');
     expect(line([row('a', 'w2')])).toBe('');
-    expect(openTaskLine(() => ({ code: 1, stdout: '' }), 'hadron', 'app1', 'w1')).toBe('');
+    expect(openTaskLine(() => ({ code: 1, stdout: '' }), 'amalit', 'app1', 'w1')).toBe('');
   });
 });
 
@@ -138,7 +138,7 @@ describe('the failure diagnostic (#2630)', () => {
   const SECRET = 'hdr_app_SECRETKEY-123 AT0.77 Fix the payroll bug';
   const reasons = (run: (argv: string[], t?: number) => { code: number; stdout: string }, extra: { budget?: number; now?: () => number } = {}) => {
     const seen: string[] = [];
-    const n = countOpenTasks(run, 'hadron', 'app1', 'w1', extra.budget, extra.now, undefined, (r) => seen.push(r));
+    const n = countOpenTasks(run, 'amalit', 'app1', 'w1', extra.budget, extra.now, undefined, (r) => seen.push(r));
     return { n, seen };
   };
   const ok = (stdout: string, code = 0) => () => ({ code, stdout });
@@ -161,7 +161,7 @@ describe('the failure diagnostic (#2630)', () => {
     expect(reasons(server(rows(2)).run)).toEqual({ n: 2, seen: [] });
     expect(reasons(server([]).run)).toEqual({ n: 0, seen: [] });
     const seen: string[] = [];
-    expect(countOpenTasks(server(rows(1)).run, 'hadron', '', 'w1', undefined, undefined, undefined, (r) => seen.push(r))).toBeNull();
+    expect(countOpenTasks(server(rows(1)).run, 'amalit', '', 'w1', undefined, undefined, undefined, (r) => seen.push(r))).toBeNull();
     expect(seen).toEqual([]);
   });
 
@@ -170,8 +170,8 @@ describe('the failure diagnostic (#2630)', () => {
       const runs: string[][] = [];
       const diag: string[] = [];
       const run = (argv: string[]) => { runs.push(argv); return { code: 0, stdout: JSON.stringify({ data: { agentTasks: rows(2) } }) }; };
-      expect(countOpenTasks(run, 'hadron', app, w, undefined, undefined, undefined, (r) => diag.push(r))).toBeNull();
-      expect(openTaskLine(run, 'hadron', app, w, undefined, undefined, undefined, (r) => diag.push(r))).toBe('');
+      expect(countOpenTasks(run, 'amalit', app, w, undefined, undefined, undefined, (r) => diag.push(r))).toBeNull();
+      expect(openTaskLine(run, 'amalit', app, w, undefined, undefined, undefined, (r) => diag.push(r))).toBe('');
       expect(runs).toEqual([]);
       expect(diag).toEqual([]);
     }
@@ -180,14 +180,14 @@ describe('the failure diagnostic (#2630)', () => {
   it('the reason is the only thing handed over: no stdout, stderr, argv, id or message reaches it', () => {
     const calls: unknown[][] = [];
     const run = () => ({ code: 1, stdout: JSON.stringify({ errors: [{ message: SECRET }] }), stderr: SECRET });
-    countOpenTasks(run, 'hadron', 'app1', 'w1', undefined, undefined, undefined, (...a) => calls.push(a));
+    countOpenTasks(run, 'amalit', 'app1', 'w1', undefined, undefined, undefined, (...a) => calls.push(a));
     expect(calls).toEqual([['refused']]);
     expect(JSON.stringify(calls)).not.toContain('SECRET');
   });
 
   it('a throwing diagnostic never changes the answer or the wake, and the line stays empty', () => {
     const boom = () => { throw new Error('log down'); };
-    expect(countOpenTasks(ok('', 1), 'hadron', 'app1', 'w1', undefined, undefined, undefined, boom)).toBeNull();
-    expect(openTaskLine(ok('', 1), 'hadron', 'app1', 'w1', undefined, undefined, undefined, boom)).toBe('');
+    expect(countOpenTasks(ok('', 1), 'amalit', 'app1', 'w1', undefined, undefined, undefined, boom)).toBeNull();
+    expect(openTaskLine(ok('', 1), 'amalit', 'app1', 'w1', undefined, undefined, undefined, boom)).toBe('');
   });
 });

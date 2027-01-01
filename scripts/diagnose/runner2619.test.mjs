@@ -1,6 +1,7 @@
 // Real run.sh, synthetic boundary adapters. No real Git worktree, container or database is created.
 import {test,expect} from 'vitest';
-import {spawn,spawnSync} from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { boundedSpawnSync } from './boundedRun.mjs';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -45,7 +46,7 @@ esac\n`,{mode:0o755});
  writeFileSync(join(dir,'health.mjs'),"globalThis.fetch=async()=>{if(process.env.MODE==='dead')throw new Error('synthetic');return {ok:process.env.MODE!=='unhealthy'};};\n");
  const env={...process.env,FIXTURE:dir,MODE:mode,PATH:bin+':'+process.env.PATH,TMPDIR:dir,XDG_STATE_HOME:join(dir,'state'),DIAG_OUT:join(dir,'samples'),DIAG_IDLE_S:'0.01',DIAG_SETTLE_S:'0.01',E2E_BACKEND:'incus'};
  const args=[join(here,'run.sh'),'fixture','41001','41002','idle','1'];
- return {dir,env,args,run:()=>spawnSync('bash',args,{env,encoding:'utf8',timeout:10_000}),clean:()=>rmSync(dir,{recursive:true,force:true})};
+ return {dir,env,args,run:()=>boundedSpawnSync('bash',args,{env,timeout:10_000}),clean:()=>rmSync(dir,{recursive:true,force:true})};
 }
 test.each(['abort','dead','unhealthy'])('real runner refuses %s during idle tail and tears down its stack',mode=>{
  const f=fixture(mode);try{const r=f.run();expect(r.status,r.stderr).not.toBe(0);expect(readFileSync(join(f.dir,'down'),'utf8')).toBe('down\n');}finally{f.clean();}
@@ -72,7 +73,7 @@ test('two actual same-name runners: second refuses while first retains stack own
 test('invalid name is refused before reservation paths or backend inspection',()=>{
  const f=fixture('success');try{
   const args=[...f.args];args[1]='../escape';
-  const r=spawnSync('bash',args,{env:f.env,encoding:'utf8'});
+  const r=boundedSpawnSync('bash',args,{env:f.env});
   expect(r.status).toBe(2);expect(existsSync(join(f.dir,'state'))).toBe(false);
  }finally{f.clean();}
 });

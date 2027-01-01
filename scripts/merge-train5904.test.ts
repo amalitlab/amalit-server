@@ -18,8 +18,20 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error — plain .mjs script, no type declarations by design
 import * as train from './merge-train.mjs';
+// @ts-expect-error — plain .mjs script, no type declarations by design
+import { establishBoundary } from './merge-train-test.mjs';
+/** #5976 item 4: these pins test the runner, not the execution boundary, so each command runs as given. */
+const passThrough = (command: string, args: string[]) => [command, args];
+/** The test database URL a boundary checked (#8083 item 5: runBuiltSuite never falls back to the environment). */
+const CHECKED_DB = 'postgresql://t@localhost:5432/hadron_test';
+const openBoundary = () => ({ ok: true, isolate: passThrough, databaseUrl: CHECKED_DB });
 
-const REPO = 'hadron-memory/hadron-server';
+const REPO = 'amalitlab/hadron-server';
+
+// Every case builds a fixture (a bare origin, a seed, PR branches, a clone) through dozens of `git` subprocesses, so its
+// cost is process latency, not the behaviour under test. The 5 s default failed on a slow runner (#6514); a 150 ms delay
+// per `git` call passes under this limit. Cases that need more still pass their own.
+vi.setConfig({ testTimeout: 120_000 });
 
 const GIT_ENV: Record<string, string> = {
   GIT_AUTHOR_NAME: 'Merge Train Test', GIT_AUTHOR_EMAIL: 'train@example.invalid',
@@ -99,6 +111,8 @@ function runner(fx: Fixture, opts: { ghFails?: number[]; ghHead?: Record<number,
       if (opts.ghFails?.includes(n)) return { code: 1, stdout: '', stderr: 'HTTP 404' };
       return { code: 0, stdout: JSON.stringify({ label: `hadron-memory:topic/pr-${n}`, head: opts.ghHead?.[n] ?? fx.heads[n] ?? null }), stderr: '' };
     }
+    // #6208: the fixture's origin is a local bare repo; the origin URL check is pinned in merge-train6208.test.ts.
+    if (cmd === 'git' && args[2] === 'remote' && args[3] === 'get-url') return { code: 0, stdout: `https://github.com/${REPO}.git\n`, stderr: '' };
     return train.spawnRunner(cmd, args);
   };
   return { run, calls };
@@ -366,17 +380,17 @@ describe('#5904 default readiness path', () => {
             : ok({ draft: false, head: fx.heads[1], ref: 'pr-1', state: 'clean', prState: 'open' });
         }
       }
-      if (cmd === 'hadron' && args[1] === 'task' && args[2] === 'list') {
+      if (cmd === 'amalit' && args[1] === 'task' && args[2] === 'list') {
         const tasks = args.includes('--parent')
           ? [{ id: 'c', handle: 'C', parentTaskId: 'b', status: 'STARTED', assignee: {id:'owner'}, properties:{} }]
-          : [{ id:'b', handle:'B', parentTaskId:'root', properties:{} }, { id:'m', handle:'M', parentTaskId:'c', status:'PENDING', createdBy:{id:'owner'}, assignee:{name:'test'}, properties:{} }];
+          : [{ id:'b', handle:'B', parentTaskId:'root', status:'STARTED', properties:{} }, { id:'m', handle:'M', parentTaskId:'c', status:'PENDING', createdBy:{id:'owner'}, assignee:{name:'test'}, properties:{} }];
         return ok({ tasks, hasMore:false });
       }
-      if (cmd === 'hadron' && args[1] === 'events') {
+      if (cmd === 'amalit' && args[1] === 'events') {
         const type = args[args.indexOf('--type') + 1];
         return ok({events: type === 'pr.frozen' ? (args[args.indexOf('--task') + 1] === 'b' ? [{payload:{head:fx.heads[1], pullRequest:url}}] : []) : [{type:'pr.ready',payload:{head:fx.heads[1]}}], hasMore:false});
       }
-      if (cmd === 'hadron' && args[1] === 'pr') return ok({ready:allowed, slots:[]});
+      if (cmd === 'amalit' && args[1] === 'pr') return ok({ready:allowed, slots:[]});
       throw new Error(`unexpected command ${cmd} ${args.join(' ')}`);
     };
     const options = {repo:REPO, repoDir:fx.clone, tmpdir:fx.tmp, prs:[train.parsePrSpec('1')], operator:'test'};
@@ -536,10 +550,11 @@ describe('#5905 built-worktree test handoff', () => {
     const trainApi = { ...train, spawnRunner: r.run };
     const runnerStub = vi.fn(async (_command: string, _args: string[], opts: {cwd:string; report?:string}) => ({
       code: 0,
+      unhandledReport: opts.report ? '{"version":1,"unhandledErrors":0}' : undefined,
       report: opts.report ? JSON.stringify({ numTotalTests: 1, numFailedTests: 0, numFailedTestSuites: 0, testResults: [{ name: `${opts.cwd}/a.test.ts`, status: 'passed' }] }) : undefined,
     }));
     const output = vi.fn(), errors = vi.fn();
-    expect(await testCommand({ worktree: built.worktree, tmpdir: fx.tmp, train: trainApi, commandRunner: runnerStub, out: output, err: errors })).toBe(0);
+    expect(await testCommand({ boundary: openBoundary, worktree: built.worktree, tmpdir: fx.tmp, train: trainApi, commandRunner: runnerStub, out: output, err: errors })).toBe(0);
     const gitDir = git(built.worktree, 'rev-parse', '--absolute-git-dir');
     const result = JSON.parse(readFileSync(join(gitDir, 'merge-train-test.json'), 'utf8'));
     expect(result).toMatchObject({ batchHead: built.head, baseMain: fx.base, historical: true, diagnostic: false, suite: 'PASS' });
@@ -549,12 +564,17 @@ describe('#5905 built-worktree test handoff', () => {
 });
 
 describe('#5905 real test CLI with stub executables', () => {
-  it('dispatches the test command and writes a non-pushable historical result', () => {
+  // #5976 item 4 restated this test: the batch's commands run only inside the execution boundary, so a stub on the
+  // operator's PATH never stands in for them, and no CLI run here can PASS (the in-process test above pins PASS). Where the
+  // boundary holds, the sandbox's own pnpm runs and fails on this fixture, which has no package.json; where it cannot be
+  // established, `test` refuses with the same reason this test's own probe gets. Either way the stub never runs.
+  it('dispatches the test command, never runs the operator\'s PATH stubs as the batch, and writes a non-pushable historical result', () => {
     const fx = fixture();
     const r = runner(fx);
     const built = train.build(r.run, { repo: REPO, repoDir: fx.clone, tmpdir: fx.tmp, base: fx.base, historical: true, prs: [{ number: 1, head: fx.heads[1] }] });
     const bin = join(root, 'bin'); mkdirSync(bin);
     writeFileSync(join(bin, 'pnpm'), `#!/bin/sh
+touch "$STUB_MARK"
 if [ "$1" = vitest ]; then
   shift
   while [ "$#" -gt 0 ]; do
@@ -562,20 +582,277 @@ if [ "$1" = vitest ]; then
     shift
   done
   printf '{"numTotalTests":1,"numFailedTests":0,"numFailedTestSuites":0,"testResults":[{"name":"%s/a.test.ts","status":"passed","assertionResults":[{"status":"passed","fullName":"a"}]}]}' "$PWD" > "$report"
+  printf '{"version":1,"unhandledErrors":0}' > "$AMALIT_TRAIN_UNHANDLED_FILE"
 fi
 exit 0
 `, { mode: 0o755 });
     writeFileSync(join(bin, 'tsc-slot'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     const script = join(process.cwd(), 'scripts/merge-train.mjs');
-    const child = spawnSync(process.execPath, [script, 'test', '--worktree', built.worktree, '--workers', '4'], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: fx.tmp } });
-    expect(child.status, child.stderr).toBe(0);
-    expect(JSON.parse(child.stdout)).toMatchObject({ suite: 'PASS', historical: true, diagnostic: false, batchHead: built.head, maxWorkers: 4 });
+    const mark = join(root, 'stub-ran');
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: fx.tmp, STUB_MARK: mark };
+    const child = spawnSync(process.execPath, [script, 'test', '--worktree', built.worktree, '--workers', '4'], { encoding: 'utf8', env });
+    expect(child.status, child.stderr).toBe(1);
+    expect(existsSync(mark)).toBe(false);
     const dir = git(built.worktree, 'rev-parse', '--absolute-git-dir');
-    expect(JSON.parse(child.stdout).resultFile).toBe(join(dir, 'merge-train-test.json'));
-    expect(JSON.parse(readFileSync(join(dir, 'merge-train-test.json'), 'utf8'))).toMatchObject({ suite: 'PASS', historical: true, diagnostic: false });
+    const recorded = JSON.parse(readFileSync(join(dir, 'merge-train-test.json'), 'utf8'));
+    expect(recorded).toMatchObject({ suite: 'ERROR', historical: true, diagnostic: false, batchHead: built.head });
+    const fence = establishBoundary({ worktree: built.worktree, runDir: mkdtempSync(join(fx.tmp, 'probe-')), from: env });
+    // Where it holds, slice C's scrubbed diagnostic follows the step's name.
+    if (fence.ok) expect(recorded.reason).toMatch(/^pnpm install failed(: |$)/);
+    else expect(recorded.reason).toBe(fence.reason);
     writeFileSync(join(dir, 'merge-train-build.json'), JSON.stringify({ ...built, head: 'f'.repeat(40) }));
-    const moved = spawnSync(process.execPath, [script, 'test', '--worktree', built.worktree, '--workers', '4'], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: fx.tmp } });
+    const moved = spawnSync(process.execPath, [script, 'test', '--worktree', built.worktree, '--workers', '4'], { encoding: 'utf8', env });
     expect(moved.status).toBe(1);
     expect(JSON.parse(readFileSync(join(dir, 'merge-train-test.json'), 'utf8'))).toMatchObject({ suite: 'ERROR', batchHead: 'f'.repeat(40) });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// #5958: scratch failures are cleaned up only when that is safe, failures name the worktree, and the merge-parent guard
+// is pinned. Each test wraps the real runner and fails ONE git call; the scratch dirs live under this file's `root`.
+// ---------------------------------------------------------------------------------------------------------------------
+
+type Run = (cmd: string, args: string[]) => { code: number; stdout: string; stderr: string };
+const gitArgs = (args: string[]) => (args[0] === '-C' ? args.slice(2) : args);
+const isGit = (cmd: string, args: string[], ...want: string[]) =>
+  cmd === 'git' && want.every((w, i) => gitArgs(args)[i] === w);
+/** The scratch worktrees `build` made in the fixture's TMPDIR. */
+const scratch = (fx: Fixture) => readdirSync(fx.tmp).filter((d) => d.startsWith('mt-')).map((d) => join(fx.tmp, d));
+const registered = (fx: Fixture) => git(fx.clone, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).length;
+const thrown = (f: () => unknown): Error => { try { f(); } catch (e) { return e as Error; } throw new Error('expected a throw'); };
+
+describe('#5958 item 1: a failed worktree add', () => {
+  it('removes the fresh, EMPTY, unregistered scratch directory it created, and still reports the git failure', () => {
+    const fx = fixture();
+    const r = runner(fx);
+    const run: Run = (cmd, args) => (isGit(cmd, args, 'worktree', 'add') ? { code: 1, stdout: '', stderr: 'fatal: injected add failure' } : r.run(cmd, args));
+    const e = thrown(() => build(fx, [1], {}, { run, calls: r.calls }));
+    expect(e.message).toMatch(/adding the worktree .*injected add failure/);
+    expect(scratch(fx)).toEqual([]);
+    expect(registered(fx)).toBe(1);
+  });
+
+  it('preserves a directory git REGISTERED before failing, and names its path and who must remove it', () => {
+    const fx = fixture();
+    const r = runner(fx);
+    // The add happens, then git reports failure: a registered, populated worktree is left.
+    const run: Run = (cmd, args) => {
+      if (!isGit(cmd, args, 'worktree', 'add')) return r.run(cmd, args);
+      r.run(cmd, args);
+      return { code: 1, stdout: '', stderr: 'fatal: injected late failure' };
+    };
+    const e = thrown(() => build(fx, [1], {}, { run, calls: r.calls }));
+    const [left] = scratch(fx);
+    expect(left).toBeDefined();
+    expect(existsSync(join(left, 'a.txt'))).toBe(true);
+    expect(registered(fx)).toBe(2);
+    expect(e.message).toContain(`left ${left} in place`);
+    expect(e.message).toMatch(/registered/);
+    expect(e.message).toContain(`\`git -C '${fx.clone}' worktree remove --force '${left}'\``);
+  });
+
+  it('preserves an EMPTY directory git lists as registered: registration alone protects it (#6098 blind P3)', () => {
+    const fx = fixture();
+    const r = runner(fx);
+    let made = '';
+    const run: Run = (cmd, args) => {
+      if (isGit(cmd, args, 'worktree', 'add')) { made = gitArgs(args)[4]; return { code: 1, stdout: '', stderr: 'fatal: injected add failure' }; }
+      if (isGit(cmd, args, 'worktree', 'list')) {
+        const real = r.run(cmd, args);
+        return { ...real, stdout: `${real.stdout}worktree ${made}\0HEAD ${'0'.repeat(40)}\0detached\0\0` };
+      }
+      return r.run(cmd, args);
+    };
+    const e = thrown(() => build(fx, [1], {}, { run, calls: r.calls }));
+    expect(scratch(fx)).toEqual([made]);
+    expect(readdirSync(made)).toEqual([]);
+    expect(e.message).toMatch(/\(git registered it\)/);
+  });
+
+  it.each([
+    ['empty', () => ''],
+    ['newline-delimited (no -z)', (real: string) => real.replaceAll('\0', '\n')],
+    ['truncated mid-record', (real: string) => real.slice(0, real.length - 5)],
+    ['a record that is not a worktree', () => 'bare\0\0'],
+    ['a relative worktree path', () => 'worktree rel\0HEAD x\0\0'],
+  ])('keeps an empty directory when git exits 0 with an unreadable listing: %s (#6098 blind delta)', (_n, garble) => {
+    const fx = fixture();
+    const r = runner(fx);
+    const run: Run = (cmd, args) => {
+      if (isGit(cmd, args, 'worktree', 'add')) return { code: 1, stdout: '', stderr: 'fatal: injected add failure' };
+      if (isGit(cmd, args, 'worktree', 'list')) { const real = r.run(cmd, args); return { ...real, stdout: garble(real.stdout) }; }
+      return r.run(cmd, args);
+    };
+    const e = thrown(() => build(fx, [1], {}, { run, calls: r.calls }));
+    const [left] = scratch(fx);
+    expect(left).toBeDefined();
+    expect(readdirSync(left)).toEqual([]);
+    expect(e.message).toMatch(/unreadable listing/);
+  });
+
+  it('keeps an empty REGISTERED directory whose record lost its separator: a later worktree field is unreadable (#6098 blind delta 2)', () => {
+    const fx = fixture();
+    const r = runner(fx);
+    let made = '';
+    const run: Run = (cmd, args) => {
+      if (isGit(cmd, args, 'worktree', 'add')) { made = gitArgs(args)[4]; return { code: 1, stdout: '', stderr: 'fatal: injected add failure' }; }
+      if (isGit(cmd, args, 'worktree', 'list')) {
+        const real = r.run(cmd, args);
+        return { ...real, stdout: `${real.stdout.slice(0, -1)}worktree ${made}\0HEAD ${'0'.repeat(40)}\0detached\0\0` };
+      }
+      return r.run(cmd, args);
+    };
+    const e = thrown(() => build(fx, [1], {}, { run, calls: r.calls }));
+    expect(scratch(fx)).toEqual([made]);
+    expect(readdirSync(made)).toEqual([]);
+    expect(e.message).toMatch(/unreadable listing/);
+  });
+
+  it('parseWorktreeListZ refuses a worktree field anywhere but the start of a record', () => {
+    expect(train.parseWorktreeListZ('worktree /repo\0HEAD abc\0detached\0worktree /scratch\0HEAD def\0detached\0\0')).toBeNull();
+    expect(train.parseWorktreeListZ('worktree /repo\0HEAD abc\0branch refs/heads/main\0\0worktree /scratch\0HEAD def\0detached\0\0')).toEqual(['/repo', '/scratch']);
+  });
+
+  it('parseWorktreeListZ reads every record of a real -z listing', () => {
+    const fx = fixture();
+    const a = build(fx, [1]);
+    const out = spawnSync('git', ['-C', fx.clone, 'worktree', 'list', '--porcelain', '-z'], { encoding: 'utf8' }).stdout;
+    expect(train.parseWorktreeListZ(out)).toEqual([git(fx.clone, 'rev-parse', '--show-toplevel'), a.worktree]);
+  });
+
+  it('keeps a REAL registered worktree that is empty, under a TMPDIR with a newline (#6098 local F1, Andi\'s reproduction)', () => {
+    const fx = fixture();
+    const odd = join(root, 'e\nl');
+    mkdirSync(odd);
+    const r = runner(fx);
+    const run: Run = (cmd, args) => {
+      if (!isGit(cmd, args, 'worktree', 'add')) return r.run(cmd, args);
+      r.run(cmd, args);
+      const dir = gitArgs(args)[4];
+      for (const f of readdirSync(dir)) rmSync(join(dir, f), { recursive: true, force: true });
+      return { code: 1, stdout: '', stderr: 'fatal: injected partial add' };
+    };
+    const e = thrown(() => build(fx, [1], { tmpdir: odd }, { run, calls: r.calls }));
+    const [left] = readdirSync(odd).filter((d) => d.startsWith('mt-')).map((d) => join(odd, d));
+    expect(left).toBeDefined();
+    expect(readdirSync(left)).toEqual([]);
+    expect(e.message).toMatch(/\(git registered it\)/);
+  });
+
+  it('reads the registration NUL-delimited: a TMPDIR with a newline and a quote is still recognised (#6098 blind P2)', () => {
+    const fx = fixture();
+    const odd = join(root, 'n\nq\'');
+    mkdirSync(odd);
+    const r = runner(fx);
+    const run: Run = (cmd, args) => {
+      if (!isGit(cmd, args, 'worktree', 'add')) return r.run(cmd, args);
+      r.run(cmd, args);
+      return { code: 1, stdout: '', stderr: 'fatal: injected late failure' };
+    };
+    const e = thrown(() => build(fx, [1], { tmpdir: odd }, { run, calls: r.calls }));
+    const [left] = readdirSync(odd).filter((d) => d.startsWith('mt-')).map((d) => join(odd, d));
+    expect(existsSync(join(left, 'a.txt'))).toBe(true);
+    expect(e.message).toMatch(/\(git registered it\)/);
+    // The printed command is one pasteable shell word per path, the quote escaped.
+    expect(e.message).toContain(`worktree remove --force '${left.replaceAll("'", "'\\''")}'`);
+    const sh = spawnSync('sh', ['-c', `printf %s ${train.shellQuote(left)}`], { encoding: 'utf8' });
+    expect(sh.stdout).toBe(left);
+  });
+
+  it('recognises its registration through a symlinked TMPDIR (git lists the resolved path)', () => {
+    const fx = fixture();
+    const link = join(root, 'tl');
+    symlinkSync(fx.tmp, link);
+    const r = runner(fx);
+    const run: Run = (cmd, args) => {
+      if (!isGit(cmd, args, 'worktree', 'add')) return r.run(cmd, args);
+      r.run(cmd, args);
+      return { code: 1, stdout: '', stderr: 'fatal: injected late failure' };
+    };
+    const e = thrown(() => build(fx, [1], { tmpdir: link }, { run, calls: r.calls }));
+    const [left] = scratch(fx);
+    expect(existsSync(join(left, 'a.txt'))).toBe(true);
+    expect(e.message).toMatch(/\(git registered it\)/);
+  });
+
+  it('preserves an unregistered directory that is NOT empty', () => {
+    const fx = fixture();
+    const r = runner(fx);
+    const run: Run = (cmd, args) => {
+      if (!isGit(cmd, args, 'worktree', 'add')) return r.run(cmd, args);
+      writeFileSync(join(gitArgs(args)[4], 'partial.txt'), 'x\n');
+      return { code: 1, stdout: '', stderr: 'fatal: injected partial add' };
+    };
+    const e = thrown(() => build(fx, [1], {}, { run, calls: r.calls }));
+    const [left] = scratch(fx);
+    expect(readFileSync(join(left, 'partial.txt'), 'utf8')).toBe('x\n');
+    expect(e.message).toContain(`left ${left} in place`);
+    expect(e.message).toMatch(/not empty/);
+  });
+
+  it('preserves the directory when it cannot tell whether git registered it', () => {
+    const fx = fixture();
+    const r = runner(fx);
+    const run: Run = (cmd, args) => {
+      if (isGit(cmd, args, 'worktree', 'add')) return { code: 1, stdout: '', stderr: 'fatal: injected add failure' };
+      if (isGit(cmd, args, 'worktree', 'list')) return { code: 1, stdout: '', stderr: 'fatal: injected list failure' };
+      return r.run(cmd, args);
+    };
+    const e = thrown(() => build(fx, [1], {}, { run, calls: r.calls }));
+    const [left] = scratch(fx);
+    expect(left).toBeDefined();
+    expect(e.message).toContain(`left ${left} in place`);
+    expect(e.message).toMatch(/could not check/);
+  });
+});
+
+describe('#5958 item 2: a git failure after the worktree exists names its path', () => {
+  it('a failed rev-parse of the fetched head names the exact scratch worktree, and leaves it registered', () => {
+    const fx = fixture();
+    const r = runner(fx);
+    const run: Run = (cmd, args) =>
+      isGit(cmd, args, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}') ? { code: 1, stdout: '', stderr: 'injected failure' } : r.run(cmd, args);
+    const e = thrown(() => build(fx, [1], {}, { run, calls: r.calls }));
+    const [left] = scratch(fx);
+    expect(left).toBeDefined();
+    expect(e.message).toContain('reading the fetched head of #1: git rev-parse exited 1: injected failure');
+    expect(e.message).toContain(`worktree ${left}`);
+    expect(registered(fx)).toBe(2);
+  });
+});
+
+describe('#5958 item 3: the merge-parent guard', () => {
+  // `build` reads the new commit's parents with `git show -s --format=%P <commit>`; each case rewrites that answer.
+  const parentsRun = (fx: Fixture, rewrite: (before: string, fetched: string) => string): Run => {
+    const r = runner(fx);
+    return (cmd, args) => {
+      const out = r.run(cmd, args);
+      if (!isGit(cmd, args, 'show', '-s', '--format=%P')) return out;
+      const [before, fetched] = out.stdout.trim().split(' ');
+      return { ...out, stdout: `${rewrite(before, fetched)}\n` };
+    };
+  };
+  const stateFiles = (fx: Fixture) => scratch(fx).filter((w) => existsSync(join(git(w, 'rev-parse', '--absolute-git-dir'), train.BUILD_STATE_FILE)));
+
+  it.each([
+    ['wrong first parent', (_b: string, f: string) => `${'e'.repeat(40)} ${f}`],
+    ['wrong second parent', (b: string) => `${b} ${'e'.repeat(40)}`],
+    ['parents swapped', (b: string, f: string) => `${f} ${b}`],
+    ['one parent', (b: string) => b],
+    ['three parents', (b: string, f: string) => `${b} ${f} ${'e'.repeat(40)}`],
+  ])('%s: the build throws, names the worktree, and reports no merge', (_name, rewrite) => {
+    const fx = fixture();
+    const run = parentsRun(fx, rewrite);
+    const e = thrown(() => build(fx, [1], {}, { run, calls: [] }));
+    const [left] = scratch(fx);
+    expect(e.message).toBe(`merge of #1 did not create the expected merge commit; worktree ${left}`);
+    expect(stateFiles(fx)).toEqual([]);
+  });
+
+  it('positive control: the true parents pass through the same wrapper and the merge is reported', () => {
+    const fx = fixture();
+    const out = build(fx, [1], {}, { run: parentsRun(fx, (b, f) => `${b} ${f}`), calls: [] });
+    expect(out.merged).toEqual([expect.objectContaining({ number: 1, head: fx.heads[1] })]);
+    expect(stateFiles(fx)).toEqual([out.worktree]);
   });
 });

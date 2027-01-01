@@ -15,7 +15,8 @@ LANGUAGE sql IMMUTABLE AS $$ SELECT host_operation_token_ok(t) AND length(t) <= 
 -- a host-operation token. There is no free-form or shell type, and no argument
 -- that could carry one. `workerId` is the operation's worker column.
 CREATE OR REPLACE FUNCTION host_operation_args_ok(op_type text, args jsonb, op_worker_id text) RETURNS boolean
-LANGUAGE plpgsql IMMUTABLE AS $$
+-- amalit-server#8997: its search path pinned in its own CREATE, as a migration newer than the #5096 loop must (guardSearchPath5096).
+LANGUAGE plpgsql IMMUTABLE SET search_path = public, pg_temp AS $$
 DECLARE
   required text[];
   optional text[] := '{}';
@@ -35,6 +36,8 @@ BEGIN
     -- #2162 (cor:agt:050:27): reset a worker's context, a shed and never a session end.
     -- #4225: the task is named only when there is one (a context-cap reset has none), and the cause is a closed set.
     WHEN 'worker.reset-context' THEN required := ARRAY['workerId', 'sessionId', 'resetId']; optional := ARRAY['taskId', 'cause'];
+    -- amalit-server#8997 (S6 of #1880): start an open host-launched session's agent again, on a single-use grant.
+    WHEN 'worker.relaunch' THEN required := ARRAY['workerId', 'sessionId'];
     ELSE RETURN false;
   END CASE;
   FOREACH k IN ARRAY required LOOP
@@ -160,15 +163,59 @@ CREATE TRIGGER trg_host_operations_forward_only
 -- never changed, removed only with its key (the cascade).
 ALTER TABLE host_key_uses DROP CONSTRAINT IF EXISTS chk_host_key_uses_shape;
 ALTER TABLE host_key_uses ADD CONSTRAINT chk_host_key_uses_shape CHECK (
-  action IN ('register', 'collect', 'report', 'availability', 'read', 'session', 'issue', 'deliver', 'stop', 'reset', 'terminal', 'checkpoint', 'sweep', 'wake_ack', 'task_write') AND
+  -- #6234: a row of several actions (one GraphQL request, QEG-QEJ) is judged by chk_host_key_uses_actions instead.
+  COALESCE(cardinality(actions), 1) > 1 OR (
+  action IN ('register', 'collect', 'report', 'availability', 'read', 'session', 'issue', 'deliver', 'stop', 'reset', 'terminal', 'checkpoint', 'sweep', 'wake_ack', 'task_write', 'signing', 'app_write', 'mcp', 'call') AND
   -- #5810: a task write is recorded only when it is REFUSED (no host key is admitted at those doors), so it carries a code and no count.
   (action <> 'task_write' OR (refused_code IS NOT NULL AND count IS NULL)) AND
+  -- #5815: a signing use (a request or withdrawal of a node, grant or selection signature), admitted or refused, is never counted.
+  (action <> 'signing' OR count IS NULL) AND
+  -- #5817: an App write is recorded only when it is REFUSED too (updateApp admits no key), so it carries a code and no count.
+  (action <> 'app_write' OR (refused_code IS NOT NULL AND count IS NULL)) AND
+  -- #5814: an MCP tool call by an App key, answered or refused, is never counted (a tool's answer has no uniform row count).
+  (action <> 'mcp' OR count IS NULL) AND
+  -- #7866: an answered root field no door recorded (the central recorder at the request settle) is never counted and never refused.
+  (action <> 'call' OR (count IS NULL AND refused_code IS NULL)) AND
   host_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' AND
   (count IS NULL OR count >= 0) AND
   -- A refused report may name no operation it could see; an accepted one always names its own. #2162: so does a
   -- context-reset protocol step (`reset`).
   (CASE WHEN refused_code IS NULL THEN (action IN ('report', 'reset', 'checkpoint')) = (operation_id IS NOT NULL)
         ELSE (operation_id IS NULL OR action IN ('report', 'reset', 'checkpoint')) AND refused_code ~ '^[A-Z][A-Z0-9_]{0,63}$' END)
+));
+
+-- #6234 (cor:agt:070:07; Holger, 2026-12-08, QEG-QEJ, all A): one GraphQL request is one use. Its row lists every
+-- distinct action the request took, first use first, and `action` is the first; it sums the counts (so a read's count may
+-- sit beside a refused task_write) and carries the first refusal code. It lists every operation its root fields named,
+-- and `operation_id` is the first (Peter, team chat #193317). The per-action rules above judge a row of one action; a row
+-- of several keeps the closed action set, the host grammar, a count of at least 0, the refusal grammar, and an operation
+-- only beside an action that names one. A row with no list (written before #6234, or outside a GraphQL request) reads as
+-- its one `action` and its one `operation_id`.
+CREATE OR REPLACE FUNCTION host_key_use_list_ok(list text[], head text) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = public, pg_temp AS $$
+  SELECT array_ndims(list) = 1 AND cardinality(list) >= 1 AND list[1] IS NOT DISTINCT FROM head
+    AND array_position(list, NULL) IS NULL
+    AND (SELECT count(*) = count(DISTINCT x) FROM unnest(list) AS x)
+$$;
+
+ALTER TABLE host_key_uses DROP CONSTRAINT IF EXISTS chk_host_key_uses_actions;
+ALTER TABLE host_key_uses ADD CONSTRAINT chk_host_key_uses_actions CHECK (
+  (operation_ids IS NULL OR host_key_use_list_ok(operation_ids, operation_id)) AND
+  (actions IS NULL OR (
+    host_key_use_list_ok(actions, action) AND
+    actions <@ ARRAY['register', 'collect', 'report', 'availability', 'read', 'session', 'issue', 'deliver', 'stop', 'reset', 'terminal', 'checkpoint', 'sweep', 'wake_ack', 'task_write', 'signing', 'app_write', 'mcp', 'call']::text[] AND
+    (cardinality(actions) = 1 OR (
+      host_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' AND
+      (count IS NULL OR count >= 0) AND
+      (refused_code IS NULL OR refused_code ~ '^[A-Z][A-Z0-9_]{0,63}$') AND
+      (operation_id IS NULL OR actions && ARRAY['report', 'reset', 'checkpoint']::text[]) AND
+      -- #7479 (item 1): the per-action rules a row of several must keep. A task write and an App write are recorded only when
+      -- REFUSED (#5810, #5817), so a row naming one carries a code; an ACCEPTED report, reset or checkpoint always names its
+      -- operation (#2162), so an accepted row naming one carries an operation.
+      (refused_code IS NOT NULL OR NOT (actions && ARRAY['task_write', 'app_write']::text[])) AND
+      (refused_code IS NOT NULL OR NOT (actions && ARRAY['report', 'reset', 'checkpoint']::text[]) OR operation_id IS NOT NULL)
+    ))
+  ))
 );
 
 CREATE OR REPLACE FUNCTION host_key_use_append_only() RETURNS trigger
@@ -191,12 +238,13 @@ CREATE TRIGGER trg_host_key_uses_append_only
 
 -- cor:agt:050:10 — a request that a task's assignee end its session is open
 -- until resolved once: the session ended, the platform issued worker.end for it
--- (naming that operation), or there was no live host. Its grace runs forward.
+-- (naming that operation), there was no live host, or (#7057) it was withdrawn
+-- because the short-lived worker was given a task. Its grace runs forward.
 ALTER TABLE task_session_end_requests DROP CONSTRAINT IF EXISTS chk_task_session_end_requests_shape;
 ALTER TABLE task_session_end_requests ADD CONSTRAINT chk_task_session_end_requests_shape CHECK (
   due_at >= requested_at AND
   ((resolved_at IS NULL) = (resolution IS NULL)) AND
-  (resolution IS NULL OR resolution IN ('ended', 'end-issued', 'no-live-host')) AND
+  (resolution IS NULL OR resolution IN ('ended', 'end-issued', 'no-live-host', 'withdrawn')) AND
   ((resolution IS NOT DISTINCT FROM 'end-issued') = (operation_id IS NOT NULL))
 );
 
@@ -212,6 +260,12 @@ ALTER TABLE task_session_end_requests ADD CONSTRAINT chk_task_session_end_reques
 -- terminal) and multiple_terminals (more than one agent terminal bound to the worker). Both ride locked, as
 -- unrecognized does: the stored status is unchanged and no terminal-status event follows (that event is not
 -- built, cor:agt:050:11 slice S1c). Mirrors migration 20261120200000_worker_terminal_new_reasons.
+-- #6402 (hadron-cli#3782) — the reason set gains draft_held (a chat delivery held because the prompt holds a draft).
+-- Carried by migration 20261221060000_worker_terminal_draft_held and by prisma/host-operation-invariants.sql.
+-- #6513 (hadron-cli#3880) — the reason set gains plan_mode (a Claude session held in plan mode).
+-- Carried by migration 20261227120000_worker_terminal_plan_mode and by prisma/host-operation-invariants.sql.
+-- #9208 — the reason set gains the four named dialogs.
+-- Carried by migration 20261228140000_worker_terminal_locked and by prisma/host-operation-invariants.sql.
 ALTER TABLE workers DROP CONSTRAINT IF EXISTS chk_workers_terminal_shape;
 ALTER TABLE workers ADD CONSTRAINT chk_workers_terminal_shape CHECK (
   terminal IS NULL OR (
@@ -226,7 +280,7 @@ ALTER TABLE workers ADD CONSTRAINT chk_workers_terminal_shape CHECK (
     COALESCE((terminal ->> 'status') IN ('busy', 'idle', 'locked', 'dark'), false) AND
     COALESCE((terminal ->> 'prompt') IN ('empty', 'not_empty', 'menu', 'unknown'), false) AND
     (CASE WHEN (terminal ->> 'status') IN ('locked', 'dark')
-          THEN COALESCE((terminal ->> 'reason') IN ('model_at_capacity', 'token_budget_exhausted', 'rate_limited', 'guardrail_triggered', 'menu_or_question', 'shed_staged_not_relaunched', 'unrecognized', 'no_turn_for_due_ticker', 'no_terminal', 'bare_shell', 'no_agent', 'no_screen', 'multiple_terminals'), false)
+          THEN COALESCE((terminal ->> 'reason') IN ('model_at_capacity', 'token_budget_exhausted', 'rate_limited', 'guardrail_triggered', 'menu_or_question', 'shed_staged_not_relaunched', 'unrecognized', 'no_turn_for_due_ticker', 'no_terminal', 'bare_shell', 'no_agent', 'no_screen', 'multiple_terminals', 'draft_held', 'plan_mode', 'account_mismatch', 'login_required', 'permission_prompt', 'trust_folder'), false)
           ELSE jsonb_typeof(terminal -> 'reason') = 'null' END) AND
     jsonb_typeof(terminal -> 'lastTurnAt') IN ('string', 'null') AND
     jsonb_typeof(terminal -> 'checkedAt') = 'string' AND

@@ -692,7 +692,7 @@ export function classify(stmt) {
   if ((m = head.match(new RegExp(`^CREATE (?:OR REPLACE )?FUNCTION ${QUALID}`, 'i')))) {
     return [{ kind: 'function', name: normalizeName(qualidNameFrom(m, 0)), args: '' }];
   }
-  if ((m = head.match(new RegExp(`^CREATE (?:CONSTRAINT )?TRIGGER (?:IF NOT EXISTS )?${IDENT}`, 'i')))) {
+  if ((m = head.match(new RegExp(`^CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER (?:IF NOT EXISTS )?${IDENT}`, 'i')))) {
     const on = head.match(new RegExp(`\\bON\\s+${QUALID}`, 'i'));
     const table = on ? normalizeName(qualidNameFrom(on, 0)) : null;
     const name = unquote(m[1] ?? m[2]);

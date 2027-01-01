@@ -11,9 +11,11 @@
  * Runs against DATABASE_URL. Idempotent: a second run creates nothing. A platform write with no caller content
  * (cor:acl:150:04, Proposed: counted and never refused). Production runs need their own register grant.
  */
+// The retrofit asks core's containerParents slot (hadron-server#6885), which the composition fills.
+import '../src/composition/hooks.js';
 import { PrismaClient } from '../src/generated/prisma/index.js';
-import { retrofitAgentSkeletons } from '../src/lib/agentSkeleton.js';
-import { backfillMemoryEmbeddings } from '../src/services/embedding/enqueue.js';
+import { retrofitAgentSkeletons } from '../src/modules/platform/lib/agentSkeleton.js';
+import { backfillMemoryEmbeddings } from '../src/modules/core/services/embedding/enqueue.js';
 
 const dryRun = process.argv.includes('--dry-run');
 const db = new PrismaClient();

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Reset a local Hadron DB from scratch and run the seed.
+# Reset a local Amalit DB from scratch and run the seed.
 #
 # Usage:
 #   scripts/reset-db.sh                     # uses $DATABASE_URL (or .env)
 #   scripts/reset-db.sh hadron_dev          # short form: passes a DB name
 #   DATABASE_URL=... scripts/reset-db.sh    # full URL via env
 #
-# The DB user is the host's `holger` Postgres role (see CLAUDE.md). Schema
+# The DB user is the host's `holger` Postgres role (see AGENTS.md). Schema
 # applied via `prisma db push --force-reset`, then post-push.sql adds the
 # CHECK constraints that `db push` skips, then prisma/seed.ts runs.
 
@@ -14,8 +14,17 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# #8236: the default local database URL is the unix socket where there is one (`holger` is admitted by `peer` on it), else TCP as before.
+local_db_url() {
+  if [[ -S /var/run/postgresql/.s.PGSQL.5432 ]]; then
+    echo "postgresql://holger@localhost/$1?host=/var/run/postgresql"
+  else
+    echo "postgresql://holger@localhost:5432/$1"
+  fi
+}
+
 if [[ "${1:-}" != "" ]]; then
-  export DATABASE_URL="postgresql://holger@localhost:5432/$1"
+  export DATABASE_URL="$(local_db_url "$1")"
 fi
 
 # Pick up DATABASE_URL from .env if not already in the environment.

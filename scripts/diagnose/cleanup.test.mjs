@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { boundedSpawnSync } from './boundedRun.mjs';
 import { mkdtempSync, mkdirSync, statSync, readFileSync, existsSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('./cleanup.sh', import.meta.url));
-const sh = (body, dir) => spawnSync('bash', ['-c', `set -e; . '${script}'; ${body}`], { encoding: 'utf8', cwd: dir });
+const sh = (body, dir) => boundedSpawnSync('bash', ['-c', `set -e; . '${script}'; ${body}`], { cwd: dir });
 
 test('samples survive a failed run and the original exit status is kept', () => {
   const dir = mkdtempSync(join(tmpdir(), 'diag-cleanup-'));

@@ -2,14 +2,23 @@
 // E2E_* across the Incus boundary, so ${DIAG_SESSION_CAP:-25} would interpolate to the default) and
 // runs the load generator inside the app container, never on the shared host. Real run.sh, synthetic
 // boundary adapters (fake git/incus/node on PATH) — the runner2619 pattern; no stack or container.
-import { test, expect } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { test, expect, vi } from 'vitest';
+import { boundedSpawnSync } from './boundedRun.mjs';
+import { isAlive } from './procAlive.mjs';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
+// One run.sh run is capped at this many ms (boundedRun, whole process group); a test that makes N runs needs N times this, not vitest's 5 s default (set file-wide below).
+const RUN_CAP_MS = 20_000;
+// #8339: the default 5 s fails a test that makes two runs when each fork is slow (the pre-settle test on #8170). Every test
+// here may make up to two runs, so the file default is three caps (two runs and the fixture's own work); a test with more says so (the freshness test's `5 * RUN_CAP_MS`).
+vi.setConfig({ testTimeout: 3 * RUN_CAP_MS });
+
+// #8339 / #8353: one bounded run of a command, shared by every diagnose test (see boundedRun.mjs).
+import { boundedRun } from './boundedRun.mjs';
 const LOAD_LINE = '{"kind":"load","workload":"held","cap":100,"startAt":0,"endAt":0,"ok":101,"capRefused":0,"other":0,"closeOk":0,"closeFailed":0,"missingSession":0,"probe":{"method":"tools/list","requests":7,"errors":0,"minMs":1,"p50Ms":1,"p95Ms":1,"p99Ms":1,"maxMs":1}}';
 
 function fixture(mode) {
@@ -21,6 +30,10 @@ function fixture(mode) {
   const compose = '      GRAPHS_PATH: /private\n' + (mode === 'missing' ? '' : '      MCP_MAX_SESSIONS_PER_PRINCIPAL: ${DIAG_SESSION_CAP:-25}\n');
   writeFileSync(join(dir, 'compose.fixture'), compose);
   put('git', `if [ "\${1:-}" = -C ]; then shift 2; fi
+# #8339: a loaded host makes every fork slow; FIXTURE_SLOW_S is that condition, pinned (a real sleep, not the recording one).
+[ -z "\${FIXTURE_SLOW_S:-}" ] || /bin/sleep "$FIXTURE_SLOW_S"
+# #8339: a child that ignores TERM and holds the pipes, as a hung grandchild would.
+if [ "$MODE" = hang ]; then trap '' TERM HUP; echo $$ > "$FIXTURE/hang.pid"; /bin/sleep 60 & echo $! > "$FIXTURE/hang.sleep.pid"; wait; fi
 case "$1" in
  rev-parse) echo "$FIXTURE";;
  worktree) if [ "$2" = add ]; then mkdir -p "$4/scripts/e2e"; cp "$FIXTURE/stack.sh" "$4/scripts/e2e/stack.sh"; cp "$FIXTURE/compose.fixture" "$4/scripts/e2e/compose.yaml"; fi;;
@@ -73,7 +86,7 @@ esac\n`, { mode: 0o755 });
     TMPDIR: dir, XDG_STATE_HOME: join(dir, 'state'), DIAG_OUT: join(dir, 'samples'), DIAG_IDLE_S: '0.01', DIAG_SETTLE_S: '0.01', E2E_BACKEND: 'incus',
     DIAG_SESSION_CAP: mode === 'range' ? '1001' : '100', DIAG_PROBE_N: '7' };
   const args = [join(here, 'run.sh'), 'fixture', '41001', '41002', 'held', '1'];
-  return { dir, env, args, run: () => spawnSync('bash', args, { env, encoding: 'utf8', timeout: 20_000 }), clean: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, env, args, run: (opts = {}) => boundedRun('bash', args, { env, dir, capMs: RUN_CAP_MS, ...opts }), clean: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 test('a requested cap is baked into the staged compose as a literal and reaches the run record', () => {
@@ -121,7 +134,7 @@ test.each(['0', '1001', '-5', 'abc'])('a cap of %j is refused before any reserva
   const f = fixture('range');
   try {
     f.env.DIAG_SESSION_CAP = cap;
-    const r = spawnSync('bash', f.args, { env: f.env, encoding: 'utf8', timeout: 20_000 });
+    const r = f.run();
     expect(r.status).toBe(2);
     expect(r.stderr).toContain('DIAG_SESSION_CAP must be an integer 1..1000');
     expect(existsSync(join(f.dir, 'state'))).toBe(false);
@@ -288,7 +301,7 @@ test('the freshness slack derives from the recorded sampling interval, with stal
   const unsupported = runWith({ FIXTURE_SAMPLE_MS: '50000' });
   expect(unsupported.status).toBe(5);
   expect(unsupported.stderr).toContain('diagnosis samples carry no supported sampling interval');
-});
+}, 5 * RUN_CAP_MS);   // #6136: five runs here take ~3 s idle, so the 5 s default timed out under host load; the clock is fixed and was never the cause
 
 // #4609 BLIND F1: the interval that judges freshness is the one in the file that is published. Here the first read of
 // the container's samples records 2500 ms and every later one 1000 ms; a sample 4000 ms old is fresh only at 2500 ms.
@@ -324,7 +337,7 @@ test('the pre-settle idle runs only when snapshots perturb the stack (the W2 hal
   const settles = (extra) => {
     const f = fixture('cap');
     try {
-      Object.assign(f.env, { DIAG_SETTLE_S: '7' }, extra);
+      Object.assign(f.env, { DIAG_SETTLE_S: '7', FIXTURE_SLOW_S: '0.4' }, extra);
       const r = f.run();
       expect(r.status, r.stderr).toBe(0);
       return readFileSync(join(f.dir, 'sleeps'), 'utf8').split('\n').filter((x) => x === '7').length;
@@ -333,3 +346,25 @@ test('the pre-settle idle runs only when snapshots perturb the stack (the W2 hal
   expect(settles({})).toBe(1);                         // the settle window before the load only
   expect(settles({ DIAG_SNAPSHOTS: '1' })).toBe(2);    // plus the idle past the snapshot
 });
+
+// #8339: a run that hangs fails its own test within the cap, and nothing it started is left behind. The child here
+// ignores TERM and holds the pipes (a hung grandchild); a cap that signalled only the direct child, or waited on the
+// pipes, would hold the shard until the CI watchdog's 40 minutes.
+// The fixture's `hang` mode is the git shim ignoring TERM/HUP and sleeping 60 s as a grandchild (see the shim above).
+test('a hung child that ignores TERM fails its run at the cap and leaves no process behind', () => {
+  const f = fixture('hang');
+  try {
+    const t0 = Date.now();
+    const r = f.run({ capMs: 1500 });
+    // The run must return near its own 1.5 s cap, well before the test's 15 s timeout (which this bound must beat) and the old harness's 20 s cap.
+    expect(Date.now() - t0).toBeLessThan(1500 + 5_000);
+    expect(r.timedOut, `timedOut=${r.timedOut} status=${r.status}: a cap hit reports status 128 or 124, not a run.sh exit`).toBe(true);
+    expect(r.status).not.toBe(0);
+    // Both the shim shell and its grandchild sleep must be gone.
+    const pids = ['hang.pid', 'hang.sleep.pid'].map((n) => Number(readFileSync(join(f.dir, n), 'utf8')));
+    for (let i = 0; i < 20 && pids.some(isAlive); i++) boundedSpawnSync('/bin/sleep', ['0.1']);
+    expect(pids.map(isAlive)).toEqual([false, false]);
+  } finally {
+    f.clean();
+  }
+}, 15_000);

@@ -2,7 +2,7 @@
 // Real cleanup.sh / run.sh down(), synthetic boundary adapters only: no stack, container or real worktree.
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { boundedSpawnSync } from './boundedRun.mjs';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('./cleanup.sh', import.meta.url));
 const validator = fileURLToPath(new URL('./validate-samples.mjs', import.meta.url));
-const sh = (body, dir) => spawnSync('bash', ['-c', `set -euo pipefail; . '${script}'; ${body}`], { encoding: 'utf8', cwd: dir });
+const sh = (body, dir) => boundedSpawnSync('bash', ['-c', `set -euo pipefail; . '${script}'; ${body}`], { cwd: dir });
 const scratch = prefix => mkdtempSync(join(tmpdir(), prefix));
 
 test('finish_samples replaces a destination symlink to a directory, never writing into its target', () => {
@@ -34,7 +34,7 @@ test('a complete final record without its trailing newline is rejected, and the 
   const dir = scratch('diag-2629-nl-');
   try {
     const f = join(dir, 'sample'); writeFileSync(f, '{"kind":"sample","at":1000}');
-    const v = spawnSync(process.execPath, [validator, f, '1000'], { encoding: 'utf8' });
+    const v = boundedSpawnSync(process.execPath, [validator, f, '1000']);
     assert.notEqual(v.status, 0);
     assert.equal(v.stdout, '');
     writeFileSync(join(dir, 'count'), '0');

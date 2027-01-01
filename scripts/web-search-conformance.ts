@@ -2,14 +2,14 @@
  * Run the core-owned `web-search@1` conformance fixture set (#647 S1) against a
  * tool endpoint:
  *
- *   WEBSEARCH_TOOL_URL=http://hadrontool-websearch:8080 [WEBSEARCH_TOOL_TOKEN=...] \
+ *   WEBSEARCH_TOOL_URL=http://amatool-websearch:8080 [WEBSEARCH_TOOL_TOKEN=...] \
  *   [WEBSEARCH_TOOL_CONTRACT_VERSION=web-search@1] pnpm tsx scripts/web-search-conformance.ts
  *
  * Reads the same variables the server does. Sends no provider credential. Exit
  * 0 = every fixture passed, 1 = a fixture failed or the tool was refused for
  * declaring another version (nothing was sent), 2 = no URL configured.
  */
-import { runWebSearchConformance } from '../src/lib/webSearchConformance.js';
+import { runWebSearchConformance } from '../src/modules/platform/lib/webSearchConformance.js';
 
 const baseUrl = process.env.WEBSEARCH_TOOL_URL?.trim();
 if (!baseUrl) {

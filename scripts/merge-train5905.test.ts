@@ -1,16 +1,24 @@
 /** #5905: deterministic merge-train test decisions, driven by a stub suite and builder. */
 import { describe, expect, it, vi } from 'vitest';
+import { fileURLToPath } from 'node:url';
 // @ts-expect-error — plain .mjs module without declarations
-import { testTrain } from './merge-train-test.mjs';
+import { BISECT_CULPRIT_NOTE, testTrain } from './merge-train-test.mjs';
+/** #5976 item 4: these pins test the runner, not the execution boundary, so each command runs as given. */
+const passThrough = (command: string, args: string[]) => [command, args];
+/** The test database URL a boundary checked (#8083 item 5: runBuiltSuite never falls back to the environment). */
+const CHECKED_DB = 'postgresql://t@localhost:5432/hadron_test';
+const openBoundary = () => ({ ok: true, isolate: passThrough, databaseUrl: CHECKED_DB });
 
 const batch = {
-  repo: 'hadron-memory/hadron-server', base: 'a'.repeat(40), head: 'b'.repeat(40),
+  repo: 'amalitlab/hadron-server', base: 'a'.repeat(40), head: 'b'.repeat(40),
   worktree: '/disk/train', historical: false, diagnostic: false,
   merged: Array.from({ length: 6 }, (_, i) => ({ number: i + 1, head: String(i + 1).repeat(40), ref: `w/p${i + 1}`, commit: 'c'.repeat(40) })),
   dropped: [],
 };
-const ok = { status: 'PASS', failures: [] };
-const red = { status: 'FAIL', failures: [{ file: 'src/problem.test.ts', tests: ['breaks'] }] };
+const CLEAN = JSON.stringify({ version: 1, unhandledErrors: 0 });
+const REPORTER = fileURLToPath(new URL('./merge-train-unhandled-reporter.mjs', import.meta.url));
+const ok = { status: 'PASS', failures: [], executed: [{ file: 'src/problem.test.ts', tests: ['breaks'] }] };
+const red = { status: 'FAIL', failures: [{ file: 'src/problem.test.ts', tests: ['breaks'] }], executed: [{ file: 'src/problem.test.ts', tests: ['breaks'] }] };
 
 describe('#5905 train test', () => {
   it('records a passing batch with its tested head and wall time', async () => {
@@ -33,7 +41,7 @@ describe('#5905 train test', () => {
     const runSuite = vi.fn(async (b: typeof batch) => b.merged.some(p => p.number === 5) ? red : ok);
     const result = await testTrain(batch, { runSuite, rebuild });
     expect(result.suite).toBe('FAIL');
-    expect(result.culprit).toEqual({ number: 5, head: '5'.repeat(40), failures: red.failures });
+    expect(result.culprit).toEqual({ number: 5, head: '5'.repeat(40), failures: red.failures, note: BISECT_CULPRIT_NOTE });
     expect(rebuild.mock.calls.some((c: unknown[]) => (c[0] as unknown[]).length < 6)).toBe(true);
   });
   it('does not falsely blame one PR for an interaction between halves', async () => {
@@ -46,7 +54,7 @@ describe('#5905 train test', () => {
   });
   it('does not follow a half that fails for a different reason', async () => {
     const rebuild = vi.fn(async (prs: {number:number}[]) => ({ ...batch, merged: prs }));
-    const unrelated = { status: 'FAIL', failures: [{ file: 'src/other.test.ts', tests: ['unrelated'] }] };
+    const unrelated = { status: 'FAIL', failures: [{ file: 'src/other.test.ts', tests: ['unrelated'] }], executed: [{ file: 'src/other.test.ts', tests: ['unrelated'] }] };
     const runSuite = vi.fn(async (b: typeof batch) => {
       const ids = b.merged.map(p => p.number);
       if (ids.length === 6 || (ids.includes(2) && ids.includes(5))) return red;
@@ -70,27 +78,31 @@ describe('#5905 suite runner', () => {
     // @ts-expect-error — plain .mjs module without declarations
     const { runBuiltSuite } = await import('./merge-train-test.mjs');
     const report = { numTotalTests: 1, numFailedTestSuites: 1, numFailedTests: 1, testResults: [{ name: '/disk/train/src/a.test.ts', status: 'failed', assertionResults: [{ status: 'failed', fullName: 'a fails' }] }] };
-    const run = vi.fn(async (_command: string, args: string[], options: {report?:string}) => ({ code: 0, report: options.report ? JSON.stringify(report) : undefined }));
+    const run = vi.fn(async (_command: string, args: string[], options: {report?:string}) => ({ code: 0, report: options.report ? JSON.stringify(report) : undefined, unhandledReport: options.report ? CLEAN : undefined }));
     // The test runner returns exit 1 when the JSON reporter reports failures.
-    run.mockImplementation(async (_command: string, args: string[], options: {report?:string}) => ({ code: options.report ? 1 : 0, report: options.report ? JSON.stringify(report) : undefined }));
-    const result = await runBuiltSuite(batch, null, { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
+    run.mockImplementation(async (_command: string, args: string[], options: {report?:string}) => ({ code: options.report ? 1 : 0, report: options.report ? JSON.stringify(report) : undefined, unhandledReport: options.report ? CLEAN : undefined }));
+    const result = await runBuiltSuite(batch, null, { isolate: passThrough, databaseUrl: CHECKED_DB, run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
     expect(result).toEqual({ status: 'FAIL', failures: [{ file: 'src/a.test.ts', tests: ['a fails'] }] });
     expect(run.mock.calls.map((c: unknown[]) => c[1])).toEqual([
       ['install', '--frozen-lockfile'], ['prisma', 'generate'], ['run', '--', 'pnpm', 'tsc', '--noEmit'],
-      ['vitest', 'run', '--reporter=json', '--outputFile', '/disk/tmp/report.json'],
+      ['vitest', 'run', '--reporter=json', `--reporter=${REPORTER}`, '--outputFile', '/disk/tmp/report.json'],
     ]);
     expect(run.mock.calls.map((c: unknown[]) => c[0])).toEqual(['pnpm', 'pnpm', 'tsc-slot', 'pnpm']);
     expect((run.mock.calls[2][2] as {env: Record<string,string>}).env.NODE_OPTIONS).toContain('--max-old-space-size=8192');
-    expect(run.mock.calls.every((c: unknown[]) => (c[2] as {env: Record<string,string>}).env.HADRON_TEST_MAX_WORKERS === '12' && (c[2] as {env: Record<string,string>}).env.HADRON_TEST_PARALLEL === '1' && (c[2] as {env: Record<string,string>}).env.TMPDIR === '/disk/tmp')).toBe(true);
+    expect(run.mock.calls.every((c: unknown[]) => (c[2] as {env: Record<string,string>}).env.AMALIT_TEST_MAX_WORKERS === '12' && (c[2] as {env: Record<string,string>}).env.AMALIT_TEST_PARALLEL === '1' && (c[2] as {env: Record<string,string>}).env.TMPDIR === '/disk/tmp')).toBe(true);
+    // The train is a merge gate: its whole-suite run includes the slow tests a plain local run leaves out
+    // (src/test/slowTests.ts), whatever the operator's own environment says.
+    expect(run.mock.calls.every((c: unknown[]) => (c[2] as {env: Record<string,string>}).env.AMALIT_TEST_SLOW === '1')).toBe(true);
     run.mockClear();
-    await runBuiltSuite(batch, ['src/a.test.ts'], { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
-    expect(run.mock.calls.map((c: unknown[]) => c[1])).toEqual([['vitest', 'run', '--reporter=json', '--outputFile', '/disk/tmp/report.json', 'src/a.test.ts']]);
+    await runBuiltSuite(batch, ['src/a.test.ts'], { isolate: passThrough, databaseUrl: CHECKED_DB, run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
+    expect(run.mock.calls.map((c: unknown[]) => c[1])).toEqual([['vitest', 'run', '--reporter=json', `--reporter=${REPORTER}`, '--outputFile', '/disk/tmp/report.json', 'src/a.test.ts']]);
+    expect((run.mock.calls[0][2] as {env: Record<string,string>}).env.AMALIT_TEST_SLOW).toBe('1');
   });
   it('fails closed if a runner fails before a trustworthy report', async () => {
     // @ts-expect-error — plain .mjs module without declarations
     const { runBuiltSuite } = await import('./merge-train-test.mjs');
     const run = vi.fn().mockResolvedValue({ code: 1 });
-    const result = await runBuiltSuite(batch, null, { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
+    const result = await runBuiltSuite(batch, null, { isolate: passThrough, databaseUrl: CHECKED_DB, run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
     expect(result.status).toBe('ERROR');
     expect(run).toHaveBeenCalledOnce();
   });
@@ -105,8 +117,8 @@ describe('#5905 failure attribution', () => {
     expect(result.reason).toMatch(/base/);
   });
   it('preserves persistent test names when another failure in the same file flakes', async () => {
-    const first = { status: 'FAIL', failures: [{ file: 'src/problem.test.ts', tests: ['breaks', 'flakes'] }] };
-    const runSuite = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(red).mockResolvedValue(ok);
+    const first = { status: 'FAIL', failures: [{ file: 'src/problem.test.ts', tests: ['breaks', 'flakes'] }], executed: [{ file: 'src/problem.test.ts', tests: ['breaks', 'flakes'] }] };
+    const runSuite = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce({ ...red, executed: first.executed }).mockResolvedValue(ok);
     const rebuild = vi.fn(async (prs: {number:number}[]) => ({ ...batch, merged: prs }));
     const result = await testTrain(batch, { runSuite, rebuild });
     expect(result.failures).toEqual(red.failures);
@@ -178,8 +190,8 @@ describe('#5905 report integrity', () => {
     // @ts-expect-error — plain .mjs module without declarations
     const { runBuiltSuite } = await import('./merge-train-test.mjs');
     const report = { numTotalTests: 1, numFailedTests: 0, numFailedTestSuites: 0, testResults: [{ name: '/disk/train/src/other.test.ts', status: 'passed', assertionResults: [] }] };
-    const run = vi.fn().mockResolvedValue({ code: 0, report: JSON.stringify(report) });
-    const result = await runBuiltSuite(batch, ['src/missing.test.ts'], { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
+    const run = vi.fn().mockResolvedValue({ code: 0, report: JSON.stringify(report), unhandledReport: CLEAN });
+    const result = await runBuiltSuite(batch, ['src/missing.test.ts'], { isolate: passThrough, databaseUrl: CHECKED_DB, run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
     expect(result.status).toBe('ERROR');
   });
 });
@@ -255,10 +267,10 @@ describe('#5905 command end-to-end with a stub runner', () => {
     const git = vi.fn((_cmd: string, args: string[]) => ({ code: 0, stdout: args.includes('--absolute-git-dir') ? `${gitDir}\n` : args.includes('HEAD') ? `${state.head}\n` : '' }));
     const train = { BUILD_STATE_FILE: 'merge-train-build.json', spawnRunner: git, checkTmpdir: vi.fn(), list: vi.fn((_r:unknown, opts:{prs:number[]}) => [{ status: 'ELIGIBLE', head: state.merged.find(p => p.number === opts.prs[0])?.head }]), build: vi.fn() };
     const report = { numTotalTests: 1, numFailedTests: 0, numFailedTestSuites: 0, testResults: [{ name: `${worktree}/src/a.test.ts`, status: 'passed' }] };
-    const commandRunner = vi.fn(async (_c:string, _a:string[], o:{report?:string}) => ({ code: 0, report: o.report ? JSON.stringify(report) : undefined }));
+    const commandRunner = vi.fn(async (_c:string, _a:string[], o:{report?:string}) => ({ code: 0, report: o.report ? JSON.stringify(report) : undefined, unhandledReport: o.report ? CLEAN : undefined }));
     const out = vi.fn(), err = vi.fn();
     try {
-      expect(await testCommand({ worktree, operator: 'Maren', tmpdir: root, train, commandRunner, out, err })).toBe(0);
+      expect(await testCommand({ boundary: openBoundary, worktree, operator: 'Maren', tmpdir: root, train, commandRunner, out, err })).toBe(0);
       const result = JSON.parse(readFileSync(join(gitDir, 'merge-train-test.json'), 'utf8'));
       expect(result).toMatchObject({ suite: 'PASS', batchHead: state.head, baseMain: state.base, diagnostic: false, historical: false });
       expect(commandRunner).toHaveBeenCalledTimes(4);
@@ -282,7 +294,7 @@ describe('#5905 stale pass on setup failure', () => {
     writeFileSync(join(gitDir, 'merge-train-test.json'), JSON.stringify({ suite: 'PASS' }));
     const train = { BUILD_STATE_FILE: 'merge-train-build.json', spawnRunner: vi.fn().mockReturnValue({ code: 0, stdout: `${gitDir}\n` }), checkTmpdir: () => { throw new Error('bad TMPDIR'); } };
     try {
-      expect(await testCommand({ worktree, operator: 'Maren', tmpdir: root, train, out: vi.fn(), err: vi.fn() })).toBe(1);
+      expect(await testCommand({ boundary: openBoundary, worktree, operator: 'Maren', tmpdir: root, train, out: vi.fn(), err: vi.fn() })).toBe(1);
       expect(JSON.parse(readFileSync(join(gitDir, 'merge-train-test.json'), 'utf8')).suite).toBe('ERROR');
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
@@ -302,7 +314,7 @@ describe('#5905 concurrent test protection', () => {
     const train = { BUILD_STATE_FILE: 'merge-train-build.json', spawnRunner: vi.fn().mockReturnValue({ code: 0, stdout: `${gitDir}\n` }), checkTmpdir: vi.fn() };
     const run = vi.fn(), err = vi.fn();
     try {
-      expect(await testCommand({ worktree, operator: 'Maren', tmpdir: root, train, commandRunner: run, out: vi.fn(), err })).toBe(1);
+      expect(await testCommand({ boundary: openBoundary, worktree, operator: 'Maren', tmpdir: root, train, commandRunner: run, out: vi.fn(), err })).toBe(1);
       expect(run).not.toHaveBeenCalled();
       expect(err).toHaveBeenCalledWith(expect.stringMatching(/already running/i));
       expect(existsSync(join(gitDir, 'merge-train-test.lock'))).toBe(true);
@@ -315,20 +327,20 @@ describe('#5905 host-managed worker cap', () => {
     // @ts-expect-error — plain .mjs module without declarations
     const { runBuiltSuite } = await import('./merge-train-test.mjs');
     const report = { numTotalTests: 1, numFailedTests: 0, numFailedTestSuites: 0, testResults: [{ name: '/disk/train/src/a.test.ts', status: 'passed' }] };
-    const run = vi.fn(async (_c:string, _a:string[], o:{report?:string}) => ({ code: 0, report: o.report ? JSON.stringify(report) : undefined }));
-    await runBuiltSuite(batch, null, { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json', workers: 4, useTestSlot: true });
+    const run = vi.fn(async (_c:string, _a:string[], o:{report?:string}) => ({ code: 0, report: o.report ? JSON.stringify(report) : undefined, unhandledReport: o.report ? CLEAN : undefined }));
+    await runBuiltSuite(batch, null, { isolate: passThrough, databaseUrl: CHECKED_DB, run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json', workers: 4, useTestSlot: true });
     expect(run.mock.calls.at(-1)?.[0]).toBe('test-slot');
-    expect(run.mock.calls.at(-1)?.[1]).toEqual(['run', '--', 'pnpm', 'vitest', 'run', '--reporter=json', '--outputFile', '/disk/tmp/report.json']);
-    expect((run.mock.calls.at(-1)?.[2] as {env:Record<string,string>}).env.HADRON_TEST_MAX_WORKERS).toBe('4');
+    expect(run.mock.calls.at(-1)?.[1]).toEqual(['run', '--', 'pnpm', 'vitest', 'run', '--reporter=json', `--reporter=${REPORTER}`, '--outputFile', '/disk/tmp/report.json']);
+    expect((run.mock.calls.at(-1)?.[2] as {env:Record<string,string>}).env.AMALIT_TEST_MAX_WORKERS).toBe('4');
     run.mockClear();
-    await runBuiltSuite(batch, ['src/a.test.ts'], { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json', workers: 4, useTestSlot: true });
+    await runBuiltSuite(batch, ['src/a.test.ts'], { isolate: passThrough, databaseUrl: CHECKED_DB, run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json', workers: 4, useTestSlot: true });
     expect(run.mock.calls[0][0]).toBe('test-slot');
   });
   it('refuses a request above the slot cap rather than misreporting worker count', async () => {
     // @ts-expect-error — plain .mjs module without declarations
     const { runBuiltSuite } = await import('./merge-train-test.mjs');
     const run = vi.fn();
-    const result = await runBuiltSuite(batch, null, { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json', workers: 12, useTestSlot: true });
+    const result = await runBuiltSuite(batch, null, { isolate: passThrough, databaseUrl: CHECKED_DB, run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json', workers: 12, useTestSlot: true });
     expect(result.status).toBe('ERROR');
     expect(run).not.toHaveBeenCalled();
   });
@@ -340,7 +352,7 @@ describe('#5905 rerun coverage', () => {
     const rebuild = vi.fn(async (prs: {number:number}[]) => ({ ...batch, merged: prs }));
     const runSuite = vi.fn(async (b: typeof batch) => b.merged.some(p => p.number === 5) ? failure : ok);
     const result = await testTrain(batch, { runSuite, rebuild });
-    expect(result.culprit).toEqual({ number: 5, head: '5'.repeat(40), failures: failure.failures });
+    expect(result.culprit).toEqual({ number: 5, head: '5'.repeat(40), failures: failure.failures, note: BISECT_CULPRIT_NOTE });
   });
   it('attributes a real-runner Vitest collection-failure report', async () => {
     // @ts-expect-error — plain .mjs module without declarations
@@ -350,10 +362,11 @@ describe('#5905 rerun coverage', () => {
       const failed = b.merged.some(p => p.number === 5);
       const run = async (_c: string, _a: string[], opts: {report?: string}) => ({
         code: opts.report && failed ? 1 : 0,
+        unhandledReport: opts.report ? CLEAN : undefined,
         report: opts.report ? JSON.stringify({ numTotalTests: failed ? 0 : 1, numFailedTests: 0, numFailedTestSuites: failed ? 1 : 0,
           testResults: [{ name: '/disk/train/src/problem.test.ts', status: failed ? 'failed' : 'passed', assertionResults: failed ? [] : [{ status: 'passed', fullName: 'recovered' }] }] }) : undefined,
       });
-      return runBuiltSuite(b, files, { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
+      return runBuiltSuite(b, files, { isolate: passThrough, databaseUrl: CHECKED_DB, run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
     };
     const result = await testTrain(batch, { runSuite, rebuild });
     expect(result.culprit?.number).toBe(5);
@@ -381,7 +394,7 @@ describe('#5905 suite slot timeout', () => {
     // @ts-expect-error — plain .mjs module without declarations
     const { runBuiltSuite } = await import('./merge-train-test.mjs');
     const run = vi.fn().mockResolvedValueOnce({ code: 0 }).mockResolvedValueOnce({ code: 0 }).mockResolvedValueOnce({ code: 0 }).mockResolvedValueOnce({ code: 75 });
-    const result = await runBuiltSuite(batch, null, { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json', workers: 4, useTestSlot: true });
+    const result = await runBuiltSuite(batch, null, { isolate: passThrough, databaseUrl: CHECKED_DB, run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json', workers: 4, useTestSlot: true });
     expect(result.status).toBe('ERROR');
     expect(result.reason).toMatch(/slot.*no suite ran/i);
   });
@@ -392,8 +405,8 @@ describe('#5905 ambiguous test identities', () => {
     // @ts-expect-error — plain .mjs module without declarations
     const { runBuiltSuite } = await import('./merge-train-test.mjs');
     const report = { numTotalTests: 2, numFailedTests: 1, numFailedTestSuites: 1, testResults: [{ name: '/disk/train/src/a.test.ts', status: 'failed', assertionResults: [{ status: 'passed', fullName: 'same name' }, { status: 'failed', fullName: 'same name' }] }] };
-    const run = vi.fn().mockResolvedValue({ code: 1, report: JSON.stringify(report) });
-    const result = await runBuiltSuite(batch, ['src/a.test.ts'], { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
+    const run = vi.fn().mockResolvedValue({ code: 1, report: JSON.stringify(report), unhandledReport: CLEAN });
+    const result = await runBuiltSuite(batch, ['src/a.test.ts'], { isolate: passThrough, databaseUrl: CHECKED_DB, run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
     expect(result.status).toBe('ERROR');
     expect(result.reason).toMatch(/ambiguous/i);
   });

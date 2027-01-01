@@ -9,23 +9,34 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { maintenanceUrl } from '../../src/test/dbWorkers.js';
+import { afterAll, beforeAll, describe, expect, it, beforeEach } from 'vitest';
+import { maintenanceUrl, scratchDbName } from '../../src/shared/test/dbWorkers.js';
+import { tcpFormOf } from '../../src/shared/test/defaultTestDbUrl.js';
 import { buildChecks, EXIT, main, newFixture } from './serve-role-smoke.js';
 import { cleanupOwnedSmokeFixture } from './smokeTeardown.js';
+import { suiteRoleCapabilities } from '../../src/shared/test/roleCapabilities.js';
+
+// #8028: every test here creates roles, which needs CREATEROLE or a superuser. Under a role without it (the merge
+// train's) the file skips, visibly; it runs locally and in hosted CI, whose role is a superuser. Its hooks that create or
+// drop roles do nothing then.
+const caps = await suiteRoleCapabilities();
+beforeEach((ctx) => { if (!caps.createRole) ctx.skip(); });
 
 const GRANTS_SQL = fileURLToPath(new URL('../../prisma/runtime-role.sql', import.meta.url));
 const suffix = randomBytes(4).toString('hex');
 const OWNER = `smk_owner_${suffix}`;
 const SERVE = `smk_serve_${suffix}`;
-const DB = `smk_db_${suffix}`;
+const DB = scratchDbName('smkdb');
 const PASSWORD = randomBytes(12).toString('hex');
 
 // The grants file refuses a serve role that is the role running it, is a superuser, or is a member of the owner
 // (or the reverse), and it must be run as the owner, not `postgres`. So the owner here is a real non-superuser
 // role that owns a database built from scratch (db push + post-push.sql), the way the CI lane builds its own.
 function urlFor(user: string, db: string): string {
-  const u = new URL(maintenanceUrl());
+  const base = new URL(maintenanceUrl());
+  // The admin keeps whatever transport the harness uses; a throwaway role with a password logs in over TCP, because the socket's
+  // peer authentication admits only the operating-system user (#8236).
+  const u = user === base.username ? base : new URL(tcpFormOf(base.toString()));
   if (user !== u.username) {
     u.username = user;
     u.password = PASSWORD;
@@ -59,6 +70,8 @@ async function smoke() {
 }
 
 beforeAll(async () => {
+
+  if (!caps.createRole) return;
   await admin(async (c) => {
     for (const r of [OWNER, SERVE]) await c.query(`CREATE ROLE ${r} LOGIN NOSUPERUSER PASSWORD '${PASSWORD}'`);
     await c.query(`CREATE DATABASE ${DB} OWNER ${OWNER}`);
@@ -77,6 +90,7 @@ beforeAll(async () => {
 // timing; a recurrence at 30s needs cause investigation, not another increase.
 // Only this invocation's generated DB and two roles are named or removed.
 afterAll(async () => {
+  if (!caps.createRole) return;
   // #4377: the cluster's checkpoint counters and dirty-buffer origin either side of the owned DROP, to say what the
   // drop's immediate checkpoint writes. Each reading is capped and swallowed, so it can't fail or stall the hook.
   const before = await checkpointReading();
@@ -186,14 +200,20 @@ async function dropSnapshot(dropperPid: number | null | undefined) {
   }
 }
 
+async function expectNoFixtureLeft() {
+  const left = await asOwner((c) => c.query(`SELECT (SELECT count(*) FROM memories WHERE id LIKE 'smk\\_%') + (SELECT count(*) FROM sessions WHERE id LIKE 'smk\\_%')
+    + (SELECT count(*) FROM apps WHERE id LIKE 'smk\\_%') + (SELECT count(*) FROM secret_app_keys WHERE app_id LIKE 'smk\\_%')
+    + (SELECT count(*) FROM users WHERE id LIKE 'smk\\_%') + (SELECT count(*) FROM user_merge_consents WHERE id LIKE 'smk\\_%')
+    + (SELECT count(*) FROM user_merges WHERE source_user_id LIKE 'smk\\_%') AS n`));
+  expect(Number(left.rows[0].n)).toBe(0);
+}
+
 describe('serve-role-smoke (#2413 S3)', { timeout: 120_000 }, () => {
   it('passes on a correctly granted serve role and leaves no fixture behind', async () => {
     const { code, out } = await smoke();
     expect(out).toContain('ok: the serve role passes every smoke check');
     expect(code).toBe(EXIT.OK);
-    const left = await asOwner((c) => c.query(`SELECT (SELECT count(*) FROM memories WHERE id LIKE 'smk\\_%') + (SELECT count(*) FROM sessions WHERE id LIKE 'smk\\_%')
-      + (SELECT count(*) FROM apps WHERE id LIKE 'smk\\_%') + (SELECT count(*) FROM secret_app_keys WHERE app_id LIKE 'smk\\_%') AS n`));
-    expect(Number(left.rows[0].n)).toBe(0);
+    await expectNoFixtureLeft();
   });
 
   it('fails, naming the table, when one table grant is missing', async () => {
@@ -224,6 +244,43 @@ describe('serve-role-smoke (#2413 S3)', { timeout: 120_000 }, () => {
       const { code, out } = await smoke();
       expect(code).toBe(EXIT.FAILED);
       expect(out).toContain(`FAIL ${priv} on secret_root_check is refused (42501)`);
+    } finally {
+      grant();
+    }
+  });
+
+  it.each(['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'])('fails when the serve role can %s user_merges (#5212)', async (priv) => {
+    await asOwner((c) => c.query(`GRANT ${priv} ON TABLE user_merges TO ${SERVE}`));
+    try {
+      const { code, out } = await smoke();
+      expect(code).toBe(EXIT.FAILED);
+      expect(out).toContain(`FAIL ${priv} on user_merges is refused (42501)`);
+      await expectNoFixtureLeft();
+    } finally {
+      grant();
+    }
+  });
+
+  // A grant on one column passes the INSERT probe above, which names both key columns, so the column check is its own.
+  it.each(['INSERT (source_user_id)', 'UPDATE (merged_by)'])('fails when the serve role holds the column grant %s on user_merges (#5212)', async (priv) => {
+    await asOwner((c) => c.query(`GRANT ${priv} ON TABLE user_merges TO ${SERVE}`));
+    try {
+      const { code, out } = await smoke();
+      expect(code).toBe(EXIT.FAILED);
+      expect(out).toContain('FAIL no column of user_merges is writable');
+      expect(out).toContain('1 check(s) failed'); // only the column check sees it
+    } finally {
+      grant();
+    }
+  });
+
+  it('fails when the serve role cannot execute the function that records a merge (#5212)', async () => {
+    await asOwner((c) => c.query(`REVOKE EXECUTE ON FUNCTION public.hadron_record_user_merge(text, text, text, text, jsonb) FROM ${SERVE}`));
+    try {
+      const { code, out } = await smoke();
+      expect(code).toBe(EXIT.FAILED);
+      expect(out).toContain('FAIL account merge record');
+      await expectNoFixtureLeft();
     } finally {
       grant();
     }

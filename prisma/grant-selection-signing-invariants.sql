@@ -15,7 +15,7 @@ ALTER TABLE grant_signing_selections DROP CONSTRAINT IF EXISTS chk_grant_signing
 ALTER TABLE grant_signing_selections ADD CONSTRAINT chk_grant_signing_selection_shape CHECK (
   id ~ '^[A-Za-z0-9_-]{22}$'
   AND state IS NOT NULL AND state IN ('open','completed','declined','expired','withdrawn')
-  AND payload_version IN ('hadron-grant-selection-signature-v1')
+  AND payload_version IN ('hadron-grant-selection-signature-v1','amalit-grant-selection-signature-v1')
   AND (requester_user_id IS NOT NULL OR requester_app_id IS NOT NULL)
   AND (requester_user_id IS NULL OR requester_user_id <> '')
   AND (requester_app_id IS NULL OR requester_app_id <> '')
@@ -26,7 +26,7 @@ ALTER TABLE grant_signing_selections ADD CONSTRAINT chk_grant_signing_selection_
 
 ALTER TABLE grant_selection_signatures DROP CONSTRAINT IF EXISTS chk_grant_selection_signature_shape;
 ALTER TABLE grant_selection_signatures ADD CONSTRAINT chk_grant_selection_signature_shape CHECK (
-  payload_version IN ('hadron-grant-selection-signature-v1')
+  payload_version IN ('hadron-grant-selection-signature-v1','amalit-grant-selection-signature-v1')
   AND signer_id <> ''
   AND jsonb_typeof(items) = 'array'
   AND jsonb_array_length(items) BETWEEN 1 AND 25
@@ -36,6 +36,23 @@ ALTER TABLE grant_selection_signatures ADD CONSTRAINT chk_grant_selection_signat
   AND octet_length(client_data_json) > 0
   AND octet_length(signature) > 0
 );
+
+-- #8231 (BLIND P2-1): with two accepted tags per version, an item request must carry its selection's tag. Checked when the
+-- item is inserted, AFTER the row CHECKs so their refusals keep their own message (a touch record already requires it of every item it signs). A trigger, not a composite foreign key: an
+-- unmodelled unique key is dropped by `prisma db push`. The selection's tag is immutable (the selection guard in
+-- this file), so the tie cannot drift afterwards. A signature's tag is tied to its request's by the signature guards. A one-grant request has no selection_id and is not checked.
+CREATE OR REPLACE FUNCTION hadron_grant_item_tag_matches_selection() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF NEW.selection_id IS NOT NULL
+     AND NEW.payload_version IS DISTINCT FROM (SELECT s.payload_version FROM grant_signing_selections s WHERE s.id = NEW.selection_id) THEN
+    RAISE EXCEPTION 'A selection item must carry its selection''s payload version' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS grant_signing_request_selection_tag ON grant_signing_requests;
+CREATE TRIGGER grant_signing_request_selection_tag AFTER INSERT ON grant_signing_requests
+  FOR EACH ROW EXECUTE FUNCTION hadron_grant_item_tag_matches_selection();
 
 -- Selections: begin open, pinned fields immutable, one end, DB-clock times, deleted only with their App.
 CREATE OR REPLACE FUNCTION hadron_guard_grant_signing_selection() RETURNS trigger

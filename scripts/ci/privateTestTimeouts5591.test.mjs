@@ -112,5 +112,5 @@ test('3. vitest applies the private arguments to the test and hook defaults (wit
 
 test('4. the fork count is 2 when the repository is private and stays 3 otherwise', () => {
   // `a && '2' || '3'`: '2' is a non-empty string, so a private run gets 2 and every other run 3, as before #5591.
-  expect(String(step().env.HADRON_TEST_MAX_WORKERS)).toBe("${{ github.event.repository.private && '2' || '3' }}");
+  expect(String(step().env.AMALIT_TEST_MAX_WORKERS)).toBe("${{ github.event.repository.private && '2' || '3' }}");
 });

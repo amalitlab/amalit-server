@@ -5,7 +5,7 @@ Scope: the bounded memory handshake for signal writers and owning copy/move oper
 ## Entry protocol
 
 1. Preserve existing install/Agent authority acquisition as the prefix.
-2. Resolve and acquire the **complete** governance plus inline-edge memory set using `lockMemoriesForChannelChange` (the existing `channel-host:` physical key).
+2. Resolve and acquire the **complete** governance plus inline-edge memory set using `lockMemoryStructures` (the existing `channel-host:` physical key).
 3. Only then acquire loc/ancestor keys, memory-row fences and node locks, and perform authoritative checks and writes.
 
 This refines the older “before any row” wording: authority rows in the mandatory install/Agent prefix precede the memory keys. Peter confirmed that order in team chat #127043; the order is pinned. A caller-owned transaction must declare the set at entry; `writeNodeCore` cannot repair ordering after the caller already took a loc/node lock.
@@ -59,3 +59,12 @@ Coverage includes both merge orders; extract promotion/demotion first and copy/m
 The first red commit is `caf28546c`, based on main `08dd60a5f`. Its SQL observer was subsequently corrected to recognize S1's single-key string fast path as well as resolved numeric hashes; the corrected pins are rechecked against prior production before publication. Pure predicate/completeness tests and further barrier/order pins supplement that first commit.
 
 No schema, SDL, migration, caps, pagination, permanent lock tuning or production load test is included. Same-memory participating transactions can queue for the whole bulk page/operation; ordinary content-only updates retain their existing concurrency. Clone now holds source reconciliation through destination creation in one transaction, so clone failures roll back that reconciliation as well as the destination. Existing local test timeouts are not a claim of production latency or throughput. The standalone copy destinations need no independently discoverable key before their creation because no other transaction can see them yet.
+
+## Reading this document and the evidence (#4676 F9)
+
+- **This document is the rationale** (why the set is acquired where it is). Per-PR narrative and run results (heads, hosted runs, carries) are transient and live in `docs/pr-evidence/`; do not move them here.
+- **The writer inventory above is a manual audit, not a mechanical proof** that every writer of a governed signal is listed. It was built by reading the callers. The AST/Proxy completeness pin in `governanceParticipation1213.test.ts` proves a different property: that `mayChangeGovernance` reads every member of `GovernedState`.
+- **One definition of the set (#4676 F4, rule `cor:acl:130:02`: a generic-surface write is refused when the node is governed; built in #4702).** `coordinationSetOf` and `outsideCoordinationSet` in `governedRole.ts` define the set (own memory plus each inline-edge endpoint memory, once) and the test for "outside the declared set". The outer preflight (`nodeWriteCoordinationMemories`) and the writer (`writeNodeCoreRaw`) both use them. The two still resolve endpoints at different times (before and after the locks); only the definition is shared. A refusal keeps `NODE_WRITE_CONFLICT`.
+- **A deliberate wait.** A kind writer (a governed-kind node write) waits on the memory key behind an admitted create. That is the cost of the one-key handshake, observed in `resolvers.attestationSeams3437.test.ts`, not a defect.
+- **Clone and move over one pair.** Both take the sorted memory keys first (`lockMemoryStructures`), so a clone's source-node lock and destination-loc lock cannot start until both are held, and the opposite move queues on the first key holding nothing. Pinned in `src/composition/test/cloneMoveInterleaving4676.test.ts`.
+- **Post-commit effects.** A clone's `afterCommit` effects run in order after the transaction commits. An effect that throws synchronously rejects the call although the clone is written, and the effects after it do not run. No effect throws today; this is the known shape, not a guarantee to rely on. Wrapping each effect (try/catch with logging) would change behaviour and is outside #4676's gate.

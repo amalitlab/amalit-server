@@ -4,6 +4,14 @@ import { createServer, type Socket } from 'node:net';
 import { Client, escapeIdentifier } from 'pg';
 import { beforeAll, beforeEach, afterAll, it, expect, vi } from 'vitest';
 import { CONNECT_TIMEOUT_MS, main, revokeRuntimeMigrations } from './revoke-runtime-migrations.js';
+import { suiteRoleCapabilities } from '../../src/shared/test/roleCapabilities.js';
+import { tcpFormOf } from '../../src/shared/test/defaultTestDbUrl.js';
+
+// #8028: every test here creates roles, which needs CREATEROLE or a superuser. Under a role without it (the merge
+// train's) the file skips, visibly; it runs locally and in hosted CI, whose role is a superuser. Its hooks that create or
+// drop roles do nothing then.
+const caps = await suiteRoleCapabilities();
+beforeEach((ctx) => { if (!caps.createRole) ctx.skip(); });
 
 // Observe actual fixture SQL, including teardown, so database cloning cannot return.
 const fixtureSql: string[] = [];
@@ -31,7 +39,8 @@ const password = randomBytes(16).toString('hex');
 const q = escapeIdentifier;
 const createdRoles: string[] = [];
 function url(user: string) {
-  const value = new URL(workerUrl);
+  // a throwaway role with a password logs in over TCP: the socket's peer authentication admits only the operating-system user (#8236)
+  const value = new URL(tcpFormOf(workerUrl));
   value.username = user;
   value.password = password;
   return value.toString();
@@ -42,6 +51,7 @@ async function using<T>(connectionString: string, work: (c: Client) => Promise<T
   try { return await work(c); } finally { await c.end(); }
 }
 beforeAll(async () => {
+  if (!caps.createRole) return;
   await using(workerUrl, async c => {
     // db-push worker clones have no Prisma migration history. Never adopt or
     // delete a pre-existing table belonging to another fixture.
@@ -63,6 +73,7 @@ beforeEach(async () => {
   });
 });
 afterAll(async () => {
+  if (!caps.createRole) return;
   // Only fixture-owned objects/grants in THIS worker DB, then its unique roles.
   // Any cleanup error is awaited and still fails the hook; no database DDL,
   // swallowed errors, or raised hook/test deadlines.
@@ -281,4 +292,26 @@ it('revokes the serve role\'s UPDATE, DELETE and TRUNCATE on secret_root_check, 
   } finally {
     await using(workerUrl, c => c.query(`REVOKE ALL ON public.secret_root_check FROM ${q(serve)}`));
   }
+});
+it('#6321: on the real table the serve role loses UPDATE and TRUNCATE, and the guard leaves it only the delete of a row past 13 months', async () => {
+  await using(workerUrl, async c => {
+    await c.query('BEGIN'); // everything here, the grants included, is rolled back
+    try {
+      const add = (id: string, age: string) => c.query(`INSERT INTO pii_access_records (id, app_id, kind, actor_user_id, tool_name, harness, path, list_revision, recorded_at)
+        VALUES ($1, 'a', 'ACCESS', 'u', 'Read', 'claude', 'p', 1, (clock_timestamp() AT TIME ZONE 'UTC') - $2::interval)`, [id, age]);
+      await add('young', '12 months');
+      await add('old', '13 months 1 day');
+      await c.query(`GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON pii_access_records TO ${q(serve)}`);
+      await revokeRuntimeMigrations(c, serve);
+      await c.query(`SET LOCAL ROLE ${q(serve)}`);
+      for (const [sql, code] of [[`UPDATE pii_access_records SET path = 'x'`, '42501'], ['TRUNCATE pii_access_records', '42501'], [`DELETE FROM pii_access_records WHERE id = 'young'`, '23514']]) {
+        await c.query('SAVEPOINT s');
+        await expect(c.query(sql), sql).rejects.toMatchObject({ code });
+        await c.query('ROLLBACK TO SAVEPOINT s');
+      }
+      expect((await c.query(`DELETE FROM pii_access_records WHERE id = 'old'`)).rowCount).toBe(1);
+    } finally {
+      await c.query('ROLLBACK');
+    }
+  });
 });

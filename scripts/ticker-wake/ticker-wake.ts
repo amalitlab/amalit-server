@@ -4,8 +4,9 @@
  *
  * Delivers wakes that carry a TICK or a task event (an assignment, a stall alarm, a finished child), from hadron dueWakes
  * to the worker's terminal, then acks the wake by proof. Mentions are not
- * relayed: chat posts reach terminals through hadron-chat-send. Interim until
- * hadron-cli#907 (C1); shares no token, ledger or lock with the attention router.
+ * relayed: a worker reads its own mentions through the channel check the nudge names
+ * (below), never through this script. Interim until hadron-cli#907 (C1); shares no token, ledger or lock with the
+ * attention router.
  *
  * #2138 §5.2: the nudge names the commands: learn its read mark C from one
  * `team chat read --mentions-me --limit 1`, read everything tagged from C with
@@ -21,8 +22,8 @@
  *    TICK+MENTION wake; skipping it would starve that worker of ticks. Since R53
  *    (#2072, cor:agt:080:04/:16) acknowledging a wake moves NO message mark: it
  *    records the tick and spends the reservation, and the mention stays unread
- *    and due (it is delivered by an S1 batch / hadron-chat-send, never by this
- *    script). The nudge tells the worker to run its standing routine and read only its own
+ *    and due (it is delivered by an S1 batch or the worker's own channel check, never
+ *    by this script). The nudge tells the worker to run its standing routine and read only its own
  *    mentions; it forbids an unfiltered chat catch-up.
  *  - a TASK reason for an assignment (ASSIGNED, REASSIGNED, MATCHED; #2138
  *    §5.2), alone or joined with ticks or a mention: nudged once, naming the
@@ -32,7 +33,7 @@
  *  - a TASK reason for a stall ALARM or a CHILD_FINISHED (#1704), alone or
  *    joined as above: nudged once, then acked, recorded in the receipt like an
  *    assignment. An alarm names its task, its stall rule (read from the alarm,
- *    which must still be unacknowledged) and the `hadron team alarm ack <id>`
+ *    which must still be unacknowledged) and the `amalit team alarm ack <id>`
  *    to run after acting, because delivery is never an acknowledgement
  *    (cor:agt:050:20); a finished child names the child task.
  *  - any wake carrying another reason (END_SESSION, which needs the host
@@ -103,7 +104,7 @@ import {
   CALL_TIMEOUT_MS, type Config, type RosterEntry, type Runner, type RunResult,
 } from '../orca-attention-router/router.js';
 import { openTaskLine } from '../lib/openTaskLine.js';
-import { BROADCAST_MENTION_TOKENS, mentionTokenOf } from '../../src/lib/mentionToken.js';
+import { BROADCAST_MENTION_TOKENS, mentionTokenOf } from '../../src/modules/platform/lib/mentionToken.js';
 
 /** A runner that does not block: the sends of different workers overlap. */
 export type AsyncRunner = (argv: string[]) => Promise<RunResult>;
@@ -180,7 +181,7 @@ export const ACK = `mutation($p:[String!]!){acknowledgeWakes(proofs:$p){acknowle
 export const WORKER_CHECK = `query($w:ID!,$a:ID){worker(ref:$w,appRef:$a){id checkStatus{lastCheckedAt}}}`;
 /**
  * #5579 (Refs #2363): one step of the worker's reporting line (cor:agt:020:12) — the head this worker reports to,
- * with the stale-claim flag, read the same way `hadron team worker get` shows it. The escalation destination is the
+ * with the stale-claim flag, read the same way `amalit team worker get` shows it. The escalation destination is the
  * FIRST LIVE owner up this line (cor:agt:050:26; Vera's #2363 ruling: "the worker's head", never a fixed name), so a
  * retired head is walked past exactly as the server's own alarm chain walks past it (src/lib/agentTasks/alarmChain.ts:
  * the live same-App line, nearest first; only an empty line falls back elsewhere).
@@ -582,7 +583,8 @@ export function escalationBody(target: { name: string; mention: string; via: 'he
  * message as the worker bound in the working directory it runs in (hadron-cli: with a worktree worker-session binding,
  * posts are authored by the bound worker; without one the post is refused, exit 4) — so the CONFIG-NAMED posting
  * directory alone decides the author, and no identity flag is ever passed: no `--as-me` (Bruce's ruling: never a
- * fallback credential), no `--session`, no legacy identity flags.
+ * fallback credential), no `--session`, no legacy identity flags. `hadronCli` is the `amalit` binary, named after the
+ * stored config key, which stays (#7469).
  */
 export function escalationArgv(hadronCli: string, app: string, body: string): string[] {
   return [hadronCli, '--app', app, 'team', 'chat', 'post', '--json', '--body', body];
@@ -870,7 +872,7 @@ export class SafeError extends Error {}
 /**
  * The only way an exception becomes log text. This script's own SafeErrors keep their message; anything else (a router
  * helper's RouterError, a runner or filesystem exception, a bug) is reduced to a class plus an allowlisted code, because its
- * message can carry Orca or hadron output, a typed nudge, a draft or a proof (#2070 LOCAL P2-2, outer catch).
+ * message can carry Orca or amalit output, a typed nudge, a draft or a proof (#2070 LOCAL P2-2, outer catch).
  */
 export function describeError(e: unknown): string {
   if (e instanceof SafeError) return scrub(e.message);
@@ -920,7 +922,7 @@ export function scrub(s: string): string {
     .slice(0, 600);
 }
 
-/** Parse a hadron api reply; throws a class-only error on GraphQL/transport failure (never the server's message). */
+/** Parse an `amalit api` reply; throws a class-only error on GraphQL/transport failure (never the server's message). */
 function gql(run: Runner, argv: string[]): any {
   const res = run(argv);
   let data: any;
@@ -1161,7 +1163,7 @@ const realPath = (p: string): string => { try { return realpathSync(p); } catch 
 
 /**
  * The receivers on this host (#2138, Hugo #26221: a hand-kept roster missed 17 subscribed workers). A worker is reachable
- * here through a worktree among Orca's terminals whose CLI binding (`hadron team session start`) names it AND names its
+ * here through a worktree among Orca's terminals whose CLI binding (`amalit team session start`) names it AND names its
  * CURRENT session (George's #2161 P2, Ada #26314): the worker's newest session, read from the server, must be open, be
  * that worker's, and be the binding's session in the binding's App. A binding left behind after the worker ended or was
  * rebound elsewhere is stale, so a terminal later reused in that worktree is never taken for the worker. Among several
@@ -1679,7 +1681,7 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
  * The one line typed into the terminal (#2138 §5.2, mark-read follow-up). It names the exact commands, because a worker's
  * compiled prompt may not carry the messaging rules and the nudge is all it has (Yuri #26114: Codex turns obeyed the
  * old text but read with their own --since and never marked read). Verified against the released CLI v0.26.0
- * (8c428a7, internal/cmd/team/chat.go): a read with no --since is a TAIL read of the newest page only (George #2156
+ * (from before the rename to `amalit`; 8c428a7, internal/cmd/team/chat.go): a read with no --since is a TAIL read of the newest page only (George #2156
  * P2), so the first read only learns the cursor C; `--since C --all` then walks every page forward from C until a
  * short page, and fails as a whole, before any output, if a page fails. Each read samples the head it prints BEFORE
  * fetching, so marking through the H the complete read printed never buries an unseen tagged message, never skips one
@@ -1687,10 +1689,10 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
  * output the worker's tool truncated or saved counts only once the worker has read the rest (George's #2156 residual).
  */
 export function nudgeText(tickers: string[], tasks: Array<string | NudgeTask>, openTasks = '', mappedBase: ReadonlySet<string> = new Set()): string {
-  const tagged = 'run `hadron team chat read --mentions-me --limit 1` (it prints `cursor #C; channel head #H`), '
-    + 'then `hadron team chat read --mentions-me --since C --all` and act on the tagged messages it returns; '
+  const tagged = 'run `amalit team chat read --mentions-me --limit 1` (it prints `cursor #C; channel head #H`), '
+    + 'then `amalit team chat read --mentions-me --since C --all` and act on the tagged messages it returns; '
     + 'only if that read succeeded and you saw all of its output (if your tool truncated or saved it, read the rest first; '
-    + 'if you can\'t, don\'t mark), run `hadron team chat mark-read --through H` with the H that read printed';
+    + 'if you can\'t, don\'t mark), run `amalit team chat mark-read --through H` with the H that read printed';
   // #2138 (Marco #26709): a coordinator's ticker asks for its base tick, the tagged check FIRST and then the sweep, so
   // the nudge never tells a coordinator to skip the sweep. A wake that carries both tickers is the coordinator's.
   const check = tickers.some((t) => BASE_TICK_TICKERS.has(t) && !mappedBase.has(t))
@@ -1698,14 +1700,14 @@ export function nudgeText(tickers: string[], tasks: Array<string | NudgeTask>, o
     : tagged;
   const rule = 'No unfiltered chat catch-up.';
   // #2138 (Diego #28498): a tick lands mid-build too, so it never tells the worker to stop; it resumes what was running.
-  if (!tasks.length) return `Hadron ticker wake (${tickers.join(', ')}): ${check}; then continue your in-progress work; end your turn only if you have none. ${rule}${openTasks}`;
+  if (!tasks.length) return `Amalit ticker wake (${tickers.join(', ')}): ${check}; then continue your in-progress work; end your turn only if you have none. ${rule}${openTasks}`;
   const all = tasks.map((t): NudgeTask => (typeof t === 'string' ? { id: t, event: 'ASSIGNED' } : t));
   const assigned = [...new Set(all.filter((t) => t.event === 'ASSIGNED').map((t) => t.id))];
   const alarms = all.filter((t) => t.event === 'ALARM');
   const children = all.filter((t) => t.event === 'CHILD_FINISHED');
   const ticker = tickers.length ? `; ticker ${tickers.join(', ')}` : '';
-  const which = assigned.length === 1 ? `hadron team task get ${assigned[0]}` : 'hadron team task list';
-  if (!alarms.length && !children.length) return `Hadron task assigned (${assigned.join(', ')}${ticker}): ${check}; then start the task (\`${which}\`). ${rule}${openTasks}`;
+  const which = assigned.length === 1 ? `amalit team task get ${assigned[0]}` : 'amalit team task list';
+  if (!alarms.length && !children.length) return `Amalit task assigned (${assigned.join(', ')}${ticker}): ${check}; then start the task (\`${which}\`). ${rule}${openTasks}`;
   // #1704: an alarm names its task and rule and how to acknowledge it, since delivery is never an acknowledgement
   // (cor:agt:050:20); a finished child names the child.
   const items = [
@@ -1715,10 +1717,10 @@ export function nudgeText(tickers: string[], tasks: Array<string | NudgeTask>, o
   ];
   const actions = [
     ...(assigned.length ? [`start the assigned task (\`${which}\`)`] : []),
-    ...alarms.map((a) => `act on task ${a.id} (\`hadron team task get ${a.id}\`), then acknowledge its alarm with \`hadron team alarm ack ${a.eventId}\` (this message is not an acknowledgement)`),
-    ...children.map((c) => `review the finished child task (\`hadron team task get ${c.id}\`)`),
+    ...alarms.map((a) => `act on task ${a.id} (\`amalit team task get ${a.id}\`), then acknowledge its alarm with \`amalit team alarm ack ${a.eventId}\` (this message is not an acknowledgement)`),
+    ...children.map((c) => `review the finished child task (\`amalit team task get ${c.id}\`)`),
   ];
-  return `Hadron task wake (${items.join('; ')}${ticker}): ${check}; then ${actions.join('; ')}. ${rule}${openTasks}`;
+  return `Amalit task wake (${items.join('; ')}${ticker}): ${check}; then ${actions.join('; ')}. ${rule}${openTasks}`;
 }
 
 /**

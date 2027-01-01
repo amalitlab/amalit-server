@@ -1,0 +1,941 @@
+{
+  "description": "#8231: amalit-* twins of the stored signing fixtures. Same versions under a second prefix; structure unchanged.",
+  "tags": {
+    "hadron-signature-v3": "amalit-signature-v3",
+    "hadron-grant-signature-v1": "amalit-grant-signature-v1",
+    "hadron-grant-selection-signature-v1": "amalit-grant-selection-signature-v1",
+    "hadron-grant-terms-v1": "amalit-grant-terms-v1"
+  },
+  "challengeAlgorithm": "SHA-256",
+  "node": [
+    {
+      "name": "spec-retention-request-a",
+      "note": "request id of 22 base64url characters",
+      "nodeId": "01a10408afb6716c80d6944e8845467b",
+      "approvalHash": "82af07de06359450e375ee9f1e3639f5f124d2e2d9ed176001ff108175ce1246",
+      "requestId": "AAAAAAAAAAAAAAAAAAAAAA",
+      "payloadUtf8": "amalit-signature-v3\nnode 01a10408afb6716c80d6944e8845467b\napproval-hash 82af07de06359450e375ee9f1e3639f5f124d2e2d9ed176001ff108175ce1246\nrequest AAAAAAAAAAAAAAAAAAAAAA\n",
+      "canonical": "YW1hbGl0LXNpZ25hdHVyZS12Mwpub2RlIDAxYTEwNDA4YWZiNjcxNmM4MGQ2OTQ0ZTg4NDU0NjdiCmFwcHJvdmFsLWhhc2ggODJhZjA3ZGUwNjM1OTQ1MGUzNzVlZTlmMWUzNjM5ZjVmMTI0ZDJlMmQ5ZWQxNzYwMDFmZjEwODE3NWNlMTI0NgpyZXF1ZXN0IEFBQUFBQUFBQUFBQUFBQUFBQUFBQUEK",
+      "challengeHex": "b36998782ff4723ce697062bc4ae21386b44b5c10e4a2b4a050cc10fd1e17b43",
+      "challengeBase64url": "s2mYeC_0cjzmlwYrxK4hOGtEtcEOSitKBQzBD9Hhe0M"
+    },
+    {
+      "name": "same-node-other-request",
+      "note": "same node and approval hash, different request id => different challenge (no cross-request replay)",
+      "nodeId": "01a10408afb6716c80d6944e8845467b",
+      "approvalHash": "82af07de06359450e375ee9f1e3639f5f124d2e2d9ed176001ff108175ce1246",
+      "requestId": "AAAAAAAAAAAAAAAAAAAAAQ",
+      "payloadUtf8": "amalit-signature-v3\nnode 01a10408afb6716c80d6944e8845467b\napproval-hash 82af07de06359450e375ee9f1e3639f5f124d2e2d9ed176001ff108175ce1246\nrequest AAAAAAAAAAAAAAAAAAAAAQ\n",
+      "canonical": "YW1hbGl0LXNpZ25hdHVyZS12Mwpub2RlIDAxYTEwNDA4YWZiNjcxNmM4MGQ2OTQ0ZTg4NDU0NjdiCmFwcHJvdmFsLWhhc2ggODJhZjA3ZGUwNjM1OTQ1MGUzNzVlZTlmMWUzNjM5ZjVmMTI0ZDJlMmQ5ZWQxNzYwMDFmZjEwODE3NWNlMTI0NgpyZXF1ZXN0IEFBQUFBQUFBQUFBQUFBQUFBQUFBQVEK",
+      "challengeHex": "7a5a7b7e348f7570627abcae39f0d281f377fc5e57e9132c5cc8f05748ff13f1",
+      "challengeBase64url": "elp7fjSPdXBieryuOfDSgfN3_F5X6RMsXMjwV0j_E_E"
+    },
+    {
+      "name": "id-with-dash-and-underscore",
+      "note": "base64url alphabet characters - and _ appear verbatim",
+      "nodeId": "01a10408afb6716c80d6944e8845467b",
+      "approvalHash": "82af07de06359450e375ee9f1e3639f5f124d2e2d9ed176001ff108175ce1246",
+      "requestId": "a-_Z9bQ0-xYz_w1234abcQ",
+      "payloadUtf8": "amalit-signature-v3\nnode 01a10408afb6716c80d6944e8845467b\napproval-hash 82af07de06359450e375ee9f1e3639f5f124d2e2d9ed176001ff108175ce1246\nrequest a-_Z9bQ0-xYz_w1234abcQ\n",
+      "canonical": "YW1hbGl0LXNpZ25hdHVyZS12Mwpub2RlIDAxYTEwNDA4YWZiNjcxNmM4MGQ2OTQ0ZTg4NDU0NjdiCmFwcHJvdmFsLWhhc2ggODJhZjA3ZGUwNjM1OTQ1MGUzNzVlZTlmMWUzNjM5ZjVmMTI0ZDJlMmQ5ZWQxNzYwMDFmZjEwODE3NWNlMTI0NgpyZXF1ZXN0IGEtX1o5YlEwLXhZel93MTIzNGFiY1EK",
+      "challengeHex": "60798bbf60d89dda6bf472183360c9bf3c059c083dcd9ac613f7a46fb870e7e7",
+      "challengeBase64url": "YHmLv2DYndpr9HIYM2DJvzwFnAg9zZrGE_ekb7hw5-c"
+    },
+    {
+      "name": "same-content-different-node-request",
+      "note": "other node, same request id => different challenge",
+      "nodeId": "01a10408afb6716c80d6944e8845467c",
+      "approvalHash": "82af07de06359450e375ee9f1e3639f5f124d2e2d9ed176001ff108175ce1246",
+      "requestId": "AAAAAAAAAAAAAAAAAAAAAA",
+      "payloadUtf8": "amalit-signature-v3\nnode 01a10408afb6716c80d6944e8845467c\napproval-hash 82af07de06359450e375ee9f1e3639f5f124d2e2d9ed176001ff108175ce1246\nrequest AAAAAAAAAAAAAAAAAAAAAA\n",
+      "canonical": "YW1hbGl0LXNpZ25hdHVyZS12Mwpub2RlIDAxYTEwNDA4YWZiNjcxNmM4MGQ2OTQ0ZTg4NDU0NjdjCmFwcHJvdmFsLWhhc2ggODJhZjA3ZGUwNjM1OTQ1MGUzNzVlZTlmMWUzNjM5ZjVmMTI0ZDJlMmQ5ZWQxNzYwMDFmZjEwODE3NWNlMTI0NgpyZXF1ZXN0IEFBQUFBQUFBQUFBQUFBQUFBQUFBQUEK",
+      "challengeHex": "8e4ca96ab5163558b17210555c4832ac9dfed49315acc19529fb789905b4bfaf",
+      "challengeBase64url": "jkyparUWNVixchBVXEgyrJ3-1JMVrMGVKft4mQW0v68"
+    }
+  ],
+  "grant": [
+    {
+      "name": "spec-example",
+      "note": "the cor:acl:140:09 worked example",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "agent",
+          "id": "01a05c157fe171208eef57f6ddb9b701"
+        },
+        "action": "schedule.create",
+        "values": {
+          "entryNode": "01a10408afb6716c80d6944e8845467b"
+        },
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "Run the nightly digest."
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder agent 01a05c157fe171208eef57f6ddb9b701\naction schedule.create\nvalues {\"entryNode\":\"01a10408afb6716c80d6944e8845467b\"}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"Run the nightly digest.\"\n",
+      "termsHash": "ce9a98ea7b6cd48c0220a627150755ca898be0f4972392f91a693883d88b48db",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash ce9a98ea7b6cd48c0220a627150755ca898be0f4972392f91a693883d88b48db\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIGNlOWE5OGVhN2I2Y2Q0OGMwMjIwYTYyNzE1MDc1NWNhODk4YmUwZjQ5NzIzOTJmOTFhNjkzODgzZDg4YjQ4ZGIKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "9105c8a091cb4070b96d30869f0fff34af986e66b23f737914837ec2a6d87b53",
+      "challengeBase64url": "kQXIoJHLQHC5bTCGnw__NK-YbmayP3N5FIN-wqbYe1M"
+    },
+    {
+      "name": "spec-reason-line-break",
+      "note": "the worked example with a line break in the reason",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "agent",
+          "id": "01a05c157fe171208eef57f6ddb9b701"
+        },
+        "action": "schedule.create",
+        "values": {
+          "entryNode": "01a10408afb6716c80d6944e8845467b"
+        },
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "Run the nightly digest.\nWeekdays only."
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder agent 01a05c157fe171208eef57f6ddb9b701\naction schedule.create\nvalues {\"entryNode\":\"01a10408afb6716c80d6944e8845467b\"}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"Run the nightly digest.\\nWeekdays only.\"\n",
+      "termsHash": "7c2a8bfbd53428cd2cb5ad331f579cd11c5cdb435e2dc351c0f81ed8396457f9",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash 7c2a8bfbd53428cd2cb5ad331f579cd11c5cdb435e2dc351c0f81ed8396457f9\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIDdjMmE4YmZiZDUzNDI4Y2QyY2I1YWQzMzFmNTc5Y2QxMWM1Y2RiNDM1ZTJkYzM1MWMwZjgxZWQ4Mzk2NDU3ZjkKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "5b3be42f15d6c16e537f4565c38578661458b86065c253adc6cdf86a14636b9b",
+      "challengeBase64url": "WzvkLxXWwW5Tf0Vlw4V4ZhRYuGBlwlOtxs34ahRja5s"
+    },
+    {
+      "name": "spec-version-2",
+      "note": "the worked example at record version 2: same terms hash, different challenge",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 2,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "agent",
+          "id": "01a05c157fe171208eef57f6ddb9b701"
+        },
+        "action": "schedule.create",
+        "values": {
+          "entryNode": "01a10408afb6716c80d6944e8845467b"
+        },
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "Run the nightly digest."
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder agent 01a05c157fe171208eef57f6ddb9b701\naction schedule.create\nvalues {\"entryNode\":\"01a10408afb6716c80d6944e8845467b\"}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"Run the nightly digest.\"\n",
+      "termsHash": "ce9a98ea7b6cd48c0220a627150755ca898be0f4972392f91a693883d88b48db",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 2\nterms-hash ce9a98ea7b6cd48c0220a627150755ca898be0f4972392f91a693883d88b48db\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMgp0ZXJtcy1oYXNoIGNlOWE5OGVhN2I2Y2Q0OGMwMjIwYTYyNzE1MDc1NWNhODk4YmUwZjQ5NzIzOTJmOTFhNjkzODgzZDg4YjQ4ZGIKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "1877330d3602595bbf1e84d57dd807648e4d4a775ec6598c8a429398e86f3334",
+      "challengeBase64url": "GHczDTYCWVu_HoTVfdgHZI5NSndexlmMikKTmOhvMzQ"
+    },
+    {
+      "name": "other-request",
+      "note": "the worked example for another request: same terms hash, different challenge",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "AAAAAAAAAAAAAAAAAAAAAA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "agent",
+          "id": "01a05c157fe171208eef57f6ddb9b701"
+        },
+        "action": "schedule.create",
+        "values": {
+          "entryNode": "01a10408afb6716c80d6944e8845467b"
+        },
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "Run the nightly digest."
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder agent 01a05c157fe171208eef57f6ddb9b701\naction schedule.create\nvalues {\"entryNode\":\"01a10408afb6716c80d6944e8845467b\"}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"Run the nightly digest.\"\n",
+      "termsHash": "ce9a98ea7b6cd48c0220a627150755ca898be0f4972392f91a693883d88b48db",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash ce9a98ea7b6cd48c0220a627150755ca898be0f4972392f91a693883d88b48db\nrequest AAAAAAAAAAAAAAAAAAAAAA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIGNlOWE5OGVhN2I2Y2Q0OGMwMjIwYTYyNzE1MDc1NWNhODk4YmUwZjQ5NzIzOTJmOTFhNjkzODgzZDg4YjQ4ZGIKcmVxdWVzdCBBQUFBQUFBQUFBQUFBQUFBQUFBQUFBCg",
+      "challengeHex": "3f1606d7dfa81f7bf8f700bea9a56b9dcc32bdcc0d3a3e87cfb1ce4cc93e462f",
+      "challengeBase64url": "PxYG19-oH3v49wC-qaVrncwyvcwNOj6Hz7HOTMk-Ri8"
+    },
+    {
+      "name": "holder-user",
+      "note": "a user holder",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "user",
+          "id": "cm3k9x2c00003ab12cd34ef58"
+        },
+        "action": "schedule.create",
+        "values": {
+          "entryNode": "01a10408afb6716c80d6944e8845467b"
+        },
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "Run the nightly digest."
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder user cm3k9x2c00003ab12cd34ef58\naction schedule.create\nvalues {\"entryNode\":\"01a10408afb6716c80d6944e8845467b\"}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"Run the nightly digest.\"\n",
+      "termsHash": "3879e2aac2f84e6c55b8cf1652f4c1598a5f3b6e2899a3207b50700854f5b551",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash 3879e2aac2f84e6c55b8cf1652f4c1598a5f3b6e2899a3207b50700854f5b551\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIDM4NzllMmFhYzJmODRlNmM1NWI4Y2YxNjUyZjRjMTU5OGE1ZjNiNmUyODk5YTMyMDdiNTA3MDA4NTRmNWI1NTEKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "4d46f1dd2e4e309f2dec200f4e953f4802393458dcf86864541498bf868d0e93",
+      "challengeBase64url": "TUbx3S5OMJ8t7CAPTpU_SAI5NFjc-GhkVBSYv4aNDpM"
+    },
+    {
+      "name": "holder-worker",
+      "note": "a worker holder",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "worker",
+          "id": "01a13b5ea46e747da745acb088c5cf76"
+        },
+        "action": "schedule.create",
+        "values": {
+          "entryNode": "01a10408afb6716c80d6944e8845467b"
+        },
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "Run the nightly digest."
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder worker 01a13b5ea46e747da745acb088c5cf76\naction schedule.create\nvalues {\"entryNode\":\"01a10408afb6716c80d6944e8845467b\"}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"Run the nightly digest.\"\n",
+      "termsHash": "b9107cf5dc93777a6ab677a9e394934d883943e5d03162af0ec5540f6668449f",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash b9107cf5dc93777a6ab677a9e394934d883943e5d03162af0ec5540f6668449f\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIGI5MTA3Y2Y1ZGM5Mzc3N2E2YWI2NzdhOWUzOTQ5MzRkODgzOTQzZTVkMDMxNjJhZjBlYzU1NDBmNjY2ODQ0OWYKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "44b1acb0341121c80c9284358a41e24ef7a986c8ded0feafb31efb5aa19eaf38",
+      "challengeBase64url": "RLGssDQRIcgMkoQ1ikHiTvephsje0P6vsx77WqGerzg"
+    },
+    {
+      "name": "holder-app",
+      "note": "an App holder",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "app",
+          "id": "cm3k9x2d00004ab12cd34ef59"
+        },
+        "action": "schedule.create",
+        "values": {
+          "entryNode": "01a10408afb6716c80d6944e8845467b"
+        },
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "Run the nightly digest."
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder app cm3k9x2d00004ab12cd34ef59\naction schedule.create\nvalues {\"entryNode\":\"01a10408afb6716c80d6944e8845467b\"}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"Run the nightly digest.\"\n",
+      "termsHash": "b9743df81def74f356974c8d70fe4f9d73b1b188982eab002f89053ea1efd6e3",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash b9743df81def74f356974c8d70fe4f9d73b1b188982eab002f89053ea1efd6e3\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIGI5NzQzZGY4MWRlZjc0ZjM1Njk3NGM4ZDcwZmU0ZjlkNzNiMWIxODg5ODJlYWIwMDJmODkwNTNlYTFlZmQ2ZTMKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "a0148346c8cb6d67f6009532948a0cd228b3a8084be78fbc008f371e8d17d155",
+      "challengeBase64url": "oBSDRsjLbWf2AJUylIoM0iizqAhL54-8AI83Ho0X0VU"
+    },
+    {
+      "name": "time-frame-and-count",
+      "note": "a start, an expiry and a use count",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "agent",
+          "id": "01a05c157fe171208eef57f6ddb9b701"
+        },
+        "action": "schedule.create",
+        "values": {
+          "entryNode": "01a10408afb6716c80d6944e8845467b"
+        },
+        "startsAt": "2026-11-10T08:00:00.000Z",
+        "expiresAt": "2027-01-01T00:00:00.000Z",
+        "maxUses": 3,
+        "reason": "Run the nightly digest."
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder agent 01a05c157fe171208eef57f6ddb9b701\naction schedule.create\nvalues {\"entryNode\":\"01a10408afb6716c80d6944e8845467b\"}\nstarts 2026-11-10T08:00:00.000Z\nexpires 2027-01-01T00:00:00.000Z\nmax-uses 3\nreason \"Run the nightly digest.\"\n",
+      "termsHash": "444f157b4c0d170cc8f4709eed1d2a39ad4708f7fc37ecc622bf7a635c37bd9a",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash 444f157b4c0d170cc8f4709eed1d2a39ad4708f7fc37ecc622bf7a635c37bd9a\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIDQ0NGYxNTdiNGMwZDE3MGNjOGY0NzA5ZWVkMWQyYTM5YWQ0NzA4ZjdmYzM3ZWNjNjIyYmY3YTYzNWMzN2JkOWEKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "31a5c41e97382abf27a34f3684110e62578e1a5c9274b07dfaaf6b092eeb6cd2",
+      "challengeBase64url": "MaXEHpc4Kr8no082hBEOYleOGlySdLB9-q9rCS7rbNI"
+    },
+    {
+      "name": "no-time-frame",
+      "note": "no start and no expiry",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "agent",
+          "id": "01a05c157fe171208eef57f6ddb9b701"
+        },
+        "action": "schedule.create",
+        "values": {
+          "entryNode": "01a10408afb6716c80d6944e8845467b"
+        },
+        "startsAt": null,
+        "expiresAt": null,
+        "maxUses": null,
+        "reason": "Run the nightly digest."
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder agent 01a05c157fe171208eef57f6ddb9b701\naction schedule.create\nvalues {\"entryNode\":\"01a10408afb6716c80d6944e8845467b\"}\nstarts none\nexpires none\nmax-uses none\nreason \"Run the nightly digest.\"\n",
+      "termsHash": "b427abdb46a5aebe3c901b212b2742f513379b19524dc96db3b588c17055dcf4",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash b427abdb46a5aebe3c901b212b2742f513379b19524dc96db3b588c17055dcf4\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIGI0MjdhYmRiNDZhNWFlYmUzYzkwMWIyMTJiMjc0MmY1MTMzNzliMTk1MjRkYzk2ZGIzYjU4OGMxNzA1NWRjZjQKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "70e0b785ed9758ba473b58a21324446d5a524ccaefe520e9b63daa4036d8bade",
+      "challengeBase64url": "cOC3he2XWLpHO1iiEyREbVpSTMrv5SDptj2qQDbYut4"
+    },
+    {
+      "name": "wildcard",
+      "note": "a wildcard value: the JSON string \"*\" as the whole value",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "agent",
+          "id": "01a05c157fe171208eef57f6ddb9b701"
+        },
+        "action": "schedule.create",
+        "values": {
+          "entryNode": "*"
+        },
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "Run the nightly digest."
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder agent 01a05c157fe171208eef57f6ddb9b701\naction schedule.create\nvalues {\"entryNode\":\"*\"}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"Run the nightly digest.\"\n",
+      "termsHash": "52611867b00181cbf9687e31d902414a00a1abf9247e4d4835076175c7c506fb",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash 52611867b00181cbf9687e31d902414a00a1abf9247e4d4835076175c7c506fb\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIDUyNjExODY3YjAwMTgxY2JmOTY4N2UzMWQ5MDI0MTRhMDBhMWFiZjkyNDdlNGQ0ODM1MDc2MTc1YzdjNTA2ZmIKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "d417ed50bacfab4aabe8974d7f7c47edacefc3cc865bd6593b612691a5292af8",
+      "challengeBase64url": "1BftULrPq0qr6JdNf3xH7azvw8yGW9ZZO2EmkaUpKvg"
+    },
+    {
+      "name": "list-stored-order",
+      "note": "a two-element list, written in stored order",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "agent",
+          "id": "01a05c157fe171208eef57f6ddb9b701"
+        },
+        "action": "schedule.create",
+        "values": {
+          "entryNode": [
+            "b1",
+            "a1"
+          ]
+        },
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "Run the nightly digest."
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder agent 01a05c157fe171208eef57f6ddb9b701\naction schedule.create\nvalues {\"entryNode\":[\"b1\",\"a1\"]}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"Run the nightly digest.\"\n",
+      "termsHash": "f9efb8b071f5c74931507ca331f33e07cbd62f3c142ef7ceefb48eceb9a5f539",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash f9efb8b071f5c74931507ca331f33e07cbd62f3c142ef7ceefb48eceb9a5f539\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIGY5ZWZiOGIwNzFmNWM3NDkzMTUwN2NhMzMxZjMzZTA3Y2JkNjJmM2MxNDJlZjdjZWVmYjQ4ZWNlYjlhNWY1MzkKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "46509576ec3bef0160a94aadca3839903150bf7059d5e2aaaf76058752070766",
+      "challengeBase64url": "RlCVduw77wFgqUqtyjg5kDFQv3BZ1eKqr3YFh1IHB2Y"
+    },
+    {
+      "name": "list-other-order",
+      "note": "the same list in the other order: a different terms hash",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "agent",
+          "id": "01a05c157fe171208eef57f6ddb9b701"
+        },
+        "action": "schedule.create",
+        "values": {
+          "entryNode": [
+            "a1",
+            "b1"
+          ]
+        },
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "Run the nightly digest."
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder agent 01a05c157fe171208eef57f6ddb9b701\naction schedule.create\nvalues {\"entryNode\":[\"a1\",\"b1\"]}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"Run the nightly digest.\"\n",
+      "termsHash": "04f213dd86591342831664c793e4d7df26c8de305e014349ba549c421b9aa5ad",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash 04f213dd86591342831664c793e4d7df26c8de305e014349ba549c421b9aa5ad\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIDA0ZjIxM2RkODY1OTEzNDI4MzE2NjRjNzkzZTRkN2RmMjZjOGRlMzA1ZTAxNDM0OWJhNTQ5YzQyMWI5YWE1YWQKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "c288db5cc15110113b3a6f6bbc53a6b7ba094a835cd04d5011afe8544608c472",
+      "challengeBase64url": "wojbXMFREBE7Om9rvFOmt7oJSoNc0E1QEa_oVEYIxHI"
+    },
+    {
+      "name": "keys-sorted",
+      "note": "visible-ASCII keys written sorted whatever the stored order: Z < _ < a < entryNode < ~",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "agent",
+          "id": "01a05c157fe171208eef57f6ddb9b701"
+        },
+        "action": "schedule.create",
+        "values": {
+          "~": "v5",
+          "entryNode": "01a10408afb6716c80d6944e8845467b",
+          "a": "v3",
+          "_": "v2",
+          "Z": "v1"
+        },
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "Run the nightly digest."
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder agent 01a05c157fe171208eef57f6ddb9b701\naction schedule.create\nvalues {\"Z\":\"v1\",\"_\":\"v2\",\"a\":\"v3\",\"entryNode\":\"01a10408afb6716c80d6944e8845467b\",\"~\":\"v5\"}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"Run the nightly digest.\"\n",
+      "termsHash": "e55a17fc1985152a6a34f8c0c43eb6fd29235bdeff2c92f36204547147b4f835",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash e55a17fc1985152a6a34f8c0c43eb6fd29235bdeff2c92f36204547147b4f835\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIGU1NWExN2ZjMTk4NTE1MmE2YTM0ZjhjMGM0M2ViNmZkMjkyMzViZGVmZjJjOTJmMzYyMDQ1NDcxNDdiNGY4MzUKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "ddffb311e46d71b36dcb9f15ac2e7cc024bec75209e3db52dae038404fde400c",
+      "challengeBase64url": "3f-zEeRtcbNty58VrC58wCS-x1IJ49tS2uA4QE_eQAw"
+    },
+    {
+      "name": "empty-values",
+      "note": "an action with no parameters: values {}",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "agent",
+          "id": "01a05c157fe171208eef57f6ddb9b701"
+        },
+        "action": "schedule.create",
+        "values": {},
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "Run the nightly digest."
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder agent 01a05c157fe171208eef57f6ddb9b701\naction schedule.create\nvalues {}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"Run the nightly digest.\"\n",
+      "termsHash": "5710573a7961cfb6dd1670a9e43f783b63c049eebe63aa9adbd2b7bb8ee65c95",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash 5710573a7961cfb6dd1670a9e43f783b63c049eebe63aa9adbd2b7bb8ee65c95\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIDU3MTA1NzNhNzk2MWNmYjZkZDE2NzBhOWU0M2Y3ODNiNjNjMDQ5ZWViZTYzYWE5YWRiZDJiN2JiOGVlNjVjOTUKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "c47e26db8aa91821c08c7137b8560e61ea3965f60a7016445d91af2df8498061",
+      "challengeBase64url": "xH4m24qpGCHAjHE3uFYOYeo5ZfYKcBZEXZGvLfhJgGE"
+    },
+    {
+      "name": "reason-escapes",
+      "note": "quote, backslash, tab, U+0001 and U+001F escaped; U+007F, U+2028, U+2029, <>&, slash and an emoji literal",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "agent",
+          "id": "01a05c157fe171208eef57f6ddb9b701"
+        },
+        "action": "schedule.create",
+        "values": {
+          "entryNode": "01a10408afb6716c80d6944e8845467b"
+        },
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "say \"hi\" \\ tab\there \u0001\u001f     <a&b> a/b 😀"
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder agent 01a05c157fe171208eef57f6ddb9b701\naction schedule.create\nvalues {\"entryNode\":\"01a10408afb6716c80d6944e8845467b\"}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"say \\\"hi\\\" \\\\ tab\\there \\u0001\\u001f     <a&b> a/b 😀\"\n",
+      "termsHash": "42bc962308e80b695d30d59099fa636649db5182fab15fe1b029467bfe7e0b1c",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash 42bc962308e80b695d30d59099fa636649db5182fab15fe1b029467bfe7e0b1c\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIDQyYmM5NjIzMDhlODBiNjk1ZDMwZDU5MDk5ZmE2MzY2NDlkYjUxODJmYWIxNWZlMWIwMjk0NjdiZmU3ZTBiMWMKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "c4765318cc35c2e8fc3f3f50df6187fadb2ed4a6b5a8e08f2e7ac4d239535c8b",
+      "challengeBase64url": "xHZTGMw1wuj8Pz9Q32GH-tsu1Ka1qOCPLnrE0jlTXIs"
+    },
+    {
+      "name": "reason-nfc",
+      "note": "the reason in NFC",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "agent",
+          "id": "01a05c157fe171208eef57f6ddb9b701"
+        },
+        "action": "schedule.create",
+        "values": {
+          "entryNode": "01a10408afb6716c80d6944e8845467b"
+        },
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "Grüße"
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder agent 01a05c157fe171208eef57f6ddb9b701\naction schedule.create\nvalues {\"entryNode\":\"01a10408afb6716c80d6944e8845467b\"}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"Grüße\"\n",
+      "termsHash": "1a032066921a53650aa41d9af38b74eb86946b80244713f19a8bc6f84235ada1",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash 1a032066921a53650aa41d9af38b74eb86946b80244713f19a8bc6f84235ada1\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIDFhMDMyMDY2OTIxYTUzNjUwYWE0MWQ5YWYzOGI3NGViODY5NDZiODAyNDQ3MTNmMTlhOGJjNmY4NDIzNWFkYTEKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "34cecc9b03434caab25b4df73b62cd1b6a7b1d80fbb2a17114b07c3d572956ce",
+      "challengeBase64url": "NM7MmwNDTKqyW033O2LNG2p7HYD7sqFxFLB8PVcpVs4"
+    },
+    {
+      "name": "reason-nfd",
+      "note": "the same reason in NFD: never normalized, so a different terms hash",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "agent",
+          "id": "01a05c157fe171208eef57f6ddb9b701"
+        },
+        "action": "schedule.create",
+        "values": {
+          "entryNode": "01a10408afb6716c80d6944e8845467b"
+        },
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "Grüße"
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder agent 01a05c157fe171208eef57f6ddb9b701\naction schedule.create\nvalues {\"entryNode\":\"01a10408afb6716c80d6944e8845467b\"}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"Grüße\"\n",
+      "termsHash": "1848c32ee1b0fd93920b7c1219ebfccd821c751a72043403b10510b3a43217cf",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash 1848c32ee1b0fd93920b7c1219ebfccd821c751a72043403b10510b3a43217cf\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIDE4NDhjMzJlZTFiMGZkOTM5MjBiN2MxMjE5ZWJmY2NkODIxYzc1MWE3MjA0MzQwM2IxMDUxMGIzYTQzMjE3Y2YKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "670be61a2a15b5968d6f57f2cb4a5c289d52fc3777c9c0e07314a09c84499dda",
+      "challengeBase64url": "ZwvmGioVtZaNb1fyy0pcKJ1S_Dd3ycDgcxSgnIRJndo"
+    },
+    {
+      "name": "secret-reveal-keep",
+      "note": "secret.reveal: the secret as its stored id and the mark \"keep\"; auto-delete < secret",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "agent",
+          "id": "01a05c157fe171208eef57f6ddb9b701"
+        },
+        "action": "secret.reveal",
+        "values": {
+          "secret": "cm3k9x2b00002ab12cd34ef57",
+          "auto-delete": "keep"
+        },
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "Run the nightly digest."
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder agent 01a05c157fe171208eef57f6ddb9b701\naction secret.reveal\nvalues {\"auto-delete\":\"keep\",\"secret\":\"cm3k9x2b00002ab12cd34ef57\"}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"Run the nightly digest.\"\n",
+      "termsHash": "902da5c003e2de4302ea06dada232c83c00822c7972dce0cf8cd3bcac28735b0",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash 902da5c003e2de4302ea06dada232c83c00822c7972dce0cf8cd3bcac28735b0\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIDkwMmRhNWMwMDNlMmRlNDMwMmVhMDZkYWRhMjMyYzgzYzAwODIyYzc5NzJkY2UwY2Y4Y2QzYmNhYzI4NzM1YjAKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "259e5807da5276ed25095b0091afdcd0e4e9dd9ecfb1768770c742757c0ed8ff",
+      "challengeBase64url": "JZ5YB9pSdu0lCVsAka_c0OTp3Z7PsXaHcMdCdXwO2P8"
+    },
+    {
+      "name": "secret-reveal-delete",
+      "note": "secret.reveal with the mark \"delete\": a different terms hash",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "agent",
+          "id": "01a05c157fe171208eef57f6ddb9b701"
+        },
+        "action": "secret.reveal",
+        "values": {
+          "secret": "cm3k9x2b00002ab12cd34ef57",
+          "auto-delete": "delete"
+        },
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "Run the nightly digest."
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder agent 01a05c157fe171208eef57f6ddb9b701\naction secret.reveal\nvalues {\"auto-delete\":\"delete\",\"secret\":\"cm3k9x2b00002ab12cd34ef57\"}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"Run the nightly digest.\"\n",
+      "termsHash": "5f78f3d6ff713841516de126256c592509b2a44ada77fc226e2fbaae4e39eac0",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash 5f78f3d6ff713841516de126256c592509b2a44ada77fc226e2fbaae4e39eac0\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIDVmNzhmM2Q2ZmY3MTM4NDE1MTZkZTEyNjI1NmM1OTI1MDliMmE0NGFkYTc3ZmMyMjZlMmZiYWFlNGUzOWVhYzAKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "0bfc9b18f2bb546581029ef337ce56d720441fb9f4669eb3d99c5ec2e71f5216",
+      "challengeBase64url": "C_ybGPK7VGWBAp7zN85W1yBEH7n0Zp6z2ZxewucfUhY"
+    },
+    {
+      "name": "secret-use-binding",
+      "note": "secret.use: signed secret, mark, HTTPS prefix and header",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "agent",
+          "id": "01a05c157fe171208eef57f6ddb9b701"
+        },
+        "action": "secret.use",
+        "values": {
+          "secret": "cm3k9x2b00002ab12cd34ef57",
+          "auto-delete": "keep",
+          "binding-prefix": "https://api.example.test/v1",
+          "binding-header": "Authorization"
+        },
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "Run the nightly digest."
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder agent 01a05c157fe171208eef57f6ddb9b701\naction secret.use\nvalues {\"auto-delete\":\"keep\",\"binding-header\":\"Authorization\",\"binding-prefix\":\"https://api.example.test/v1\",\"secret\":\"cm3k9x2b00002ab12cd34ef57\"}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"Run the nightly digest.\"\n",
+      "termsHash": "54a0991bab1ee62eb1f9da3868fe45487fae6573c2d736d9e5da1c2dcbe766ab",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash 54a0991bab1ee62eb1f9da3868fe45487fae6573c2d736d9e5da1c2dcbe766ab\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIDU0YTA5OTFiYWIxZWU2MmViMWY5ZGEzODY4ZmU0NTQ4N2ZhZTY1NzNjMmQ3MzZkOWU1ZGExYzJkY2JlNzY2YWIKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "2aa27ab58541651754cf81b84ae272064763cb03bec113bd4c8b7093569c7f99",
+      "challengeBase64url": "KqJ6tYVBZRdUz4G4SuJyBkdjywO-wRO9TItwk1acf5k"
+    },
+    {
+      "name": "reason-surrounding-space",
+      "note": "leading and trailing spaces kept as stored",
+      "grantId": "cm3k9x2b00002ab12cd34ef57",
+      "recordVersion": 1,
+      "requestId": "Q2hhbGxlbmdlUmVxdWVzdA",
+      "terms": {
+        "appId": "cm3k9x2a00001ab12cd34ef56",
+        "holder": {
+          "kind": "agent",
+          "id": "01a05c157fe171208eef57f6ddb9b701"
+        },
+        "action": "schedule.create",
+        "values": {
+          "entryNode": "01a10408afb6716c80d6944e8845467b"
+        },
+        "startsAt": null,
+        "expiresAt": "2026-12-31T23:59:59.000Z",
+        "maxUses": null,
+        "reason": "  padded  "
+      },
+      "termsUtf8": "amalit-grant-terms-v1\napp cm3k9x2a00001ab12cd34ef56\nholder agent 01a05c157fe171208eef57f6ddb9b701\naction schedule.create\nvalues {\"entryNode\":\"01a10408afb6716c80d6944e8845467b\"}\nstarts none\nexpires 2026-12-31T23:59:59.000Z\nmax-uses none\nreason \"  padded  \"\n",
+      "termsHash": "ad84f81f9bd553cc4d21d3fd75d251ea0a353c79f489d9b584fd1e04df2ba767",
+      "payloadUtf8": "amalit-grant-signature-v1\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash ad84f81f9bd553cc4d21d3fd75d251ea0a353c79f489d9b584fd1e04df2ba767\nrequest Q2hhbGxlbmdlUmVxdWVzdA\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNpZ25hdHVyZS12MQpncmFudCBjbTNrOXgyYjAwMDAyYWIxMmNkMzRlZjU3CnZlcnNpb24gMQp0ZXJtcy1oYXNoIGFkODRmODFmOWJkNTUzY2M0ZDIxZDNmZDc1ZDI1MWVhMGEzNTNjNzlmNDg5ZDliNTg0ZmQxZTA0ZGYyYmE3NjcKcmVxdWVzdCBRMmhoYkd4bGJtZGxVbVZ4ZFdWemRBCg",
+      "challengeHex": "e1bf7d9a33f67122e1169fbc87bdb1eb750bfe5276c664f6cc9dff173b15be4f",
+      "challengeBase64url": "4b99mjP2cSLhFp-8h72x63UL_lJ2xmT2zJ3_FzsVvk8"
+    }
+  ],
+  "selection": [
+    {
+      "name": "one-item",
+      "selectionId": "U2VsZWN0aW9uUmVxdWVzdA",
+      "items": [
+        {
+          "grantId": "cm3k9x2b00002ab12cd34ef57",
+          "recordVersion": 1,
+          "termsHash": "0ef8421dcdd63e2052bee076b041298658d05b293056afc33deee231d92d1c4f"
+        }
+      ],
+      "payloadUtf8": "amalit-grant-selection-signature-v1\nselection U2VsZWN0aW9uUmVxdWVzdA\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash 0ef8421dcdd63e2052bee076b041298658d05b293056afc33deee231d92d1c4f\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNlbGVjdGlvbi1zaWduYXR1cmUtdjEKc2VsZWN0aW9uIFUyVnNaV04wYVc5dVVtVnhkV1Z6ZEEKZ3JhbnQgY20zazl4MmIwMDAwMmFiMTJjZDM0ZWY1Nwp2ZXJzaW9uIDEKdGVybXMtaGFzaCAwZWY4NDIxZGNkZDYzZTIwNTJiZWUwNzZiMDQxMjk4NjU4ZDA1YjI5MzA1NmFmYzMzZGVlZTIzMWQ5MmQxYzRmCg",
+      "challengeHex": "3457d57653040bec69d59c94a1b8657a1d51cb804f1cc4f218b4db5ef51bb2c8",
+      "challengeBase64url": "NFfVdlMEC-xp1ZyUobhleh1Ry4BPHMTyGLTbXvUbssg"
+    },
+    {
+      "name": "three-items-in-request-order",
+      "selectionId": "U2VsZWN0aW9uUmVxdWVzdA",
+      "items": [
+        {
+          "grantId": "cm3k9x2b00002ab12cd34ef57",
+          "recordVersion": 1,
+          "termsHash": "0ef8421dcdd63e2052bee076b041298658d05b293056afc33deee231d92d1c4f"
+        },
+        {
+          "grantId": "cm3k9x2b00003ab12cd34ef58",
+          "recordVersion": 2,
+          "termsHash": "1ba991bfe013723d5121135014808ba7356fc0eee41f3601d7572b6c38cd7501"
+        },
+        {
+          "grantId": "cm3k9x2b00001ab12cd34ef59",
+          "recordVersion": 3,
+          "termsHash": "b1e99324505bd32da0e1f85dcf5e19a09db0481e8a15f62c41eb320304a8e927"
+        }
+      ],
+      "payloadUtf8": "amalit-grant-selection-signature-v1\nselection U2VsZWN0aW9uUmVxdWVzdA\ngrant cm3k9x2b00001ab12cd34ef59\nversion 3\nterms-hash b1e99324505bd32da0e1f85dcf5e19a09db0481e8a15f62c41eb320304a8e927\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash 0ef8421dcdd63e2052bee076b041298658d05b293056afc33deee231d92d1c4f\ngrant cm3k9x2b00003ab12cd34ef58\nversion 2\nterms-hash 1ba991bfe013723d5121135014808ba7356fc0eee41f3601d7572b6c38cd7501\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNlbGVjdGlvbi1zaWduYXR1cmUtdjEKc2VsZWN0aW9uIFUyVnNaV04wYVc5dVVtVnhkV1Z6ZEEKZ3JhbnQgY20zazl4MmIwMDAwMWFiMTJjZDM0ZWY1OQp2ZXJzaW9uIDMKdGVybXMtaGFzaCBiMWU5OTMyNDUwNWJkMzJkYTBlMWY4NWRjZjVlMTlhMDlkYjA0ODFlOGExNWY2MmM0MWViMzIwMzA0YThlOTI3CmdyYW50IGNtM2s5eDJiMDAwMDJhYjEyY2QzNGVmNTcKdmVyc2lvbiAxCnRlcm1zLWhhc2ggMGVmODQyMWRjZGQ2M2UyMDUyYmVlMDc2YjA0MTI5ODY1OGQwNWIyOTMwNTZhZmMzM2RlZWUyMzFkOTJkMWM0ZgpncmFudCBjbTNrOXgyYjAwMDAzYWIxMmNkMzRlZjU4CnZlcnNpb24gMgp0ZXJtcy1oYXNoIDFiYTk5MWJmZTAxMzcyM2Q1MTIxMTM1MDE0ODA4YmE3MzU2ZmMwZWVlNDFmMzYwMWQ3NTcyYjZjMzhjZDc1MDEK",
+      "challengeHex": "a6fe383818a9ec49bcc829661d1958b59f17a6bad3de22c1647d002487d2daae",
+      "challengeBase64url": "pv44OBip7Em8yClmHRlYtZ8XprrT3iLBZH0AJIfS2q4"
+    },
+    {
+      "name": "three-items-reversed-asked",
+      "selectionId": "U2VsZWN0aW9uUmVxdWVzdA",
+      "items": [
+        {
+          "grantId": "cm3k9x2b00001ab12cd34ef59",
+          "recordVersion": 3,
+          "termsHash": "b1e99324505bd32da0e1f85dcf5e19a09db0481e8a15f62c41eb320304a8e927"
+        },
+        {
+          "grantId": "cm3k9x2b00003ab12cd34ef58",
+          "recordVersion": 2,
+          "termsHash": "1ba991bfe013723d5121135014808ba7356fc0eee41f3601d7572b6c38cd7501"
+        },
+        {
+          "grantId": "cm3k9x2b00002ab12cd34ef57",
+          "recordVersion": 1,
+          "termsHash": "0ef8421dcdd63e2052bee076b041298658d05b293056afc33deee231d92d1c4f"
+        }
+      ],
+      "payloadUtf8": "amalit-grant-selection-signature-v1\nselection U2VsZWN0aW9uUmVxdWVzdA\ngrant cm3k9x2b00001ab12cd34ef59\nversion 3\nterms-hash b1e99324505bd32da0e1f85dcf5e19a09db0481e8a15f62c41eb320304a8e927\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash 0ef8421dcdd63e2052bee076b041298658d05b293056afc33deee231d92d1c4f\ngrant cm3k9x2b00003ab12cd34ef58\nversion 2\nterms-hash 1ba991bfe013723d5121135014808ba7356fc0eee41f3601d7572b6c38cd7501\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNlbGVjdGlvbi1zaWduYXR1cmUtdjEKc2VsZWN0aW9uIFUyVnNaV04wYVc5dVVtVnhkV1Z6ZEEKZ3JhbnQgY20zazl4MmIwMDAwMWFiMTJjZDM0ZWY1OQp2ZXJzaW9uIDMKdGVybXMtaGFzaCBiMWU5OTMyNDUwNWJkMzJkYTBlMWY4NWRjZjVlMTlhMDlkYjA0ODFlOGExNWY2MmM0MWViMzIwMzA0YThlOTI3CmdyYW50IGNtM2s5eDJiMDAwMDJhYjEyY2QzNGVmNTcKdmVyc2lvbiAxCnRlcm1zLWhhc2ggMGVmODQyMWRjZGQ2M2UyMDUyYmVlMDc2YjA0MTI5ODY1OGQwNWIyOTMwNTZhZmMzM2RlZWUyMzFkOTJkMWM0ZgpncmFudCBjbTNrOXgyYjAwMDAzYWIxMmNkMzRlZjU4CnZlcnNpb24gMgp0ZXJtcy1oYXNoIDFiYTk5MWJmZTAxMzcyM2Q1MTIxMTM1MDE0ODA4YmE3MzU2ZmMwZWVlNDFmMzYwMWQ3NTcyYjZjMzhjZDc1MDEK",
+      "challengeHex": "a6fe383818a9ec49bcc829661d1958b59f17a6bad3de22c1647d002487d2daae",
+      "challengeBase64url": "pv44OBip7Em8yClmHRlYtZ8XprrT3iLBZH0AJIfS2q4"
+    },
+    {
+      "name": "other-selection",
+      "selectionId": "AAAAAAAAAAAAAAAAAAAAAA",
+      "items": [
+        {
+          "grantId": "cm3k9x2b00002ab12cd34ef57",
+          "recordVersion": 1,
+          "termsHash": "0ef8421dcdd63e2052bee076b041298658d05b293056afc33deee231d92d1c4f"
+        },
+        {
+          "grantId": "cm3k9x2b00003ab12cd34ef58",
+          "recordVersion": 2,
+          "termsHash": "1ba991bfe013723d5121135014808ba7356fc0eee41f3601d7572b6c38cd7501"
+        },
+        {
+          "grantId": "cm3k9x2b00001ab12cd34ef59",
+          "recordVersion": 3,
+          "termsHash": "b1e99324505bd32da0e1f85dcf5e19a09db0481e8a15f62c41eb320304a8e927"
+        }
+      ],
+      "payloadUtf8": "amalit-grant-selection-signature-v1\nselection AAAAAAAAAAAAAAAAAAAAAA\ngrant cm3k9x2b00001ab12cd34ef59\nversion 3\nterms-hash b1e99324505bd32da0e1f85dcf5e19a09db0481e8a15f62c41eb320304a8e927\ngrant cm3k9x2b00002ab12cd34ef57\nversion 1\nterms-hash 0ef8421dcdd63e2052bee076b041298658d05b293056afc33deee231d92d1c4f\ngrant cm3k9x2b00003ab12cd34ef58\nversion 2\nterms-hash 1ba991bfe013723d5121135014808ba7356fc0eee41f3601d7572b6c38cd7501\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNlbGVjdGlvbi1zaWduYXR1cmUtdjEKc2VsZWN0aW9uIEFBQUFBQUFBQUFBQUFBQUFBQUFBQUEKZ3JhbnQgY20zazl4MmIwMDAwMWFiMTJjZDM0ZWY1OQp2ZXJzaW9uIDMKdGVybXMtaGFzaCBiMWU5OTMyNDUwNWJkMzJkYTBlMWY4NWRjZjVlMTlhMDlkYjA0ODFlOGExNWY2MmM0MWViMzIwMzA0YThlOTI3CmdyYW50IGNtM2s5eDJiMDAwMDJhYjEyY2QzNGVmNTcKdmVyc2lvbiAxCnRlcm1zLWhhc2ggMGVmODQyMWRjZGQ2M2UyMDUyYmVlMDc2YjA0MTI5ODY1OGQwNWIyOTMwNTZhZmMzM2RlZWUyMzFkOTJkMWM0ZgpncmFudCBjbTNrOXgyYjAwMDAzYWIxMmNkMzRlZjU4CnZlcnNpb24gMgp0ZXJtcy1oYXNoIDFiYTk5MWJmZTAxMzcyM2Q1MTIxMTM1MDE0ODA4YmE3MzU2ZmMwZWVlNDFmMzYwMWQ3NTcyYjZjMzhjZDc1MDEK",
+      "challengeHex": "202dc87af1bfa9d3f64b9cb3cb7f9e36f07d22b10a470066118c9f6cfbc9dcf9",
+      "challengeBase64url": "IC3IevG_qdP2S5yzy3-eNvB9IrEKRwBmEYyfbPvJ3Pk"
+    },
+    {
+      "name": "item-version-moved",
+      "selectionId": "U2VsZWN0aW9uUmVxdWVzdA",
+      "items": [
+        {
+          "grantId": "cm3k9x2b00002ab12cd34ef57",
+          "recordVersion": 2,
+          "termsHash": "0ef8421dcdd63e2052bee076b041298658d05b293056afc33deee231d92d1c4f"
+        },
+        {
+          "grantId": "cm3k9x2b00003ab12cd34ef58",
+          "recordVersion": 2,
+          "termsHash": "1ba991bfe013723d5121135014808ba7356fc0eee41f3601d7572b6c38cd7501"
+        },
+        {
+          "grantId": "cm3k9x2b00001ab12cd34ef59",
+          "recordVersion": 3,
+          "termsHash": "b1e99324505bd32da0e1f85dcf5e19a09db0481e8a15f62c41eb320304a8e927"
+        }
+      ],
+      "payloadUtf8": "amalit-grant-selection-signature-v1\nselection U2VsZWN0aW9uUmVxdWVzdA\ngrant cm3k9x2b00001ab12cd34ef59\nversion 3\nterms-hash b1e99324505bd32da0e1f85dcf5e19a09db0481e8a15f62c41eb320304a8e927\ngrant cm3k9x2b00002ab12cd34ef57\nversion 2\nterms-hash 0ef8421dcdd63e2052bee076b041298658d05b293056afc33deee231d92d1c4f\ngrant cm3k9x2b00003ab12cd34ef58\nversion 2\nterms-hash 1ba991bfe013723d5121135014808ba7356fc0eee41f3601d7572b6c38cd7501\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNlbGVjdGlvbi1zaWduYXR1cmUtdjEKc2VsZWN0aW9uIFUyVnNaV04wYVc5dVVtVnhkV1Z6ZEEKZ3JhbnQgY20zazl4MmIwMDAwMWFiMTJjZDM0ZWY1OQp2ZXJzaW9uIDMKdGVybXMtaGFzaCBiMWU5OTMyNDUwNWJkMzJkYTBlMWY4NWRjZjVlMTlhMDlkYjA0ODFlOGExNWY2MmM0MWViMzIwMzA0YThlOTI3CmdyYW50IGNtM2s5eDJiMDAwMDJhYjEyY2QzNGVmNTcKdmVyc2lvbiAyCnRlcm1zLWhhc2ggMGVmODQyMWRjZGQ2M2UyMDUyYmVlMDc2YjA0MTI5ODY1OGQwNWIyOTMwNTZhZmMzM2RlZWUyMzFkOTJkMWM0ZgpncmFudCBjbTNrOXgyYjAwMDAzYWIxMmNkMzRlZjU4CnZlcnNpb24gMgp0ZXJtcy1oYXNoIDFiYTk5MWJmZTAxMzcyM2Q1MTIxMTM1MDE0ODA4YmE3MzU2ZmMwZWVlNDFmMzYwMWQ3NTcyYjZjMzhjZDc1MDEK",
+      "challengeHex": "1870b44887937f32626a1eda67d16528ed7e83d1a260ad3193b034ac5d5edd80",
+      "challengeBase64url": "GHC0SIeTfzJiah7aZ9FlKO1-g9GiYK0xk7A0rF1e3YA"
+    },
+    {
+      "name": "byte-order-not-locale",
+      "selectionId": "U2VsZWN0aW9uUmVxdWVzdA",
+      "items": [
+        {
+          "grantId": "a1",
+          "recordVersion": 1,
+          "termsHash": "0ef8421dcdd63e2052bee076b041298658d05b293056afc33deee231d92d1c4f"
+        },
+        {
+          "grantId": "B1",
+          "recordVersion": 1,
+          "termsHash": "1ba991bfe013723d5121135014808ba7356fc0eee41f3601d7572b6c38cd7501"
+        },
+        {
+          "grantId": "_1",
+          "recordVersion": 1,
+          "termsHash": "b1e99324505bd32da0e1f85dcf5e19a09db0481e8a15f62c41eb320304a8e927"
+        },
+        {
+          "grantId": "Z9",
+          "recordVersion": 1,
+          "termsHash": "0ef8421dcdd63e2052bee076b041298658d05b293056afc33deee231d92d1c4f"
+        }
+      ],
+      "payloadUtf8": "amalit-grant-selection-signature-v1\nselection U2VsZWN0aW9uUmVxdWVzdA\ngrant B1\nversion 1\nterms-hash 1ba991bfe013723d5121135014808ba7356fc0eee41f3601d7572b6c38cd7501\ngrant Z9\nversion 1\nterms-hash 0ef8421dcdd63e2052bee076b041298658d05b293056afc33deee231d92d1c4f\ngrant _1\nversion 1\nterms-hash b1e99324505bd32da0e1f85dcf5e19a09db0481e8a15f62c41eb320304a8e927\ngrant a1\nversion 1\nterms-hash 0ef8421dcdd63e2052bee076b041298658d05b293056afc33deee231d92d1c4f\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNlbGVjdGlvbi1zaWduYXR1cmUtdjEKc2VsZWN0aW9uIFUyVnNaV04wYVc5dVVtVnhkV1Z6ZEEKZ3JhbnQgQjEKdmVyc2lvbiAxCnRlcm1zLWhhc2ggMWJhOTkxYmZlMDEzNzIzZDUxMjExMzUwMTQ4MDhiYTczNTZmYzBlZWU0MWYzNjAxZDc1NzJiNmMzOGNkNzUwMQpncmFudCBaOQp2ZXJzaW9uIDEKdGVybXMtaGFzaCAwZWY4NDIxZGNkZDYzZTIwNTJiZWUwNzZiMDQxMjk4NjU4ZDA1YjI5MzA1NmFmYzMzZGVlZTIzMWQ5MmQxYzRmCmdyYW50IF8xCnZlcnNpb24gMQp0ZXJtcy1oYXNoIGIxZTk5MzI0NTA1YmQzMmRhMGUxZjg1ZGNmNWUxOWEwOWRiMDQ4MWU4YTE1ZjYyYzQxZWIzMjAzMDRhOGU5MjcKZ3JhbnQgYTEKdmVyc2lvbiAxCnRlcm1zLWhhc2ggMGVmODQyMWRjZGQ2M2UyMDUyYmVlMDc2YjA0MTI5ODY1OGQwNWIyOTMwNTZhZmMzM2RlZWUyMzFkOTJkMWM0Zgo",
+      "challengeHex": "238382c46507b6340049b50215b9e94dc96c880341194fbb9d5b92a519b9819b",
+      "challengeBase64url": "I4OCxGUHtjQASbUCFbnpTclsiANBGU-7nVuSpRm5gZs"
+    },
+    {
+      "name": "at-the-cap-25",
+      "selectionId": "U2VsZWN0aW9uUmVxdWVzdA",
+      "items": [
+        {
+          "grantId": "g00",
+          "recordVersion": 1,
+          "termsHash": "e4223ed20d7ea5740a326e2b268ca6db91d041cf5194f577e393a8ba3b85d8e9"
+        },
+        {
+          "grantId": "g01",
+          "recordVersion": 2,
+          "termsHash": "ca0df2c95aa144c1d0ff2ff3c8f967fdc1de9ef0c4120b3726416701b519d619"
+        },
+        {
+          "grantId": "g02",
+          "recordVersion": 3,
+          "termsHash": "29c1b289e7522195b362e44f54e05470b69ad20540ab60a18a05e5bf6951f13d"
+        },
+        {
+          "grantId": "g03",
+          "recordVersion": 4,
+          "termsHash": "153812ae5fea0b73a011bf28bd7cea93644437c3fe3260b7b2d7e1e2f9f46bde"
+        },
+        {
+          "grantId": "g04",
+          "recordVersion": 5,
+          "termsHash": "2396a1256ac4b1c6849c931ddb8018bdd984bb2383be21bb819a33b95d8d603f"
+        },
+        {
+          "grantId": "g05",
+          "recordVersion": 6,
+          "termsHash": "b5f2031eb62e37c6d38287b38f83afeaed2665f0424eb3c29c1a38a596a13d57"
+        },
+        {
+          "grantId": "g06",
+          "recordVersion": 7,
+          "termsHash": "e341fcc488934e2578956254b5b7de15bdcc07eca1ae5d9877aeaaae523e6e19"
+        },
+        {
+          "grantId": "g07",
+          "recordVersion": 8,
+          "termsHash": "018c267d72f6381a2ec828ada8fb4995323745e5dce6222890ebac36f5323e68"
+        },
+        {
+          "grantId": "g08",
+          "recordVersion": 9,
+          "termsHash": "59360be607459a4cd3efe15db65685824902e82ac0f7374d648f814d14f1541b"
+        },
+        {
+          "grantId": "g09",
+          "recordVersion": 10,
+          "termsHash": "b3af560ffaf071918d8d64d6201533061cc1f9a76c6a2264b670fc1f0032f0d6"
+        },
+        {
+          "grantId": "g10",
+          "recordVersion": 11,
+          "termsHash": "133e572155b4e767b73366d3b7bd7fbd8a7b061da07a5ab352673ff307bb11e8"
+        },
+        {
+          "grantId": "g11",
+          "recordVersion": 12,
+          "termsHash": "bb85e451e092b31aedb250d1883a6dd8f7f8de1e302fa7167ab7f9044b0f8040"
+        },
+        {
+          "grantId": "g12",
+          "recordVersion": 13,
+          "termsHash": "a8274014a4c678f4a2a235d286cfca12c105bec6223eb318a8876aac4f2e1683"
+        },
+        {
+          "grantId": "g13",
+          "recordVersion": 14,
+          "termsHash": "eff39ccb2204a33ff345cb418a4ed45eb15a6bd24c90d09d7f37b68f6e958bf4"
+        },
+        {
+          "grantId": "g14",
+          "recordVersion": 15,
+          "termsHash": "ac3d1a916c1001ec24a7a3b6bdcd56b69181fcf97a8718fcbbc8df254067b0a2"
+        },
+        {
+          "grantId": "g15",
+          "recordVersion": 16,
+          "termsHash": "e3011a6950ece5ea44c0419cd907bf241224df0da3b4ad5d0129b9b09f18a429"
+        },
+        {
+          "grantId": "g16",
+          "recordVersion": 17,
+          "termsHash": "dfa9bda3f5c403add708446d0d1a29abb87adb3f5e34d344437d006cc39de640"
+        },
+        {
+          "grantId": "g17",
+          "recordVersion": 18,
+          "termsHash": "60b0cfe62d69e0ed78f7ce7e443bb4b853f1233229e95ab8e9b2c4105998dfd6"
+        },
+        {
+          "grantId": "g18",
+          "recordVersion": 19,
+          "termsHash": "46ed3fd080ad3849123b171805c100a9f1b223461571bf8e95bdd3366356be2a"
+        },
+        {
+          "grantId": "g19",
+          "recordVersion": 20,
+          "termsHash": "5c3f9f2dbbc0a17a1254423f19beb73a114429a7195570856b9a61fe0a807a60"
+        },
+        {
+          "grantId": "g20",
+          "recordVersion": 21,
+          "termsHash": "b98236d8cafd383b17becb1c5ecfdb23162ad7b74555fceac052387661f7fc00"
+        },
+        {
+          "grantId": "g21",
+          "recordVersion": 22,
+          "termsHash": "b8734faf726d77e6af0ae94ad87a1f852f6538d3e957a5e0ee0d067fc8f1ee6b"
+        },
+        {
+          "grantId": "g22",
+          "recordVersion": 23,
+          "termsHash": "f24882524fefbfb58007716060403ea7ba42aec69b4856852749dc1c15f7c12f"
+        },
+        {
+          "grantId": "g23",
+          "recordVersion": 24,
+          "termsHash": "1965a0ed71cf90544a84aabc1525f071ba180bf6b6a49e48ee2d47b080839415"
+        },
+        {
+          "grantId": "g24",
+          "recordVersion": 25,
+          "termsHash": "b8eb9bede31921daba6c9db54502a666de262a08135006eac1a0aeab631447a9"
+        }
+      ],
+      "payloadUtf8": "amalit-grant-selection-signature-v1\nselection U2VsZWN0aW9uUmVxdWVzdA\ngrant g00\nversion 1\nterms-hash e4223ed20d7ea5740a326e2b268ca6db91d041cf5194f577e393a8ba3b85d8e9\ngrant g01\nversion 2\nterms-hash ca0df2c95aa144c1d0ff2ff3c8f967fdc1de9ef0c4120b3726416701b519d619\ngrant g02\nversion 3\nterms-hash 29c1b289e7522195b362e44f54e05470b69ad20540ab60a18a05e5bf6951f13d\ngrant g03\nversion 4\nterms-hash 153812ae5fea0b73a011bf28bd7cea93644437c3fe3260b7b2d7e1e2f9f46bde\ngrant g04\nversion 5\nterms-hash 2396a1256ac4b1c6849c931ddb8018bdd984bb2383be21bb819a33b95d8d603f\ngrant g05\nversion 6\nterms-hash b5f2031eb62e37c6d38287b38f83afeaed2665f0424eb3c29c1a38a596a13d57\ngrant g06\nversion 7\nterms-hash e341fcc488934e2578956254b5b7de15bdcc07eca1ae5d9877aeaaae523e6e19\ngrant g07\nversion 8\nterms-hash 018c267d72f6381a2ec828ada8fb4995323745e5dce6222890ebac36f5323e68\ngrant g08\nversion 9\nterms-hash 59360be607459a4cd3efe15db65685824902e82ac0f7374d648f814d14f1541b\ngrant g09\nversion 10\nterms-hash b3af560ffaf071918d8d64d6201533061cc1f9a76c6a2264b670fc1f0032f0d6\ngrant g10\nversion 11\nterms-hash 133e572155b4e767b73366d3b7bd7fbd8a7b061da07a5ab352673ff307bb11e8\ngrant g11\nversion 12\nterms-hash bb85e451e092b31aedb250d1883a6dd8f7f8de1e302fa7167ab7f9044b0f8040\ngrant g12\nversion 13\nterms-hash a8274014a4c678f4a2a235d286cfca12c105bec6223eb318a8876aac4f2e1683\ngrant g13\nversion 14\nterms-hash eff39ccb2204a33ff345cb418a4ed45eb15a6bd24c90d09d7f37b68f6e958bf4\ngrant g14\nversion 15\nterms-hash ac3d1a916c1001ec24a7a3b6bdcd56b69181fcf97a8718fcbbc8df254067b0a2\ngrant g15\nversion 16\nterms-hash e3011a6950ece5ea44c0419cd907bf241224df0da3b4ad5d0129b9b09f18a429\ngrant g16\nversion 17\nterms-hash dfa9bda3f5c403add708446d0d1a29abb87adb3f5e34d344437d006cc39de640\ngrant g17\nversion 18\nterms-hash 60b0cfe62d69e0ed78f7ce7e443bb4b853f1233229e95ab8e9b2c4105998dfd6\ngrant g18\nversion 19\nterms-hash 46ed3fd080ad3849123b171805c100a9f1b223461571bf8e95bdd3366356be2a\ngrant g19\nversion 20\nterms-hash 5c3f9f2dbbc0a17a1254423f19beb73a114429a7195570856b9a61fe0a807a60\ngrant g20\nversion 21\nterms-hash b98236d8cafd383b17becb1c5ecfdb23162ad7b74555fceac052387661f7fc00\ngrant g21\nversion 22\nterms-hash b8734faf726d77e6af0ae94ad87a1f852f6538d3e957a5e0ee0d067fc8f1ee6b\ngrant g22\nversion 23\nterms-hash f24882524fefbfb58007716060403ea7ba42aec69b4856852749dc1c15f7c12f\ngrant g23\nversion 24\nterms-hash 1965a0ed71cf90544a84aabc1525f071ba180bf6b6a49e48ee2d47b080839415\ngrant g24\nversion 25\nterms-hash b8eb9bede31921daba6c9db54502a666de262a08135006eac1a0aeab631447a9\n",
+      "canonical": "YW1hbGl0LWdyYW50LXNlbGVjdGlvbi1zaWduYXR1cmUtdjEKc2VsZWN0aW9uIFUyVnNaV04wYVc5dVVtVnhkV1Z6ZEEKZ3JhbnQgZzAwCnZlcnNpb24gMQp0ZXJtcy1oYXNoIGU0MjIzZWQyMGQ3ZWE1NzQwYTMyNmUyYjI2OGNhNmRiOTFkMDQxY2Y1MTk0ZjU3N2UzOTNhOGJhM2I4NWQ4ZTkKZ3JhbnQgZzAxCnZlcnNpb24gMgp0ZXJtcy1oYXNoIGNhMGRmMmM5NWFhMTQ0YzFkMGZmMmZmM2M4Zjk2N2ZkYzFkZTllZjBjNDEyMGIzNzI2NDE2NzAxYjUxOWQ2MTkKZ3JhbnQgZzAyCnZlcnNpb24gMwp0ZXJtcy1oYXNoIDI5YzFiMjg5ZTc1MjIxOTViMzYyZTQ0ZjU0ZTA1NDcwYjY5YWQyMDU0MGFiNjBhMThhMDVlNWJmNjk1MWYxM2QKZ3JhbnQgZzAzCnZlcnNpb24gNAp0ZXJtcy1oYXNoIDE1MzgxMmFlNWZlYTBiNzNhMDExYmYyOGJkN2NlYTkzNjQ0NDM3YzNmZTMyNjBiN2IyZDdlMWUyZjlmNDZiZGUKZ3JhbnQgZzA0CnZlcnNpb24gNQp0ZXJtcy1oYXNoIDIzOTZhMTI1NmFjNGIxYzY4NDljOTMxZGRiODAxOGJkZDk4NGJiMjM4M2JlMjFiYjgxOWEzM2I5NWQ4ZDYwM2YKZ3JhbnQgZzA1CnZlcnNpb24gNgp0ZXJtcy1oYXNoIGI1ZjIwMzFlYjYyZTM3YzZkMzgyODdiMzhmODNhZmVhZWQyNjY1ZjA0MjRlYjNjMjljMWEzOGE1OTZhMTNkNTcKZ3JhbnQgZzA2CnZlcnNpb24gNwp0ZXJtcy1oYXNoIGUzNDFmY2M0ODg5MzRlMjU3ODk1NjI1NGI1YjdkZTE1YmRjYzA3ZWNhMWFlNWQ5ODc3YWVhYWFlNTIzZTZlMTkKZ3JhbnQgZzA3CnZlcnNpb24gOAp0ZXJtcy1oYXNoIDAxOGMyNjdkNzJmNjM4MWEyZWM4MjhhZGE4ZmI0OTk1MzIzNzQ1ZTVkY2U2MjIyODkwZWJhYzM2ZjUzMjNlNjgKZ3JhbnQgZzA4CnZlcnNpb24gOQp0ZXJtcy1oYXNoIDU5MzYwYmU2MDc0NTlhNGNkM2VmZTE1ZGI2NTY4NTgyNDkwMmU4MmFjMGY3Mzc0ZDY0OGY4MTRkMTRmMTU0MWIKZ3JhbnQgZzA5CnZlcnNpb24gMTAKdGVybXMtaGFzaCBiM2FmNTYwZmZhZjA3MTkxOGQ4ZDY0ZDYyMDE1MzMwNjFjYzFmOWE3NmM2YTIyNjRiNjcwZmMxZjAwMzJmMGQ2CmdyYW50IGcxMAp2ZXJzaW9uIDExCnRlcm1zLWhhc2ggMTMzZTU3MjE1NWI0ZTc2N2I3MzM2NmQzYjdiZDdmYmQ4YTdiMDYxZGEwN2E1YWIzNTI2NzNmZjMwN2JiMTFlOApncmFudCBnMTEKdmVyc2lvbiAxMgp0ZXJtcy1oYXNoIGJiODVlNDUxZTA5MmIzMWFlZGIyNTBkMTg4M2E2ZGQ4ZjdmOGRlMWUzMDJmYTcxNjdhYjdmOTA0NGIwZjgwNDAKZ3JhbnQgZzEyCnZlcnNpb24gMTMKdGVybXMtaGFzaCBhODI3NDAxNGE0YzY3OGY0YTJhMjM1ZDI4NmNmY2ExMmMxMDViZWM2MjIzZWIzMThhODg3NmFhYzRmMmUxNjgzCmdyYW50IGcxMwp2ZXJzaW9uIDE0CnRlcm1zLWhhc2ggZWZmMzljY2IyMjA0YTMzZmYzNDVjYjQxOGE0ZWQ0NWViMTVhNmJkMjRjOTBkMDlkN2YzN2I2OGY2ZTk1OGJmNApncmFudCBnMTQKdmVyc2lvbiAxNQp0ZXJtcy1oYXNoIGFjM2QxYTkxNmMxMDAxZWMyNGE3YTNiNmJkY2Q1NmI2OTE4MWZjZjk3YTg3MThmY2JiYzhkZjI1NDA2N2IwYTIKZ3JhbnQgZzE1CnZlcnNpb24gMTYKdGVybXMtaGFzaCBlMzAxMWE2OTUwZWNlNWVhNDRjMDQxOWNkOTA3YmYyNDEyMjRkZjBkYTNiNGFkNWQwMTI5YjliMDlmMThhNDI5CmdyYW50IGcxNgp2ZXJzaW9uIDE3CnRlcm1zLWhhc2ggZGZhOWJkYTNmNWM0MDNhZGQ3MDg0NDZkMGQxYTI5YWJiODdhZGIzZjVlMzRkMzQ0NDM3ZDAwNmNjMzlkZTY0MApncmFudCBnMTcKdmVyc2lvbiAxOAp0ZXJtcy1oYXNoIDYwYjBjZmU2MmQ2OWUwZWQ3OGY3Y2U3ZTQ0M2JiNGI4NTNmMTIzMzIyOWU5NWFiOGU5YjJjNDEwNTk5OGRmZDYKZ3JhbnQgZzE4CnZlcnNpb24gMTkKdGVybXMtaGFzaCA0NmVkM2ZkMDgwYWQzODQ5MTIzYjE3MTgwNWMxMDBhOWYxYjIyMzQ2MTU3MWJmOGU5NWJkZDMzNjYzNTZiZTJhCmdyYW50IGcxOQp2ZXJzaW9uIDIwCnRlcm1zLWhhc2ggNWMzZjlmMmRiYmMwYTE3YTEyNTQ0MjNmMTliZWI3M2ExMTQ0MjlhNzE5NTU3MDg1NmI5YTYxZmUwYTgwN2E2MApncmFudCBnMjAKdmVyc2lvbiAyMQp0ZXJtcy1oYXNoIGI5ODIzNmQ4Y2FmZDM4M2IxN2JlY2IxYzVlY2ZkYjIzMTYyYWQ3Yjc0NTU1ZmNlYWMwNTIzODc2NjFmN2ZjMDAKZ3JhbnQgZzIxCnZlcnNpb24gMjIKdGVybXMtaGFzaCBiODczNGZhZjcyNmQ3N2U2YWYwYWU5NGFkODdhMWY4NTJmNjUzOGQzZTk1N2E1ZTBlZTBkMDY3ZmM4ZjFlZTZiCmdyYW50IGcyMgp2ZXJzaW9uIDIzCnRlcm1zLWhhc2ggZjI0ODgyNTI0ZmVmYmZiNTgwMDc3MTYwNjA0MDNlYTdiYTQyYWVjNjliNDg1Njg1Mjc0OWRjMWMxNWY3YzEyZgpncmFudCBnMjMKdmVyc2lvbiAyNAp0ZXJtcy1oYXNoIDE5NjVhMGVkNzFjZjkwNTQ0YTg0YWFiYzE1MjVmMDcxYmExODBiZjZiNmE0OWU0OGVlMmQ0N2IwODA4Mzk0MTUKZ3JhbnQgZzI0CnZlcnNpb24gMjUKdGVybXMtaGFzaCBiOGViOWJlZGUzMTkyMWRhYmE2YzlkYjU0NTAyYTY2NmRlMjYyYTA4MTM1MDA2ZWFjMWEwYWVhYjYzMTQ0N2E5Cg",
+      "challengeHex": "15b40516699b5b99a1684282541a963df07691d4f7b6e526892cf04ee313f5f8",
+      "challengeBase64url": "FbQFFmmbW5mhaEKCVBqWPfB2kdT3tuUmiSzwTuMT9fg"
+    }
+  ]
+}

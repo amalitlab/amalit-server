@@ -1,11 +1,12 @@
 import {test, expect} from 'vitest';
-import {spawnSync, spawn} from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { boundedSpawnSync } from './boundedRun.mjs';
 import {mkdtempSync, writeFileSync, readFileSync, symlinkSync, existsSync, readdirSync, rmSync, mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 const here=dirname(fileURLToPath(import.meta.url));
-const shell=(body,dir,env={})=>spawnSync('bash',['-c',`set -euo pipefail; . '${here}/cleanup.sh'; ${body}`],{cwd:dir,env:{...process.env,...env},encoding:'utf8'});
+const shell=(body,dir,env={})=>boundedSpawnSync('bash',['-c',`set -euo pipefail; . '${here}/cleanup.sh'; ${body}`],{cwd:dir,env:{...process.env,...env}});
 const scratch=()=>mkdtempSync(join(tmpdir(),'dorian-diag2619-'));
 const response=(status,sid=null)=>({status,headers:{get:()=>sid},text:async()=>''});
 // Exercise the actual driver CLI against local HTTP; no server/provider/private stack is touched.
@@ -15,7 +16,7 @@ async function driver(status,sid,workload='closed') {
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  try {
   return await new Promise((resolve,reject)=>{
-   const p=spawn(process.execPath,[join(here,'load.mjs'),`http://127.0.0.1:${server.address().port}`,workload,'0.01'],{env:{...process.env,HADRON_DIAG_KEY:'synthetic'}});
+   const p=spawn(process.execPath,[join(here,'load.mjs'),`http://127.0.0.1:${server.address().port}`,workload,'0.01'],{env:{...process.env,AMALIT_DIAG_KEY:'synthetic'}});
    let stdout='';let stderr='';p.stdout.on('data',b=>stdout+=b);p.stderr.on('data',b=>stderr+=b);p.on('error',reject);p.on('close',code=>resolve({code,stdout,stderr}));
   });
  } finally {await new Promise(r=>server.close(r));}

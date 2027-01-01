@@ -13,12 +13,27 @@ CREATE TABLE IF NOT EXISTS relaunch_stuck_episodes (
 CREATE INDEX IF NOT EXISTS relaunch_stuck_episodes_app_id_ended_at_idx ON relaunch_stuck_episodes (app_id, ended_at);
 -- A unique INDEX, not a UNIQUE constraint: the shape (and name) Prisma's @unique gives under push, so replay and push agree.
 CREATE UNIQUE INDEX IF NOT EXISTS relaunch_stuck_episodes_event_id_key ON relaunch_stuck_episodes (event_id);
--- The closed codes of src/lib/workerTerminal.ts: a refusal or failure carries a reason of its own set, the other two none.
+-- The closed codes of src/modules/team/lib/workerTerminal.ts: a refusal or failure carries a reason of its own set, the
+-- other two none. #5870: `repair_reason IS NOT NULL` on the first two arms, since `IN (...)` is NULL for a NULL reason and
+-- a CHECK passes on NULL. The door refuses that report already (REPAIR_REASON_INVALID), so no writer stores the shape;
+-- should a row of it exist, refuse with HDPRF (CLAUDE.md, #3770) before the ADD CONSTRAINT would fail with a raw 23514,
+-- under the lock the ALTER takes, so no such row can be written between the count and the constraint.
+DO $$
+DECLARE n bigint;
+BEGIN
+  LOCK TABLE relaunch_stuck_episodes IN ACCESS EXCLUSIVE MODE;
+  SELECT count(*) INTO n FROM relaunch_stuck_episodes
+    WHERE repair IN ('RELAUNCH_REFUSED', 'RELAUNCH_FAILED') AND repair_reason IS NULL;
+  IF n > 0 THEN
+    RAISE EXCEPTION '#5870: % relaunch_stuck_episodes row(s) are RELAUNCH_REFUSED or RELAUNCH_FAILED with no repair_reason; the tightened chk_relaunch_stuck_episodes_shape refuses them. Give each its reason or delete it, then rerun.', n
+      USING ERRCODE = 'HDPRF';
+  END IF;
+END $$;
 ALTER TABLE relaunch_stuck_episodes DROP CONSTRAINT IF EXISTS chk_relaunch_stuck_episodes_shape;
 ALTER TABLE relaunch_stuck_episodes ADD CONSTRAINT chk_relaunch_stuck_episodes_shape CHECK (
   (ended_at IS NULL OR ended_at >= opened_at) AND (
-    (repair = 'RELAUNCH_REFUSED' AND repair_reason IN ('IDENTITY_MISMATCH', 'DUPLICATE_AGENT', 'NO_LAUNCHER_PROFILE'))
-    OR (repair = 'RELAUNCH_FAILED' AND repair_reason IN ('LAUNCH_EXIT_NONZERO', 'TERMINAL_CREATE_REFUSED', 'TIMEOUT', 'SETUP_FAILED', 'VERIFY_FAILED'))
+    (repair = 'RELAUNCH_REFUSED' AND repair_reason IN ('IDENTITY_MISMATCH', 'DUPLICATE_AGENT', 'NO_LAUNCHER_PROFILE') AND repair_reason IS NOT NULL)
+    OR (repair = 'RELAUNCH_FAILED' AND repair_reason IN ('LAUNCH_EXIT_NONZERO', 'TERMINAL_CREATE_REFUSED', 'TIMEOUT', 'SETUP_FAILED', 'VERIFY_FAILED') AND repair_reason IS NOT NULL)
     OR (repair IN ('CAP_REACHED', 'NO_SNAPSHOT') AND repair_reason IS NULL)
   )
 );

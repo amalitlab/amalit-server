@@ -2,8 +2,8 @@
 
 Standalone loopback experiment using the DAQ-approved exact pair:
 `@simplewebauthn/server` **14.0.3** and `@simplewebauthn/browser` **14.0.0**.
-Its own package/lock file isolates these dependencies from Hadron production.
-Node 22+; no DB, Hadron auth, app routes, schema or production registration.
+Its own package/lock file isolates these dependencies from Amalit production.
+Node 22+; no DB, Amalit auth, app routes, schema or production registration.
 
 ```sh
 npm ci --prefix scripts/passkey-spike

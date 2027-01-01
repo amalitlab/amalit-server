@@ -1,6 +1,6 @@
 /**
  * #2973 C1 — root-rotation re-wrap of the stamp-key registry (`stamp_signing_keys`), the tool the
- * HADRON_ENCRYPTION_KEY rotation runbook calls BEFORE switching the configured root (Bob P2-3/P2-C,
+ * AMALIT_ENCRYPTION_KEY rotation runbook calls BEFORE switching the configured root (Bob P2-3/P2-C,
  * delta reviews of 77c9fda85b and deef730133).
  *
  *   DATABASE_URL=<owner url> pnpm tsx scripts/db/rewrap-stamp-signing-keys.ts \
@@ -38,8 +38,8 @@ import { createHash } from 'crypto';
 import { open, readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
-import { rewrapStampSigningKeys, StampRegistryUnavailableError, stampKeyAad } from '../../src/lib/signing/stampKeys.js';
-import { decryptBytesAad, encryptionKeyFromHex } from '../../src/lib/tokenCrypto.js';
+import { rewrapStampSigningKeys, StampRegistryUnavailableError, stampKeyAad } from '../../src/modules/core/lib/signing/stampKeys.js';
+import { decryptBytesAad, encryptionKeyFromHex } from '../../src/shared/lib/tokenCrypto.js';
 
 const HEX64 = /^[0-9a-fA-F]{64}$/;
 

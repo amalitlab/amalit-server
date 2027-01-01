@@ -1,7 +1,7 @@
 name: No Agent-Specific Code
 
 # Per Constitution Invariant #14 (added in 008-agent-installation
-# FR-028): the Hadron platform code MUST NOT reference any specific
+# FR-028): the Amalit platform code MUST NOT reference any specific
 # Agent by name, slug, or id. Chatbot support, the four-class memory
 # typology, the installation policy, and the import system are the
 # canonical agent-agnostic primitives — everything an Agent-author
@@ -24,14 +24,14 @@ on:
   push:
     branches: [main]
 
-# A queue entry (merge_group) has no PR number, so it gets its own group and is never cancelled; see CLAUDE.md, Merge notes (#4819).
+# A queue entry (merge_group) has no PR number, so it gets its own group and is never cancelled; see AGENTS.md, Merge notes (#4819).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   no-agent-specific-code:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
-import { classify, shardList } from './unit-test-scope.mjs';
+import { classify, shardList, RELATED_FILES_PER_SHARD } from './unit-test-scope.mjs';
 
 describe('unit test scope (#5787)', () => {
   it('always runs full for merge groups, even with no changes', () => {
@@ -9,7 +9,10 @@ describe('unit test scope (#5787)', () => {
   });
   it.each([
     'prisma/schema.prisma', 'prisma/a.sql', 'prisma.config.ts', 'vitest.config.ts', 'vite.config.ts',
-    'tsconfig.json', 'tsconfig.scripts.json', 'src/test/helpers.ts', 'src/test/fixtures/a.json',
+    'tsconfig.json', 'tsconfig.scripts.json', 'src/shared/test/helpers.ts', 'src/shared/test/fixtures/a.json',
+    // #6160 p03f4: every test-harness root the classifier names, so a regex change cannot drop one.
+    'src/modules/core/test/helpers.ts', 'src/modules/platform/test/fixtures/a.json', 'src/composition/test/helpers.ts',
+    'src/tools/gh/test/helpers.ts',
     'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', '.nvmrc',
     '.github/workflows/test.yml', 'scripts/ci/watchdog.sh',
     'packages/foo/package.json', 'packages/foo/tsconfig.app.json', '.github/workflows/other.yml',
@@ -23,17 +26,45 @@ describe('unit test scope (#5787)', () => {
     expect(classify('pull_request', [{ status: 'D', path: 'docs/removed.md' }], [])).toBe('full');
   });
   it('allows harness test files through related selection', () => {
-    expect(classify('pull_request', [{ status: 'M', path: 'src/test/a.test.ts' }], ['src/test/a.test.ts'])).toBe('related');
+    expect(classify('pull_request', [{ status: 'M', path: 'src/shared/test/a.test.ts' }], ['src/shared/test/a.test.ts'])).toBe('related');
+    for (const path of ['src/modules/core/test/a.test.ts', 'src/composition/test/a.test.ts', 'src/tools/gh/test/a.test.ts']) {
+      expect(classify('pull_request', [{ status: 'M', path }], [path]), path).toBe('related');
+    }
   });
   it('reports none when no tests are selected', () => {
     expect(classify('pull_request', [{ status: 'M', path: 'docs/a.md' }], [])).toBe('none');
   });
-  it('sizes shards by the selection relative to the whole suite', () => {
-    expect(shardList(1, 2000, 4)).toEqual([1]);
-    expect(shardList(2000, 2000, 4)).toEqual([1, 2, 3, 4]);
+  it('gives a related set a file budget per shard, capped at the maximum', () => {
+    const budget = RELATED_FILES_PER_SHARD;
+    expect(shardList(1, 2000, 12)).toEqual([1]);
+    expect(shardList(budget, 2900, 12)).toEqual([1]);
+    expect(shardList(budget + 1, 2900, 12)).toEqual([1, 2]);
+    expect(shardList(300, 2900, 12)).toEqual([1, 2]);
+    expect(shardList(2167, 2900, 12)).toHaveLength(12);
+    expect(shardList(2900, 2900, 12)).toHaveLength(12);
     expect(shardList(2, 2, 4)).toEqual([1, 2]);
-    expect(shardList(5, 5, 4)).toEqual([1, 2, 3, 4]);
-    expect(shardList(1001, 2000, 4)).toEqual([1, 2, 3]);
+    expect(shardList(5, 5, 4)).toEqual([1, 2, 3]);
+    expect(shardList(2167, 2900, 8)).toHaveLength(8);
+    for (let count = 1; count <= 12 * budget; count++) {
+      const shards = shardList(count, 2900, 12).length;
+      expect(Math.ceil(count / shards), String(count)).toBeLessThanOrEqual(budget);
+      expect(shards).toBeLessThanOrEqual(count);
+    }
+  });
+  it('never gives a related shard more files than a full shard', () => {
+    // The full-shard ceiling is the bound (#5947); on a small suite only the second term of shardList holds it.
+    for (const [total, maximum] of [[17, 12], [1000, 12], [2155, 12], [2900, 12], [5, 4], [1, 1]]) {
+      const ceiling = Math.ceil(total / maximum);
+      for (let count = 1; count <= total; count++) {
+        const related = Math.ceil(count / shardList(count, total, maximum).length);
+        expect(related, `${count}/${total} over ${maximum}`).toBeLessThanOrEqual(ceiling);
+      }
+    }
+  });
+  it('refuses counts that are not positive integers', () => {
+    expect(() => shardList(Number.NaN, 2900, 12)).toThrow('invalid shard counts');
+    expect(() => shardList(1.5, 2900, 12)).toThrow('invalid shard counts');
+    expect(() => shardList(10, 0, 12)).toThrow('invalid shard counts');
   });
 });
 

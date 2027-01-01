@@ -26,7 +26,7 @@ import {
   rebaseEventKeys,
   RebaseHeadroomError,
   withAppendOnlyTriggerOff,
-} from '../../src/lib/agentTasks/eventKeyRebase.js';
+} from '../../src/modules/proj/lib/agentTasks/eventKeyRebase.js';
 
 const enabled = pgBinDir() !== null;
 let A: PrivateCluster;
@@ -522,7 +522,7 @@ describe.skipIf(!enabled)('#4111 restore-with-rebase on private clusters', { tim
   const boot = async (databaseUrl: string, port: number) => {
     const { spawn } = await import('node:child_process');
     const env = { ...process.env, NODE_ENV: 'development', DATABASE_URL: databaseUrl, PORT: String(port), MIGRATE_DATABASE_URL: '', BASE_URL: `http://127.0.0.1:${port}` };
-    const child = spawn('node_modules/.bin/tsx', ['src/index.ts'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('node_modules/.bin/tsx', ['src/composition/index.ts'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (out += d));
@@ -537,7 +537,7 @@ describe.skipIf(!enabled)('#4111 restore-with-rebase on private clusters', { tim
         resolve({ code: null, listening: false });
       });
       child.stdout.on('data', () => {
-        if (out.includes('hadron-server listening')) {
+        if (out.includes('amalit-server listening')) {
           clearTimeout(timer);
           resolve({ code: null, listening: true });
         }
@@ -566,7 +566,7 @@ describe.skipIf(!enabled)('#4111 restore-with-rebase on private clusters', { tim
     expect(run.listening, run.out()).toBe(false);
     expect(run.code, run.out()).not.toBe(0);
     expect(run.out()).toMatch(/FOREIGN_EVENT_KEYS|logically restored without the key rebase/);
-    expect(run.out()).not.toMatch(/hadron-server listening/);
+    expect(run.out()).not.toMatch(/amalit-server listening/);
     const { connect: tcp } = await import('node:net');
     const open = await new Promise<boolean>((resolve) => {
       const sock = tcp(port, '127.0.0.1');

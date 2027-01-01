@@ -8,10 +8,10 @@
  *   DATABASE_URL=<owner url> pnpm tsx scripts/db/end-secret-read-clients.ts --revoked-by <operator user id>           # dry run
  *   DATABASE_URL=<owner url> pnpm tsx scripts/db/end-secret-read-clients.ts --revoked-by <operator user id> --apply
  *
- * Run as the OWNER under a register grant, never on the strength of this file or the PR that adds it (CLAUDE.md,
+ * Run as the OWNER under a register grant, never on the strength of this file or the PR that adds it (AGENTS.md,
  * "Production database"). Ops-script only: no GraphQL, CLI or MCP surface (Bill's conditions, team chat #121979).
  * Without `--apply` it counts and writes nothing (a preview: the runbook's step is the `--apply` run). With it, one
- * transaction ends every pending or active read-client grant (READ_CLIENT_GRANT_ACTIONS, today `secret.reveal`) of a
+ * transaction ends every pending or active read-client grant (READ_CLIENT_GRANT_ACTIONS: `secret.reveal` and `secret.use`) of a
  * live App through the shared `endGrant` (revoked_at with revoked_by, one REVOKE grant event each, the first end
  * stands), so a second run ends nothing. `--revoked-by` must name an existing, non-erased
  * user: the operator, recorded as the revoker. Output is counts only, never an id or a value. Runbook:
@@ -21,7 +21,7 @@
  */
 import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
-import { endLiveSecretReadClients, UnknownRevokerError } from '../../src/lib/secrets/endReadClients.js';
+import { endLiveSecretReadClients, UnknownRevokerError } from '../../src/modules/platform/lib/secrets/endReadClients.js';
 
 const TAG = 'db.secret_read_clients_end';
 

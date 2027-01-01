@@ -1,0 +1,140 @@
+/**
+ * #4041 — a host's repair outcome on a dark report: what is accepted, refused and stored. #6057: no outcome posts in the team chat.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { GraphQLError, Kind, parse, type ObjectTypeDefinitionNode, type ObjectTypeExtensionNode } from 'graphql';
+import { randomBytes } from 'node:crypto';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { generateId } from '../../../../../shared/lib/id.js';
+import { ensureChannelWithRoot } from '../../../../platform/lib/channels.js';
+import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
+import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { joinHostForKey } from '../../../test/agentTeamHost.js';
+
+vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+
+const M = resolvers.Mutation as any;
+const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
+
+let org: { id: string; urn: string };
+let app: { id: string; urn: string };
+let manager: { id: string };
+let lead: { id: string }; // the worker kit reports to
+let kit: { id: string };
+let solo: { id: string }; // reports to nobody
+let channel: { id: string };
+let key: { id: string };
+
+const ago = (min: number) => new Date(Date.now() - min * 60_000);
+const send = (reports: unknown[]) =>
+  M.setHostWorkerTerminals({}, { input: { appRef: app.id, reports } }, { workerCredential: null, db, appId: app.id, appKeyId: key.id, organizationId: org.id, roles: [] } as Context);
+const dark = (worker: string, extra: Record<string, unknown> = {}) => ({
+  worker, status: 'dark', prompt: 'unknown', reason: 'bare_shell', lastTurnAt: null, checkedAt: ago(1), ...extra,
+});
+const posts = async () =>
+  (await db.node.findMany({ where: { messageChannelId: channel.id, nodeType: 'chat-message' }, orderBy: { seq: 'asc' } })) as any[];
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const n = Math.floor(Math.random() * 1_000_000);
+  org = await db.organization.create({ data: { name: 'Repair', urn: `repair-${n}.example` }, select: { id: true, urn: true } });
+  manager = await db.user.create({ data: { githubId: 91_000_000 + n, githubUsername: `rp-manager-${n}`, roles: ['READER'] }, select: { id: true } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId: manager.id, role: 'ADMIN' } });
+  const agent = await M.createAgent({}, { orgRef: org.id, name: 'Team Agent' }, ctx(manager.id));
+  app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `${org.urn}:team` }, select: { id: true, urn: true } });
+  const memory = await db.memory.create({
+    data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:team-shared`, name: 'shared', class: 'app', appId: app.id, sharedMemoryOfAgentId: agent.id },
+  });
+  channel = (await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:team', name: 'team', createdBy: manager.id, asDefaultOfAppId: app.id })).channel;
+  const w = (name: string, reportsTo: string | null = null) =>
+    db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name, slug: name.toLowerCase(), reportsToWorkerId: reportsTo }, select: { id: true } });
+  lead = await w('Mara');
+  kit = await w('Kit', lead.id);
+  solo = await w('Solo');
+  const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
+  key = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label: 'orca1' }, select: { id: true } });
+  await joinHostForKey(db, key.id, 'orca1');
+  await M.grantAppKeyScope({}, { id: key.id, scope: 'host:operate', hostId: 'orca1' }, ctx(manager.id));
+  await M.registerHost(
+    {},
+    { input: { appRef: app.id, label: 'Orca One', pollIntervalSeconds: 60, workers: [lead, kit, solo].map((x) => ({ worker: x.id, family: 'claude' })) } },
+    { workerCredential: null, db, appId: app.id, appKeyId: key.id, organizationId: org.id, roles: [] } as Context,
+  );
+});
+
+describe('#6057 no repair outcome posts in the team chat (Holger, 2026-12-07; V82 and V83 overturned)', () => {
+  it.each([
+    ['RELAUNCHED', { repair: 'RELAUNCHED', attempt: 2 }],
+    ['NO_SNAPSHOT', { repair: 'NO_SNAPSHOT' }],
+    ['CAP_REACHED', { repair: 'CAP_REACHED' }],
+  ])('%s: the report is stored and nothing is posted, with or without a reporting line', async (_outcome, extra) => {
+    const r = await send([dark(kit.id, extra), dark(solo.id, extra)]);
+    expect(r.refused).toEqual([]);
+    expect(r.stored.map((s: any) => s.id)).toEqual([kit.id, solo.id]);
+    expect((await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).terminal).toMatchObject({ status: 'dark', reason: 'bare_shell' });
+    expect(await posts()).toEqual([]);
+  });
+
+  it('the Worker type never exposes the retired dedupe marker (blind P3-7)', () => {
+    // #6160 p26f2: parse the SDL (a string slice passed when the type was missing or reformatted); Worker must
+    // exist, with its known fields, and no definition or extension of it may carry the marker.
+    const fields = parse(typeDefs).definitions
+      .filter((d): d is ObjectTypeDefinitionNode | ObjectTypeExtensionNode =>
+        (d.kind === Kind.OBJECT_TYPE_DEFINITION || d.kind === Kind.OBJECT_TYPE_EXTENSION) && d.name.value === 'Worker')
+      .flatMap((d) => (d.fields ?? []).map((f) => f.name.value));
+    expect(fields).toEqual(expect.arrayContaining(['id', 'name']));
+    expect(fields.filter((f) => /repairNoticeKey|repair_notice_key/i.test(f))).toEqual([]);
+  });
+});
+
+describe('a repair outcome is judged per worker, the rest of the batch stands', () => {
+  for (const status of ['busy', 'idle', 'locked'] as const) {
+    it(`on a ${status} report: REPAIR_NOT_DARK, nothing stored or posted for it`, async () => {
+      const reason = status === 'locked' ? 'rate_limited' : null;
+      const r = await send([
+        { worker: kit.id, status, prompt: 'empty', reason, checkedAt: ago(1), repair: 'NO_SNAPSHOT' },
+        dark(solo.id),
+      ]);
+      expect(r.refused).toEqual([{ worker: kit.id, code: 'REPAIR_NOT_DARK' }]);
+      expect(r.stored.map((s: any) => s.id)).toEqual([solo.id]);
+      expect((await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).terminal).toBeNull();
+      expect(await posts()).toHaveLength(0);
+    });
+  }
+
+  for (const [name, extra] of [
+    ['attempt 0', { repair: 'RELAUNCHED', attempt: 0 }],
+    ['a negative attempt', { repair: 'RELAUNCHED', attempt: -1 }],
+    ['no attempt', { repair: 'RELAUNCHED' }],
+    ['an attempt with NO_SNAPSHOT', { repair: 'NO_SNAPSHOT', attempt: 1 }],
+    ['an attempt with no repair', { attempt: 1 }],
+  ] as [string, Record<string, unknown>][]) {
+    it(`${name}: REPAIR_ATTEMPT_INVALID`, async () => {
+      const r = await send([dark(kit.id, extra), dark(solo.id)]);
+      expect(r.refused).toEqual([{ worker: kit.id, code: 'REPAIR_ATTEMPT_INVALID' }]);
+      expect(r.stored.map((s: any) => s.id)).toEqual([solo.id]);
+      expect(await posts()).toHaveLength(0);
+    });
+  }
+
+  it('an unknown outcome is refused as a whole-batch input error', async () => {
+    await expect(send([dark(kit.id, { repair: 'GAVE_UP' })])).rejects.toBeInstanceOf(GraphQLError);
+    expect(await posts()).toHaveLength(0);
+  });
+
+  it('a stale report posts nothing', async () => {
+    await send([dark(kit.id, { checkedAt: ago(1) })]);
+    const r = await send([dark(kit.id, { repair: 'NO_SNAPSHOT', checkedAt: ago(9) })]);
+    expect(r.refused).toEqual([{ worker: kit.id, code: 'TERMINAL_REPORT_STALE' }]);
+    expect(await posts()).toHaveLength(0);
+  });
+
+  it('the stored report keeps its exact keys: the outcome is not stored on it', async () => {
+    await send([dark(kit.id, { repair: 'RELAUNCHED', attempt: 1 })]);
+    const t = (await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).terminal as any;
+    expect(Object.keys(t).sort()).toEqual(['checkedAt', 'contextMeasuredAt', 'contextTokens', 'host', 'lastTurnAt', 'prompt', 'reason', 'reportedAt', 'status']);
+  });
+});

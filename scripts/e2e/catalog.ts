@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
+// Loads the composition first: an import below reaches a reader of a module's register (scripts/modules/README.md).
+import '../../src/composition/hooks.js';
 export const orgs = ['e2e-alpha', 'e2e-beta'];
-export { workerNames } from '../../src/test/e2eWorkerNames.js';
-import { e2eFlowFixturesEnabled } from '../../src/test/e2eScriptFlow.js';
+export { workerNames } from '../../src/modules/platform/test/e2eWorkerNames.js';
+import { e2eFlowFixturesEnabled } from '../../src/modules/platform/test/e2eScriptFlow.js';
+import { E2E_STOCK_ROLES } from '../../src/modules/platform/test/e2eBootPrompt.js';
 // Golden access expectations: system is excluded from the ordinary memory list;
 // group requires MemoryMember, and strict-owner memories belong to the admin.
 // App team records require participation; worker records require management
@@ -12,8 +15,13 @@ import { e2eFlowFixturesEnabled } from '../../src/test/e2eScriptFlow.js';
 // then every user who sees the org's shared memories sees it, so it joins this list exactly then (read in the container, as the seed does).
 const sharedMemories = (org: string) =>
   [...['knowledge', 'specs'], ...(e2eFlowFixturesEnabled() ? ['flows'] : [])].map(slug => `${org}:${slug}`);
+// #9705: a Worker's working memory (seedE2eStockAgents seeds `<org>:<role>-working` per stock role) belongs to the org OWNER
+// (cor:acl:010:01 R6); an org ADMIN sees its record on a point read but not in its list (hadron-internal#130, "an admin's list
+// is the list they could read without the role"), so only the owners' lists carry it.
+const workingMemories = (org: string) => E2E_STOCK_ROLES.map(role => `${org}:${role}-working`);
+// The memories an org's admin lists, before the personal and private ones (the Workers' working memories are the owners' only).
 const managedMemories = (org: string) => [
-  ...sharedMemories(org), ...['group', 'app', 'coordinator-working', 'qa-engineer-working'].map(slug => `${org}:${slug}`),
+  ...sharedMemories(org), ...['group', 'app'].map(slug => `${org}:${slug}`),
 ];
 export type FixtureUser = {
   memberships: string[];
@@ -24,10 +32,10 @@ export type FixtureUser = {
   signup?: 'google-local-token' | 'apple-local-token' | 'fresh-email';
 };
 export const users: Record<string, FixtureUser> = {
-  'alpha-owner': { memberships: ['e2e-alpha:OWNER'], memories: managedMemories('e2e-alpha').filter(m => !m.endsWith(':group')) },
+  'alpha-owner': { memberships: ['e2e-alpha:OWNER'], memories: [...managedMemories('e2e-alpha').filter(m => !m.endsWith(':group')), ...workingMemories('e2e-alpha')] },
   'alpha-admin': { apps: ['e2e-alpha:team'], memberships: ['e2e-alpha:ADMIN'], memories: [...managedMemories('e2e-alpha'), 'e2e-alpha:personal', 'e2e-alpha:private'] },
   'alpha-member': { memberships: ['e2e-alpha:CONTRIBUTOR'], memories: [...sharedMemories('e2e-alpha'), 'e2e-alpha:app'] },
-  'beta-owner': { memberships: ['e2e-beta:OWNER'], memories: managedMemories('e2e-beta').filter(m => !m.endsWith(':group')) },
+  'beta-owner': { memberships: ['e2e-beta:OWNER'], memories: [...managedMemories('e2e-beta').filter(m => !m.endsWith(':group')), ...workingMemories('e2e-beta')] },
   'beta-admin': { apps: ['e2e-beta:team'], memberships: ['e2e-beta:ADMIN'], memories: [...managedMemories('e2e-beta'), 'e2e-beta:personal', 'e2e-beta:private'] },
   'beta-member': { memberships: ['e2e-beta:CONTRIBUTOR'], memories: [...sharedMemories('e2e-beta'), 'e2e-beta:app'] },
   shared: { memberships: ['e2e-alpha:READER', 'e2e-beta:READER'], memories: orgs.flatMap(sharedMemories) },

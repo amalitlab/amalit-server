@@ -80,9 +80,17 @@ No CI wiring or production snapshots are used.
 
 The private `provider-mock` service implements the tool-side connection exchange for Gmail,
 Google Calendar, Google Drive and Microsoft Exchange. It stores only synthetic, in-memory
-state; it never reads the stack database or calls Hadron, and it makes no authorization
-choices. Each code is single-use and bound to the provider that issued it. Unknown or
-explicitly failing codes are refused. No real provider tokens are returned or stored.
+state; it never reads the stack database or calls Amalit, and it makes no authorization
+choices. Each code is bound to the provider that issued it, and a successful exchange
+consumes it. Unknown or explicitly failing codes are refused. A failing code stays in the mock's in-memory map until
+the mock restarts. No real provider tokens are returned or stored.
+A request body over 16 KiB gets a 413, and the mock closes the connection about a second later.
+Malformed input gets a 400; a fault inside the mock gets a 500 with no error text.
+
+`POST /__test/issue` has no authentication and is reachable by peers on the private stack
+network. The mock also does not verify bearer tokens on tool requests, so this walk does
+not test tool bearer authentication. Use only synthetic values and disposable private
+stacks, never real provider credentials.
 
 Run the full link → mock code → callback → connection-row walk from the app container:
 
@@ -91,33 +99,39 @@ Run the full link → mock code → callback → connection-row walk from the ap
 incus exec hadron-e2e-NAME -- docker exec -i hadron-e2e-NAME-app-1 node --input-type=module < scripts/e2e/provider-walk.mjs
 ```
 
-The walk opens the real Hadron consent link and obtains the state from the real provider
+Each HTTP step of the walk (headers and body) has a deadline: 30 s, or `PROVIDER_WALK_TIMEOUT_MS`, a whole number of milliseconds from 1 to 999999999. A value that is not one stops the walk with an error (it never falls back silently). To set it in the container, pass it to Docker, for example `incus exec hadron-e2e-NAME -- docker exec -i -e PROVIDER_WALK_TIMEOUT_MS=60000 hadron-e2e-NAME-app-1 node --input-type=module < scripts/e2e/provider-walk.mjs` (for Docker, omit `incus exec ... --`): a variable in your own shell does not reach the container. An unresponsive app or mock fails the walk with `provider walk step "<provider> <pass> <step>" timed out after N ms` (for example `GMAIL failure consent-page`; steps: `connections-before`, `start-connection`, `consent-page`, `consent-post`, `mock-issue`, `callback`, `connection-flow`, `connections-after`) instead of hanging it. The message names the step only: never the URL, a credential, a code or an OAuth state. `PROVIDER_WALK_BASE` (this machine only: `http://127.0.0.1[:port]` or `http://localhost[:port]`, because the admin bearer goes there), `PROVIDER_WALK_MOCK` and `PROVIDER_WALK_CREDENTIALS` point the walk at a local stub for its own test (`provider-walk-timeout6221.test.mjs`).
+
+The walk opens the real Amalit consent link and obtains the state from the real provider
 redirect, but does **not** visit the external provider. It asks the internal mock's
 `POST /__test/issue` for a synthetic code and sends it to the real callback. To exercise a
 provider failure, request a code with `{ "provider": "gmail", "fail": true }` instead.
-Issue codes from within the stack network; the mock has no published host port. Use a fresh
-stack for independent runs. The walk uses the stack's synthetic admin credential without
-printing it.
+Issue codes from within the stack network; the mock has no published host port. The walk
+can be repeated on the same stack: successful reconnects upsert the existing row for the
+same organization, provider and synthetic mailbox. Use a fresh stack when an independent
+clean state is needed; repeating the walk is not a clean-state run. The walk uses the
+stack's synthetic admin credential without printing it.
 
 The Compose defaults are synthetic client IDs and internal tool URLs. Override them using
 `E2E_MICROSOFT_CLIENT_ID`, `E2E_GMAIL_CLIENT_ID`, `E2E_GOOGLE_CAL_CLIENT_ID`,
 `E2E_GOOGLE_DRIVE_CLIENT_ID`, `E2E_MS_EXCHANGE_TOOL_URL`, `E2E_GMAIL_TOOL_URL`,
 `E2E_GOOGLE_CAL_TOOL_URL`, `E2E_GOOGLE_DRIVE_TOOL_URL` and matching `E2E_*_TOOL_TOKEN`
 variables. For Incus these may be host exports or entries in `E2E_PRIVATE_ENV_FILE`;
-host-set values take precedence. Use only synthetic values and stack-local tools. These
-settings and defaults are limited to this disposable Compose stack.
+host-set values take precedence. On Incus, host-exported synthetic tool tokens can appear
+in process arguments passed to `incus exec`; use the private env file when appropriate.
+Use only synthetic values and stack-local tools. These settings and defaults are limited
+to this disposable Compose stack.
 
 ## Object store
 
 Every stack runs its own SeaweedFS (#5167; the same pinned image as local dev): the `s3` service, with the bucket
 `hadron-assets-e2e` created by the one-shot `s3-init` service, whose CORS rule allows the stack's own portal origin
 (`http://localhost:<portal-port>`). The app's `ASSET_STORAGE_*` point at `http://s3:8333` with dev-only credentials
-(`scripts/objectstore/seaweedfs-s3.json`). The stack has no scanner, so `HADRON_ASSET_SCAN_AUTO_CLEAN=true` makes an
+(`scripts/objectstore/seaweedfs-s3.json`). The stack has no scanner, so `AMALIT_ASSET_SCAN_AUTO_CLEAN=true` makes an
 upload born CLEAN, and a download works straight after `completeAssetUpload`.
 
 Nothing is published: a presigned URL names the host `s3:8333`, which resolves only on the stack's network, and its
 SigV4 signature covers that host. So run the QA leg's `curl` inside the `s3` container (the image ships curl), with
-the URLs from `beginAssetUpload`'s `putUrl` and `assetDownloadUrl`'s `url`:
+the URLs from `beginAssetUploadV2`'s `putUrl` and `assetDownloadUrl`'s `url`:
 
 ```bash
 # Incus backend (the default here); on the Docker backend drop the `incus exec ... --` prefix.
@@ -128,7 +142,7 @@ s3 curl -sS "<download url>"                                                    
 
 Between them, `completeAssetUpload(input: { uploadId })` promotes the staging object (server-side copy, then delete) and
 returns the asset CLEAN. Real-store checks of the client itself live in
-`src/integrations/objectstore/s3/realStore.test.ts`.
+`src/modules/core/integrations/objectstore/s3/realStore.test.ts`.
 
 ## Run worker and the script-node fixture
 
@@ -143,12 +157,19 @@ Only the exact value `true` counts; every other value leaves the default. It swi
 stays off, so no schedule fires and cadence is out of scope. The stack still holds no LLM key or real mail provider, so an LLM
 node fails for want of an AI config instead of spending. The flag applies from first boot, like the passkey switches.
 
+### Worker session credentials (#8094)
+
+A stack accepts a worker session's credential (`hdr_wsc_…`, #1880) only when started FRESH with
+`E2E_WORKER_SESSION_CREDENTIAL_ENABLED=true ./scripts/e2e/stack.sh up <worker> <api-port> <portal-port>`. It reaches the app as
+`WORKER_SESSION_CREDENTIAL_ENABLED`; only the exact value `true` counts and unset or empty leaves it off. The first start records the
+switch-on before any worker binds, so no local edit of `compose.yaml` is needed.
+
 The script-node fixture flows (the `<org>:flows` memory and the App's one write grant, #4624) are seeded only on that stack: the seed,
 its `--check` and `stack.sh check` all read the container's `DISABLE_RUN_WORKER` (`false` only for `E2E_RUN_WORKER=true`), so the default stack
 holds no flows memory and verifies green, and a worker stack holds it and verifies green too (#4753).
 
 On a worker stack each org seeds a synthetic `<org>:flows` memory with two entry flows. A script node makes one run-tool call with no model hop
-(`hadron_create_node`, an in-process write), so these run without any AI config. Both run through the product's own path:
+(`amalit_create_node`, an in-process write), so these run without any AI config. Both run through the product's own path:
 `triggerAppRun` as an org admin (name the agent, e.g. the coordinator: the App has two) resolves the principal and consent,
 and the write is authorized by the App's write grant on the `runs` prefix, not by the fixture.
 
@@ -158,7 +179,7 @@ and the write is authorized by the App's write grant on the `runs` prefix, not b
 | `hrn:node:<org>:flows:flows:script-refused` | run `FAILED` with `TOOL_FAILED` (`no write access to this memory`), nothing written under `denied:` |
 
 With no bus the sweep executes pending runs every 60 seconds, so allow about a minute plus the run itself after `triggerAppRun`.
-With the flag unset the same trigger leaves the run `PENDING` and nothing is written. `src/test/e2eScriptFlow.test.ts`
+With the flag unset the same trigger leaves the run `PENDING` and nothing is written. `src/modules/platform/test/e2eScriptFlow.test.ts`
 runs these two flows through the real executor.
 
 ## Fixture inventory
@@ -236,7 +257,7 @@ Credentials are freshly random on every new stack.
 checks. Only hashes are stored in DB, with raw values in a stack-scoped
 credential volume for check scripts. Seed and application logs do not print
 the raw credentials. Capture the final output privately if needed; `down`
-removes the credential volume. Signing, encryption and App-secret root keys (`JWT_SECRET`, `HADRON_ENCRYPTION_KEY`, `SECRET_ROOT_KEY`, #4747) are also randomly generated inside each fresh
+removes the credential volume. Signing, encryption and App-secret root keys (`JWT_SECRET`, `AMALIT_ENCRYPTION_KEY`, `SECRET_ROOT_KEY`, #4747) are also randomly generated inside each fresh
 app launch, so a JWT from one stack does not authenticate to another, and App secrets can be stored on a fresh stack with no manual change. The root key is
 never logged and never a development, test or production value; it is safe per launch because a stack's database is empty when it starts. These
 fixtures belong only in this local environment.
@@ -275,8 +296,8 @@ Use a fixture user token from the final output. A one-command environment
 avoids replacing your team's normal CLI login or server configuration:
 
 ```sh
-HADRON_TOKEN="$FIXTURE_USER_TOKEN" hadron --server http://localhost:18400 auth whoami
-HADRON_TOKEN="$FIXTURE_USER_TOKEN" hadron --server http://localhost:18400 memory list
+AMALIT_TOKEN="$FIXTURE_USER_TOKEN" amalit --server http://localhost:18400 auth whoami
+AMALIT_TOKEN="$FIXTURE_USER_TOKEN" amalit --server http://localhost:18400 memory list
 ```
 
 GraphQL is `http://localhost:18400/graphql`; MCP is

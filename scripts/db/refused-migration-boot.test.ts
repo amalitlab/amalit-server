@@ -4,26 +4,25 @@
  * scripts/docker-start.sh runs unmodified, and so do real `prisma migrate deploy` / `migrate resolve` and the real
  * resolve-refused-migrations.ts against a scratch Postgres database with a colliding row set. Only the steps that
  * have nothing to do with migrations are stubbed (generate, revoke, upsert, verify) and the server itself (a marker
- * line instead of `node --import tsx src/index.ts`). Before #3770 a refusing preflight exited 1 and every restart hit P3009 (the
+ * line instead of `node --import tsx src/composition/index.ts`). Before #3770 a refusing preflight exited 1 and every restart hit P3009 (the
  * 2026-11-08 outage, #3236); a mocked `migrate deploy` could not show that.
  */
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { maintenanceUrl } from '../../src/test/dbWorkers.js';
+import { maintenanceUrl, scratchDbName } from '../../src/shared/test/dbWorkers.js';
 import { endsImplicitTransaction } from './migrationTransaction.js';
 import { REFUSAL_SQLSTATE, failedMigrationNames, refusedMigrationNames } from './resolve-refused-migrations.js';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const ENTRYPOINT = join(ROOT, 'scripts/docker-start.sh');
 const PRISMA = join(ROOT, 'node_modules/.bin/prisma');
-const suffix = randomBytes(4).toString('hex');
-const DB = `refuse_boot_${suffix}`;
+// Named under the base test database (#8028: the merge train's role reaches only databases named under it).
+const DB = scratchDbName('refuseboot');
 const dir = mkdtempSync(join(tmpdir(), 'refused-boot-'));
 const prismaDir = join(dir, 'prisma');
 const serverLog = join(dir, 'server-started');
@@ -69,9 +68,9 @@ esac
 echo "unexpected pnpm call: $*" >&2; exit 99
 `);
   chmodSync(join(shim, 'pnpm'), 0o700);
-  // #3021: the server is exec'd as `node --import tsx src/index.ts` (no pnpm/tsx wrapper to swallow SIGTERM).
+  // #3021: the server is exec'd as `node --import tsx src/composition/index.ts` (no pnpm/tsx wrapper to swallow SIGTERM).
   writeFileSync(join(shim, 'node'), `#!/bin/sh
-if [ "$*" = "--import tsx src/index.ts" ]; then echo "started $HADRON_MIGRATIONS_REFUSED" >> "${serverLog}"; exit 0; fi
+if [ "$*" = "--import tsx src/composition/index.ts" ]; then echo "started $AMALIT_MIGRATIONS_REFUSED" >> "${serverLog}"; exit 0; fi
 exec ${process.execPath} "$@"
 `);
   chmodSync(join(shim, 'node'), 0o700);

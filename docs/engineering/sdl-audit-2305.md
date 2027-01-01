@@ -6,7 +6,7 @@ Frozen population: `hrn:node:hadronmemory.com:hadron-dev-team-patrick:sdl-audit:
 
 Scoped §10 reads: User.googleId masking; Agent.bootPromptRef and extendedBy read exposure; users/agent discovery; both own-credential inventories; masked/decrypted config authority; connection ownership; resume-claim ownership; account merge/delete authority and consent; Agent retirement/base/index authority; config create/update/test credential authority; both boot-prompt setters; membership manager versus self-join; user-key mint restrictions. appRuns filtering is also checked without widening its existing org gate.
 
-This is description alignment with existing implementation, plus one scoped CI enumeration guard. It changes no runtime resolver, authorization predicate, schema shape, lifecycle or platform rule, and requires no new spec citation. The Hadron finding `findings:the-sdl-is-the-only-contract-a-second-client-has` supplies the audit method: a schema copy agreeing with another copy is not evidence the claim is true. Evidence here is code, not another description.
+This is description alignment with existing implementation, plus one scoped CI enumeration guard. It changes no runtime resolver, authorization predicate, schema shape, lifecycle or platform rule, and requires no new spec citation. The Amalit finding `findings:the-sdl-is-the-only-contract-a-second-client-has` supplies the audit method: a schema copy agreeing with another copy is not evidence the claim is true. Evidence here is code, not another description.
 
 ## Per-entry verdicts
 

@@ -9,9 +9,10 @@ import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { findQualifiedCitations, missingFromSnapshot, parseSnapshot } from './check-sdl-spec-citations.mjs';
 import { buildSnapshot } from './refresh-sdl-spec-citation-snapshot.mjs';
+import { SDL_PART_FILES } from './sdl-part-files.mjs';
 
 const P = 'hrn:node:hadronmemory.com:specs:';
 
@@ -76,7 +77,7 @@ describe('#4508 — buildSnapshot (the refresh)', () => {
 
 describe('#4508 — the committed gate, end to end', () => {
   const root = join(__dirname, '..');
-  const typedefsRel = 'src/api/graphql/schema/typeDefs.ts';
+  const typedefsRel = 'src/composition/api/graphql/schema/typeDefs.ts';
   const MUTANT = `${P}cor:agt:130:06`;
 
   it('the committed snapshot holds no placeholder and every qualified typeDefs citation resolves', () => {
@@ -86,7 +87,9 @@ describe('#4508 — the committed gate, end to end', () => {
     // cor:spc:020:06 and :11 are the written rules ABOUT placeholders (not placeholders): they belong in the inventory.
     expect(snap.has('cor:spc:020:06')).toBe(true);
     expect(snap.has('cor:spc:020:11')).toBe(true);
-    expect(missingFromSnapshot(findQualifiedCitations(readFileSync(join(root, typedefsRel), 'utf8')), snap)).toEqual([]);
+    for (const part of SDL_PART_FILES) {
+      expect(missingFromSnapshot(findQualifiedCitations(readFileSync(join(root, part), 'utf8')), snap), part).toEqual([]);
+    }
   });
 
   // Runs the real script and the real committed snapshot and baseline against a COPY of typeDefs.ts in a
@@ -95,12 +98,16 @@ describe('#4508 — the committed gate, end to end', () => {
     const dir = mkdtempSync(join(tmpdir(), 'sdl4508-'));
     try {
       mkdirSync(join(dir, 'scripts'));
-      mkdirSync(join(dir, 'src/api/graphql/schema'), { recursive: true });
-      for (const f of ['check-sdl-spec-citations.mjs', 'sdl-spec-citations-baseline.txt', 'sdl-spec-citations-snapshot.txt']) {
+      mkdirSync(join(dir, 'src/composition/api/graphql/schema'), { recursive: true });
+      for (const f of ['check-sdl-spec-citations.mjs', 'sdl-part-files.mjs', 'sdl-spec-citations-baseline.txt', 'sdl-spec-citations-snapshot.txt']) {
         copyFileSync(join(root, 'scripts', f), join(dir, 'scripts', f));
       }
+      // #6153: every part of the schema text is copied; the mutant goes into composition's.
+      for (const part of SDL_PART_FILES) {
+        mkdirSync(dirname(join(dir, part)), { recursive: true });
+        copyFileSync(join(root, part), join(dir, part));
+      }
       const copy = join(dir, typedefsRel);
-      copyFileSync(join(root, typedefsRel), copy);
       const git = (...a: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: dir, encoding: 'utf8' });
       git('init', '-q');
       git('add', '-A');

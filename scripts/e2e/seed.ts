@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { PrismaClient } from '../../src/generated/prisma/index.js';
-import { computeApprovalHash } from '../../src/lib/approvalHash.js';
-import { ensureCurrentNodeRevisionInTransaction } from '../../src/lib/nodeRevisionSnapshot.js';
-import { resolveServedBootPrompt } from '../../src/lib/bootPrompt/serve.js';
-import { seedE2eScriptFlowIfEnabled, e2eFlowFixturesEnabled, e2eFlowNodeUrn, E2E_SCRIPT_GRANT_PREFIX, E2E_SCRIPT_WRITE_ENTRY, E2E_SCRIPT_REFUSED_ENTRY } from '../../src/test/e2eScriptFlow.js';
-import { seedE2eStockAgents, seedE2eInstallRegister, e2eRegisterGaps, E2E_BOOT_PROMPT, E2E_STOCK_ROLES } from '../../src/test/e2eBootPrompt.js';
+import { grantLiveSql } from '../../src/modules/platform/lib/grants/live.js';
+import { MEMORY_WRITE_ACTION, parseWriteGrantValues } from '../../src/modules/platform/lib/grants/writeGrant.js';
+import { computeApprovalHash } from '../../src/modules/core/lib/approvalHash.js';
+import { ensureCurrentNodeRevisionInTransaction } from '../../src/modules/core/lib/nodeRevisionSnapshot.js';
+import { resolveServedBootPrompt } from '../../src/modules/platform/lib/bootPrompt/serve.js';
+import { seedE2eScriptFlowIfEnabled, e2eFlowFixturesEnabled, e2eFlowNodeUrn, E2E_SCRIPT_GRANT_PREFIX, E2E_SCRIPT_WRITE_ENTRY, E2E_SCRIPT_REFUSED_ENTRY } from '../../src/modules/platform/test/e2eScriptFlow.js';
+import { seedE2eStockAgents, seedE2eInstallRegister, e2eRegisterGaps, E2E_BOOT_PROMPT, E2E_STOCK_ROLES } from '../../src/modules/platform/test/e2eBootPrompt.js';
 
 // Separate from the narrative dev seed: every principal has global READER
 // except the org-less platform-admin fixture, so org-role journeys exercise
@@ -108,11 +110,10 @@ async function seed() {
       role: 'spec.rule', writers: 'ADMIN', locked: true } });
     for (const loc of ['rule:001', 'rule:002']) {
       const name = `Rule: Synthetic fixture [${loc}]`;
-      const content = `# Rule Spec: ${loc}\n\nSynthetic fixture for comments on approved and minted knowledge.`;
+      const content = `# Rule Spec: ${loc}\n\nSynthetic fixture for comments on approved knowledge.`;
       const approvalHash = computeApprovalHash({ title: name, abstract: null, content });
       const n = await node(specsId, loc, { name, content, role: 'spec.rule', revSeq: 1,
-        approvedRevNo: 1, approvedBy: owner, approvedAt: date, approvalHash,
-        mintedAt: date, mintedBy: owner, mintedRevNo: 1, mintedHash: approvalHash });
+        approvedRevNo: 1, approvedBy: owner, approvedAt: date, approvalHash });
       await db.$transaction(tx => ensureCurrentNodeRevisionInTransaction(tx, n.id, { expectedMemoryId: specsId }));
     }
   }
@@ -176,20 +177,22 @@ async function check() {
     assert.equal(specs.length, 2);
     for (const n of specs) {
       assert.equal(n.approvedRevNo, n.revSeq);
-      assert(n.mintedAt);
-      assert.equal(n.mintedHash, computeApprovalHash({ title: n.name, abstract: n.abstract, content: n.content }));
-      assert.equal(n.approvalHash, n.mintedHash);
+      assert.equal(n.approvalHash, computeApprovalHash({ title: n.name, abstract: n.abstract, content: n.content }));
     }
     assert.equal(await db.nodeRoleRule.count({ where: { configId: id(`${org}:config`), writers: 'ADMIN', locked: true } }), 1);
     // #4624: on a worker stack both script entry flows exist and the App holds exactly one live write grant, on the one
     // prefix the write flow targets. #4753: on the default stack there is no flows memory and no write grant at all.
     // #5404: the write grant is a signed `memory.write` grant held by the App (ruling 0083's unsigned rows are retired).
-    const grants = (await db.grant.findMany({ where: { granteeAppId: id(`${org}:team`), action: 'memory.write', revokedAt: null } }))
-      .map((g) => ({ prefix: (g.values as { prefix?: string }).prefix }));
+    // #5455: judged by the gate's own liveness (grantLiveSql: activated, unrevoked, unexpired, holder and App alive), not by
+    // `revokedAt` alone, and read through the write grant's own parser so the prefix is typed, not cast.
+    const grants = (await db.$queryRaw<Array<{ action_values: unknown }>>`
+      SELECT g.action_values FROM grants g
+      WHERE g.grantee_app_id = ${id(`${org}:team`)} AND g.action = ${MEMORY_WRITE_ACTION} AND ${grantLiveSql('g')}`)
+      .map((g) => ({ prefix: parseWriteGrantValues(g.action_values)?.prefix }));
     if (e2eFlowFixturesEnabled()) {
       for (const entry of [E2E_SCRIPT_WRITE_ENTRY, E2E_SCRIPT_REFUSED_ENTRY]) {
         const flow = await db.node.findFirstOrThrow({ where: { memoryId: id(`${org}:flows`), loc: entry } });
-        assert.equal((flow.data as { script: { call: { tool: string } } }).script.call.tool, 'hadron_create_node');
+        assert.equal((flow.data as { script: { call: { tool: string } } }).script.call.tool, 'amalit_create_node');
         assert(e2eFlowNodeUrn(org, entry).endsWith(`:${entry}`));
       }
       assert.deepEqual(grants.map(g => g.prefix).sort(), [E2E_SCRIPT_GRANT_PREFIX]);

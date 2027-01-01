@@ -16,7 +16,7 @@ export function pgBinDir(): string | null {
   if (selected && !['16', '17', '18'].includes(selected)) throw new Error('unsupported private cluster PostgreSQL major');
   for (const v of selected ? [selected] : ['17', '16', '18']) {
     const dir = `/usr/lib/postgresql/${v}/bin`;
-    // The Hadron schema needs pgvector in the SAME installation: a runner with server binaries but no vector
+    // The Amalit schema needs pgvector in the SAME installation: a runner with server binaries but no vector
     // extension for them (GitHub's ubuntu image, whose pgvector lives in the service container) cannot host the suite.
     if (
       existsSync(join(dir, 'initdb')) &&

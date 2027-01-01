@@ -13,7 +13,7 @@ export const CONNECT_TIMEOUT_MS = 15_000;
 
 /** Owner-only, psql-free. Absent serve role preserves legacy single-role installs. */
 export async function revokeRuntimeMigrations(client: Client, role: string): Promise<void> {
-  const found = await client.query<{ is_current_user: boolean; owns_migrations: boolean; revoke_actions: boolean; revoke_secret_events: boolean; revoke_root_check: boolean }>(`
+  const found = await client.query<{ is_current_user: boolean; owns_migrations: boolean; revoke_actions: boolean; revoke_secret_events: boolean; revoke_pii_access: boolean; revoke_root_check: boolean }>(`
     SELECT r.rolname = current_user AS is_current_user,
       EXISTS (SELECT 1 FROM pg_class c
         WHERE c.oid = to_regclass('public._prisma_migrations') AND c.relowner = r.oid) AS owns_migrations,
@@ -25,6 +25,10 @@ export async function revokeRuntimeMigrations(client: Client, role: string): Pro
       EXISTS (SELECT 1 FROM pg_class c
         WHERE c.oid = to_regclass('public.secret_events') AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
           AND c.relowner <> r.oid) AS revoke_secret_events,
+      -- #6321: the same for the append-only personal-data access record.
+      EXISTS (SELECT 1 FROM pg_class c
+        WHERE c.oid = to_regclass('public.pii_access_records') AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+          AND c.relowner <> r.oid) AS revoke_pii_access,
       -- #4573: the same for the recorded root check.
       EXISTS (SELECT 1 FROM pg_class c
         WHERE c.oid = to_regclass('public.secret_root_check') AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
@@ -49,6 +53,10 @@ export async function revokeRuntimeMigrations(client: Client, role: string): Pro
   // role; the guard trigger refuses every other delete) and loses UPDATE and TRUNCATE, which the default ACLs grant to a new table.
   if (target && !target.is_current_user && target.revoke_secret_events) {
     await client.query(`REVOKE UPDATE, TRUNCATE ON TABLE public.secret_events FROM ${escapeIdentifier(role)}`);
+  }
+  // #6321: `pii_access_records` is append-only too (its 13-month sweep deletes as the serve role, under the guard trigger).
+  if (target && !target.is_current_user && target.revoke_pii_access) {
+    await client.query(`REVOKE UPDATE, TRUNCATE ON TABLE public.pii_access_records FROM ${escapeIdentifier(role)}`);
   }
   // #4573: only the owner's re-wrap moves `secret_root_check`. The serve role keeps SELECT and INSERT (the first mint records the
   // check) and loses UPDATE and DELETE, with which it could put an earlier root's check value back.

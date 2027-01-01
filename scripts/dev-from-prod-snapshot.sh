@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Restore a snapshot of the PRODUCTION Hadron DB into a SEPARATE local DB.
+# Restore a snapshot of the PRODUCTION Amalit DB into a SEPARATE local DB.
 #
 # The "safe" path for pulling prod data down for local work:
 #   • restores into a throwaway DB (default: hadron_prod_snapshot) and REFUSES
 #     to touch `hadron` / `hadron_test`
 #   • --no-owner --no-privileges  → restores as the local `holger` role
 #   • excludes `_prisma_migrations` → keeps prod's migration ledger out of the
-#     local DB (local dev is `db push`-managed — see CLAUDE.md "Local Postgres
+#     local DB (local dev is `db push`-managed — see AGENTS.md "Local Postgres
 #     setup")
 #   • excludes `secret_app_keys` (#3996, R18) → the wrapped per-App data keys never
 #     reach a developer machine; the table comes back empty from the schema sync.
@@ -16,17 +16,27 @@
 #   • excludes `secret_root_check` (#4003, R18) → prod's key-check value names a root no developer
 #     holds; with it copied (and no App keys), every local App-key mint would refuse.
 #
-# ── READ BEFORE USING — two things a restore does NOT solve ──────────────────
-#   1. ENCRYPTION KEY. Columns encrypted under the prod HADRON_ENCRYPTION_KEY
-#      (AES-256-GCM) come back as opaque bytes and will NOT decrypt locally:
-#        - organizations.github_app_private_key_encrypted
-#        - memories.source_token_encrypted
-#        - ai_service_configs.api_key_encrypted
-#        - any memory with is_encrypted = true (content + asset bytes)
-#      The app errors when it touches these. Do NOT copy the prod key here to
-#      "fix" it — that one key unlocks every tenant's secrets.
-#   2. REAL DATA. The snapshot holds production rows. Treat the target DB as
-#      production-classified and disposable; it is not a fixture set.
+#   • makes every credential column inert (amalit-server#8364): right after the restore and BEFORE --sync,
+#     scripts/dev-from-prod-inert.sql nulls, replaces or deletes the columns that hold a credential, by the list in
+#     scripts/dev-from-prod-credential-columns.tsv ("made inert" or "left, because …"; a credential-like column on neither
+#     list stops the run). If that step fails, the script drops the copy: no half-cleaned database stays behind.
+#
+# ── READ BEFORE USING ────────────────────────────────────────────────────────
+#   1. WHAT THE COPY HOLDS. Every column the list names is made inert, whatever key the local server runs with, and the run
+#      stops on a credential-like column the list does not name. So the copy holds no credential that opens another system, as
+#      far as the list and its NAME rule reach: a credential kept under a name the rule does not match is not found (a reviewer
+#      of a new column reads the rule in scripts/dev-from-prod-inert.sql). It still holds hashes of API keys and the rest of
+#      production's data. Do NOT copy the prod AMALIT_ENCRYPTION_KEY here: nothing needs it, and that one key unlocks every
+#      tenant's secrets.
+#        - made inert: the encrypted credential columns (GitHub App private key, memory source tokens, AI and mail provider
+#          API keys, MCP headers, connection tokens, secret values, signing-key material, a pending setup's key) and the
+#          plain-text ones: a NULL, a fixed value that opens nothing, a new random value, or the rows deleted, whichever
+#          the column's constraints allow.
+#        - left: memory content and asset bytes of an is_encrypted memory (data, as restored), key-derivation parameters and
+#          other values that open nothing; each with its reason in the list.
+#   2. REAL DATA. The snapshot holds production rows: people's names, addresses and work. Treat the target DB as
+#      production-classified and disposable; it is not a fixture set. A server started on it can still act on real
+#      addresses and due jobs with the developer's own settings.
 #
 # Usage:
 #   PROD_DATABASE_URL='postgresql://…prod…' scripts/dev-from-prod-snapshot.sh
@@ -52,9 +62,16 @@ for arg in "$@"; do
   esac
 done
 
-LOCAL_HOST="postgresql://holger@localhost:5432"
-TARGET_URL="$LOCAL_HOST/$TARGET_DB"
-ADMIN_URL="$LOCAL_HOST/postgres"
+# #8236: the default local database URL is the unix socket where there is one (`holger` is admitted by `peer` on it), else TCP as before.
+local_db_url() {
+  if [[ -S /var/run/postgresql/.s.PGSQL.5432 ]]; then
+    echo "postgresql://holger@localhost/$1?host=/var/run/postgresql"
+  else
+    echo "postgresql://holger@localhost:5432/$1"
+  fi
+}
+TARGET_URL="$(local_db_url "$TARGET_DB")"
+ADMIN_URL="$(local_db_url postgres)"
 
 # ── guards ───────────────────────────────────────────────────────────────────
 if [[ -z "${PROD_DATABASE_URL:-}" ]]; then
@@ -78,9 +95,11 @@ cat >&2 <<'BANNER'
   PRODUCTION → LOCAL snapshot
   • Pulls REAL production data onto this machine. The target DB is
     production-classified and disposable — not a fixture set.
-  • Columns encrypted under the prod HADRON_ENCRYPTION_KEY (GitHub App private
-    key, memory source tokens, AI API keys, is_encrypted memory content/assets)
-    will NOT decrypt locally. Do NOT copy the prod key here to work around it.
+  • The credential columns the list names are made inert after the restore (a
+    failure drops the copy), and a credential-like column it does not name stops
+    the run: no credential that opens another system, as far as that name rule
+    reaches. The copy still holds hashes of API keys and real people's data. Do
+    NOT copy the prod AMALIT_ENCRYPTION_KEY here.
 ────────────────────────────────────────────────────────────────────────────
 BANNER
 echo "  Source : production (PROD_DATABASE_URL)" >&2
@@ -94,7 +113,17 @@ fi
 
 # ── dump (custom format, minus the prod migration ledger) ────────────────────
 DUMP="$(mktemp "${TMPDIR:-/tmp}/hadron_prod_snapshot.XXXXXX")"
-cleanup() { rm -f "$DUMP"; }   # the dump holds prod data — always remove it
+COPY_CREATED=0   # set once the target DB is (re)created
+COPY_INERT=0     # set once the credential columns are inert
+cleanup() {
+  rm -f "$DUMP"   # the dump holds prod data — always remove it
+  # A copy that is not inert is never left behind (amalit-server#8364): any exit between the restore and the end of the inert step drops it.
+  if [[ "$COPY_CREATED" == "1" && "$COPY_INERT" != "1" ]]; then
+    echo "→ Dropping $TARGET_DB: it was not made inert." >&2
+    psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -q -c "DROP DATABASE IF EXISTS \"$TARGET_DB\" WITH (FORCE);" >&2 \
+      || echo "error: could not drop $TARGET_DB; drop it by hand: it holds production data." >&2
+  fi
+}
 trap cleanup EXIT
 
 echo "→ Dumping production (custom format, excluding _prisma_migrations)…"
@@ -111,6 +140,7 @@ echo "→ Recreating $TARGET_DB locally…"
 psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -q \
   -c "DROP DATABASE IF EXISTS \"$TARGET_DB\" WITH (FORCE);" \
   -c "CREATE DATABASE \"$TARGET_DB\";"
+COPY_CREATED=1
 
 # pgvector must exist before the HNSW index restores; create it up front so the
 # dump's own (idempotent) CREATE EXTENSION is a harmless no-op.
@@ -131,6 +161,15 @@ if ! psql "$TARGET_URL" -tAc "SELECT to_regclass('public.memories') IS NOT NULL;
   exit 1
 fi
 
+# ── make every credential column inert (before --sync; a failure drops the copy) ──
+echo "→ Making the credential columns inert…"
+INERT_LIST="$PWD/scripts/dev-from-prod-credential-columns.tsv" \
+  psql "$TARGET_URL" -v ON_ERROR_STOP=1 -q -1 -f "$PWD/scripts/dev-from-prod-inert.sql" || {
+  echo "error: could not make the copy inert (see above); the copy is dropped." >&2
+  exit 1
+}
+COPY_INERT=1
+
 # ── summary ──────────────────────────────────────────────────────────────────
 echo
 echo "→ Restored. Row counts:"
@@ -147,7 +186,9 @@ Next:
   • One-off run against it:  DATABASE_URL='$TARGET_URL' <your dev server command>
   • Prod may be BEHIND your working schema.prisma (e.g. Memory.data). To bring
     the snapshot up to the local schema:  scripts/dev-setup.sh $TARGET_DB
-  • Encrypted columns won't decrypt without the prod key — by design.
+  • The credential columns are inert (scripts/dev-from-prod-credential-columns.tsv;
+    the check is by column name). The copy still holds production's data and the
+    hashes of API keys: treat it as production-classified.
 EOF
 
 if [[ "$SYNC" == "1" ]]; then

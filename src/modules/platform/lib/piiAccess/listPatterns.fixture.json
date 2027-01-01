@@ -1,0 +1,26 @@
+{
+  "about": "The shared contract of the personal-data list's glob dialect (#6321). The CLI hook (hadron-cli#3792) matches this same table. `path` is relative to the worktree root when inside it, absolute when outside.",
+  "matches": [
+    { "pattern": "data/users.csv", "path": "data/users.csv", "match": true },
+    { "pattern": "data/users.csv", "path": "data/Users.csv", "match": false },
+    { "pattern": "data/*.csv", "path": "data/users.csv", "match": true },
+    { "pattern": "data/*.csv", "path": "data/eu/users.csv", "match": false },
+    { "pattern": "data/*", "path": "data/.env", "match": true },
+    { "pattern": "data/**", "path": "data/eu/users.csv", "match": true },
+    { "pattern": "data/**", "path": "data", "match": true },
+    { "pattern": "data/**", "path": "database/users.csv", "match": false },
+    { "pattern": "**/users.csv", "path": "users.csv", "match": true },
+    { "pattern": "**/users.csv", "path": "a/b/users.csv", "match": true },
+    { "pattern": "a/**/z", "path": "a/z", "match": true },
+    { "pattern": "a/**/z", "path": "a/b/c/z", "match": true },
+    { "pattern": "user?.csv", "path": "user1.csv", "match": true },
+    { "pattern": "user?.csv", "path": "user.csv", "match": false },
+    { "pattern": "user?.csv", "path": "user/.csv", "match": false },
+    { "pattern": "a.csv", "path": "abcsv", "match": false },
+    { "pattern": "/srv/exports/**", "path": "/srv/exports/2026/a.csv", "match": true },
+    { "pattern": "/srv/exports/**", "path": "srv/exports/2026/a.csv", "match": false },
+    { "pattern": "**/a.csv", "path": "/srv/a.csv", "match": true },
+    { "pattern": "srv/a.csv", "path": "/srv/a.csv", "match": false }
+  ],
+  "refused": ["", " ", "./data/a.csv", "data/./a", "data/../a", "..", "data//a", "data/", "/", "a**/b", "a/**b", "***", "{a,b}.csv", "[ab].csv", "!data/a.csv", "data\\a.csv", "data/a\u0000.csv"]
+}

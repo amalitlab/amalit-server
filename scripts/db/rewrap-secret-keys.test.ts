@@ -9,17 +9,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client, escapeIdentifier } from 'pg';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../src/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey } from '../../src/test/helpers.js';
-import { generateId } from '../../src/lib/id.js';
-import { decryptBytesAad, encryptBytesAad } from '../../src/lib/tokenCrypto.js';
-import { appKeyAad, appKeyCache, ensureAppKey, lockAppKeyMint, rootCheckValue, unwrapAppKey } from '../../src/lib/secrets/appKeys.js';
+import { db } from '../../src/shared/integrations/db/client.js';
+import { cleanDb } from '../../src/shared/test/helpers.js';
+import { createDbAppWithKey } from '../../src/modules/platform/test/appWithKey.js';
+import { generateId } from '../../src/shared/lib/id.js';
+import { decryptBytesAad, encryptBytesAad } from '../../src/shared/lib/tokenCrypto.js';
+import { appKeyAad, appKeyCache, ensureAppKey, lockAppKeyMint, rootCheckValue, unwrapAppKey } from '../../src/modules/platform/lib/secrets/appKeys.js';
 import { main, type SecretRewrapToolIo } from './rewrap-secret-keys.js';
+import { suiteRoleCapabilities } from '../../src/shared/test/roleCapabilities.js';
+import { tcpFormOf } from '../../src/shared/test/defaultTestDbUrl.js';
+
+const caps = await suiteRoleCapabilities();
 
 /** #4553 §10 F3 (G4): a library re-wrap that reports success but wrote nothing, so the tool's own AFTER check is tested. */
 const fake = vi.hoisted(() => ({ silentRewrap: false, skipBefore: false }));
-vi.mock('../../src/lib/secrets/rotation.js', async (orig) => {
-  const real = await orig<typeof import('../../src/lib/secrets/rotation.js')>();
+vi.mock('../../src/modules/platform/lib/secrets/rotation.js', async (orig) => {
+  const real = await orig<typeof import('../../src/modules/platform/lib/secrets/rotation.js')>();
   return {
     ...real,
     rewrapSecretRootKeys: (...args: Parameters<typeof real.rewrapSecretRootKeys>) =>
@@ -262,7 +267,8 @@ describe('secrets-root re-wrap tool: the run', () => {
 });
 
 describe('secrets-root re-wrap tool: the credential (#4573)', () => {
-  it('the serve role is refused by name, exits 1, and changes nothing: keys, root check, and no URL or password in the log', async () => {
+  // #8028: creates a role (CREATEROLE or a superuser); skips, visibly, under the merge train's role, and runs in hosted CI.
+  it.skipIf(!caps.createRole)('the serve role is refused by name, exits 1, and changes nothing: keys, root check, and no URL or password in the log', async () => {
     await mint();
     const before = await wrapped();
     const role = `rewrap_serve_${randomBytes(5).toString('hex')}`;
@@ -275,7 +281,8 @@ describe('secrets-root re-wrap tool: the credential (#4573)', () => {
       // What runtime-role.sql leaves the serve role on the two tables the re-wrap touches.
       await admin.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON public.secret_app_keys TO ${escapeIdentifier(role)}`);
       await admin.query(`GRANT SELECT, INSERT ON public.secret_root_check TO ${escapeIdentifier(role)}`);
-      const url = new URL(process.env.DATABASE_URL!);
+      // a throwaway role with a password logs in over TCP: the socket's peer authentication admits only the OS user (#8236)
+      const url = new URL(tcpFormOf(process.env.DATABASE_URL!));
       url.username = role;
       url.password = password;
       const [from, to] = await rootPair();

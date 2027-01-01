@@ -107,11 +107,24 @@ BEGIN
   IF to_regclass('public.actions') IS NOT NULL THEN
     EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.actions FROM %I', serve);
   END IF;
+  -- #5212: a `user_merges` row is the proof several append-only triggers accept, so the serve role writes one only through
+  -- hadron_record_user_merge (granted above). It reads the table: those triggers look the row up as the caller. NOT expand-safe: an
+  -- image that still inserts the row itself fails every account merge with 42501. The boot step
+  -- (scripts/db/revoke-runtime-migrations.ts) does not repeat this revoke, so it takes effect only when this file is run; run the
+  -- file again if the table is created after it.
+  IF to_regclass('public.user_merges') IS NOT NULL THEN
+    EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.user_merges FROM %I', serve);
+  END IF;
   -- #3997 (R25): `secret_events` is append-only. The serve role may INSERT, SELECT and DELETE (the one-year purge S8 builds runs as
   -- the serve role, and the guard trigger refuses every delete but that one); it may never UPDATE or TRUNCATE it. A table created later
   -- is revoked by scripts/db/revoke-runtime-migrations.ts after migrate.
   IF to_regclass('public.secret_events') IS NOT NULL THEN
     EXECUTE format('REVOKE UPDATE, TRUNCATE ON TABLE public.secret_events FROM %I', serve);
+  END IF;
+  -- #6321: `pii_access_records` is append-only in the same way: the 13-month sweep deletes as the serve role, and the guard
+  -- trigger refuses the delete of a younger row.
+  IF to_regclass('public.pii_access_records') IS NOT NULL THEN
+    EXECUTE format('REVOKE UPDATE, TRUNCATE ON TABLE public.pii_access_records FROM %I', serve);
   END IF;
   -- #4573 (#4553 security review F2): only the owner-run root re-wrap moves the recorded root check. The serve role reads it and
   -- INSERTs the first one (ON CONFLICT DO NOTHING); with UPDATE or DELETE it could put an earlier root's value back, and an instance
