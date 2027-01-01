@@ -10,7 +10,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { exportJWK, exportPKCS8, generateKeyPair, SignJWT, type CryptoKey, type JWK } from 'jose';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { consumeFreshSignIn, FRESH_SIGN_IN_MAX_AGE_SECONDS } from '../../modules/auth/lib/passkeys/freshSignIn.js';
+import { confirmFreshSignIn, consumeFreshSignIn, FRESH_SIGN_IN_MAX_AGE_SECONDS } from '../../modules/auth/lib/passkeys/freshSignIn.js';
 import { CEREMONY_NEXT_PAGES, UNLINKED_TEXT } from '../../modules/auth/api/freshSignInRoutes.js';
 
 const { createServer } = await import('../server.js');
@@ -288,6 +288,19 @@ describe('#10008 Confirm spends a leg once, and only before it expires (each red
     const first = await db.freshSignIn.findFirstOrThrow({});
     expect((await confirm(jar)).status).toBe(403);
     expect((await db.freshSignIn.findUniqueOrThrow({ where: { id: first.id } })).confirmedAt).toEqual(first.confirmedAt);
+  });
+
+  // The database also refuses to move confirmed_at once set (a trigger), so the route's 403 above holds with the SQL guard gone. With the
+  // trigger out of the way (replica role, inside one transaction) the SQL guard alone is pinned.
+  it('the SQL guard alone: a second confirmation of a confirmed leg matches no row, with the trigger switched off', async () => {
+    await mk({ googleId: 'g-sub-1' });
+    const { jar } = await googleLeg('register', 'g-sub-1');
+    const input = { legSecret: jar.get('amalit_ceremony_leg')!, browserNonceHash: h(jar.get('amalit_ceremony_browser')!), channel: 'idp' as const };
+    const got = await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`);
+      return [await confirmFreshSignIn(tx as never, input), await confirmFreshSignIn(tx as never, input)];
+    });
+    expect(got).toEqual([true, false]);
   });
 
   it('an expired leg is not confirmed (expires_at > now)', async () => {
