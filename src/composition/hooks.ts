@@ -45,7 +45,7 @@
  * | `ownerKinds` (an answer, several) | `platform` (the App, then the Agent: the kinds of owner of a scope or a memory config template above `core`, the App also the context a scope name is resolved in; a word and a column are claimed once, checked here at the start) |
  * | `memoryAccessRules` (an answer the memory gate asks, required) | `platform` (its record of access rules: who manages a `system` memory's definition, the hold on a strict owner's memory made in an App, what a caller may do with an App's install memory, the locks a write's authority rests on, the App rules, the rules of the callers with no user, and who opens a `system` row's record; each rule loads its body on the call) |
  * | What a module above writes inside `core`'s memory doors, all required (the owner's ruling, Q3: A): | |
- * | `memoryEncryptedOnPromotion`, `memoryNodeEncrypted`, `memoryEncryptionHeldBack` | `platform` (a memory's chats: their state is sealed and their stored plaintext answers cleared when the memory is encrypted, in `core`'s transaction; a state that cannot be sealed refuses) |
+ * | `memoryEncryptedOnPromotion`, `memoryNodeEncrypted`, `memoryRowsEncrypted`, `memoryEncryptionHeldBack` | `platform` (a memory's chats: their state is sealed and their stored plaintext answers cleared when the memory is encrypted, in `core`'s transaction; a state that cannot be sealed refuses) |
  * | `beforeMemoryVisibilityChange`, `memoryVisibilityChanged` | `platform` (a PUBLIC Agent of the memory's own tenant refuses the narrowing, before and inside the transaction; then the Agent links the new visibility no longer justifies are soft-deleted in it) |
  * | `appRowActs` (an answer that takes locks and writes, required) | `platform+proj`, joined in `appRowActs.ts` (who acts on an `app` row's App for the asset link switch and its locks are `platform`'s; the record of an instructed act, a team event written in `core`'s transaction, is `proj`'s) |
  * | `memoryInheritance` (an answer the node reads ask, optional) | `platform` (what a memory inherits: an Agent's base chain, so a derived Agent's system memory reads its base's nodes; without it a read sees the memory's own nodes) |
@@ -192,7 +192,7 @@ import {
   deleteOwnerSecrets, endPersonGrants, erasePersonConnections, erasePersonMemberships, erasePersonOwnedData,
   releasePersonHoldsAndSessions, removeOrganizationChatTools,
 } from '../modules/platform/controller/operations/erasePersonData.js';
-import { eraseChatbotValuesAboutPerson } from '../modules/platform/lib/chatbotValues/store.js';
+import { eraseChatbotValuesAboutPerson, sealChatbotValuesOfMemory } from '../modules/platform/lib/chatbotValues/store.js';
 
 export function registerOwnerRootHooks(): void {
   registerOwnerRootRenamedHandler('core', coreOwnerRootRenamed);
@@ -267,6 +267,7 @@ export function provideCoreNeeds(): void {
   // What a module above writes inside `core`'s memory doors (`core/needs.ts`): encryption, then a visibility change.
   coreNeeds.provide('memoryEncryptedOnPromotion', 'platform', chatsEncryptedOnPromotion);
   coreNeeds.provide('memoryNodeEncrypted', 'platform', chatOfNodeEncrypted);
+  coreNeeds.provide('memoryRowsEncrypted', 'platform', sealChatbotValuesOfMemory);
   coreNeeds.provide('memoryEncryptionHeldBack', 'platform', chatEncryptionHeldBack);
   coreNeeds.provide('beforeMemoryVisibilityChange', 'platform', agentLinksBeforeVisibilityChange);
   coreNeeds.provide('afterMemorySoftDeleted', 'platform', async (tx, { memoryId }) => { await removeAgentLinksOfMemory(tx, memoryId); });

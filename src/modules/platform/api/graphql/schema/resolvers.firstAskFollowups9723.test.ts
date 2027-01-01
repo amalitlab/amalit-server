@@ -142,7 +142,7 @@ describe('#9723 items 3 and 7: the App-wide deciders lock, each side, on the sam
   });
 });
 
-describe('#9723 items 4, 11 and 6: the App row is taken FOR UPDATE, and an uninstall is seen', () => {
+describe('#9723 items 4, 11 and 6: the App row is taken FOR NO KEY UPDATE (#9860), and an uninstall is seen', () => {
   it('a first ask waits behind a FOR SHARE holder of the App row (no lock upgrade) and then goes through', async () => {
     const share = holder(appRowForShare);
     await share.holding;
@@ -151,6 +151,18 @@ describe('#9723 items 4, 11 and 6: the App row is taken FOR UPDATE, and an unins
     share.release();
     await share.done;
     await ask;
+    expect(await listOf()).toEqual([ownerA.id, ownerB.id]);
+  });
+
+  it('#9860: a first ask does not wait behind an insert of a row that references the App (FOR KEY SHARE)', async () => {
+    const extra = await db.user.create({ data: { githubId: 986099, githubUsername: 'fu-extra', handle: 'fu-extra', roles: [] } });
+    // An insert with a foreign key to `apps` holds FOR KEY SHARE on the App row until it commits.
+    const insert = holder((tx) => tx.appMember.create({ data: { appId: orgApp.id, userId: extra.id, role: 'member' } }));
+    await insert.holding;
+    const outcome = await Promise.race([askApp().then(() => 'asked'), new Promise<string>((resolve) => setTimeout(() => resolve('WAITED'), 10_000))]);
+    insert.release();
+    await insert.done;
+    expect(outcome).toBe('asked');
     expect(await listOf()).toEqual([ownerA.id, ownerB.id]);
   });
 

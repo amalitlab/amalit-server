@@ -3285,6 +3285,11 @@ function closeOnceMain(text: string): string | null {
   // in a body the readers keep it in (`- b` / `  ~~~` / ` ~~~` / `~~~~`: the item ends at the second line, a top-level fence opens and the third closes it),
   // and what it appended opens a fence of its own. A body the readers' own walk ({@link topFenceOpenPastItems}, certain answers only) leaves nothing open
   // at its end stays as written.
+  // #9721: `result !== text` includes a null (no closer works): where the readers keep the body as written, null becomes the text and the caller does not warn.
+  // The caller's warning means that no closing lines work AND the body loses the anchor in a reader as written, so a body that is live has no warning to
+  // give. Measured on 600,000 generated item-fence bodies: 316 find no closer, none of them live as written, so on those the null never reaches this line
+  // as a body to keep. This branch is therefore UNREACHABLE on that table and pinned by nothing but the property row of itemFenceLiveBody9704.test.ts (a
+  // warning only for a body that loses the anchor as written), which would go red if a body ever reached it and warned; making null stay null here is green.
   if (result !== text && nothingOpenPastItems(text) && liveInItemReading(text)) return text;
   return result;
 }
@@ -3292,6 +3297,11 @@ function closeOnceMain(text: string): string | null {
 /**
  * #9704 — whether {@link topFenceOpenPastItems} reads `text` as the readers do and leaves no fence open at its end: a run of either character put after a
  * blank line is then the open fence the walk names (a fence open in `text` would hold or close it, and a text the walk has no answer for names nothing).
+ *
+ * #9721: the tilde probe is REDUNDANT, and is kept as the symmetric check. Whatever `text` leaves open, a run of the other character is content to it
+ * or closes it (a fence of at most six of the same character closes it, and the walk then names nothing; a longer one, or one of the other character,
+ * holds the probe and is named in its place), so neither probe names itself unless nothing is open. Pinned in itemFenceLiveBody9704.test.ts (the two
+ * probes agree on 30,000 generated bodies); no row can be red without it.
  */
 function nothingOpenPastItems(text: string): boolean {
   return topFenceOpenPastItems(`${text}\n\n${'`'.repeat(6)}`, true) === '`'.repeat(6) && topFenceOpenPastItems(`${text}\n\n${'~'.repeat(6)}`, true) === '~'.repeat(6);

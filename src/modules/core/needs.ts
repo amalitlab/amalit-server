@@ -363,6 +363,7 @@
  * |---|---|---|---|---|
  * | `memoryEncryptedOnPromotion` | `linkMemoryToUser` promotes an anonymous memory with a key: after `core` encrypted every live node, before it mints the new URN | the promotion's transaction | the user row `FOR SHARE`, the memory row `FOR UPDATE`, every live node of the memory `FOR UPDATE` (in id order) | `platform` (the state and the stored answers of the memory's chats) |
  * | `memoryNodeEncrypted` | `encryptMemory` converts one node: after `core` sealed the node's reconciliation snapshot, before it encrypts the node's own fields | that node's conversion transaction | the memory row `FOR SHARE` (its authority and key checked again), the node row `FOR UPDATE` | `platform` (the same, for a chat whose root is this node) |
+ * | `memoryRowsEncrypted` | Either door, once: `encryptMemory` after its node and history passes (the flag flipped), before `memoryEncryptionHeldBack`; the promotion right after `memoryEncryptedOnPromotion` answered | its own transaction at `encryptMemory`; the promotion's transaction | at `encryptMemory` the memory row `FOR SHARE` (its authority and key checked again); at the promotion, the promotion's locks | `platform` (the chatbot's saved values kept with the memory or its chats are sealed under the key; answers only how many it held back, which `core` answers as `ENCRYPTION_INCOMPLETE`; #6332 A4, issue comments 8188195945 and 8188217037) |
  * | `memoryEncryptionHeldBack` | Either door ends with rows a module above held back: `encryptMemory` after all its passes and its history passes (after the bare history refusal, which wins); the promotion right after `memoryEncryptedOnPromotion` answered | none at `encryptMemory`; at the promotion it runs inside the promotion's transaction | at the promotion, the promotion's locks | `platform` (the content-free `ENCRYPTION_INCOMPLETE` of #3575) |
  * | `beforeMemoryVisibilityChange` | `updateMemory` names a visibility: after the class guards of the visibility, before the `maxRevCount` guard and before the transaction | the request's client | nothing | `platform` (a PUBLIC Agent of the memory's own tenant that refers to it) |
  * | `memoryVisibilityChanged` | `updateMemory` named a visibility: in its transaction, right after `core` wrote the memory row | the update's transaction | the memory row `FOR UPDATE` | `platform` (the same check again, then the Agent references the new visibility no longer justifies) |
@@ -1789,6 +1790,8 @@ export interface CoreNeeds {
   memoryEncryptedOnPromotion: (tx: Prisma.TransactionClient, promotion: MemoryPromotionEncryption) => Promise<ReadonlySet<string>>;
   /** In one node's conversion transaction: seal or clear the module's rows of that node. */
   memoryNodeEncrypted: (tx: Prisma.TransactionClient, node: MemoryNodeEncryption) => Promise<NodeEncryptionOutcome>;
+  /** In the door's transaction, once, after the flag flipped: seal the module's rows of the memory that belong to no node; answers how many it held back (a count, never a row). */
+  memoryRowsEncrypted: (tx: Prisma.TransactionClient, rows: MemoryPromotionEncryption) => Promise<number>;
   /** An encryption leaves held-back rows: the filler throws its refusal (if it returns, `core` throws its own error). Reads and writes nothing. */
   memoryEncryptionHeldBack: (report: MemoryEncryptionHeldBack) => void;
   /** Before the update's transaction, on the request's client: the filler throws its refusal or returns. Writes nothing. */
@@ -1854,6 +1857,7 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   // What a module above writes inside `core`'s memory doors.
   memoryEncryptedOnPromotion: { required: true },
   memoryNodeEncrypted: { required: true },
+  memoryRowsEncrypted: { required: true },
   memoryEncryptionHeldBack: { required: true },
   beforeMemoryVisibilityChange: { required: true },
   memoryVisibilityChanged: { required: true },
