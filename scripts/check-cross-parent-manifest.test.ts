@@ -393,7 +393,7 @@ describe('the real schema and the committed manifest', () => {
     for (const [coord, title] of rows) {
       const e = manifest().entries[coord];
       expect(e.class, coord).toBe('child-gated');
-      expect(e.test, coord).toBe(`src/modules/core/api/graphql/schema/resolvers.crossParentRows3238.test.ts::${title}`);
+      expect(e.test, coord).toBe(`src/modules/platform/test/integration/resolvers.crossParentRows3238.test.ts::${title}`);
     }
   });
   it('#6715: CompiledBootPrompt.node is parent-implies-child through the compile gate, with no #1734 gap left open', () => {

@@ -391,7 +391,6 @@ describe('#9896 who calls the pool\'s claim functions', () => {
     };
     walk(join(top, 'src')); walk(join(top, 'scripts'));
     expect(hits.sort()).toEqual([
-      'scripts/rename/moveOrgRoot.ts:1', // the root move: `forRootMove`, which no amalit.* name is (it has no move to make, #9653)
       'src/modules/auth/api/graphql/schema/resolvers.mutation.org.ts:1', // createOrganization
       'src/modules/auth/lib/org/organizationRenameGate.ts:1', // the rename preview's probe (#9898): `checkRootAvailable`, so an amalit.* root reads taken, as the mint refuses it
       'src/modules/auth/lib/org/renameOrganizationRoot.ts:1', // updateOrganization and the open-claims job

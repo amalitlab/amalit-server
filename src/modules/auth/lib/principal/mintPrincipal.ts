@@ -19,10 +19,9 @@ import { authNeeds } from '../../needs.js';
 /**
  * The root each former root is read as (hadron-server#8229, security F1 on #8274; amalit-server#9653): `hadronmemory.com`.
  * Every server reads a former-root ref as this root; on a server without the organization, a principal minted under it
- * by anyone else would answer refs meant for the platform's organization, another tenant's. So every ordinary door
- * (create and rename organization, user handles, the availability probe) refuses it as taken (the change manager's
- * condition on #9653). Only `forRootMove` may mint it, and the move script, its one caller, has no move to make since
- * #9653. The seeds and the bootstrap never create an organization through these doors.
+ * by anyone else would answer refs meant for the platform's organization, another tenant's. So every mint door (create
+ * and rename organization, user handles, the availability probe) refuses it as taken (the change manager's condition on
+ * #9653), and no option lifts the refusal. The seeds and the bootstrap never create an organization through these doors.
  */
 const READ_AS_ROOTS: ReadonlySet<string> = new Set(FORMER_ORG_ROOTS.values());
 // (A test pins this set to the platform's one root: the rename rule below reads it as "the platform's root".)
@@ -278,10 +277,9 @@ export async function checkRootAvailable(db: PrincipalDb, name: string): Promise
 }
 
 /**
- * How a mint came to ask for a name: a new claim, a name the entity already holds, the server's own temporary handle, or
- * the org-root move minting the current root of a former root (hadron-server#8229).
+ * How a mint came to ask for a name: a new claim, a name the entity already holds, or the server's own temporary handle.
  */
-type MintPolicy = 'claim' | 'held' | 'temporary' | 'rootMove';
+type MintPolicy = 'claim' | 'held' | 'temporary';
 
 async function mintUnder(
   db: PrincipalDb,
@@ -295,11 +293,11 @@ async function mintUnder(
   // fine; `İ` is not, because its stored form leaves ASCII).
   if (!isValidStoredRootName(name)) throw new RootNameInvalidError(name);
   if (isLocallyReservedRoot(name)) throw new RootNameTakenError(name);
-  // #8229: the current root of a former root is minted by the move script alone (`rootMove`), which no other door may.
-  if (READ_AS_ROOTS.has(name) && policy !== 'rootMove') throw new RootNameTakenError(name);
+  // #8229: the root a former root is read as is minted by no door, under any policy.
+  if (READ_AS_ROOTS.has(name)) throw new RootNameTakenError(name);
   // #8946: a claim of a `tmp-` root is refused with the same typed error as a reserved word, on the lower-cased name, so
   // the probe and the mint agree. A name the entity already holds (`held`) is only being recorded and passes.
-  if ((policy === 'claim' || policy === 'rootMove') && isTmpRoot(name)) throw new RootNameTakenError(name);
+  if (policy === 'claim' && isTmpRoot(name)) throw new RootNameTakenError(name);
   // #9896: a CLAIM of an amalit.* root is refused, with the same typed error as a held name, unless it is the platform organization's own
   // rename (judged from the stored row). A name the entity already holds (`held`) is only being recorded and passes.
   if (policy === 'claim' && isAmalitRoot(name) && !(await isPlatformOwnRename(db, opts.kind, name, opts.renamingOrganizationId))) {
@@ -349,10 +347,6 @@ export async function mintPrincipal(
     kind: PrincipalKind;
     name: string;
     held?: true;
-    /** Only `scripts/rename/move-org-root.ts`: the move mints the current root of a former root, which no other door may. */
-    forRootMove?: true;
-    // (`rootMove` is not covered by the amalit.* rule on purpose: it mints the current root of a former root for the move script alone, which has
-    // no move to make (#9653), and no amalit.* name is one. #9896 leaves it as it is.)
     /**
      * The organization a rename is for (an organization rename only). It is not a permission: the pool reads that organization's stored
      * root itself and allows the one rename #9896 names, the platform organization's to `amalit.ai` (see {@link isPlatformOwnRename}).
@@ -360,7 +354,7 @@ export async function mintPrincipal(
     renamingOrganizationId?: string;
   },
 ): Promise<{ id: string }> {
-  return mintUnder(db, opts, opts.forRootMove ? 'rootMove' : opts.held ? 'held' : 'claim');
+  return mintUnder(db, opts, opts.held ? 'held' : 'claim');
 }
 
 /**
