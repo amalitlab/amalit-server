@@ -29,7 +29,7 @@ Q=src/modules/platform/api/graphql/schema/resolvers.query.session.ts
 LA=src/modules/core/controller/operations/listMemoryAssets.ts
 GM=src/tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.ts
 EA=src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts
-SPECS="src/modules/core/test/integration/graphql-existence-oracle-1381.test.ts
+SPECS="src/composition/test/integration/graphql-existence-oracle-1381.test.ts
 src/modules/core/test/integration/memory-existence-oracle-1316.test.ts
 src/modules/platform/test/integration/mcp-existence-oracle-1316.test.ts
 src/modules/core/api/graphql/schema/resolvers.accessControl.test.ts
@@ -40,7 +40,7 @@ src/modules/analytics/api/graphql/schema/resolvers.usageEvents.access.test.ts
 src/modules/core/controller/operations/listMemoryAssets.test.ts
 src/modules/platform/test/integration/resolvers.effectiveAccess.test.ts
 src/modules/platform/api/graphql/schema/resolvers.userOwnedAgent.test.ts
-src/modules/core/test/integration/resolvers.impersonation.test.ts"
+src/composition/test/integration/resolvers.impersonation.test.ts"
 
 BAD=0
 SURVIVORS=0
