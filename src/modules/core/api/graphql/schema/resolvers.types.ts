@@ -821,6 +821,8 @@ export const coreTypeResolvers = {
     // impersonation (resolvers.helpers canWriteMemoryRecord).
     // A failure that is not the gate's refusal answers null (unknown), logged, so one memory cannot null a list.
     canWrite: async (m: { id: string }, _: unknown, ctx: Context) => {
+      // #9906: the App key that reads private memory writes nothing, so it is never told a write would be allowed.
+      if (ctx.readOnlyKey) return false;
       try {
         return await canWriteMemoryRecord(ctx, m.id);
       } catch (err) {

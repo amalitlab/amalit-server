@@ -154,6 +154,33 @@ describe('#9723 items 4, 11 and 6: the App row is taken FOR NO KEY UPDATE (#9860
     expect(await listOf()).toEqual([ownerA.id, ownerB.id]);
   });
 
+  it('#9910: the first ask holds the App row FOR NO KEY UPDATE from its first lock: a FOR SHARE taker queues behind it (FOR SHARE on that line lets it through)', async () => {
+    // The ask is stopped at its `app.update` by a statement trigger that waits for an advisory key (a statement trigger fires before
+    // any row lock of the update, so the ask holds only what its first `SELECT ... FOR ...` took). The key is the test's own, not the
+    // address key or the deciders key. A second FOR SHARE on the App row is granted beside a FOR SHARE holder and waits behind FOR NO KEY UPDATE.
+    const KEY = 99100001;
+    await db.$executeRawUnsafe(`CREATE FUNCTION pause9910() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(${KEY}); RETURN NULL; END $$`);
+    await db.$executeRawUnsafe('CREATE TRIGGER pause9910 BEFORE UPDATE ON apps FOR EACH STATEMENT EXECUTE FUNCTION pause9910()');
+    try {
+      const stop = holder((tx) => tx.$executeRaw`SELECT pg_advisory_xact_lock(${KEY})`);
+      await stop.holding;
+      const ask = askApp();
+      await untilBlocked('%UPDATE "public"."apps"%');
+      const taker = holder((tx) => tx.$queryRaw`SELECT 1 /* taker9910 */ FROM apps WHERE id = ${orgApp.id} FOR SHARE`);
+      await untilBlocked('%taker9910%');
+      stop.release();
+      await stop.done;
+      await ask;
+      taker.release();
+      await taker.done;
+      expect(await listOf()).toEqual([ownerA.id, ownerB.id]);
+    } finally {
+      for (const h of open.splice(0)) { h.release(); await h.done.catch(() => undefined); }
+      await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS pause9910 ON apps');
+      await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS pause9910()');
+    }
+  });
+
   it('#9860: a first ask does not wait behind an insert of a row that references the App (FOR KEY SHARE)', async () => {
     const extra = await db.user.create({ data: { githubId: 986099, githubUsername: 'fu-extra', handle: 'fu-extra', roles: [] } });
     // An insert with a foreign key to `apps` holds FOR KEY SHARE on the App row until it commits.
@@ -212,6 +239,29 @@ describe('#9723 item 8: the shared memory is rechecked under the App row', () =>
     expect(await db.node.count({ where: { memoryId: orgMem.id } })).toBe(0);
     expect(await audits()).toHaveLength(0);
     expect(await listOf()).toEqual([]);
+  });
+});
+
+describe('#9861: the log made by someone else while the first ask waits for the App row', () => {
+  it('the ask plans again and lands its question in that log: one log, no list written by the ask', async () => {
+    // A log is made and taken out again, so the ask's plan finds none at `questions` and plans to make one; the holder then puts that
+    // very row back (a raw insert, which takes no address key, so it cannot wait on the key the waiting ask already holds).
+    await M.createQuestionLog(null, { memoryRef: orgMem.id, loc: 'questions', defaultDeciders: [ownerA.id] }, as(orgAdmin.id));
+    const made = await db.node.findFirstOrThrow({ where: { memoryId: orgMem.id, loc: 'questions', role: 'question.log' } });
+    await db.node.delete({ where: { id: made.id } });
+    const maker = holder(appRowForUpdate, (tx) => tx.node.create({ data: made as unknown as Prisma.NodeUncheckedCreateInput }));
+    await maker.holding;
+    const ask = askApp();
+    await untilBlocked(WAITS_ON_APP_ROW);
+    maker.release();
+    await maker.done;
+    await ask;
+    const logs = await logsIn(orgMem.id);
+    expect(logs).toHaveLength(1);
+    expect(logs[0].id).toBe(made.id);
+    expect(await db.node.count({ where: { memoryId: orgMem.id, loc: { startsWith: 'questions:' }, deletedAt: null } })).toBe(1); // the question, in that log
+    expect((await audits()).filter((a) => a.op === 'auto')).toHaveLength(0);
+    expect(await listOf()).toEqual([]); // the ask wrote no list of its own
   });
 });
 

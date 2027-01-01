@@ -1974,7 +1974,6 @@ export const chatMutations = {
             const values = await saveTurnValuesOfChat(tx, {
               chat: chatRef,
               who: turnWho,
-              keyTurn: !!sentByApp,
               agentId: turnValueFields.agentId,
               fields: turnValueFields.fields,
               data,

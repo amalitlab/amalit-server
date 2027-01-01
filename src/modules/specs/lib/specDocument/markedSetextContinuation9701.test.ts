@@ -115,9 +115,16 @@ describe('#9701 a setext line over a paragraph with a four-space line, then a cl
     }
   });
 
-  // BLIND delta P2-1: a `-` setext underline over a paragraph with no indented line ends it too. The closer comes from the usual pass (every reader opens the fence), not from this rule.
-  it.each([['--'], ['-']])('a `%s` setext underline: closed by the usual closer', (u) => {
-    const body = `p\n${u}\n    x\n</x>\n# h\n\`\`\`\``;
+  // BLIND delta P2-1: a `-` setext underline over a paragraph with no indented line ends it too. The closer comes from the usual pass, not from this rule. #9873: for `--` the walk reads the
+  // underline, the tag starts an HTML block that holds the fence, no reader loses the anchor and no closer is written; a bare `-` keeps the old reading (and its needless closer).
+  it('a `--` setext underline: no closer, no reader needs one (#9873)', () => {
+    const body = 'p\n--\n    x\n</x>\n# h\n````';
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(body);
+    expect(reference.neutraliseBodyEnd(body, quiet)).toBe(body);
+  });
+  it('a `-` setext underline: closed by the usual closer', () => {
+    const body = 'p\n-\n    x\n</x>\n# h\n````';
     const out = neutraliseBodyEnd(body, quiet);
     expect(out).toBe(`${body}\n\`\`\`\``);
     expect(losers(out)).toEqual([]);
