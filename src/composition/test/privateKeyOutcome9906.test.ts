@@ -6,7 +6,7 @@
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createServer } from '../server.js';
+import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
 import { APP_KEY_PREFIX } from '../../modules/auth/middleware/auth.js';
@@ -28,13 +28,13 @@ const report = async (raw: string): Promise<{ status: number; body: { code?: str
 };
 
 beforeAll(async () => {
-  w = await buildPrivateWorld();
-  sessionId = (await db.session.create({ data: { id: generateId(), type: 'CHATBOT', userId: w.ownerId, appId: w.appId } })).id;
-  server = createHttpServer(await createServer());
+  server = createHttpServer(await createServerOnCleanDb()); // cleans the database first (#3066 guard); the world is built after it
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  w = await buildPrivateWorld();
+  sessionId = (await db.session.create({ data: { id: generateId(), type: 'CHATBOT', userId: w.ownerId, appId: w.appId } })).id;
 }, 120000);
-afterAll(async () => { await new Promise<void>(resolve => server.close(() => resolve())); });
+afterAll(async () => { await closeServerIfStarted(server); });
 
 describe('#9906 the session-outcome route', () => {
   it('refuses the key that reads private memory with 403 READ_ONLY_KEY and stamps nothing', async () => {
