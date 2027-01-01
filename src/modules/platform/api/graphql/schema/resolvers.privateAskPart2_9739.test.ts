@@ -129,25 +129,25 @@ describe('#9739 (a) a private log shows the member alone as its default deciders
 });
 
 describe('#9739 (b) the private descriptions say who reads a worker\'s private question', () => {
-  const TEXT = 'Only that member and the asker read it. When a worker asks, the asker is that worker and whoever it works for: if the worker gets a new holder, the new holder can read it and the previous one no longer can.';
+  const TEXT = 'Only that member and the asker read it. When a worker asks, the asker is that worker and the person it works for at that moment. If the worker later gets a new holder, the new holder can\'t read it.';
   it('the ask tool and AskQuestionInput carry the gate\'s text; Question.private and the Private line say it in short form', () => {
     const tool = readFileSync(new URL('../../../mcp/questionTools.ts', import.meta.url), 'utf8');
     const sdl = readFileSync(new URL('../../../../../composition/api/graphql/schema/typeDefs.ts', import.meta.url), 'utf8');
     expect(tool).toContain(TEXT.replace(/'/g, '\\\''));
     expect(sdl).toContain(TEXT);
     expect(tool).not.toContain('only they and you read it');
-    expect(tool).toMatch(/Private: yes \([^)]*new holder[^)]*\)/);
-    expect(sdl).toMatch(/Only the member and the asker read it[^"]*new holder[^"]*"\n\s+private: Boolean!/);
+    expect(tool).toMatch(/Private: yes \([^)]*new holder does not read[^)]*\)/);
+    expect(sdl).toMatch(/Only the member and the asker read it[^"]*new holder does not read[^"]*"\n\s+private: Boolean!/);
   });
 
-  it('what the text promises: after the worker gets a new holder, the new holder reads the question and the previous one no longer does', async () => {
+  it('what the text promises: after the worker gets a new holder, the new holder does not read the question the worker asked before, and the previous holder still does', async () => {
     const q = await asWorker((c) => M.askQuestion(null, { logRef: logId, input: privately() }, c));
     const read = async (userId: string) => (await codeOf(Q.question(null, { ref: q.row.id }, as(userId)).then((v) => { if (!v) throw new Error('NOT_FOUND'); })));
     expect(await read(holger.id)).toBe('NO_ERROR');
     expect(await read(mia.id)).not.toBe('NO_ERROR');
     await db.worker.update({ where: { id: W1 }, data: { heldByUserId: mia.id } });
-    expect(await read(mia.id)).toBe('NO_ERROR');
-    expect(await read(holger.id)).not.toBe('NO_ERROR');
+    expect(await read(mia.id)).not.toBe('NO_ERROR');
+    expect(await read(holger.id)).toBe('NO_ERROR');
   });
 });
 
