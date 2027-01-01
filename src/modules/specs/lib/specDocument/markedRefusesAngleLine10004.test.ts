@@ -37,6 +37,8 @@ const FIX: Array<[string, string, string]> = [
   ['<1 x>', L('p', '<1 x>', '===', '</x>', '```x'), '\n```'],
   ['<<!x>', L('p', '<<!x>', '===', '</x>', '```x'), '\n```'],
   ['<1 <?x?>', L('p', '<1 <?x?>', '===', '</x>', '```x'), '\n```'],
+  ['an autolink line (<https://x.y>)', L('p', '<https://x.y>', '===', '</x>', '```x'), '\n```'],
+  ['an email autolink line (<a@b.c>)', L('p', '<a@b.c>', '===', '</x>', '```x'), '\n```'],
   ['the line on its own under a = underline', L('===', '<1 x>', '===', '</x>', '```x'), '\n```'],
   ['a tilde fence', L('p', '<1 x>', '===', '</x>', '~~~x'), '\n~~~'],
   ['a fence of four backticks (the closer is as long as the fence)', L('p', '<1 x>', '===', '</x>', '````x'), '\n````'],
@@ -71,14 +73,20 @@ describe('#10004 a = line under a paragraph that holds a line starting with < an
     }
   });
 
-  describe('the refused-paragraph reading does not carry into a list item or a quote', () => {
-    const open: Array<[string, string]> = [
+  describe('where #9919 reads a real tag line differently from a paragraph line, the angle line is read the same way', () => {
+    // Marked loses the anchor in these as written, on main too (a list item or quote after the line, or four columns of indent): none is this change's to
+    // save. The pin is that `<1 x>` gets exactly what the tag line `<x a>` gets, which #9919's own rows pin, so the wider rule adds no second reading.
+    const twins: Array<[string, string]> = [
       ['a list item after the refused line', L('p', '<1 x>', '- q', '  ===', '</x>', '```x')],
       ['a quote after the refused line', L('p', '<1 x>', '> q', '> ===', '</x>', '```x')],
+      ['four columns of indent before the <', L('p', '    <1 x>', '===', '</x>', '```x')],
     ];
-    for (const [name, body] of open) {
+    for (const [name, body] of twins) {
       it(name, () => {
-        expect(pass(body)).toBe(referencePass(body, () => undefined));
+        const tag = body.replace('<1 x>', '<x a>');
+        expect(pass(body)).toBe(pass(tag).replace('<x a>', '<1 x>'));
+        expect(referencePass(body, () => undefined)).toBe(pass(body));
+        expect(pass(pass(body))).toBe(pass(body));
       });
     }
   });
@@ -89,11 +97,9 @@ describe('#10004 a = line under a paragraph that holds a line starting with < an
       ['a line that ends in > but does not start with <', L('p', '1 x>', '===', '</x>', '```x')],
       ['a line with a > inside it (marked\'s rule has no > between)', L('p', '<1 > x>', '===', '</x>', '```x')],
       ['the line with trailing blanks is no refused line', L('p', '<1 x> ', '===', '</x>', '```x')],
-      ['four columns of indent is code, not the refused line', L('p', '    <1 x>', '===', '</x>', '```x')],
       ['the refused line in an earlier block, then a blank line', L('<1 x>', '', 'p', '===', '</x>', '```x')],
       ['plain text under its own underline', L('p', '===', '</x>', '```x')],
       ['a <div> line is an HTML block, not paragraph text', L('p', '<div>', '===', '</x>', '```x')],
-      ...['textarea', 'script', 'style', 'pre'].map((name): [string, string] => [`a </${name}> line is read by its own rules`, L('p', `</${name}>`, '===', '</x>', '```x')]),
     ];
     for (const [name, body] of kept) {
       describe(name, () => {
@@ -102,23 +108,54 @@ describe('#10004 a = line under a paragraph that holds a line starting with < an
           expect(referencePass(body, () => undefined)).toBe(once);
           expect(pass(once)).toBe(once);
         });
-        it('if every reader keeps the anchor as written, the pass leaves the body byte for byte', () => {
-          if (Object.values(readers).every((render) => keepsAnchor(body, render))) expect(pass(body)).toBe(body);
+        it('every reader keeps the anchor as written, and the pass leaves the body byte for byte', () => {
+          for (const [reader, render] of Object.entries(readers)) expect(keepsAnchor(body, render), reader).toBe(true);
+          expect(pass(body)).toBe(body);
         });
       });
     }
   });
 
   describe('a raw-text start tag line is read by its own rules, not as paragraph text', () => {
-    // The pass escapes some of these as it did before (they are HTML block starts that no reader closes); the rows only pin that the refused-line
-    // reading leaves them alone: the pass and its reference copy agree and a second run changes nothing.
+    // The pass escapes some of these as it did before; the rows pin that every reader keeps the anchor after the pass and a second run changes nothing.
     for (const name of ['textarea', 'script', 'style', 'pre']) {
       it(`<${name}>`, () => {
         const body = L('p', `<${name}>`, '===', '</x>', '```x');
         const once = pass(body);
         expect(referencePass(body, () => undefined)).toBe(once);
         expect(pass(once)).toBe(once);
+        for (const [reader, render] of Object.entries(readers)) expect(keepsAnchor(once, render), reader).toBe(true);
       });
+    }
+  });
+
+  describe('the lines the pattern leaves to their own rules stay as the pass read them (pass and reference agree, stable, no anchor lost)', () => {
+    for (const line of ['</textarea>', '</script>', '</style>', '</pre>', '<textarea>', '<script>', '<!x>', '<?x?>']) {
+      it(line, () => {
+        const body = L(line, '===', '</x>', '---', line, '> q', '    ~~~  ', '~~~');
+        const once = pass(body);
+        expect(referencePass(body, () => undefined)).toBe(once);
+        expect(pass(once)).toBe(once);
+        for (const [reader, render] of Object.entries(readers)) expect(keepsAnchor(once, render), reader).toBe(true);
+      });
+    }
+  });
+
+  // LOCAL P2 at 187af7a2: a raw-text END tag after the refused line's underline is paragraph-refused like any angle line (marked's `<[^\n>]+>$` matches it).
+  // The first version left it out, so `<1 x> / === / </script> / ~~~` kept no closer, and marked lost the anchor that main's pass had saved by escaping the fence.
+  describe('a raw-text end tag line after the underline', () => {
+    for (const name of ['script', 'pre', 'style', 'textarea']) {
+      for (const under of ['=', '===']) {
+        it(`</${name}> after ${under}`, () => {
+          for (const indent of ['', '  ']) {
+            const body = L(`${indent}<1 x>`, under, `</${name}>`, '~~~');
+            const once = pass(body);
+            expect(referencePass(body, () => undefined)).toBe(once);
+            expect(pass(once)).toBe(once);
+            for (const [reader, render] of Object.entries(readers)) expect(keepsAnchor(once, render), reader).toBe(true);
+          }
+        });
+      }
     }
   });
 });
