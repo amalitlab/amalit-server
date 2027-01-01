@@ -1073,8 +1073,8 @@ const BLANK_REST = /[ \t]*\r?(?=\n|$)/y;
  * item's continuation line in the item, as the readers do. Everywhere else the walk keeps its older reading, which other pins rely on.
  */
 let itemContinuationFences = false;
-/** #9919: a line that is a tag and nothing else (`</x>`, `<x a>`), the one kind of line marked's `lheading` refuses that the walk reads here; a declaration, a comment, a processing instruction and the raw-text tags (`script`, `style`, `pre`, `textarea`: their own rules read them) are not. */
-const TAG_ONLY_LINE = /^ {0,3}<\/?(?!(?:script|style|pre|textarea)[\s/>])[A-Za-z][A-Za-z0-9-]*(?:[ \t][^\n>]*)?\/?>[ \t]*$/;
+/** #9919: a line that is a tag and nothing else, with nothing after its `>` (`</x>`, `<x a>`; `</x> ` is no refused line: marked's rule ends at the `>`), the one kind of line marked's `lheading` refuses that the walk reads here; a declaration, a comment, a processing instruction and the raw-text tags (`script`, `style`, `pre`, `textarea`: their own rules read them) are not. */
+const TAG_ONLY_LINE = /^ {0,3}<\/?(?!(?:script|style|pre|textarea)[\s/>])[A-Za-z][A-Za-z0-9-]*(?:[ \t][^\n>]*)?\/?>$/;
 /** #9919: the refused-paragraph reading of a `=` line is on; the closing pass turns it off for one read, to see whether a body is hidden only through it. */
 let equalsGateOn = true;
 /** #9919: set when the refused-paragraph reading made a `=` line paragraph text, so the closing pass asks the second question only for such a body. */
@@ -1134,6 +1134,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   // #9919: the paragraph the walk is in holds a line marked's `lheading` refuses (a line that is only a tag, `LHEADING_REFUSES`), so marked reads no setext heading in it and a `=` line
   // after it is paragraph text, not an underline (CommonMark and markdown-it read the underline). Only this paragraph counts, read per line.
   let paraRefused = false;
+  // #9919: the quote depth the flag was set at, and a list item's line starts another paragraph: the flag does not carry into either.
+  let paraRefusedDepth = 0;
   // The kind of the line before the one being read (`prev` is already the current line's kind once its head is handled).
   let prevBefore: LineKind = 'blank';
   // A link reference definition may spread over lines: its destination (and then its title) can sit on the next line. 1: the line before was a
@@ -1645,7 +1647,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
           : prev === 'marker' && indent >= markerWidth + 4 ? 'marker' : 'other';
         if (prev === 'marker' && indent < 4) markerWidth = inner.trim().length + 1;
         paraIndented = prev === 'other' && inner.trim() !== '' && (indent >= 4 || (prevKindBefore === 'other' && paraIndented));
-        paraRefused = prev === 'other' && (((innerNoCr.charCodeAt(0) === 60 || /^ {1,3}</.test(innerNoCr.slice(0, 4))) && TAG_ONLY_LINE.test(innerNoCr)) || paraRefused);
+        paraRefused = prev === 'other' && (((innerNoCr.charCodeAt(0) === 60 || /^ {1,3}</.test(innerNoCr.slice(0, 4))) && TAG_ONLY_LINE.test(innerNoCr)) || (paraRefused && paraRefusedDepth === depth && !LIST_MARKER_LINE.test(innerNoCr)));
+        paraRefusedDepth = depth;
       }
     }
     const c = text[i];

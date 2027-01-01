@@ -38,6 +38,8 @@ const FIX: Array<[string, string, string]> = [
   ['Bindi\'s body with a backtick line after the first </x>', L('p', '    c', '--', '</x>', '`xp', 'c', '===', '</x>', '```x'), '\n```'],
   ['Bindi\'s body with two backticks after the first </x>', L('p', '    c', '--', '</x>', '``xp', 'c', '===', '</x>', '```x'), '\n```'],
   ['the body under a = underline of its own', L('===', '</x>', '===', '</x>', '```x'), '\n```'],
+  ['a fence of four backticks (the closer is as long as the fence)', L('--', '</x>', '===', '</x>', '````x'), '\n````'],
+  ['a fence of five tildes', L('--', '</x>', '===', '</x>', '~~~~~x'), '\n~~~~~'],
 ];
 
 describe('#9919 a = line under a paragraph that holds a tag-only line is no underline in marked', () => {
@@ -67,15 +69,33 @@ describe('#9919 a = line under a paragraph that holds a tag-only line is no unde
     }
   });
 
+  describe('the refused-paragraph reading does not carry into a list item or a quote', () => {
+    // A list item or a quote line starts another paragraph: the tag line above it is no part of it. These bodies lose the anchor in marked as
+    // written, as they do on main, and the pass leaves them as main does (a known limit); a flag that carried would write a closer.
+    const open: Array<[string, string]> = [
+      ['a list item after the tag paragraph', L('p', '</x>', '- q', '  ===', '</x>', '```x')],
+      ['a quote after the tag paragraph', L('p', '</x>', '> q', '> ===', '</x>', '```x')],
+    ];
+    for (const [name, body] of open) {
+      it(name, () => {
+        expect(keepsAnchor(body, readers.marked!)).toBe(false);
+        expect(pass(body)).toBe(body);
+        expect(referencePass(body, () => undefined)).toBe(body);
+      });
+    }
+  });
+
   describe('bodies that keep the anchor as written stay byte for byte', () => {
     const kept: Array<[string, string]> = [
       ['the <div> body', L('--', '<div>', '===', '</x>', '```x')],
       ['a paragraph, a tag line and a second paragraph under their own underline', L('p', '--', '</x>', 'p', '===', '</x>', '```x')],
       ['a = underline directly under plain text', L('p', '===', '</x>', '```x')],
       ['a tag inside a text line', L('a </b> c', '===', '</x>', '```x')],
-      ['a raw-text end tag line (read by its own rules) above the underline', L('</textarea>', '===', '</x>', '---', '</textarea>', '> q', '    ~~~  ', '~~~')],
+      ...['textarea', 'script', 'style', 'pre'].map((name): [string, string] => [`a raw-text end tag line (</${name}>, read by its own rules) above the underline`, L(`</${name}>`, '===', '</x>', '---', `</${name}>`, '> q', '    ~~~  ', '~~~')]),
       ['a tag-only line in an earlier block, then a blank line', L('</x>', '', 'p', '===', '</x>', '```x')],
-      ['a tag-only line in an earlier block, a heading between', L('p', '</x>', '', '# h', 'q', '===', '</x>', '```x')],
+      ['a tag line with a trailing space is no refused line in marked', L('--', '</x> ', '===', '</x>', '```x')],
+      ['a tag line with a trailing tab', L('--', '</x>\t', '===', '</x>', '```x')],
+      ['a tag-only line in an earlier block, a heading after the blank line', L('p', '</x>', '', '# h', 'q', '===', '</x>', '```x')],
     ];
     for (const [name, body] of kept) {
       describe(name, () => {
