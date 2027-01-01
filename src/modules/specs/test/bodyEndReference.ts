@@ -2465,7 +2465,7 @@ function firstUnterminatedInItemReading(text: string): number[] {
  * while the readers continue the quote, so an item fence whose `<!--` follows such a line is not read by this function.
  *
  * The cost is bounded: the first run with an accepted opener answers (every later run's positions are larger, and the loop takes the smallest), at most
- * the probes that ask the walk above a run whether it hides the run read at most {@link PROBE_BUDGET} times the text's length in all, and a run past that is read as not refused (each probe reads the text above its run), and the nesting is read to
+ * {@link MAX_QUOTE_PROBES} runs are refused by the walk above them before the next one is read as not refused (each probe reads the text above its run, so the reading costs at most that many times the text's length), and the nesting is read to
  * {@link MAX_QUOTE_DEPTH} levels.
  */
 function firstUnterminatedInQuotedItemReading(text: string, depth = 0): number[] {
@@ -2473,7 +2473,7 @@ function firstUnterminatedInQuotedItemReading(text: string, depth = 0): number[]
   const lines = text.split('\n');
   const offsets: number[] = []; // where each line starts in the text
   for (let j = 0, at = 0; j < lines.length; at += lines[j]!.length + 1, j += 1) offsets.push(at);
-  let probed = 0; // the characters the probes below have read above their runs
+  let refused = 0;
   /** One container's run: lines `from` on, each with `prefixes[j]` characters taken off. The positions of an accepted opener in the text, or `[]`. */
   const readRun = (from: number, run: ContainerRun): number[] => {
     const inner: string[] = [];
@@ -2494,12 +2494,11 @@ function firstUnterminatedInQuotedItemReading(text: string, depth = 0): number[]
     if (hits.length === 0) return [];
     if (offsets[from]! > 0) {
       const above = text.slice(0, offsets[from]! - 1);
-      // #9862 (3, F6): the probe reads the text above the run, so what it may read is a WORK budget, a multiple of the body's length (it was a count of 8 runs, which
-      // refused and rewrote a body of 8 examples that lost nothing). Past the budget the run is read as not refused, as {@link MAX_RESTARTS} fails closed: a real opener below
-      // very many fenced examples is escaped (an example that is escaped too shows `&lt;` in its code, which is harmless) and never left to lose the anchor (LOCAL delta P2, BLIND F4).
-      if (probed + above.length <= PROBE_BUDGET * text.length) {
-        probed += above.length;
-        if (hidesAt(above, 'commonmark') || hidesAt(above, 'marked')) return [];
+      if (hidesAt(above, 'commonmark') || hidesAt(above, 'marked')) {
+        refused += 1;
+        // Fail closed, as {@link MAX_RESTARTS} does: past the cap the run is read as not refused, so a real opener below very many fenced examples is escaped (an example that
+        // is escaped too shows `&lt;` in its code, which is harmless) and never left to lose the anchor (LOCAL delta P2, BLIND F4). #9862 (3, F6): the cap is 64, not 8.
+        if (refused < MAX_QUOTE_PROBES) return [];
       }
     }
     return hits.map((hit) => {
@@ -2586,11 +2585,15 @@ const ITEM_QUOTE_LINE = /^ {0,3}(?:[-+*]|\d{1,9}[.)]) {1,4}>/;
 /** #9816 — a line of a block quote (up to three spaces, then `>`), and its marker: one `>` with the one space after it. */
 const QUOTE_LINE = /^ {0,3}>/;
 const QUOTE_PREFIX = /^ {0,3}> ?/;
-/** #9816, #9862 — how many times the text's length the probes above the runs may read in all, and how many levels of quote are read, before {@link firstUnterminatedInQuotedItemReading} stops looking. */
-const PROBE_BUDGET = 32;
+/** #9816, #9862 — how many runs the walk above may refuse, and how many levels of quote are read, before {@link firstUnterminatedInQuotedItemReading} stops looking. */
+const MAX_QUOTE_PROBES = 64;
 const MAX_QUOTE_DEPTH = 6;
 /** #9816 — {@link fenceHides} with the pin's meter: whether `model`'s walk finds markup written after `text` and a blank line hidden. */
-const hidesAt = (text: string, model: ReaderModel): boolean => firstUnterminated(`${text}\n\n<!--`, 0, model) !== text.length + 2;
+const hidesAt = (text: string, model: ReaderModel): boolean => {
+  const previous = itemContinuationFences;
+  itemContinuationFences = true;
+  try { return firstUnterminated(`${text}\n\n<!--`, 0, model) !== text.length + 2; } finally { itemContinuationFences = previous; }
+};
 
 function escapeLoop(text: string): string {
   let cur = text;

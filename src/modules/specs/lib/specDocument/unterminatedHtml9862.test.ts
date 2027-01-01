@@ -168,16 +168,16 @@ describe('#9862 (2, F5) the outer quote\'s open fence across the item line', () 
   });
 });
 
-describe('#9862 (3, F6) many quoted examples in one code block are left as they are, up to the probe budget', () => {
+describe('#9862 (3, F6) many quoted examples in one code block are left as they are, up to the probe cap (64 refused runs)', () => {
   const examples = (n: number) => `\`\`\`\`\n${Array.from({ length: n }, () => '> - i\n>   ```\n> <!--').join('\n\n')}\n\`\`\`\`\n\nprose <br> here`;
 
-  it.each([7, 8, 20, 40, 64])('%i examples are left as they are (main rewrote them from 8)', (n) => {
+  it.each([7, 8, 20, 40, 60])('%i examples are left as they are (main rewrote them from 8)', (n) => {
     expect(losers(examples(n))).toEqual([]);
     expect(neutraliseBodyEnd(examples(n), quiet)).toBe(examples(n));
     expect(referencePass(examples(n), quiet)).toBe(examples(n));
   });
 
-  it('past the budget the probe fails closed: the examples are escaped (nothing is lost), never left to lose an anchor', () => {
+  it('past the cap the probe fails closed: the examples are escaped (nothing is lost), never left to lose an anchor', () => {
     const out = neutraliseBodyEnd(examples(100), quiet);
     expect(losers(examples(100))).toEqual([]);
     expect(losers(out)).toEqual([]);
@@ -192,5 +192,19 @@ describe('#9862 (3, F6) many quoted examples in one code block are left as they 
     expect(out.startsWith(examples(40).slice(0, 200))).toBe(true);
     expect(losers(out)).toEqual([]);
     expect(referencePass(body, quiet)).toBe(out);
+  });
+
+  // The probe read an indented fence after a list marker as a top-level fence, so a column-0 run below it was "hidden" and a real opener there lost the anchor; the
+  // cap of 8 refused runs only hid that when many examples stood above. The probe reads the item's fence as the item reading does (main loses the first three, too).
+  const itemFence = '1. i\n   ```\n- > - i\n  >   ```\n  > <!--';
+  it.each([
+    ['alone', itemFence],
+    ['below a comment', `<!--\nx\n-->\n${itemFence}`],
+    ['below many examples', `\`\`\`\`\n${Array.from({ length: 12 }, () => '> - i\n>   ```\n> <!--').join('\n\n')}\n\`\`\`\`\n\n${itemFence}`],
+  ])('an item fence that a column-0 item ends does not hide the run below it: %s', (_name, body) => {
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out.endsWith('  > &lt;!--')).toBe(true);
+    expect(referencePass(body, quiet)).toBe(out);
+    expect(losers(out)).toEqual([]);
   });
 });
