@@ -137,7 +137,7 @@ function rng(seed: number): () => number {
 
 const TOKENS = [
   '{{>', '{{>', '}}', '}', '{', '>', ' ', ' ', 'a', 'b', 'rev=1', 'rev=0', 'approved', 'signed', 'x y',
-  '`', '`', '``', '```', '````', '~~~', '\n', '\n', '\n\n', '\r', '\r\n', '    ', '\t', ' ', ' ',
+  '`', '`', '``', '```', '````', '~~~', '\n', '\n', '\n\n', '    ', '\t', ' ', ' ',
   ' ', '﻿', 'hrn:node:a:b', 'hrn:node:', 'hrn:node:a::b', '\\',
 ];
 
@@ -158,8 +158,9 @@ describe('include scanners match the pre-#41 parser (hadron-internal#41 oracle)'
     expect(n).toBe(88573);
   }, 60_000);
 
-  it('maskCode: every string to length 6 over six symbols (fences, CR, tilde, space)', () => {
-    for (const s of allStrings(['`', 'a', '\n', ' ', '\r', '~'], 6)) {
+  // A CR line end is read as the LF twin reads it (hadron-internal#97): parseIncludeTagsLineEnds.test.ts owns it, so no CR stands in this oracle's alphabets.
+  it('maskCode: every string to length 6 over five symbols (fences, tilde, space)', () => {
+    for (const s of allStrings(['`', 'a', '\n', ' ', '~'], 6)) {
       if (maskCode(s) !== oldMaskCode(s)) expect({ s, got: maskCode(s) }).toEqual({ s, got: oldMaskCode(s) });
     }
   }, 60_000);
