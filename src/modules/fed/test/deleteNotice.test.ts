@@ -19,6 +19,10 @@ import { fillFedSlots } from '../fill.js';
 import { joinRegistry } from './joinRegistry.js';
 import { account, HERE, linkTarget, openClaim } from './registryAccountFixture.js';
 
+// The provider is the one stub: the tests below send through the real default sender of the job (Jibril's P2 on the carry).
+const providerSend = vi.hoisted(() => vi.fn());
+vi.mock('resend', () => ({ Resend: class { emails = { send: providerSend }; } }));
+
 const realFetch = globalThis.fetch;
 let fake: FakeRegistry;
 /** The directory fetch of the setup is not the deletion's. */
@@ -164,5 +168,61 @@ describe('#8936 the release reason `deletion` needs a stored receipt (QAIV)', ()
     await selfDelete(ana.id);
     expect(await release(ana.principalId)).toBeNull();
     expect(await db.registryLinkTarget.count()).toBe(0);
+  });
+});
+
+describe('#8936 the job\'s own sender (not a stub) builds the scope from the row and the mode', () => {
+  beforeEach(() => {
+    providerSend.mockReset();
+    providerSend.mockResolvedValue({ data: { id: 'm1' }, error: null });
+    vi.stubEnv('RESEND_API_KEY', 'test-key');
+    vi.stubEnv('EMAIL_FROM', 'Amalit <no-reply@s11.test>');
+  });
+  const mailHtml = () => (providerSend.mock.calls[0]![0] as { html: string }).html;
+
+  it('on a registry server the mail names this server and the servers of the stored list', async () => {
+    const ana = await linked('s11-lu');
+    await adminDelete(ana.id);
+    await processUserDeletionNotices(db);
+    expect(providerSend).toHaveBeenCalledTimes(1);
+    expect(mailHtml()).toContain('This deleted your account on');
+    expect(mailHtml()).toContain('https://b.example.test');
+    expect(mailHtml()).toContain('https://c.example.test');
+    expect(mailHtml()).not.toContain('https://d.example.test');
+    expect(await noticeOf()).toMatchObject({ status: 'SENT', linkedServersCiphertext: null });
+  });
+
+  it('an account with no link gets the registry wording and no list', async () => {
+    const ed = await account('s11-mo', { identity: 5, holder: HERE });
+    await adminDelete(ed.id);
+    await processUserDeletionNotices(db);
+    expect(mailHtml()).toContain('This deleted your account on');
+    expect(mailHtml()).not.toContain('You asked for a link');
+  });
+
+  it('a server that left the registry before the send says nothing of scope and lists nothing', async () => {
+    const ana = await linked('s11-ny');
+    await adminDelete(ana.id);
+    for (const name of ['REGISTRY_URL', 'REGISTRY_SERVER_ID', 'REGISTRY_SERVER_KEYRING']) vi.stubEnv(name, '');
+    await processUserDeletionNotices(db);
+    expect(providerSend).toHaveBeenCalledTimes(1);
+    expect(mailHtml()).not.toContain('This deleted your account on');
+    expect(mailHtml()).not.toContain('https://b.example.test');
+  });
+
+  it('a list that is not a list is ignored, entries without an id are dropped and a non-string address reads as none', async () => {
+    const ana = await linked('s11-op');
+    await adminDelete(ana.id);
+    const { encryptToken } = await import('../../../shared/lib/tokenCrypto.js');
+    await db.userDeletionNotice.updateMany({ data: { linkedServersCiphertext: encryptToken(JSON.stringify([{ id: 'b', url: 7 }, { url: 'https://x.example.test' }, null, 'c'])) } });
+    await processUserDeletionNotices(db);
+    expect(mailHtml()).toContain('You asked for a link from here to');
+    expect(mailHtml()).not.toContain('x.example.test');
+    providerSend.mockClear();
+    const bo = await linked('s11-pq');
+    await adminDelete(bo.id);
+    await db.userDeletionNotice.updateMany({ where: { status: 'PENDING' }, data: { linkedServersCiphertext: encryptToken(JSON.stringify({ id: 'b' })) } });
+    await processUserDeletionNotices(db);
+    expect(mailHtml()).not.toContain('You asked for a link');
   });
 });
