@@ -1,6 +1,5 @@
 /** #2663 / hrn:node:hadronmemory.com:specs:cor:agt:050:30: dispositions beside an immutable result. */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { restoreGuardSearchPath, unpinnedFunctions } from '../../../../core/test/restoreGuardSearchPath5096.js';
@@ -8,8 +7,12 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 const R=resolvers as any,M=R.Mutation,Q=R.Query;
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async()=>{ served=await startServedSchema(); });
+afterAll(async()=>{ await served?.stop(); });
+
 let org:any,app:any,owner:any,assignee:any,manager:any,sibling:any,outsider:any,task:any,agent:any,head:any,worker:any;
 const ctx=(userId=owner.id)=>({db,userId,roles:['READER']});
 const stored=(id=task.id)=>db.agentTask.findUniqueOrThrow({where:{id}});
@@ -136,8 +139,7 @@ it('unresolved filter runs before paging, composes other filters and keeps App r
  await dispose('deferred','F1');await dispose('rejected','F2');expect(await list()).toEqual([]);
 });
 it('GraphQL exposes the mutation, separate paged disposition read and unresolved filter',async()=>{
- const schema=buildSchema(typeDefs);const fieldResolver=(p:any,a:any,c:any,i:any)=>typeof R[i.parentType.name]?.[i.fieldName]==='function'?R[i.parentType.name][i.fieldName](p,a,c,i):defaultFieldResolver(p,a,c,i);
- const out=await graphql({schema,source:'mutation($id:ID!){disposeAgentTaskFinding(taskRef:$id,findingId:"F1",disposition:fixed){id findingDispositions(limit:1){total hasMore items{findingId disposition reference{kind target label}}}}}',variableValues:{id:task.id},contextValue:ctx(),fieldResolver});
+ const out=await served.run('mutation($id:ID!){disposeAgentTaskFinding(taskRef:$id,findingId:"F1",disposition:fixed){id findingDispositions(limit:1){total hasMore items{findingId disposition reference{kind target label}}}}}',ctx(),{id:task.id});
  expect(out.errors).toBeUndefined();expect(out.data).toEqual({disposeAgentTaskFinding:{id:task.id,findingDispositions:{total:1,hasMore:false,items:[{findingId:'F1',disposition:'fixed',reference:null}]}}});
 });
 it('database derives open ids, rejects clearing a disposition and rejects an unknown target',async()=>{
@@ -239,8 +241,7 @@ it('disposition reference preserves a valid paired-surrogate label',async()=>{
 describe('#3325 targeted findingDisposition',()=>{
  const one=async(findingId:string,t:any=null)=>R.AgentTask.findingDisposition(t??await stored(),{findingId},ctx());
  const gql=async(source:string,c:any=ctx(),variableValues:any={id:task.id})=>{
-  const schema=buildSchema(typeDefs);const fieldResolver=(p:any,a:any,cx:any,i:any)=>typeof R[i.parentType.name]?.[i.fieldName]==='function'?R[i.parentType.name][i.fieldName](p,a,cx,i):defaultFieldResolver(p,a,cx,i);
-  return graphql({schema,source,variableValues,contextValue:c,fieldResolver});
+  return served.run(source,c,variableValues);
  };
  it('returns the latest stored row with reference; null for undisposed, unknown and non-exact ids',async()=>{
   const ref={kind:'PULL_REQUEST',target:'https://example.test/pull/7',label:'Review'};

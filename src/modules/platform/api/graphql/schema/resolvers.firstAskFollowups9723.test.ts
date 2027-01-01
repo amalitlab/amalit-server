@@ -6,10 +6,13 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
+import { Client } from 'pg';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { baseTestDbUrl, maintenanceUrl, quoteDbIdent, withDbName, scratchDbName } from '../../../../../shared/test/dbWorkers.js';
+import { emptyTemplate } from '../../../../../shared/test/schemaTemplate.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 // A pin that fails waits up to 15 s for a lock wait that never comes; the default 5 s would hide why it is red.
@@ -69,8 +72,50 @@ const appRowForUpdate = (tx: Prisma.TransactionClient) => tx.$queryRaw`SELECT 1 
 const appRowForShare = (tx: Prisma.TransactionClient) => tx.$queryRaw`SELECT 1 FROM apps WHERE id = ${orgApp.id} FOR SHARE`;
 const decidersKey = (tx: Prisma.TransactionClient) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`app-question-deciders:${orgApp.id}`}, 0))`;
 
-/** Resolves once a backend whose current statement matches `like` waits for a lock; fails after 15 s. */
-async function untilBlocked(like: string): Promise<void> {
+// This App's deciders key as pg_locks shows it: an advisory lock's classid and objid are the two halves of the 64-bit key.
+const KEY_TAG = () => ({ key: `app-question-deciders:${orgApp.id}` });
+const THIS_DB = 'a.datname = current_database()';
+
+/**
+ * Resolves once a backend of THIS database whose current statement matches `like` waits for a lock; fails after 15 s. The server's
+ * `pg_stat_activity` lists every database and the same statements wait in all of them (#10033: 71k tests in parallel workers), so the
+ * database is part of the match. `holdsKey`: the waiter also holds this App's deciders key (the first ask, which takes the key before
+ * the App row), so a wait of another session on the App row, or of the ask before it took the key, does not count.
+ */
+async function untilBlocked(like: string, holdsKey = false): Promise<void> {
+  const { key } = KEY_TAG();
+  for (let i = 0; i < 600; i++) {
+    const rows = await db.$queryRaw<unknown[]>`
+      SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+       WHERE NOT l.granted AND a.datname = current_database() AND a.query LIKE ${like}
+         AND (${!holdsKey} OR EXISTS (
+           SELECT 1 FROM pg_locks k, (SELECT hashtextextended(${key}, 0) AS h) x
+            WHERE k.pid = l.pid AND k.locktype = 'advisory' AND k.granted AND k.objsubid = 1
+              AND k.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+              AND k.classid = ((x.h >> 32) & 4294967295)::oid AND k.objid = (x.h & 4294967295)::oid))`;
+    if (rows.length > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`no backend ever waited for a lock in a statement like ${like}${holdsKey ? ' while holding the deciders key' : ''}`);
+}
+
+/** Resolves once a backend of THIS database waits for THIS App's deciders key (by its lock tag, not by its statement); fails after 15 s. */
+async function untilWaitsOnKey(): Promise<void> {
+  const { key } = KEY_TAG();
+  for (let i = 0; i < 600; i++) {
+    const rows = await db.$queryRaw<unknown[]>`
+      SELECT 1 FROM pg_locks l, (SELECT hashtextextended(${key}, 0) AS h) x
+       WHERE NOT l.granted AND l.locktype = 'advisory' AND l.objsubid = 1
+         AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+         AND l.classid = ((x.h >> 32) & 4294967295)::oid AND l.objid = (x.h & 4294967295)::oid`;
+    if (rows.length > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error('no backend ever waited for the deciders key of the App');
+}
+
+/** Resolves once any backend of any database waits for a lock in a statement like `like` (the test's own plant of a foreign wait). */
+async function untilBlockedAnywhere(like: string): Promise<void> {
   for (let i = 0; i < 600; i++) {
     const rows = await db.$queryRaw<unknown[]>`SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid WHERE NOT l.granted AND a.query LIKE ${like}`;
     if (rows.length > 0) return;
@@ -80,6 +125,21 @@ async function untilBlocked(like: string): Promise<void> {
 }
 const WAITS_ON_APP_ROW = '%FROM apps WHERE id = $1 FOR %';
 const WAITS_ON_KEY = '%pg_advisory_xact_lock(hashtextextended(%';
+
+/** The scenario of the third row of the App-wide deciders lock; the row with foreign waits (#10033) runs it as well. */
+async function setWaitsForFirstAsk(): Promise<void> {
+  const pause = holder(appRowForUpdate);
+  await pause.holding;
+  const ask = askApp();
+  await untilBlocked(WAITS_ON_APP_ROW, true); // the ask holds the key and waits on the App row
+  const set = M.setAppQuestionDeciders(null, { appRef: orgApp.id, deciders: [ownerB.id], reason: 'chosen' }, as(orgAdmin.id));
+  await untilWaitsOnKey(); // the set waits on the key the ask holds
+  pause.release();
+  await pause.done;
+  await Promise.all([ask, set]);
+  expect(await listOf()).toEqual([ownerB.id]);
+  expect((await audits()).map((a) => a.op).sort()).toEqual(['auto', 'set']);
+}
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -118,7 +178,7 @@ describe('#9723 items 3 and 7: the App-wide deciders lock, each side, on the sam
     const manager = holder(async (tx) => { await decidersKey(tx); await appRowForUpdate(tx); }, (tx) => tx.app.update({ where: { id: orgApp.id }, data: { questionDefaultDeciders: [ownerB.id] } }));
     await manager.holding;
     const ask = askApp();
-    await untilBlocked(WAITS_ON_KEY);
+    await untilWaitsOnKey();
     manager.release();
     await manager.done;
     await ask;
@@ -128,17 +188,61 @@ describe('#9723 items 3 and 7: the App-wide deciders lock, each side, on the sam
   });
 
   it('setAppQuestionDeciders waits for a first ask that holds the key, and its list is the end state (auto, then set)', async () => {
-    const pause = holder(appRowForUpdate);
-    await pause.holding;
-    const ask = askApp();
-    await untilBlocked(WAITS_ON_APP_ROW); // the ask holds the key and waits on the App row
-    const set = M.setAppQuestionDeciders(null, { appRef: orgApp.id, deciders: [ownerB.id], reason: 'chosen' }, as(orgAdmin.id));
-    await untilBlocked(WAITS_ON_KEY);
-    pause.release();
-    await pause.done;
-    await Promise.all([ask, set]);
-    expect(await listOf()).toEqual([ownerB.id]);
-    expect((await audits()).map((a) => a.op).sort()).toEqual(['auto', 'set']);
+    await setWaitsForFirstAsk();
+  });
+
+  it('#10033: a lock wait of another App or of another database, with the same statement, does not stand for the ask\'s or the set\'s', async () => {
+    // Train 463 and 473 (71k tests in parallel workers, one server): `pg_stat_activity` lists every database, and the same statements wait
+    // everywhere, so a wait of another worker ended `untilBlocked` at once, `set` took the key before the ask did and the ops were ['set'].
+    const scratch = scratchDbName('wait10033');
+    const admin = new Client({ connectionString: maintenanceUrl() });
+    await admin.connect();
+    const clients: Client[] = [];
+    try {
+      await admin.query(`CREATE DATABASE ${quoteDbIdent(scratch)} TEMPLATE ${quoteDbIdent(emptyTemplate())}`);
+      const other = async (url?: string) => { const c = new Client({ connectionString: url }); await c.connect(); clients.push(c); return c; };
+      const foreignUrl = withDbName(baseTestDbUrl(), scratch);
+      const seed = await other(foreignUrl);
+      await seed.query('CREATE TABLE apps (id text PRIMARY KEY)');
+      await seed.query("INSERT INTO apps VALUES ('x')");
+      // Another database: a holder and a waiter on the App row, a holder and a waiter on an advisory key.
+      const rowHolder = await other(foreignUrl);
+      await rowHolder.query('BEGIN');
+      await rowHolder.query('SELECT 1 FROM apps WHERE id = $1 FOR UPDATE', ['x']);
+      const rowWaiter = await other(foreignUrl);
+      await rowWaiter.query('BEGIN');
+      void rowWaiter.query('SELECT 1 FROM apps WHERE id = $1 FOR NO KEY UPDATE', ['x']).catch(() => undefined);
+      const keyHolder = await other(foreignUrl);
+      await keyHolder.query('BEGIN');
+      await keyHolder.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['app-question-deciders:x']);
+      const keyWaiter = await other(foreignUrl);
+      await keyWaiter.query('BEGIN');
+      void keyWaiter.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['app-question-deciders:x']).catch(() => undefined);
+      await untilBlockedAnywhere(WAITS_ON_APP_ROW);
+      await untilBlockedAnywhere(WAITS_ON_KEY);
+      // Another App of this database: the same two waits.
+      const otherApp = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'Other', urn: 'followup9723.example:other', createdBy: orgAdmin.id } });
+      // Raw connections, not the client's pool of five: the ask and the set need those.
+      const here = process.env.DATABASE_URL;
+      const sameRowHolder = await other(here);
+      await sameRowHolder.query('BEGIN');
+      await sameRowHolder.query('SELECT 1 FROM apps WHERE id = $1 FOR UPDATE', [otherApp.id]);
+      const sameRowWaiter = await other(here);
+      await sameRowWaiter.query('BEGIN');
+      void sameRowWaiter.query('SELECT 1 FROM apps WHERE id = $1 FOR NO KEY UPDATE', [otherApp.id]).catch(() => undefined);
+      const sameKeyHolder = await other(here);
+      await sameKeyHolder.query('BEGIN');
+      await sameKeyHolder.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`app-question-deciders:${otherApp.id}`]);
+      const sameKeyWaiter = await other(here);
+      await sameKeyWaiter.query('BEGIN');
+      void sameKeyWaiter.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`app-question-deciders:${otherApp.id}`]).catch(() => undefined);
+      await untilBlockedAnywhere(WAITS_ON_KEY);
+      await setWaitsForFirstAsk();
+    } finally {
+      for (const h of open.splice(0)) { h.release(); await h.done.catch(() => undefined); }
+      for (const c of clients) await c.end().catch(() => undefined);
+      await admin.query(`DROP DATABASE IF EXISTS ${quoteDbIdent(scratch)} WITH (FORCE)`).finally(() => admin.end().catch(() => undefined));
+    }
   });
 });
 

@@ -1,5 +1,7 @@
 FROM node:22-alpine
-RUN apk add --no-cache git curl gnupg && \
+# amalit-server#9995: tini (Alpine's package, installed here with the rest) is the container's first process, so orphaned child
+# processes are reaped; see the ENTRYPOINT below.
+RUN apk add --no-cache git curl gnupg tini && \
     curl -sLf --retry 3 --tlsv1.2 --proto "=https" 'https://cli.doppler.com/install.sh' | sh && \
     apk del curl gnupg
 # Epic #7095: musl's allocator doubles the CPU of Prisma's engine threads. scripts/docker-start.sh preloads this library for
@@ -68,4 +70,10 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=180s --retries=5 \
 # haven't been recorded yet, is deterministic, and never prompts. Do NOT
 # replace this with `db push` — that's a dev-mode tool that compares the
 # live schema to schema.prisma and will block on any drift.
+#
+# amalit-server#9995: tini runs as PID 1 in front of that command. It reaps orphaned child processes (the container's first
+# process was Doppler, which never reaps them), forwards the signals it receives to Doppler, as Docker delivered them to it
+# before (a stop's SIGTERM still reaches the trap in scripts/docker-start.sh), passes the environment through unchanged, and
+# exits with the command's exit code. The CMD is unchanged.
+ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["doppler", "run", "--", "sh", "scripts/docker-start.sh"]

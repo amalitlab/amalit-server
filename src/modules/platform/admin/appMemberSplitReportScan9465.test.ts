@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 /** Files that call the raw apply on purpose, each with its reason. */
 const RAW_APPLY_ALLOWED: Record<string, string> = {
   'appMemberSplitTablesBusy9361.test.ts': 'pins the typed SPLIT_TABLES_BUSY refusal itself, which the wrapper would re-wrap',
+  'appMemberSplitChatbotValues6332.test.ts': 'its fence case pins the typed SPLIT_TABLES_BUSY refusal on chatbot_values (#6332 A6), which the wrapper would re-wrap',
 };
 
 /** The executor module as a test imports it: either quote style, with or without the `.js`. */
