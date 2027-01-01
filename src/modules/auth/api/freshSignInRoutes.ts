@@ -165,16 +165,20 @@ export function clearCeremonyBrowserCookie(req: Request, res: Response): void {
 }
 
 /**
- * amalit-server#9920: what the leg says when the provider account the person chose has no live account behind it. Exported for the callback
- * that passes it; one text, so an account that never existed and one that is gone read the same.
+ * amalit-server#9920, #10008: what a leg says when the provider account the person chose has no live account behind it. One fixed
+ * text per provider, taken by key and never a caller's string: an account that never existed and one that is gone read the same, and
+ * a body cannot carry markup. A provider that joins adds its row here, and the same-body rule with it.
  */
-export const GOOGLE_UNLINKED_TEXT = "This Google account isn't connected to your account. Choose the one that is, or confirm in another way.";
+export const UNLINKED_TEXT = {
+  google: "This Google account isn't connected to your account. Choose the one that is, or confirm in another way.",
+} as const;
+export type UnlinkedProvider = keyof typeof UNLINKED_TEXT;
 
-function refusePage(res: Response, status = 403, next: NextPage | null = nextPageOf(undefined), unlinkedText?: string): void {
+function refusePage(res: Response, status = 403, next: NextPage | null = nextPageOf(undefined), unlinked?: UnlinkedProvider): void {
   // amalit-server#8429: every refusal carries the way forward, in the same place (none when no page is served, #9063).
   res.status(status).set(PAGE_HEADERS).type('html').send(page('Not confirmed',
-    unlinkedText
-      ? `<h1>Not confirmed</h1><p>${unlinkedText}</p>${nextButton('Confirm again', next)}`
+    unlinked
+      ? `<h1>Not confirmed</h1><p>${UNLINKED_TEXT[unlinked]}</p>${nextButton('Confirm again', next)}`
       : `<h1>This link can't be used</h1><p>It may have expired, been used already, or been opened in a different browser from the one that asked for it.</p>${nextButton('Confirm again', next)}`));
 }
 
@@ -204,13 +208,13 @@ const refuseJson = (res: Response) =>
 export async function completeCeremonyLeg(
   req: Request,
   res: Response,
-  input: { provider: LoginProvider; ceremonyNonceHash: string; lookup: () => Promise<{ id: string } | null>; unlinkedText?: string },
+  input: { provider: LoginProvider; ceremonyNonceHash: string; lookup: () => Promise<{ id: string } | null>; unlinked?: UnlinkedProvider },
 ): Promise<void> {
   // A state minted while a switch was on must not complete after it was turned off: it completes only while the legs are
   // served now (registration or their own switch, #9063), whichever one was on when it began.
   if (!freshSignInSurface().served) return refusePage(res);
   const user = await input.lookup();
-  if (!user) return refusePage(res, 403, nextPageOf(undefined), input.unlinkedText);
+  if (!user) return refusePage(res, 403, nextPageOf(undefined), input.unlinked);
   // amalit-server#9738: no fresh sign-in is recorded for a suspended person; every act that spends one refuses them too.
   if (isSuspendedHere(await db.user.findUnique({ where: { id: user.id }, select: { registrySuspendedAt: true, localSuspendedAt: true } }))) {
     return refusePage(res);
