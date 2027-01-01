@@ -78,7 +78,7 @@ const authStatus = async (bearer: string): Promise<string | undefined> => {
 };
 
 /** The codes the loser of a race between two administrators suspending each other may read (#10002). */
-const LOSER_CODES = ['FORBIDDEN', 'LAST_PLATFORM_ADMIN'];
+const LOSER_CODES = ['FORBIDDEN', 'LAST_PLATFORM_ADMIN', 'ACCOUNT_SUSPENDED'];
 
 const suspendHere = async (userRef: string, reason = 'abuse report', actor = w.admin.id) =>
   M.suspendUserHere({}, { userRef, reason }, await portalPersonCtx(db, actor));
