@@ -1058,6 +1058,8 @@ let itemContinuationFences = false;
 let itemEndsOnCut = false;
 /** #7593 — set while the closer found with {@link itemContinuationFences} is checked to be a fixed point of a second pass. */
 let verifyingStable = false;
+/** #9830: set while the closing pass asks what a second run would add, so that call does not ask again. */
+let askingSecondRun = false;
 
 /** The index of the `<` that opens the first unterminated construct at or after `from`, or -1, as `model` reads the text. */
 function firstUnterminated(text: string, from: number, model: ReaderModel = 'commonmark', itemEndCloses = false): number {
@@ -3673,13 +3675,13 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
       // #9830: the empty-item closer is judged by a walk that may read a fence as open where its item's end closed it, so it saves nothing
       // and a second run appends the bare run that does. The document runs the pass once: where a second run would add a bare run, and that
       // run alone is live with the item's fence placed in the item, the run is the closer.
-      if (commonmarkProbeLines && !verifyingStable) {
-        verifyingStable = true;
+      if (commonmarkProbeLines && !askingSecondRun) {
+        askingSecondRun = true;
         let next: string | null;
         try {
           next = closeOnce(t);
         } finally {
-          verifyingStable = false;
+          askingSecondRun = false;
         }
         const run = next?.startsWith(t) ? /^\n(`{3,}|~{3,})$/.exec(next.slice(t.length))?.[1] : undefined;
         if (run !== undefined && liveWithItemFences(`${text}${sep(run)}${run}`)) return `${text}${sep(run)}${run}`;
