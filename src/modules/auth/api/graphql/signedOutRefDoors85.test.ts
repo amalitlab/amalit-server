@@ -39,6 +39,7 @@ const PINNED_DOORS = [
   'createAgentWebhook',
   'createApp',
   'createAppKey',
+  'createAppKeyReadingPrivateMemory',
   'createAppMemory',
   'createAppWithGrantReport',
   'createConnectionGrant',
@@ -188,6 +189,7 @@ async function ask(query: string, bearer?: string) {
 
 const doors = (ref: string) => [
   `mutation { createAppKey(appRef: "${ref}") { rawKey } }`,
+  `mutation { createAppKeyReadingPrivateMemory(appRef: "${ref}") { rawKey } }`, // #9906
   `mutation { regenerateAppKey(appRef: "${ref}") { rawKey } }`,
   `mutation { updateOrganization(ref: "${ref}", name: "x") { id } }`,
   `mutation { deleteOrganization(ref: "${ref}") }`,
@@ -291,7 +293,9 @@ describe('#85 signed-out ref doors', () => {
     for (const ref of [orgId, generateId()]) {
       for (const q of doors(ref)) {
         const a = await ask(q, strangerToken);
-        expect(['FORBIDDEN', 'NOT_FOUND', 'ORGANIZATION_NOT_FOUND', 'APP_NOT_FOUND']).toContain(JSON.parse(a.text).errors[0].extensions.code);
+        // #9906: `createAppKeyReadingPrivateMemory` asks for a fresh sign-in before it reads anything about the ref (as `deleteUser` does), so a signed-in
+        // caller on an ordinary sign-in learns FRESH_SIGN_IN_REQUIRED whatever the ref is.
+        expect(['FORBIDDEN', 'NOT_FOUND', 'ORGANIZATION_NOT_FOUND', 'APP_NOT_FOUND', 'FRESH_SIGN_IN_REQUIRED']).toContain(JSON.parse(a.text).errors[0].extensions.code);
       }
     }
   });

@@ -11405,20 +11405,6 @@ model NodeEdgeRemoval {
   @@map("node_edge_removals")
 }
 
-/// A record that someone switched the public link of one asset on or off: who, when, and from what to what.
-/// The public link lets anyone who has the asset's link download it without signing in.
-///
-/// Relationships: none by foreign key. `assetId`, `memoryId` and `actorUserId` are plain values, so that the
-/// record outlives the asset, which is hard deleted after its retention period, and the user.
-///
-/// Behaviour:
-/// - Every successful call of the switch writes one row, in the same transaction that sets
-///   `Asset.publicLinkEnabled` (src/lib/asset/publicLink.ts), also when the value did not change: `enabled` is
-///   the new value and `previouslyEnabled` the old one.
-/// - Only whoever manages the asset's memory can make the switch.
-/// - The code only inserts rows. No trigger enforces that, and no API returns the rows.
-///
-/// Rule: hrn:node:hadronmemory.com:specs:cor:dmo:060:15. Background: #1667.
 /// amalit-server#9906 slice C (hrn:node:hadronmemory.com:specs:cor:dmo:060:20; Xabat's condition 13): one row each time the owner makes the App key that
 /// reads their private memory: who, for which App, which key, when. Written in the transaction that creates the key, by the one door
 /// (`createAppKeyReadingPrivateMemory`); no API returns it.
@@ -11435,6 +11421,20 @@ model AppKeyPrivateReadAudit {
   @@map("app_key_private_read_audits")
 }
 
+/// A record that someone switched the public link of one asset on or off: who, when, and from what to what.
+/// The public link lets anyone who has the asset's link download it without signing in.
+///
+/// Relationships: none by foreign key. `assetId`, `memoryId` and `actorUserId` are plain values, so that the
+/// record outlives the asset, which is hard deleted after its retention period, and the user.
+///
+/// Behaviour:
+/// - Every successful call of the switch writes one row, in the same transaction that sets
+///   `Asset.publicLinkEnabled` (src/lib/asset/publicLink.ts), also when the value did not change: `enabled` is
+///   the new value and `previouslyEnabled` the old one.
+/// - Only whoever manages the asset's memory can make the switch.
+/// - The code only inserts rows. No trigger enforces that, and no API returns the rows.
+///
+/// Rule: hrn:node:hadronmemory.com:specs:cor:dmo:060:15. Background: #1667.
 model AssetPublicLinkAudit {
   id                String   @id @map("id")
   assetId           String   @map("asset_id")
