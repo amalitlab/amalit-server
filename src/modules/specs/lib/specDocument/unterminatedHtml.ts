@@ -3807,12 +3807,11 @@ function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: Reade
   itemContinuationFences = true;
   try {
     if (!hidden(t, 'commonmark') && !hidden(t, 'marked')) return t;
-    // #9804 and #10031 (cor:spc:030:02 (b), Victor's ruling: all three readers keep the anchor): where the one closer fails, the run is no closer in one reader
-    // and the appended run opens a fence there instead of closing one. marked closes a fence on a run a tab follows, or one the other fence character follows
-    // (`~~~` then a backtick), where CommonMark and markdown-it do not, or the reverse; the two readers then hold the fence open at the end, or close it, differently. Two lines
-    // hold all three: the run with a letter after it (no closer in CommonMark and markdown-it, which take it as text of the fence they hold open; an opener in marked,
-    // which holds none), then the run (the closer of whichever fence is open in each). Only for a body that loses the anchor as written, so a body that keeps it
-    // stays byte for byte, and only appended, so a second run finds every fence closed (the `settledOnly` walk above).
+    // #9804 and #10031 (cor:spc:030:02 (b), Victor's ruling: all three readers keep the anchor): where the one closer fails, the readers part on the run that closes the
+    // fence in the tail: CommonMark and markdown-it close it on a run a tab follows and marked does not; marked closes it on a run the other fence character follows (`~~~` then a
+    // backtick) and the other two do not. The appended run then opens a fence in one reader instead of closing one. Two lines hold all three: the run with a letter after it (no closer in
+    // CommonMark and markdown-it, which take it as text of a fence they hold open; an opener in marked, which holds none), then the run (the closer of whichever fence is open in each).
+    // Only for a body that loses the anchor as written, so a body that keeps it stays byte for byte, and only appended, so a second run finds every fence closed (the `settledOnly` walk above).
     if (!hidden(text, 'commonmark') && !hidden(text, 'marked')) return text;
     const run = open.ch.repeat(open.len);
     const two = `${text}${text.endsWith('\n') ? '' : '\n'}${run}x\n${run}`;
