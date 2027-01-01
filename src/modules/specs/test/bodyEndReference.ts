@@ -3197,7 +3197,8 @@ function closedPastItems(text: string): boolean {
 /** {@link closeFenceAtEnd} without its warning: the closed text (the text itself where nothing needs closing), or null where no closing lines work. */
 function closeOnce(text: string): string | null {
   const result = closeOnceMain(text);
-  if (result === UNANSWERED) return null; // #9922: no closer the walk can stand behind: the text stays as it is
+  // #9922: no closer the walk can stand behind: the text stays as it is. The bare-marker fallback below is not tried either: it would read the same line the walk could not (pinned by the rows in bareCrNeverThrows9922.test.ts, each unchanged).
+  if (result === UNANSWERED) return null;
   if (result === null || result === text) {
     const mine = closeFenceAfterBareMarker(text);
     return mine === null || mine === text ? result : mine;
@@ -3743,7 +3744,11 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
   if (container === true) {
     // #7453: asked only here, where the body would be left as it is, so no body that gets a closer today gets another one.
     const run = legacy ? null : topFenceOpenPastItems(text);
-    if (run === null) return legacy ? text : closeFenceAfterEndedItem(text, hidden);
+    if (run === null) {
+      if (legacy) return text;
+      const ended = closeFenceAfterEndedItem(text, hidden);
+      return ended === UNANSWERED ? null : ended; // #9922: the sentinel never leaves as text
+    }
     // Taken only where both walks then find the anchor live: marked can still hold a fence open here, and half a rescue is none.
     const t = `${text}${sep(run)}${run}`;
     if (!hidden(t, 'commonmark') && !hidden(t, 'marked')) return t;

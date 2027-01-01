@@ -15,7 +15,7 @@ const as = (): Context => ({ workerCredential: null, db, userId: admin.id, roles
 const M = resolvers.Mutation as unknown as Record<string, (p: null, a: Record<string, unknown>, c: Context) => Promise<unknown>>;
 const Q = resolvers.Query as unknown as Record<string, (p: null, a: Record<string, unknown>, c: Context) => Promise<{ markdown: string }>>;
 
-// Clark's row 1 and Bradley's body, each inside a spec-shaped body (the part the pass judges stands above the closing rule).
+// Two bodies that threw on main, each inside a spec-shaped body (the part the pass judges stands above the closing rule).
 const BODIES = ['- i\r ```\n  ~~~\n```', '- i\r```\n  ```\n```'];
 
 beforeEach(async () => {
@@ -36,11 +36,16 @@ describe.each(BODIES)('#9922 reach: a stored body %j', (shape) => {
     expect(/\r(?!\n)/.test(stored.content ?? '')).toBe(true);
   });
 
-  it('the document renders it and the spec lint answers', async () => {
+  it('the document shows the body as written, and the spec lint reports its end', async () => {
     await M.createNode(null, { input: { memoryRef: draft.id, loc: 'fx:992', name: 'Feature: Bare CR', content } }, as());
+    // A direct write only for the role: createNode has stored the body (the first test reads it back), and a spec role needs an author task the API would ask for here.
     await db.node.updateMany({ where: { memoryId: draft.id, loc: 'fx:992' }, data: { role: 'spec', nodeType: 'info' } });
     const doc = await Q.specDocument(null, { memoryRef: draft.id, loc: 'fx:992' }, as());
-    expect(doc.markdown).toContain('Bare CR');
-    expect(() => lintSpec({ loc: 'fx:992', name: 'Feature: Bare CR', role: 'spec', content })).not.toThrow();
+    // The pass could close nothing it can stand behind, so the body is shown as authored, bare CR included, and the part after it is still there.
+    expect(doc.markdown).toContain(shape);
+    expect(doc.markdown).toContain('Where This Came From');
+    // The lint runs the same pass and reports the body's end (a Rule part is the role whose body end it judges).
+    const findings = lintSpec({ loc: 'fx:992:01', name: 'Rule: Bare CR', role: 'spec.rule', content });
+    expect(findings.map((f) => f.rule)).toContain('BODY_END_UNTERMINATED');
   });
 });
