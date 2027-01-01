@@ -147,10 +147,24 @@ describe('#9916 item 2: a paragraph holding an indented line, then a `-` line', 
     ['BLIND F1: a tag indented three, a tilde fence', 'p\n    c\n-\n   </x>\n~~~', '~~~'],
     ['BLIND F1: a tab-indented paragraph line', 'p\n\tc\n-\n  </x>\n```x', '```'],
     ['BLIND F1: a text line in the item, then tag lines', 'p\n\tc\n-\n    c\n</x>\n  </x>\np\n```x', '```'],
+    ['LOCAL delta: a `</presto>` line after ` --`, `c`, `=` under an indented tag line', 'p\n    </x>\n --\nc\n=\n</presto>\n```', '```'],
   ])('main\'s closer kept, marked needs it: %s', (_name, body, closer) => {
     expect(losers(body)).toEqual(['marked']);
     const out = neutraliseBodyEnd(body, quiet);
     expect(out).toBe(`${body}\n${closer}`);
+    expect(losers(out)).toEqual([]);
+    expect(referencePass(body, quiet)).toBe(out);
+  });
+
+  // The LOCAL delta's corpus (PR #9965 at b4d350b9): the first pass escapes the unterminated `<script>` / `<pre>`, and the closers read its output. On main the
+  // closer is written and every reader keeps the anchor; at b4d350b9 none was, and marked lost it. A `</presto>` line after the marked walk's `-` line, and a `=`
+  // under a paragraph holding an indented line after the bare `-` (an underline to CommonMark, text to marked: #9701).
+  it.each<[string, string, string]>([
+    ['a `</presto>` line after ` --` under an escaped `<script>`', '    -\n    c\n<script>\n --\n</presto>\nc\n```x', '    -\n    c\n&lt;script>\n --\n</presto>\nc\n```x\n```'],
+    ['a `=` under an indented line after the bare `-`', '<pre>\n-\n===\n    -\n=\n  </x>\n  c\n```', '&lt;pre>\n-\n===\n    -\n=\n  </x>\n  c\n```\n```'],
+  ])('main\'s closer kept after the escape, marked needs it: %s', (_name, body, expected) => {
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out).toBe(expected);
     expect(losers(out)).toEqual([]);
     expect(referencePass(body, quiet)).toBe(out);
   });
