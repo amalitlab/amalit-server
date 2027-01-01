@@ -55,7 +55,7 @@ describe('#8936 deleting sends nothing to the registry', () => {
     const ana = await linked('s11-ana');
     const sent: Array<{ to: string; servers?: unknown }> = [];
     await adminDelete(ana.id);
-    await processUserDeletionNotices(db, { configured: () => true, send: async (to, _act, scope) => { sent.push({ to, servers: scope }); } });
+    await processUserDeletionNotices(db, { configured: () => true, send: async (to, _act, notice) => { sent.push({ to, servers: notice?.linkedServersCiphertext ? JSON.parse(decryptToken(notice.linkedServersCiphertext)) : undefined }); } });
     expect(sent).toHaveLength(1);
     expect(fake.calls().slice(callsBefore)).toEqual([]);
     expect(await db.principal.findUniqueOrThrow({ where: { id: ana.principalId } })).toMatchObject({ name: 's11-ana', status: 'released' });
@@ -68,7 +68,7 @@ describe('#8936 the mail after an administrator deletes the account', () => {
     await linkTarget(ana.id, 'gone-server');
     const sent: Array<LinkedServer[] | undefined> = [];
     await adminDelete(ana.id);
-    await processUserDeletionNotices(db, { configured: () => true, send: async (_to, _act, scope) => { sent.push(scope?.linkedServers); } });
+    await processUserDeletionNotices(db, { configured: () => true, send: async (_to, _act, notice) => { sent.push(notice?.linkedServersCiphertext ? JSON.parse(decryptToken(notice.linkedServersCiphertext)) : undefined); } });
     expect(sent).toEqual([[
       { id: 'b', url: 'https://b.example.test' }, { id: 'c', url: 'https://c.example.test' }, { id: 'gone-server', url: null },
     ]]);
