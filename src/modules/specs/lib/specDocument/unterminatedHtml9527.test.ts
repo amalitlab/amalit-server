@@ -40,7 +40,10 @@ describe('#9527: a trailer of the other fence character under a heading (#9682: 
     '# h\n````  \n `````~\n- i\n  ```\n  ~~~',
     '---\n````  \n `````~\n- i\n  ```\n  ~~~',
   ])('%j gets `Gx`, then `G`: all three readers keep the anchor', (body) => {
-    expect(neutraliseBodyEnd(body)).toBe(`${body}\n\`\`\`\`x\n\`\`\`\``);
+    const out = neutraliseBodyEnd(body);
+    expect(out).toBe(`${body}\n\`\`\`\`x\n\`\`\`\``);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out)).toBe(out);
   });
 });
 
