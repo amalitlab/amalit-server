@@ -14,6 +14,12 @@ const TELL_ADMIN: ReadonlySet<string> = new Set([
 ]);
 const ADMIN_LINE_EVERY_MS = 60_000;
 
+/**
+ * The registry refused a reserve for the day's claim limit (amalit-server#8930). It is a `RegistryUnavailable` to every caller that does not ask
+ * (a sign-up fails as it always did); the backfill asks, to stop cleanly and say that the registry's operator must raise the limit.
+ */
+export class ClaimLimitReached extends RegistryUnavailable {}
+
 /** The signal of the call being made (amalit-server#9393): the client has no per-call signal, so the one `fetch` it is given reads it from here. */
 const callSignal = new AsyncLocalStorage<AbortSignal>();
 
@@ -73,6 +79,6 @@ export async function callRegistry<T>(fn: (registry: RegistryClient) => Promise<
     } else if (!UNAVAILABLE.has(error.code)) {
       throw error;
     }
-    throw new RegistryUnavailable();
+    throw error.code === 'CLAIM_LIMIT_REACHED' ? new ClaimLimitReached() : new RegistryUnavailable();
   }
 }

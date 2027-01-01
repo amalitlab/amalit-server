@@ -48,7 +48,7 @@ export interface ChatbotValueTurn {
   keptMemoryId: string | null;
   /** The task the chat belongs to. Always null until #6854 adds the Channel's task link. */
   taskId: string | null;
-  /** The person whose turn this is, null when there is none (a visitor; an App-key turn until A5). */
+  /** The person whose turn this is, null when there is none (a visitor). In an App key's turn, the person it was admitted for (A5). */
   personId: string | null;
   /** Whether `personId` is the only person in the chat (the turn decides who counts). */
   personAlone: boolean;

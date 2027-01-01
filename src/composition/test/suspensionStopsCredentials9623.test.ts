@@ -6,6 +6,10 @@
  * next request on, an open MCP connection included; nothing is ended or revoked, so the same credential works again
  * when the suspension is lifted. The real app over HTTP; the suspension and its lift arrive as in service, through
  * `applyChanges` (the path the push and the pull both end in) or the push route itself.
+ *
+ * amalit-server#9738 (Suspend on this server): the same doors refuse a person this server's administrator suspended. Each
+ * door's block runs once per mark: `registry` (the feed's change) and `local` (the column `users.local_suspended_at`, which
+ * the act `setUserSuspendedHere` sets; set here directly, since the act has its own tests in suspendUserHere9738).
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
@@ -127,6 +131,7 @@ async function seed(): Promise<World> {
 }
 
 beforeEach(async () => {
+  mark = 'registry';
   fake = await joinFake(); // empties the database first
   vi.stubEnv('REGISTRY_SUSPENSION_POLICY', 'block');
   vi.stubEnv('WORKER_SESSION_CREDENTIAL_ENABLED', 'true');
@@ -136,8 +141,17 @@ beforeEach(async () => {
 });
 afterEach(() => { leaveFake(); });
 
-const suspend = (id: string) => applyChanges(db, [{ seq: 1, id, change: 'suspended' }]);
-const lift = (id: string) => applyChanges(db, [{ seq: 2, id, change: 'lifted' }]);
+/** #9738: which suspension the door blocks apply; `registry` unless a block runs per mark. */
+type Mark = 'registry' | 'local';
+const MARKS: Mark[] = ['registry', 'local'];
+let mark: Mark = 'registry';
+/** The blocks name a person by their registry identity; the local mark is on the account that identity has here. */
+const setLocal = async (identityId: string, at: Date | null) => {
+  const { count } = await db.user.updateMany({ where: { identityId }, data: { localSuspendedAt: at } });
+  expect(count).toBe(1);
+};
+const suspend = (id: string) => (mark === 'local' ? setLocal(id, new Date()) : applyChanges(db, [{ seq: 1, id, change: 'suspended' }]));
+const lift = (id: string) => (mark === 'local' ? setLocal(id, null) : applyChanges(db, [{ seq: 2, id, change: 'lifted' }]));
 
 // ── the three surfaces ────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -200,7 +214,8 @@ const ROWS: Array<[string, () => string, () => string]> = [
   ["an admin acting as someone else (the admin's suspension)", () => w.impByAdmin, () => ADMIN],
 ];
 
-describe('#9623: each credential of a suspended person is refused on /graphql, /mcp and an HTTP route, and works again after the lift', () => {
+describe.each(MARKS)('#9623 (%s mark): each credential of a suspended person is refused on /graphql, /mcp and an HTTP route, and works again after the lift', (m) => {
+  beforeEach(() => { mark = m; });
   it.each(ROWS)('%s', async (_name, cred, whose) => {
     const isImp = cred() === w.impByAdmin;
     // Before: it works (an impersonation token is not accepted on /mcp at all, whoever is suspended).
@@ -234,7 +249,8 @@ describe('#9623: each credential of a suspended person is refused on /graphql, /
 
 // ── 2. from the next request on, an open MCP connection too ──────────────────────────────────────────────────────
 
-describe('#9623: an MCP connection that is open when the suspension arrives', () => {
+describe.each(MARKS)('#9623 (%s mark): an MCP connection that is open when the suspension arrives', (m) => {
+  beforeEach(() => { mark = m; });
   it.each([['an API key', () => w.userKey], ["a worker session's credential", () => w.wsc], ["a person-owned App's key", () => w.personAppKey]] as const)(
     '%s: its next request is refused, and the same connection is served again after the lift', async (_n, cred) => {
       const opened = await mcpRaw(cred(), initialize());
@@ -287,7 +303,8 @@ describe('#9623: what a suspension of Sue leaves working', () => {
 
 // ── 4. only a valid credential learns of the suspension ─────────────────────────────────────────────────────────
 
-describe('#9623: a credential that would be refused anyway is answered as today', () => {
+describe.each(MARKS)('#9623 (%s mark): a credential that would be refused anyway is answered as today', (m) => {
+  beforeEach(() => { mark = m; });
   const unknownKey = () => USER_API_KEY_PREFIX + randomBytes(32).toString('hex');
 
   it('a revoked key, an ended sign-in and a wrong key of a suspended person get the answer an unknown key gets', async () => {
@@ -314,7 +331,8 @@ async function oauthClient(): Promise<void> {
 const verifier = 'v'.repeat(50);
 const challenge = createHash('sha256').update(verifier).digest('base64url');
 
-describe('#9623: the routes that read the sign-in cookie or token themselves', () => {
+describe.each(MARKS)('#9623 (%s mark): the routes that read the sign-in cookie or token themselves', (m) => {
+  beforeEach(() => { mark = m; });
   it('GET /auth/me: 403 ACCOUNT_SUSPENDED, then the profile again after the lift', async () => {
     const me = () => fetch(`${base}/auth/me`, { headers: { authorization: `Bearer ${w.jwt}` } });
     expect((await me()).status).toBe(200);

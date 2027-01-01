@@ -345,6 +345,39 @@ describe('#6332 A4 a memory encrypted later leaves no value readable (acceptance
     expect(isAuthenticatedDataEnvelope(rows[0].value, parseDataKey(dataKey))).toBe(true);
   });
 
+  // #6332 A5 (SECURITY F1 at 8f9ea511 on #9777): a tie keeps the row already kept with the memory, so a write that cannot
+  // be ordered never moves a value out of the place the memory keeps. The settling line names the memory and the count, and
+  // nothing else (SECURITY F2): never the place, the key or a value.
+  it('a forged pair written at the same instant keeps the row already kept with the memory; the line says only the memory and the count', async () => {
+    const { log } = await import('../../../../shared/lib/log/index.js');
+    const { vi } = await import('vitest');
+    const kept = await value({ scope: 'CHANNEL', channelId: chat, memoryId: mine.id, key: 'tied' });
+    const scratch = await value({ scope: 'CHANNEL', channelId: chat, key: 'tied' });
+    await db.$executeRaw`UPDATE chatbot_values SET updated_at = TIMESTAMP '2026-12-01 10:00:00' WHERE id IN (${kept}, ${scratch})`;
+    const warned = vi.spyOn(log, 'warn');
+    try {
+      await encryptWithSecret(null, { memoryRef: mine.urn, dataKey: generateDataKey().raw.toString('base64') }, ctx(admin));
+      expect((await db.chatbotValue.findMany({ where: { key: 'tied' } })).map((r) => [r.id, r.memoryId])).toEqual([[kept, mine.id]]);
+      const lines = warned.mock.calls.filter(([fields]) => (fields as { event?: string })?.event === 'chatbot_values.seal_twins_settled');
+      expect(lines.map(([fields]) => fields)).toEqual([{ event: 'chatbot_values.seal_twins_settled', memoryId: mine.id, settled: 1 }]);
+    } finally {
+      warned.mockRestore();
+    }
+  });
+
+  // #6332 A5 (SECURITY F3 at 8f9ea511 on #9777): two items of one list are two places, told apart by their item key. A
+  // kept item and a scratch item of the same list are no pair: both stay, and the scratch one becomes kept with the memory.
+  it('two items of one list, one kept and one not, are both kept and sealed', async () => {
+    const item = async (itemKey: string, memoryId: string | null) => (await db.chatbotValue.create({ data: {
+      appId: app, scope: 'CHANNEL', channelId: chat, memoryId, shared: null, key: 'goals', itemKey, shape: 'LIST_ITEM', value: { v: itemKey }, writtenByKind: 'AGENT',
+    } })).id;
+    const first = await item('first', mine.id);
+    const second = await item('second', null);
+    await encryptWithSecret(null, { memoryRef: mine.urn, dataKey: generateDataKey().raw.toString('base64') }, ctx(admin));
+    const rows = await db.chatbotValue.findMany({ where: { key: 'goals' }, orderBy: { itemKey: 'asc' } });
+    expect(rows.map((r) => [r.id, r.itemKey, r.memoryId, r.isEncrypted])).toEqual([[first, 'first', mine.id, true], [second, 'second', mine.id, true]]);
+  });
+
   // BLIND N2 on #9777: the turn's write door seals as the rows pass does, so a JSON null written after the flip is an
   // envelope too and no later pass holds it back.
   it("the turn's write door seals every shape as the rows pass does, a JSON null included", async () => {
@@ -365,17 +398,21 @@ describe('#6332 A4 a memory encrypted later leaves no value readable (acceptance
   it('a row marked sealed that does not open under the key: ENCRYPTION_INCOMPLETE, with no key, value or row id', async () => {
     const { log } = await import('../../../../shared/lib/log/index.js');
     const { vi } = await import('vitest');
-    const warned = vi.spyOn(log, 'warn');
     const bad = await db.chatbotValue.create({ data: {
       appId: app, scope: 'APP', memoryId: mine.id, userId: admin, shared: false, key: 'forged', value: { __enc: 'not-a-ciphertext' }, isEncrypted: true, writtenByKind: 'AGENT',
     } });
-    const err: any = await encryptWithSecret(null, { memoryRef: mine.urn, dataKey: generateDataKey().raw.toString('base64') }, ctx(admin)).then(() => null, (e) => e);
-    expect(err?.extensions?.code).toBe('ENCRYPTION_INCOMPLETE');
-    const said = JSON.stringify({ message: err.message, extensions: err.extensions });
-    for (const secret of [bad.id, 'forged', 'not-a-ciphertext', 'user-x']) expect(said).not.toContain(secret);
-    // Security P3 3 on #9777: the operator's line names the memory and the count, and nothing else.
-    const line = warned.mock.calls.find(([fields]) => (fields as { event?: string })?.event === 'chatbot_values.seal_held_back');
-    expect(line?.[0]).toEqual({ event: 'chatbot_values.seal_held_back', memoryId: mine.id, heldBack: 1 });
-    warned.mockRestore();
+    // BLIND M4 on #9777: restored whatever an assertion throws, so the spy never reaches a later test.
+    const warned = vi.spyOn(log, 'warn');
+    try {
+      const err: any = await encryptWithSecret(null, { memoryRef: mine.urn, dataKey: generateDataKey().raw.toString('base64') }, ctx(admin)).then(() => null, (e) => e);
+      expect(err?.extensions?.code).toBe('ENCRYPTION_INCOMPLETE');
+      const said = JSON.stringify({ message: err.message, extensions: err.extensions });
+      for (const secret of [bad.id, 'forged', 'not-a-ciphertext', 'user-x']) expect(said).not.toContain(secret);
+      // Security P3 3 on #9777: the operator's line names the memory and the count, and nothing else.
+      const line = warned.mock.calls.find(([fields]) => (fields as { event?: string })?.event === 'chatbot_values.seal_held_back');
+      expect(line?.[0]).toEqual({ event: 'chatbot_values.seal_held_back', memoryId: mine.id, heldBack: 1 });
+    } finally {
+      warned.mockRestore();
+    }
   });
 });

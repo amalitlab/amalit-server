@@ -88,13 +88,15 @@ async function opsOf(bearer: string): Promise<number> {
 const MAIN = { jwt: 2, userKey: 2, workerCredential: 13, impersonation: 5, orgAppKey: 2, personAppKey: 2 };
 
 describe('#9623: what the suspension check costs per request', () => {
-  it('nobody suspended: every kind as on main, but a person-owned App key, which reads its owner (+1)', async () => {
+  // amalit-server#9738: the person-owned App key reads its owner's marks in the key's own query (a join), so it no longer
+  // costs one more than on main.
+  it('nobody suspended: every kind as on main, a person-owned App key too', async () => {
     const got: Record<string, number> = {};
     for (const [kind, bearer] of Object.entries(creds)) got[kind] = await opsOf(bearer);
-    expect(got).toEqual({ ...MAIN, personAppKey: MAIN.personAppKey + 1 });
+    expect(got).toEqual(MAIN);
   });
 
-  it('with the policy `ignore`, not even that', async () => {
+  it('with the policy `ignore`, the same', async () => {
     vi.stubEnv('REGISTRY_SUSPENSION_POLICY', 'ignore');
     expect(await opsOf(creds.personAppKey!)).toBe(MAIN.personAppKey);
   });
@@ -106,7 +108,7 @@ describe('#9623: what the suspension check costs per request', () => {
     const got: Record<string, number> = {};
     for (const [kind, bearer] of Object.entries(creds)) got[kind] = await opsOf(bearer);
     // Refused before the stamp: Sue's key and her App's key are not stamped (her App's key reads its owner instead).
-    expect(got).toEqual({ ...MAIN, userKey: MAIN.userKey - 1, personAppKey: MAIN.personAppKey });
+    expect(got).toEqual({ ...MAIN, userKey: MAIN.userKey - 1, personAppKey: MAIN.personAppKey - 1 });
     expect(await db.userApiKey.count({ where: { lastUsedAt: { not: null } } })).toBe(0);
     // The organization's App key is not Sue's: it was used, and stamped.
     expect(await db.appKey.count({ where: { lastUsedAt: { not: null } } })).toBe(1);

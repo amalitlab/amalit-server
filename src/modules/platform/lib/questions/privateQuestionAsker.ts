@@ -6,12 +6,13 @@
  * branch of the general memory read check (`canReadMemory`, `isMemoryReadableCached`, `getAccessibleMemoryIds`), which still say
  * no to the asker: search, node lists, the graph, exports, feeds and every other surface keep answering from those.
  *
- * Who the asker is (#9642, proposed details as ruled): the worker that asked, in any of its sessions, and the person it works for
- * now (its holder); a person who asked directly is the asker themselves. Never an App key, a run, an Agent session or a support
+ * Who the asker is (#9642, proposed details as ruled; #9739 part 3): the worker that asked, in any of its sessions, while it works for the
+ * person it worked for when it asked, and that person, whoever holds the worker now; a person who asked directly is the asker themselves. Never an App key, a run, an Agent session or a support
  * session (impersonation). Every condition is read live on each call, never kept (Xabat's condition 4):
  * - the question: a live node of the question role whose stored payload names the asker;
  * - its memory: a live, unencrypted `personal` App member holding of a live user, in an App;
- * - the worker (when one asked): not retired, held by the caller, and, in a worker session, that very worker;
+ * - the worker (when one asked): not retired; the holder it had at ask time (a stored row) is the caller; and, in a worker session, that very
+ *   worker, and only while its current holder is that same person;
  * - the person: a live member of the memory's live App, and so is the member whose memory it is;
  * - the session: never one bound to another App (#9074, as for a person's own memory).
  */
@@ -60,10 +61,19 @@ export async function mayReadPrivateQuestion(ctx: Caller, nodeId: string): Promi
 
   const identities = await identitiesOf(ctx.db, ctx.userId);
   if (asked.workerId) {
-    // The worker that asked, in any of its sessions, or the person it works for acting as themselves: never another worker.
+    // #9739 part 3 (cor:dmo:140:05, QASN = b): a worker's private question is read by the person the worker worked for when it asked (whoever
+    // holds the worker now, acting as themselves) and by the worker only while its current holder is still that person. A new holder, and the
+    // worker under the new holder, read only what is asked from then on. The holder at ask time is the side table's row, written in the ask's
+    // own transaction; no row (a question asked before it existed, or by a worker with no holder) is closed to every holder: never back-filled.
+    // Never another worker.
     if (sessionWorker != null && sessionWorker !== asked.workerId) return false;
-    const worker = await ctx.db.worker.findUnique({ where: { id: asked.workerId }, select: { retiredAt: true, heldByUserId: true } });
-    if (!worker || worker.retiredAt || !worker.heldByUserId || !identities.has(worker.heldByUserId)) return false;
+    const [worker, stored] = await Promise.all([
+      ctx.db.worker.findUnique({ where: { id: asked.workerId }, select: { retiredAt: true, heldByUserId: true } }),
+      ctx.db.privateQuestionHolder.findUnique({ where: { nodeId }, select: { holderUserId: true } }),
+    ]);
+    if (!worker || worker.retiredAt || !stored || !identities.has(stored.holderUserId)) return false;
+    // The worker, in any of its sessions, reads it only while it still works for that person.
+    if (sessionWorker != null && (!worker.heldByUserId || !identities.has(worker.heldByUserId))) return false;
   } else {
     // A person who asked directly: themselves, never one of their workers.
     if (sessionWorker != null || !asked.userId || !identities.has(asked.userId)) return false;

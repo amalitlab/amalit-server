@@ -54,6 +54,45 @@ server does with an identity the registry suspended (see "Suspensions" below).
    key. The push address is this server's own address plus `/fed/push` (for example `https://api.example.org/fed/push`).
 3. Amalit adds and approves the server by hand. Then set the three variables and restart.
 
+## Joining with existing accounts
+
+A server that already has users and organizations brings their names into the registry once, with three scripts (amalit-server#8930, S6). The order
+matters; each step only runs after the one before it:
+
+1. **Amalit imports the retired names of hadronmemory.com** (registry R11) and approves **this** server alone. Only then is any other server approved.
+   (The operator of the first server exports its `principals` rows with `status = 'released'`, one name per line. A later server's released names are **not**
+   imported into the registry: the plan does not do it, so a name this server released before it joined may be free there.)
+2. **Preflight**: `pnpm admin:registry-preflight [--json]`. `names/check` is a signed route for a *joined* server, so the preflight can run only once Amalit has
+   approved the server; a name is therefore changed **before it is registered** (before the backfill claims anything, and before Amalit lists the server or approves
+   another), not before the server joins. It is read-only on both sides (it asks the registry only `names/check`, at most 20 calls a minute and 100 names a
+   call), prints the names to your terminal and writes them to no log. It lists every active principal, and every live user and organization with no principal
+   row yet, whose name the registry holds (`active`), has retired or reserved (`taken`) or refuses (`invalid`), and every name that starts with `tmp-` (the
+   registry refuses all of them); it counts what is still to claim, how many already have a receipt and **the claim limit to ask Amalit for** (the names to
+   claim and a tenth more). Users whose stored handle is not URN-legal are noted: they get a generated handle. Exit code 1 when a name would be refused.
+3. **Fix each refused name locally**: `pnpm admin:registry-rename-root --principal <id> [--to <name>]`, or `--user <id>` / `--org <id>` for an account the
+   preflight lists with no principal row. It renames the owner's root **locally only** (it reserves, confirms and reports nothing) to `--to` or to a generated
+   name, and the person is told their new handle by email (an organization's owners with an address; with no address nothing is sent). This is the one
+   exception to "an administrator does not change someone's handle" (QJV, QAMM = operator, 2026-12-29), and it covers **only a name the preflight lists**: the
+   script checks the current name again, the way the preflight does, and refuses a name that is not refused. It is refused once the principal has a receipt (then
+   it is a normal rename, S4). Run the preflight again until it exits 0.
+4. **Ask Amalit for the claim limit** the preflight printed (the registry's operator raises the daily limit for a migration; the default is 1,000).
+5. **Backfill**: `pnpm admin:registry-backfill [--limit <n>] [--dry-run]`. Run it at a quiet hour: **every claim holds a transaction open across one HTTP call**,
+   one at a time (nothing is parallel), at most 100 claims a minute. It refuses on an island and while the preflight still lists a refusal (there is no `--force`).
+   It gives each live user and each live organization with no principal row one and claims it in the same step; it claims every other active principal that has
+   no receipt and no open claim; an open claim is only reported. App users are claimed as they are. `released` and `reserved` principals are not claimed.
+   **The order is random**: each run shuffles everything still to claim, because the registry sees the order of the claims and must never learn when a name was
+   taken (the identity id an account gets is new and random too). It stops cleanly with the number left when the registry's day claim limit is reached (ask the
+   operator to raise it, or run it again tomorrow) and when the registry cannot be reached; it skips a name taken since the preflight and lists it at the end.
+   Exit codes: 0 done or stopped at `--limit`; 1 a name was skipped; 2 refused, or stopped at the registry's limit or because it is down. `--dry-run` calls nothing.
+6. **It can stop and resume, and a second run claims nothing twice.** Run it again until it says nothing is left; then every active principal has a receipt and
+   no live user or organization lacks a principal row (temporary handles aside: S5 is deferred, so there are none).
+
+An account deleted after the server joined and before its name was claimed is not claimed: its principal is `released` by the deletion, it has no receipt, and
+its name goes back to nobody (QAIV).
+
+**What works meanwhile.** Between switching registry mode on and the end of the backfill, an existing account without a receipt works locally and gets no link
+and no rename (S4 refuses it with `REGISTRY_CLAIM_OPEN`); new sign-ups claim as usual.
+
 ## Changing the key
 
 A change retires the old key. Only the registry's operator revokes a key.
@@ -166,3 +205,42 @@ servers a person uses. The server records the target in `registry_link_targets` 
 - **The link is a bearer credential.** It is returned in the response only (`Cache-Control: no-store`, which Apollo sets; pinned in `accountLink.test.ts` on a real Apollo response, with the log check), travels in
   the URL fragment, is not stored and is not written to a log, a table or an analytics event. A response logger or an error envelope
   must never record it (`internal-error-envelope-1789.md`).
+
+## Accepting a link
+
+The other half of "Use another server": a person arrives here with `https://<this server>/auth/link#<token>` (amalit-server#8932, S8a,
+the first of three parts; S8b takes the proof and creates the account, S8c the email proof). This part shows the page, checks the link
+and asks the person to confirm. It creates no account and tells the registry nothing about one (D-2026-12-25-003).
+
+- `GET /auth/link`: one page, the same for every request (`Cache-Control: no-store`, `Referrer-Policy: no-referrer`, a content-security
+  policy with a same-origin script, `/auth/link/link.js`). The script reads the token from the fragment, removes the fragment from the
+  address at once (`history.replaceState`, before any request), keeps the token in this tab's `sessionStorage` for the provider round
+  trip of S8b, and posts it to the start route. On an island the page says this server does not accept account links.
+- `POST /auth/link/start` `{ "link" }` (`lib/acceptLinkStart.ts`), in this order: (1) an island refuses; (2) the token's shape is read
+  without trusting it (the package's schemas; a receipt of kind `org` ends here); (3) the feed cursor, which the feed loop's boot pass has
+  normally set already; (4) the link's id is stored as **pending** in `registry_pending_links`, before anything is fetched, so that a
+  suspension the registry pushes meanwhile flags it; (5) the directory is **fetched for this link**: the background copy is never used,
+  whatever its age; (6) `verifyLink`, the package's eight checks, records the id as used (check 2) and asks the registry's **prefix query**
+  (check 7) with at most `prefix_length` characters of the id; (7) a failed check removes the pending row and logs one line,
+  `fed.link.refused`, with the check number and the issuer's id; (8) this server's own names: a name held here by another account
+  refuses (`LINK_HANDLE_TAKEN_HERE`, and an error line `fed.link.handle_taken_here` with the issuer, never the handle). A `released` name
+  lets the person through only when its release reason is `deletion`. A rename's release refuses with its own line,
+  `fed.link.handle_released_by_rename`. A release with no reason or a `displacement` refuses with `fed.link.handle_released_here`.
+- Answers: 200 `{ ceremony, handle, issuer: { id, url }, proof, expiresAt }`; 400 `{ "error": { "code": "LINK_REFUSED" } }` (one code
+  for every check: the person never learns which failed) or `LINK_HANDLE_TAKEN_HERE`; 503 `REGISTRY_UNAVAILABLE` (the directory fetch, the
+  info read or the prefix query failed). Ten starts in 15 minutes per client address (429 `RATE_LIMITED`).
+- `POST /auth/link/cancel` `{ "link", "ceremony" }`: removes the pending row when both hashes match; 204 always.
+- **What the registry hears**: the directory fetch and one prefix query (and `GET /v1/info` once, if `prefix_length` is empty): never a
+  name and never a whole id. A link that fails checks 1 to 6 sends only the directory fetch.
+- **What is kept**: the pending row holds the SHA-256 of the token and of the browser's ceremony secret, never either one; it ends at the
+  link's `exp` or 300 seconds after the start, whichever is first, and the sweep removes it. A refused or abandoned link leaves only its
+  used id (`registry_used_link_ids`) until `exp`, if it got as far as check 2. The id is recorded as used only by check 2, so a link
+  refused at its shape, by a failed directory fetch, at check 1, or in check 2 before the id is recorded (its audience and times), is
+  not used up. The page forgets the link on any refusal and asks for a new one either way.
+- **A stale `prefix_length`.** When the registry answers `PREFIX_TOO_LONG` (this server's stored length is longer than the registry's
+  now), the start reads `GET /v1/info` again, stores the length and asks once more; only if that fails too is the link
+  `REGISTRY_UNAVAILABLE`.
+- **Refused before the checks.** A token whose shape does not parse, or whose id is already pending or used, logs
+  `fed.link.refused_early` with `reason` (`shape` or `seen`; for `seen`, the issuer's id), and no check number.
+- **The receipt's issuer** must equal `REGISTRY_URL` exactly (check 3). A deployment whose `REGISTRY_URL` differs from the registry's own
+  `REGISTRY_PUBLIC_URL` refuses every link at check 3, and the `fed.link.refused` line says so.

@@ -13,7 +13,8 @@ import { db } from '../shared/integrations/db/client.js';
 import { cleanDb } from '../shared/test/helpers.js';
 import { generateId } from '../shared/lib/id.js';
 import { RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../shared/test/rateWindow.js';
-import { startRateMemoryCounting } from '../modules/auth/lib/rateLimit/index.js';
+import { rateMemoryStore, startRateMemoryCounting } from '../modules/auth/lib/rateLimit/index.js';
+import { readRateMemorySettings } from '../modules/auth/lib/rateLimit/memoryCounts.js';
 import { signJwt } from '../modules/auth/auth/jwt.js';
 import { createServer } from './server.js';
 import { resolvers } from './api/graphql/schema/resolvers.js';
@@ -82,9 +83,10 @@ afterEach(async () => {
   await new Promise<void>((r) => (server ? server.close(() => r()) : r()));
 });
 
-async function post(query: string, signedIn = true) {
+/** `signedIn`: the test's user (true), no sign-in (false), or another user's token. */
+async function post(query: string, signedIn: boolean | string = true) {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (signedIn) headers.Authorization = `Bearer ${token}`;
+  if (signedIn) headers.Authorization = `Bearer ${signedIn === true ? token : signedIn}`;
   const r = await fetch(`${base}/graphql`, { method: 'POST', headers, body: JSON.stringify({ query }) });
   return (await r.json()) as { data?: Record<string, unknown> | null; errors?: Array<{ message: string; extensions?: Record<string, unknown> }> };
 }
@@ -99,6 +101,44 @@ async function tool(name: string, args: Record<string, unknown>) {
 async function used(bucketClass = COUNTED, dimension = 'principal'): Promise<number> {
   const rows = await db.rateLimitBucket.findMany({ where: { fieldClass: bucketClass, dimension } });
   return rows.reduce((m, r) => Math.max(m, Number(r.used)), 0);
+}
+
+/** Memory counting whose interval (the longest allowed) does not come round during a test: only `flushNow` reads and writes. */
+const onlyFlushNow = () => ({ ...readRateMemorySettings(), intervalMs: 60_000 });
+const lostConnection = () => Object.assign(new Error('connection lost'), { code: 'P1001' });
+/**
+ * Breaks one statement inside every transaction on `db` (the limiter's admissions): `where` is `<model>.<method>` of a rate-limit
+ * model, or 'subject lock' (the per-subject advisory lock, not the config fence). The statement rejects as a lost connection, which
+ * the limiter reads as the store being unavailable. `reached` counts how often it was called.
+ */
+function breakRateStore(where: string): { reached: () => number } {
+  const real = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
+  let reached = 0;
+  const fail = () => { reached += 1; return Promise.reject(lostConnection()); };
+  vi.spyOn(db, '$transaction').mockImplementation(((first: unknown, ...rest: unknown[]) => {
+    if (typeof first !== 'function') return real(first, ...rest);
+    return real((tx: object) => first(new Proxy(tx, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop) as unknown;
+        if (prop === '$executeRaw' && typeof value === 'function') {
+          return (sql: TemplateStringsArray, ...values: unknown[]) =>
+            where === 'subject lock' && sql.join('?') === 'SELECT pg_advisory_xact_lock(?::bigint)' ? fail() : value.call(target, sql, ...values);
+        }
+        if (typeof value === 'function') return value.bind(target);
+        if (typeof prop === 'string' && where.startsWith(`${prop}.`) && value && typeof value === 'object') {
+          return new Proxy(value, {
+            get(model, method) {
+              const m = Reflect.get(model, method) as unknown;
+              if (where === `${prop}.${String(method)}`) return fail;
+              return typeof m === 'function' ? m.bind(model) : m;
+            },
+          });
+        }
+        return value;
+      },
+    })), ...rest);
+  }) as never);
+  return { reached: () => reached };
 }
 
 describe('#9615 the table (acceptances 1 and 2)', () => {
@@ -158,7 +198,14 @@ describe('#9615 over the real entrances', () => {
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('a call made on a timer adds nothing', async () => {
-    await post('{ dueWakes(hostRef:"missing") { __typename } }');
+    const org = await db.organization.create({ data: { name: 't9934', urn: 't9934' } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'ADMIN' } });
+    const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'T', urn: 't9934:t' } });
+    await db.appMember.create({ data: { appId: app.id, userId, role: 'ADMIN' } });
+    const out = await post(`{ dueWakes(appRef:"${app.id}") { __typename } }`);
+    // amalit-server#9934 (F2): it answered, so a query that fails validation (and never runs) cannot pass for 'wrote no row'.
+    expect(out.errors).toBeUndefined();
+    expect(out.data).toHaveProperty('dueWakes');
     expect(await db.rateLimitBucket.count()).toBe(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
@@ -180,22 +227,109 @@ describe('#9615 count-only (acceptances 4 and 5)', () => {
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('a call is served when the limit store cannot be read', async () => {
-    const real = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
-    let failed = 0;
-    const fail = () => { failed += 1; return Promise.reject(Object.assign(new Error('connection lost'), { code: 'P1001' })); };
-    vi.spyOn(db, '$transaction').mockImplementation(((first: unknown, ...rest: unknown[]) => {
-      if (typeof first !== 'function') return real(first, ...rest);
-      return real((tx: object) => first(new Proxy(tx, {
-        get(target, prop) {
-          if (prop === 'rateLimitPolicy') return { findUnique: fail };
-          const value = Reflect.get(target, prop) as unknown;
-          return typeof value === 'function' ? value.bind(target) : value;
-        },
-      })), ...rest);
-    }) as never);
+    const broken = breakRateStore('rateLimitPolicy.findUnique');
+    const observed = vi.spyOn(console, 'info');
     expect((await post('{ me { id } }')).errors).toBeUndefined();
-    expect(failed, 'the charge reached the broken read').toBe(1);
+    // With no policy read, the outage is observed with no mode.
+    expect(observed).toHaveBeenCalledWith('rate-limit-observation', { fieldClass: 'OTHER_READS', dimension: 'store', mode: 'UNKNOWN' });
+    expect(broken.reached(), 'the charge reached the broken read').toBe(1);
     expect(await used()).toBe(0);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  // amalit-server#9934 (F3 of #9871's BLIND): past the policy read, a counter that cannot be locked, read or written serves the call too.
+  it.each(['subject lock', 'rateLimitBucket.findMany', 'rateLimitBucket.upsert'])(
+    'a call is served when the counter store fails at the %s, and no count survives', async (where) => {
+      const broken = breakRateStore(where);
+      const observed = vi.spyOn(console, 'info');
+      const out = await post('{ me { id } }');
+      // The counter's own outage path served it, which has read the class's mode; the outer catch would observe UNKNOWN.
+      expect(observed).toHaveBeenCalledWith('rate-limit-observation', { fieldClass: 'OTHER_READS', dimension: 'store', mode: 'LOG_ONLY' });
+      expect(observed).not.toHaveBeenCalledWith('rate-limit-observation', expect.objectContaining({ mode: 'UNKNOWN' }));
+      expect(out.errors).toBeUndefined();
+      expect(out.data).toEqual({ me: { id: userId } });
+      expect(broken.reached(), 'the charge reached the broken statement').toBe(1);
+      expect(await db.rateLimitBucket.count()).toBe(0);
+    }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('a tool over /mcp is served when the counter store cannot be written', async () => {
+    const broken = breakRateStore('rateLimitBucket.upsert');
+    const out = await tool('amalit_whoami', {});
+    expect(out.isError, JSON.stringify(out.content)).toBeFalsy();
+    expect(broken.reached(), 'the tool gate\'s charge reached the broken write').toBe(1);
+    expect(await db.rateLimitBucket.count()).toBe(0);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('secret and secrets are served when the counter store cannot be written', async () => {
+    const s = await db.secret.create({ data: { name: 'k', ownerType: 'user', ownerId: userId, kind: 'token', valueEncrypted: 'x' } });
+    const broken = breakRateStore('rateLimitBucket.upsert');
+    const one = await post(`{ secret(ref:"${s.id}") { id } }`);
+    const list = await post(`{ secrets(ownerType:"user", ownerRef:"${userId}") { total } }`);
+    expect([one.errors, list.errors]).toEqual([undefined, undefined]);
+    expect([one.data, list.data]).toEqual([{ secret: { id: s.id } }, { secrets: { total: 1 } }]);
+    expect(broken.reached(), 'each read reached the broken write').toBe(2);
+    expect(await db.rateLimitBucket.count()).toBe(0);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('a call is served when the write of memory fails, and its count is written by the next one', async () => {
+    const store = rateMemoryStore(db);
+    let failing = true;
+    const memory = await startRateMemoryCounting(db, { settings: onlyFlushNow(), store: {
+      readPolicies: () => store.readPolicies(),
+      write: (batch, policies, options) => (failing ? Promise.reject(lostConnection()) : store.write(batch, policies, options)),
+    } });
+    try {
+      expect((await post('{ me { id } }')).errors).toBeUndefined();
+      const out = await tool('amalit_whoami', {});
+      expect(out.isError, JSON.stringify(out.content)).toBeFalsy();
+      await expect(memory.flushNow()).rejects.toThrow('connection lost');
+      expect(await db.rateLimitBucket.count(), 'the failed write left no row').toBe(0);
+      failing = false;
+      await memory.flushNow();
+      expect(await used()).toBe(2);
+    } finally {
+      await memory.stop();
+    }
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  // amalit-server#9934 (F4 of #9871's BLIND): the count-only rows past an ENFORCING limit, with no sign-in and over /mcp.
+  it.each(['{ serverInfo { __typename } }', '{ authenticationStatus }', '{ marketplaceAgents { __typename } }'])(
+    '%s without sign-in is answered past an ENFORCING limit', async (query) => {
+      await db.rateLimitPolicy.update({ where: { fieldClass: 'OTHER_READS' }, data: { principalLimit: 1, keyLimit: 1, ipLimit: 1, enforcementMode: 'ENFORCING' } });
+      for (let i = 0; i < 3; i += 1) expect((await post(query, false)).errors, `call ${i + 1}`).toBeUndefined();
+      expect(await used(COUNTED, 'ip')).toBe(3);
+      expect(await used('OTHER_READS', 'ip')).toBe(0);
+    }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('a tool over /mcp is answered past an ENFORCING limit', async () => {
+    await db.rateLimitPolicy.update({ where: { fieldClass: 'OTHER_READS' }, data: { principalLimit: 2, keyLimit: 2, ipLimit: 2, enforcementMode: 'ENFORCING' } });
+    for (let i = 0; i < 4; i += 1) {
+      const out = await tool('amalit_whoami', {});
+      expect(out.isError, `call ${i + 1}: ${JSON.stringify(out.content)}`).toBeFalsy();
+    }
+    expect(await used()).toBe(4);
+    expect(await used('OTHER_READS')).toBe(0);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  /**
+   * With memory counting on, the class turning ENFORCING takes effect at memory's next policy read (#9622): until that write the
+   * calls are counted in memory only (no row) and answered past the limit; after it, a count-only call is counted exactly, at the
+   * call, and is still answered.
+   */
+  it('with memory counting on and the class ENFORCING, no row is written before the flush, and none is refused after it', async () => {
+    const memory = await startRateMemoryCounting(db, { settings: onlyFlushNow() });
+    try {
+      await db.rateLimitPolicy.update({ where: { fieldClass: 'OTHER_READS' }, data: { principalLimit: 1, keyLimit: 1, ipLimit: 1, enforcementMode: 'ENFORCING' } });
+      for (let i = 0; i < 3; i += 1) expect((await post('{ me { id } }')).errors, `call ${i + 1}`).toBeUndefined();
+      expect(await db.rateLimitBucket.count(), 'no row before the write of memory').toBe(0);
+      await memory.flushNow();
+      expect(await used()).toBe(3);
+      expect(memory.counter.modeOf('OTHER_READS')).toBe('ENFORCING');
+      expect((await post('{ me { id } }')).errors).toBeUndefined();
+      expect(await used(), 'counted at the call, now that memory has read ENFORCING').toBe(4);
+      expect(await used('OTHER_READS')).toBe(0);
+    } finally {
+      await memory.stop();
+    }
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   /** How a running server counts these rows (#9622): in memory while the class is log-only, written to the rows later. */
@@ -247,6 +381,31 @@ describe('#9615 where the secret reads are charged', () => {
     expect((await post(`{ secret(ref:"${s.id}") { id } }`)).data).toEqual({ secret: null });
     expect((await post(`{ secrets(ownerType:"user", ownerRef:"${other.id}") { total } }`)).data).toEqual({ secrets: { total: 0 } });
     expect(await db.rateLimitBucket.count()).toBe(0);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  // amalit-server#9934 (delta F1 of #9871's BLIND): the same for an App and an organization the caller is not in. The caller is a
+  // plain user: a platform admin (the file's user) sees every organization's secrets.
+  it.each(['app', 'org'] as const)('a caller outside the %s that owns a secret adds nothing', async (ownerType) => {
+    const outsider = await db.user.create({ data: { githubId: 961503, githubUsername: 'rate-class-9934-outsider' } });
+    const outsiderToken = await signJwt({ sub: outsider.id, githubId: outsider.githubId!, githubUsername: outsider.githubUsername!, roles: [] });
+    const org = await db.organization.create({ data: { name: 'x9934', urn: 'x9934' } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'ADMIN' } });
+    let ownerId = org.id;
+    if (ownerType === 'app') {
+      ownerId = (await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'X', urn: 'x9934:x' } })).id;
+      await db.appMember.create({ data: { appId: ownerId, userId, role: 'ADMIN' } });
+    }
+    // An App's secret holds no value of its own (chk_secret_app_value).
+    const s = await db.secret.create({ data: { name: 'k', ownerType, ownerId, kind: 'token', ...(ownerType === 'org' ? { valueEncrypted: 'x' } : {}) } });
+    const one = await post(`{ secret(ref:"${s.id}") { id } }`, outsiderToken);
+    const list = await post(`{ secrets(ownerType:"${ownerType}", ownerRef:"${ownerId}") { items { id } total } }`, outsiderToken);
+    expect([one.errors, list.errors]).toEqual([undefined, undefined]);
+    expect(one.data).toEqual({ secret: null });
+    expect(list.data).toEqual({ secrets: { items: [], total: 0 } });
+    expect(await db.rateLimitBucket.count()).toBe(0);
+    // Control: the same reads by a member of the owner are charged, so the outsider's zero is the owner check, not a read that never ran.
+    expect((await post(`{ secret(ref:"${s.id}") { id } }`)).data).toEqual({ secret: { id: s.id } });
+    expect(await db.rateLimitBucket.count()).toBeGreaterThan(0);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 
   it('an App\'s secret is still refused over the limit when the class is enforcing', async () => {
