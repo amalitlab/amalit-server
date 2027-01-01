@@ -3883,6 +3883,7 @@ export function tryCloseFenceAtEnd(text: string, legacy = false): string | null 
   // something hidden the pass goes on with main's reading, so no closer is chosen by it.
   // Only in a plain body: no raw-text tag (`script`, `style`, `pre`, `textarea`, start or end: the readers' own rules for those blocks are read by the walk's own branches),
   // no quote, bullet, ordered or definition line and no lone carriage return (the walk's reading of a fence in a container is its own, and main's closers saved bodies it got wrong).
+  // The one place the legacy pass differs from main's (#9942): the caller prefers a legacy closer that differs from the new pass's, so a settled body has to be settled in both.
   if (/^ {0,3}--+ *\r?$/m.test(text) && /^ {0,3}<\/?[A-Za-z]/m.test(text) && !/<\/?(?:script|style|pre|textarea)[\s/>]/i.test(text) && !/^ {0,3}>/m.test(text) &&
     !/^ {0,3}(?:(?:[*+]|\d{1,9}[.)])(?:[ \t]|$)|-[ \t]+\S)/m.test(text) && !/^ {0,3}\[[^\]]*\]:/m.test(text) && !/\r(?!\n)/.test(text)) {
     dashGateOn = true;
