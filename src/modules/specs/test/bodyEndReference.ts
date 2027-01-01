@@ -2491,8 +2491,11 @@ function firstUnterminatedInQuotedItemReading(text: string, depth = 0): number[]
   const offsets: number[] = []; // where each line starts in the text
   for (let j = 0, at = 0; j < lines.length; at += lines[j]!.length + 1, j += 1) offsets.push(at);
   let refused = 0;
+  let held: boolean[] | undefined;
   /** One container's run: lines `from` on, each with `prefixes[j]` characters taken off. The positions of an accepted opener in the text, or `[]`. */
   const readRun = (from: number, run: ContainerRun): number[] => {
+    // #9862 F6: past the cap, a run that a column-0 fence above holds open in every reader is refused without being read or probed.
+    if (offsets[from]! > 0 && refused >= MAX_QUOTE_PROBES - 1 && (held ??= heldInColumn0Fence(lines))[from]) return [];
     const inner: string[] = [];
     const starts: Array<[number, number]> = []; // per line: where its inner text starts in the inner body, and in the text
     let innerLen = 0;
@@ -2547,6 +2550,55 @@ function firstUnterminatedInQuotedItemReading(text: string, depth = 0): number[]
   }
   return [];
 }
+/**
+ * #9862 (F6) — the reference copy of the pass's `heldInColumn0Fence`: per line, whether it starts inside a column-0 code fence every reader holds open. The same answer, written as a
+ * character loop over each line instead of the pass's line regexes, so that a slip in one of the two shows as a difference between them (`unterminatedHtml9862F6.test.ts` compares them).
+ */
+function heldInColumn0Fence(lines: readonly string[]): boolean[] {
+  const res: boolean[] = [];
+  let open: string | null = null; // the run of the open fence: its character repeated
+  let stop = false; // nothing is claimed past here
+  let blankEnds = false; // inside a tag line's or a `[` line's stretch, up to the next blank line
+  const TYPE15 = /^<(?:script|pre|style|textarea|!--|\?|![A-Za-z]|!\[CDATA\[)/i;
+  for (const line of lines) {
+    res.push(open !== null);
+    const spaces = line.length - line.replace(/^ +/, '').length; // leading U+0020 only
+    const body = line.slice(spaces);
+    const runOf = (ch: string): number => { let n = 0; while (body[n] === ch) n += 1; return n; };
+    if (open !== null) {
+      const cr = line.indexOf('\r');
+      if (cr !== -1 && cr !== line.length - 1) { open = null; stop = true; continue; }
+      const ch = open[0]!;
+      const n = spaces <= 3 && body[0] === ch ? runOf(ch) : 0;
+      if (n >= open.length) {
+        const tail = body.slice(n);
+        if (/^ *$/.test(tail)) open = null;
+        else if (![...tail].some((c) => !' \t\r`~'.includes(c))) { open = null; stop = true; }
+      }
+      continue;
+    }
+    if (stop) continue;
+    if (line.includes('\r') || line.includes('\t')) { stop = true; continue; }
+    if (blankEnds) {
+      if (body === '') blankEnds = false;
+      else if (spaces <= 3 && (body.startsWith('```') || body.startsWith('~~~') || TYPE15.test(body))) stop = true;
+      continue;
+    }
+    const c0 = line[0];
+    if ((c0 === '`' || c0 === '~') && runOf(c0) >= 3) {
+      const n = runOf(c0);
+      if (c0 === '`' && line.slice(n).includes('`')) { stop = true; continue; }
+      open = c0.repeat(n);
+      continue;
+    }
+    if (spaces >= 1 && spaces <= 3 && (body.startsWith('```') || body.startsWith('~~~'))) { stop = true; continue; }
+    if (spaces <= 3 && body[0] === '<' && TYPE15.test(body)) { stop = true; continue; }
+    if (spaces <= 3 && (body[0] === '[' || (body[0] === '<' && /^<[!?/A-Za-z]/.test(body)))) blankEnds = true;
+  }
+  return res;
+}
+/** Test seam (#9862 F6): the reference copy's answer, compared with the pass's by `heldInColumn0Fence9862.test.ts`. */
+export const heldInColumn0FenceReference = heldInColumn0Fence;
 /**
  * #9862 (F5) — the item reading placed the fence on a line after the item's marker line in the item, but a quote line outside the item's content column stands between that marker line and the
  * fence line: the quote ends the item, so the fence is the container's own and stays open past the line the reading ended it at (`- i\n> ```\n  ```\n<!--` inside a
