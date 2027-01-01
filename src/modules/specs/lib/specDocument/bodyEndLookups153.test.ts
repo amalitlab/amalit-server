@@ -182,7 +182,8 @@ describe('what the pass reads grows with the body', () => {
   const REFERENCE_OVER_BUDGET = new Set([
     'quoted pre lines', 'pre lines closed at the end', 'script lines whose literal end tag is at the end', 'bare declarations before one bracket',
     'bare declarations before one hidden start', 'bare declarations inside a pre block', 'block names with a slash', 'fences behind declarations',
-    'declarations under a definition', 'declarations under a lone equals sign', 'hidden starts, a comment that ends far off',
+    // #9954: 'declarations under a lone equals sign' left this list: a declaration line is a refused line now, the `=` under it is text, and the reference copy no longer scans that shape quadratically.
+    'declarations under a definition', 'hidden starts, a comment that ends far off',
     'hidden starts, a comment that ends before a long text', 'hidden starts, a raw element that never ends', 'hidden starts, a raw element that ends far off',
     'hidden starts, a tag that runs through every line',
   ]);

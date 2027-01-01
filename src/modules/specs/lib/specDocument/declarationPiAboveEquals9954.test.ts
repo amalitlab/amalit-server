@@ -69,6 +69,11 @@ describe('#9954 a declaration or a processing-instruction line above a = line', 
     }
     SAME.push(['a CDATA section line is no such line', L('p', '<![CDATA[x]]>', '===', '</x>', '```x'), '\n```']);
     SAME.push(['a processing instruction that does not start the line (nothing is added)', L('p', 'a <?x?>', '===', '</x>', '```x'), '']);
+    // Text after the `>` makes it no refused line (marked's rule ends at the `>`); the closer is the one main writes, and not this issue's.
+    SAME.push(['a processing instruction with text after it', L('p', '<?x?> y', '===', '</x>', '```x'), '\n```~\n```']);
+    SAME.push(['a declaration with text after it', L('p', '<!DOCTYPE x> y', '===', '</x>', '```x'), '\n```~\n```']);
+    // The line that starts the text is raw HTML of its own, so the paragraph under it (`p` / `===`) is a heading in every reader: nothing is added.
+    SAME.push(['a processing instruction that starts the body, a heading below it (nothing is added)', L('<?x?>', 'p', '===', '</x>', '<!DOCTYPE x>', '````x'), '']);
     for (const [name, body, closer] of SAME) {
       it(name, () => {
         expect(pass(body)).toBe(`${body}${closer}`);
