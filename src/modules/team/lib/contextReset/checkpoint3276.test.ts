@@ -168,7 +168,7 @@ it('GraphQL admits only the narrow input and conceals all unknown targets identi
   const out=await served.run(source,f.keyCtx(),{input:{appRef:f.app.id,...input(s,{resetId:id})}});
   results.push(out.errors?.map(e=>({message:e.message,extensions:e.extensions})));
  }
- expect(results[0]).toEqual(results[1]);expect(results[0]?.[0]?.extensions.code).toBe('CONTEXT_RESET_NOT_FOUND');
+ expect(results[0]).toEqual(results[1]);expect(results[0]?.[0]?.extensions?.code).toBe('CONTEXT_RESET_NOT_FOUND');
  const n=await nodeCount();
  const out=await served.run(source,f.keyCtx(),{input:{appRef:f.app.id,...input(s,{checkpoint:{title:'No',content:'No',memoryId:generateId(),loc:'other'}})}});
  expect(out.errors?.[0]?.message).toBe('Invalid GraphQL variable input.'); // served: the error boundary conceals the coercion text (it said 'not defined by type' before the move)
