@@ -9318,8 +9318,10 @@ const restTypeDefs = `#graphql
     channels(filter: ChannelFilter, orgRef: ID, limit: Int, offset: Int): ChannelsPage!
 
     """
-    #8888 (#6382 C4): your own member row in a Channel, or null when you are not a member. A Worker session answers
-    with its Worker's row. A Channel you cannot read answers as a missing one.
+    #8888 (#6382 C4): your own member row in a Channel. Null only for a Channel you can read and are not a member of.
+    A Channel that does not exist and one you cannot read both fail with CHANNEL_NOT_FOUND, identically, so the answer
+    never tells which it was. A readable Channel whose encrypted host memory is closed fails with SESSION_EXPIRED.
+    A Worker session answers with its Worker's row.
     """
     myChannelMembership(channelRef: ID!): ChannelMember
 
