@@ -16,6 +16,7 @@ import { refreshDirectory } from './directoryCopy.js';
 import { readRegistryState, setFeedCursor, setPrefixLength } from './registryState.js';
 import { AcceptLinkRefused, acceptLinkStart, cancelLinkStart, fetchedAtFromAge, sha256Hex } from './acceptLinkStart.js';
 import { RegistryUnavailable } from '../../auth/lib/registry/registryUnavailable.js';
+import { userWithIdentity } from '../test/registryFixture.js';
 
 const realFetch = globalThis.fetch;
 let fake: FakeRegistry;
@@ -72,11 +73,11 @@ async function personAtA(name = 'pat'): Promise<{ receipt: string; sub: string }
 }
 
 /** A link `a` issues for `b`, with the email proof. `key` signs it in place of `a`'s registered key. */
-async function linkFor(person: { receipt: string }, o: { audience?: string; key?: { kid: string; privateJwk: JsonWebKey } } = {}): Promise<string> {
+async function linkFor(person: { receipt: string }, o: { audience?: string; key?: { kid: string; privateJwk: JsonWebKey }; now?: Date } = {}): Promise<string> {
   const key = o.key ?? a;
   const { token } = await buildLink({
     issuer: 'a', kid: key.kid, privateKey: createPrivateKey({ key: key.privateJwk, format: 'jwk' }), audience: o.audience ?? 'b',
-    receipt: person.receipt, earlierHops: [], proof: { m: 'email', value: 'pat@example.test' },
+    receipt: person.receipt, earlierHops: [], proof: { m: 'email', value: 'pat@example.test' }, ...(o.now ? { now: o.now } : {}),
   });
   return token;
 }
@@ -394,5 +395,82 @@ describe('#8932 the edges BLIND named (F1, F3, F5)', () => {
     }
     expect(registryCalls()).toContain('POST /v1/identities/suspended');
     expect(await db.registryPendingLink.count()).toBe(0);
+  });
+});
+
+describe('#8932 the writer rule of #9595 and the row\'s length (LOCAL P2, P3)', () => {
+  /** Holds `users ... FOR UPDATE` on the account with this identity id, as a merge does, until `release` is called. */
+  function holdAccount(identityId: string): { held: Promise<void>; release: () => void; done: Promise<unknown> } {
+    let release!: () => void;
+    let held!: () => void;
+    const heldP = new Promise<void>((resolve) => { held = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const done = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE identity_id = ${identityId} FOR UPDATE`;
+      held();
+      await gate;
+    }, { timeout: 20_000 });
+    return { held: heldP, release, done };
+  }
+  const settledWithin = (p: Promise<unknown>, ms: number) =>
+    Promise.race([p.then(() => true, () => true), new Promise((resolve) => setTimeout(() => resolve(false), ms))]);
+
+  it('P2: the pending row is stored only once a merge holding the account has let it go', async () => {
+    const pat = await personAtA();
+    await userWithIdentity(pat.sub, 'patlocal');
+    const token = await linkFor(pat);
+    const lock = holdAccount(pat.sub);
+    await lock.held;
+    const started = acceptLinkStart(db, token).catch((e: unknown) => e);
+    try {
+      expect(await settledWithin(started, 500)).toBe(false);
+      expect(await db.registryPendingLink.count()).toBe(0);
+      expect(sent).toEqual([]);
+    } finally {
+      lock.release();
+      await lock.done;
+    }
+    await started;
+    expect(registryCalls()[0]).toBe('GET /v1/directory');
+  });
+
+  it('P2: the row of a refused link is removed only once a merge holding the account has let it go', async () => {
+    const pat = await personAtA();
+    await userWithIdentity(pat.sub, 'patlocal');
+    const { privateKey } = generateKeyPairSync('ed25519');
+    const forged = await linkFor(pat, { key: { kid: a.kid, privateJwk: privateKey.export({ format: 'jwk' }) } });
+    let lock: ReturnType<typeof holdAccount> | undefined;
+    const toFake = globalThis.fetch;
+    // The merge takes the account while the directory is out: after the insert, before the refusal's delete.
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (!lock && String(input instanceof Request ? input.url : input).endsWith('/v1/directory')) {
+        lock = holdAccount(pat.sub);
+        await lock.held;
+      }
+      return toFake(input, init);
+    }) as typeof fetch;
+    const started = acceptLinkStart(db, forged).catch((e: unknown) => e);
+    try {
+      expect(await settledWithin(started, 800)).toBe(false);
+      expect(await db.registryPendingLink.count()).toBe(1);
+    } finally {
+      lock?.release();
+      await lock?.done;
+    }
+    expect(await started).toBeInstanceOf(AcceptLinkRefused);
+    expect(await db.registryPendingLink.count()).toBe(0);
+  });
+
+  it('P3: the row ends 300 seconds after the start when the link\'s exp is later', async () => {
+    const pat = await personAtA();
+    // Issued 50 s ahead (inside the 60 s iat skew), so its exp is 350 s after the start.
+    const issued = new Date(Date.now() + 50_000);
+    const token = await linkFor(pat, { now: issued });
+    const before = Date.now();
+    await acceptLinkStart(db, token);
+    const row = await db.registryPendingLink.findFirstOrThrow();
+    expect(row.expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + 300_000);
+    expect(row.expiresAt.getTime()).toBeGreaterThanOrEqual(before + 300_000 - 1000);
+    expect(row.expiresAt.getTime()).toBeLessThan(issued.getTime() + 300_000);
   });
 });
