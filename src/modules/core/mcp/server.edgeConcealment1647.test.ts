@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
+import { createTestableMcpServer } from '../../../composition/memoryOnly/testable.js';
 
 let bob: { id: string };
 let near: { id: string };
@@ -75,7 +75,7 @@ describe('cross-memory cascade needs write authority over the other holding (#16
   });
 
   it('GraphQL deleteNode refuses the same, atomically', async () => {
-    const { resolvers } = await import('../../../composition/api/graphql/schema/resolvers.js');
+    const { resolvers } = await import('../../../composition/memoryOnly/resolvers.js');
     const { edge, bobNode } = await carolEdgeIntoBob();
     await expect(
       (resolvers.Mutation as any).deleteNode({}, { nodeRef: bobNode.id, hard: true, cascadeCrossMemoryEdges: true },

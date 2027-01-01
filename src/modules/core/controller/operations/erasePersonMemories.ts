@@ -46,7 +46,16 @@ export async function assertPersonMemoriesMayBeErased(tx: Prisma.TransactionClie
  * The keys are purged from the object store after the transaction commits.
  */
 export async function collectPersonMemoryAssetKeys(tx: Prisma.TransactionClient, userId: string): Promise<CollectedAssetKeys> {
-  const doomedMemories = await tx.memory.findMany({
+  return collectAssetKeysForMemories(tx, await personErasedMemoryIds(tx, userId));
+}
+
+/**
+ * The ids of every memory an account deletion erases (both doomed sets above: app-scoped in the person's owned Apps, and
+ * user-owned), foreign strict-owner holdings excluded. Read before anything is deleted, after the owned Apps' foreign
+ * holdings were detached; #6332 A4 deletes the chatbot values kept with these memories before the cascades could.
+ */
+export async function personErasedMemoryIds(tx: Prisma.TransactionClient, userId: string): Promise<string[]> {
+  const doomed = await tx.memory.findMany({
     where: {
       NOT: foreignStrictOwner(userId),
       OR: [
@@ -57,10 +66,7 @@ export async function collectPersonMemoryAssetKeys(tx: Prisma.TransactionClient,
     },
     select: { id: true },
   });
-  return collectAssetKeysForMemories(
-    tx,
-    doomedMemories.map((m) => m.id),
-  );
+  return doomed.map((m) => m.id);
 }
 
 /**

@@ -3536,6 +3536,8 @@ export const sessionMutations = {
           orgId,
           redirect: '/',
           origin: 'graphql',
+          // The same shared gate every writer under the person's anchor uses: a deleted person, a revoked key or an ended sign-in is refused.
+          judgeCaller: async (tx) => { await liveTxContext(ctx, tx); },
         });
         return {
           flowId,
