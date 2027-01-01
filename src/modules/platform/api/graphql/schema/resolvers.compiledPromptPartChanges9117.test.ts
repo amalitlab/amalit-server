@@ -2,11 +2,9 @@
  * #9117 (cor:agt:040:12): which recorded parts of each compiled boot prompt a compile run now would change. Every case
  * compiles for real, changes the graph, and reads the answer through the public schema.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { PrismaClient } from '../../../../../generated/prisma/index.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
 import { computeApprovalHash } from '../../../../core/lib/approvalHash.js';
@@ -17,6 +15,9 @@ import { compileBootPrompt } from './compileBootPrompt.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
 let orgId: string;
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 const ctxOf = (userId: string, client: unknown = db): Context => ({ db: client, userId, roles: ['READER'], clientId: `user:${userId}` }) as Context;
 
 beforeEach(async () => {
@@ -88,15 +89,7 @@ type Part = { order: number; nodeId: string; kind: string; change: string };
 type Answer = { nodeId: string; revNo: number | null; change: string; parts: Part[] };
 
 async function ask(userId: string, nodeIds: string[], client: unknown = db) {
-  const response = await graphql({
-    schema: buildSchema(typeDefs), source: `query($ids:[ID!]!){ compiledPromptPartChanges(nodeRefs:$ids){ ${FIELDS} } }`,
-    variableValues: { ids: nodeIds }, contextValue: ctxOf(userId, client),
-    fieldResolver: (parent, args, context, info) => {
-      const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
-      const fn = fields?.[info.fieldName];
-      return typeof fn === 'function' ? fn(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-    },
-  });
+  const response = await served.run(`query($ids:[ID!]!){ compiledPromptPartChanges(nodeRefs:$ids){ ${FIELDS} } }`, ctxOf(userId, client), { ids: nodeIds });
   return { errors: response.errors, data: response.data?.compiledPromptPartChanges as Answer[] | undefined, json: JSON.stringify(response) };
 }
 const one = async (userId: string, id: string) => {

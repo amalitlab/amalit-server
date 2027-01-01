@@ -3,7 +3,6 @@
  * Public read/write contracts; no local parser, selector or production shim.
  * Providers S1/S2/S6 and qualification must land before implementation/freeze.
  */
-import { ApolloServer } from '@apollo/server';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mintUserApiKey } from '../../../../auth/middleware/auth.js';
@@ -15,7 +14,8 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { describeServedWorker } from './resolvers.worker.js';
 import { lintSourceWarnings, lintWarningPageForNodeId } from '../../../lib/bootPromptLint.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js'; // the SDL-shape tests read the schema text
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { generateDataKey } from '../../../../../shared/lib/crypto.js';
 import { encryptNodeFieldsWithKey } from '../../../../core/lib/nodeCrypto.js';
 import { withCompileWrite } from '../../../lib/bootPrompt.js';
@@ -23,15 +23,16 @@ import { sha256Hex } from '../../../lib/bootCompile/provenance.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
-const server = new ApolloServer<Context>({ typeDefs, resolvers });
+let server: Awaited<ReturnType<typeof startServedSchema>>;
 let httpServer: Server, mcpUrl: string;
 beforeAll(async () => {
+  server = await startServedSchema();
   httpServer = createHttpServer(await createServerOnCleanDb());
   await new Promise<void>(resolve => httpServer.listen(0, '127.0.0.1', resolve));
   mcpUrl = `http://127.0.0.1:${(httpServer.address() as AddressInfo).port}/mcp`;
 });
 afterAll(async () => {
-  await server.stop();
+  await server?.stop();
   await closeServerIfStarted(httpServer);
 });
 let userId: string, foreignOrgId: string, memoryId: string, memoryUrn: string, foreignMemoryId: string, foreignMemoryUrn: string;
@@ -60,10 +61,7 @@ beforeEach(async () => {
 const target = (loc = 'part') => db.node.create({ data: { memoryId, loc, name: loc, content: 'Part text' } });
 const source = (content: string, loc = 'prompt') => db.node.create({ data: { memoryId, loc, name: loc, content, role: 'boot-prompt' } });
 async function execute(query: string, variables: Record<string, unknown>, context = ctx()) {
-  const response = await server.executeOperation({ query, variables }, { contextValue: context });
-  expect(response.body.kind).toBe('single');
-  if (response.body.kind !== 'single') throw new Error('Expected one GraphQL response');
-  return response.body.singleResult;
+  return server.run(query, context, variables);
 }
 async function page(id: string, first = 50, after?: string, raw = true) {
   const result = await execute(`query($ref: ID!, $first: Int!, $after: String, $raw: Boolean!) {
