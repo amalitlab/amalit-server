@@ -90,13 +90,31 @@ describe('#9862 (2, F5) the outer quote\'s open fence across the item line', () 
     expect(losers(neutraliseBodyEnd(body, quiet))).toEqual([]);
   });
 
+  // BLIND F1 (Beckett): a quote indented to the item's own content column is the item's, and does not end it; only a quote outside that column does.
+  it.each<[string, string, string]>([
+    ['a dash item with its own quote', '> - x\n>   > q\n>   ```\n> <!--', '> - x\n>   > q\n>   ```\n> &lt;!--'],
+    ['an ordered item with its own quote', '> 1. x\n>    > q\n>    ```\n> <!--', '> 1. x\n>    > q\n>    ```\n> &lt;!--'],
+  ])('an item\'s own quote does not end it: %s', (_name, body, out) => {
+    expect(losers(body)).toEqual(all);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(out);
+    expect(referencePass(body, quiet)).toBe(out);
+    expect(losers(out)).toEqual([]);
+  });
+
+  it('a quote indented less than the item\'s content ends it, and the fence after it is the quote run\'s own', () => {
+    const body = '> - i\n>  > q\n>   ```\n> <!--';
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(body);
+    expect(referencePass(body, quiet)).toBe(body);
+  });
+
   it('the plain item fence of #9816 is unchanged', () => {
     const body = '> - i\n>   ```\n> <!--';
     expect(neutraliseBodyEnd(body, quiet)).toBe('> - i\n>   ```\n> &lt;!--');
   });
 });
 
-describe('#9862 (3, F6) NOT built here: many quoted examples in one code block, as they are today', () => {
+describe('#9862 (3, F6) NOT built here: many quoted examples in one code block, as they are today (KNOWN DEFECT rows: a fix of item 3 inverts them on purpose)', () => {
   const examples = (n: number) => `\`\`\`\`\n${Array.from({ length: n }, () => '> - i\n>   ```\n> <!--').join('\n\n')}\n\`\`\`\`\n\nprose <br> here`;
 
   it('7 examples are left as they are', () => {
@@ -104,14 +122,14 @@ describe('#9862 (3, F6) NOT built here: many quoted examples in one code block, 
     expect(neutraliseBodyEnd(examples(7), quiet)).toBe(examples(7));
   });
 
-  it('8 examples are rewritten though nothing was lost (the probe cap fails closed on purpose)', () => {
+  it('KNOWN DEFECT: 8 examples are rewritten though nothing was lost (the probe cap fails closed on purpose)', () => {
     expect(losers(examples(8))).toEqual([]);
     expect(neutraliseBodyEnd(examples(8), quiet)).not.toBe(examples(8));
     expect(neutraliseBodyEnd(examples(8), quiet)).toContain('<br>');
     expect(referencePass(examples(8), quiet)).toBe(neutraliseBodyEnd(examples(8), quiet));
   });
 
-  it('40 examples reach MAX_RESTARTS and every `<` is escaped, prose HTML included', () => {
+  it('KNOWN DEFECT: 40 examples reach MAX_RESTARTS and every `<` is escaped, prose HTML included', () => {
     expect(losers(examples(40))).toEqual([]);
     expect(neutraliseBodyEnd(examples(40), quiet)).toContain('prose &lt;br> here');
     expect(referencePass(examples(40), quiet)).toBe(neutraliseBodyEnd(examples(40), quiet));

@@ -2604,7 +2604,7 @@ function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter |
   return [];
 }
 /**
- * #9862 (F5) — the item reading placed the fence on a line after the item's marker line in the item, but a quote line at column 0 stands between that marker line and the
+ * #9862 (F5) — the item reading placed the fence on a line after the item's marker line in the item, but a quote line outside the item's content column stands between that marker line and the
  * fence line: the quote ends the item, so the fence is the container's own and stays open past the line the reading ended it at (`- i\n> ```\n  ```\n<!--` inside a
  * quote: the last line is code). Only a quote line BEFORE the fence line counts: one after it ends an item that holds a fence, as the reading has it. The nearest
  * marker line above `hit` is the item taken; a body with no such line is not judged.
@@ -2612,15 +2612,20 @@ function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter |
 function itemEndedBeforeFence(body: string, hit: number): boolean {
   const lines = body.slice(0, hit).split('\n');
   let marker = -1;
-  for (let j = lines.length - 1; j >= 0; j -= 1) if (BARE_ITEM_START.test(lines[j]!)) { marker = j; break; }
+  let width = 0; // the item's content column
+  for (let j = lines.length - 1; j >= 0; j -= 1) {
+    const m = BARE_ITEM_START.exec(lines[j]!);
+    if (m !== null) { marker = j; width = m[1]!.length + m[2]!.length + (m[3]!.length >= 1 && m[3]!.length <= 4 ? m[3]!.length : 1); break; }
+  }
   if (marker < 0) return false;
   for (let j = marker + 1; j < lines.length; j += 1) {
-    if (INDENTED_FENCE.test(lines[j]!)) return false;
+    const indent = /^[ \t]*/.exec(lines[j]!)![0].replace(/\t/g, '    ').length;
+    if (indent >= width) { if (INDENTED_FENCE.test(lines[j]!)) return false; continue; } // a line indented to the item's content is the item's: its own quote does not end it
     if (QUOTE_LINE.test(lines[j]!)) return true;
   }
   return false;
 }
-const BARE_ITEM_START = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/;
+const BARE_ITEM_START = /^( {0,3})([-+*]|\d{1,9}[.)])([ \t]*)(?=[^ \t]|$)/;
 const INDENTED_FENCE = /^[ \t]+(?:`{3}|~{3})/;
 /** #9862 (F3) — a run of one container: per line, how many characters of its marker or indent come off. `itemQuote` for a list item that opens with a quote. */
 type ContainerRun = number[] & { itemQuote?: true };
