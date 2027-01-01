@@ -14088,7 +14088,7 @@ const restTypeDefs = `#graphql
     """
     #9906 (hrn:node:hadronmemory.com:specs:cor:dmo:060:20): makes the App key that reads the owner's private memory, and writes nothing (key shown as hdr_appr_...). Only the owner of a
     person's own App, signed in as themselves with a fresh sign-in (no more than ten minutes old); a user API key, an App key, a worker session, a run and an impersonation are refused, and so
-    is anyone else or an App that is not the caller's, with one answer. It reads only while the owner is the App's only member and ends with any of the endings of cor:dmo:060:20; the answer
+    is anyone else or an App that is not the caller's, with one answer. It reads only while the owner is the App's only member and ends with any of the endings of hrn:node:hadronmemory.com:specs:cor:dmo:060:20; the answer
     says whether it reads now. The raw key is returned once.
     """
     createAppKeyReadingPrivateMemory(appRef: ID!, label: String): AppKeyCreated!
