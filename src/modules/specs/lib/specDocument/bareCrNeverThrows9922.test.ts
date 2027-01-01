@@ -1,0 +1,83 @@
+/**
+ * #9922 (cor:spc:030:02 (b)): the body-end pass never throws on a body with a bare CR. A line the list-marker test takes for an item line
+ * but the marker regex does not match (`.` does not match `\r`, so a bare CR splits the line another way) is not an item line for that
+ * reading; the pass goes on as for any other body. The CR stays in the text, and a second call on the output changes nothing (Victor's answer,
+ * amalit-server#9922, comment 8271672431). The pass and its reference copy are held to the same rows.
+ */
+import { describe, expect, it } from 'vitest';
+import { neutraliseBodyEnd as pass } from './unterminatedHtml.js';
+import { neutraliseBodyEnd as reference } from '../../test/bodyEndReference.js';
+import { losers } from '../../test/specDocumentDifferential.js';
+
+const NOBODY = (): void => undefined;
+
+/** The bodies that throw on main, each with the call it throws on and the function that throws. */
+const ROWS: ReadonlyArray<[label: string, body: string]> = [
+  ['itemFenceEndedBefore: Clark\'s row 1', '- i\r ```\n  ~~~\n```'],
+  ['itemFenceEndedBefore: Bradley\'s body', '- i\r```\n  ```\n```'],
+  ['itemFenceEndedBefore: an empty marker, then a letter', '* \rx\n  ```\n~~~'],
+  ['itemFenceEndedBefore: a heading after the marker', '- \r# \n  ~~~\n```'],
+  ['itemFenceEndedBefore: an ordered marker (second call)', '1. \rx\n  ```\n```'],
+  ['fenceHeldByItemBelowMarker: a bare CR after the nested marker', '- - -\n  * x\r1) \n  ```\n```'],
+  ['fenceHeldByItemBelowMarker: a bare CR inside the marker run (second call)', '> \n   - \rx\n  ~~~\n~~~'],
+];
+
+describe.each([['the pass', pass], ['its reference copy', reference]] as const)('#9922 %s', (_name, run) => {
+  it.each(ROWS)('%s: the first call and the second call on its output do not throw, and the second changes nothing', (_label, body) => {
+    let first = '';
+    expect(() => { first = run(body, NOBODY); }).not.toThrow();
+    let second = '';
+    expect(() => { second = run(first, NOBODY); }).not.toThrow();
+    expect(second).toBe(first);
+    // The CR stays in the text: the server never turns it into a line end.
+    expect(first.includes('\r')).toBe(true);
+    // No reader that keeps the anchor on the body as written loses it on the output.
+    const before = losers(body);
+    expect(losers(first).filter((r) => !before.includes(r))).toEqual([]);
+  });
+});
+
+describe('#9922 the pass and its reference copy answer alike', () => {
+  it.each(ROWS)('%s', (_label, body) => {
+    expect(pass(body, NOBODY)).toBe(reference(body, NOBODY));
+  });
+});
+
+/** A seeded corpus of list, fence and bare-CR bodies: the shapes the walk reads as item lines. */
+const FRAGMENTS = [
+  '- i', '- ', '* ', '1. ', '  ', '```', '~~~', '  ```', '  ~~~', '    ', 'x', '<x>', '> ', '- - -', '# ', '   - ', '  * x', '1) ', '  <x>', '<div>', '  text', 'text',
+];
+const SEPARATORS = ['\n', '\n', '\r', '\r\n', '\r'];
+function* bodies(seed: number, count: number): Generator<string> {
+  let s = seed >>> 0;
+  const rnd = (): number => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  for (let n = 0; n < count; n += 1) {
+    const len = 2 + Math.floor(rnd() * 6);
+    let body = '';
+    for (let k = 0; k < len; k += 1) {
+      body += FRAGMENTS[Math.floor(rnd() * FRAGMENTS.length)];
+      if (k < len - 1) body += SEPARATORS[Math.floor(rnd() * SEPARATORS.length)];
+    }
+    yield body;
+  }
+}
+
+describe('#9922 a random run of bodies with bare CRs', () => {
+  it.each([['the pass', pass], ['its reference copy', reference]] as const)('%s throws on none of 30,000 bodies, on the first call or on the output', (_name, run) => {
+    let bare = 0;
+    const thrown: string[] = [];
+    const moved: string[] = [];
+    for (const body of bodies(2, 30_000)) {
+      if (/\r(?!\n)/.test(body)) bare += 1;
+      try {
+        const first = run(body, NOBODY);
+        if (run(first, NOBODY) !== first && moved.length < 3) moved.push(JSON.stringify(body));
+      } catch {
+        if (thrown.length < 3) thrown.push(JSON.stringify(body));
+      }
+    }
+    expect(bare).toBeGreaterThan(20_000); // not vacuous: most bodies carry a bare CR
+    expect(thrown).toEqual([]);
+    expect(moved).toEqual([]);
+  }, 300_000);
+});
