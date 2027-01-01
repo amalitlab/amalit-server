@@ -1077,9 +1077,10 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   let blocks: HiddenContext | undefined;
   const hiddenCtx = (): HiddenContext => (blocks ??= hiddenContext(text));
   const n = text.length;
-  // #9873: and the text is plain: no block quote line, bullet line, link definition or bare carriage return, and at most one `-` line (the underline itself); `--` is read as the underline only where
-  // nothing above it is a tag (`firstLtAt`). A bare `-` keeps the old reading (stated limit: it writes a closer no reader needs). Where it is not,
-  // the walk's reading of what follows the underline is not marked's, and the old reading's closer was what kept marked's fence closed (each gate has a row in unterminatedHtml9873.test.ts).
+  // #9873: a `--` line (spaces only after it) is read as a setext underline, as every reader reads it, only in a plain text: no block quote line, bullet line, link definition or bare carriage
+  // return, at most one `-` line (this one), nothing above it that starts a tag (`firstLtAt`) and no paragraph line indented four or more above it (marked refuses the heading there, #9701).
+  // Elsewhere the walk's reading of what follows the underline is not the readers', and the old reading's closer is what kept marked's fence closed. A bare `-` keeps the old reading
+  // (it writes a closer no reader needs: #9916). Each condition has a row in unterminatedHtml9873.test.ts that fails without it.
   let plainText: boolean | undefined; // read once, and only where a `--` line is reached
   const plainForUnderline = (): boolean => (plainText ??= !/^ {0,3}>/m.test(text) && !/^ {0,3}(?:(?:[*+]|\d{1,9}[.)])(?:[ \t]|$)|-[ \t]+\S)/m.test(text) &&
     (text.match(/^ {0,3}-+[ \t]*$/gm)?.length ?? 0) <= 1 && !/^ {0,3}\[[^\]]*\]:/m.test(text) && !/\r(?!\n)/.test(text));

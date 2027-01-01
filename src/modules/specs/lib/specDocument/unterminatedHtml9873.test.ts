@@ -53,6 +53,9 @@ describe('#9873 a `--` or `-` underline over a plain paragraph: no closer, as no
   it.each<[string, string]>([
     ['`--` under a paragraph with an indented line', 'p\n    c\n--\n</x>\n```x'],
     ['an opening tag too', 'p\n    c\n--\n<y>\n```x'],
+    ['a tab-indented line', 'p\n\tc\n--\n</x>\n```x'],
+    ['a space and a tab', 'p\n \tc\n--\n</x>\n```x'],
+    ['two spaces and a tab, an opening tag', 'p\n  \tc\n--\n<y>\n```x'],
   ])('still closed, as marked needs it: %s', (_name, body) => {
     expect(losers(body)).toEqual(['marked']);
     const out = neutraliseBodyEnd(body, quiet);
@@ -60,7 +63,14 @@ describe('#9873 a `--` or `-` underline over a plain paragraph: no closer, as no
     expect(losers(out)).toEqual([]);
     expect(referencePass(body, quiet)).toBe(out);
   });
-  it.each<[string]>([['p\n    c\n-\n</x>\n```x'], ['p\nc\n-\n</x>\n```x']])('KNOWN LIMIT: a bare `-` underline is still read as text, so a closer is written though no reader needs it: %j', (body) => {
+  // KNOWN LIMIT (#9916): the issue's own repro as the thread garbled it is the indented-paragraph half too; its closer is not needed by any reader and is still written.
+  it('KNOWN LIMIT: the #9810 F4 body as garbled in the thread', () => {
+    const body = 'p\n    c\n--\n</x>`xp\nc\n===\n</x>\n```x';
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(`${body}\n\`\`\``);
+    expect(referencePass(body, quiet)).toBe(`${body}\n\`\`\``);
+  });
+  it.each<[string]>([['p\n    c\n-\n</x>\n```x'], ['p\nc\n-\n</x>\n```x']])('KNOWN LIMIT (#9916): a bare `-` underline is still read as text, so a closer is written though no reader needs it: %j', (body) => {
     expect(losers(body)).toEqual([]);
     expect(neutraliseBodyEnd(body, quiet)).toBe(`${body}\n\`\`\``);
     expect(referencePass(body, quiet)).toBe(`${body}\n\`\`\``);

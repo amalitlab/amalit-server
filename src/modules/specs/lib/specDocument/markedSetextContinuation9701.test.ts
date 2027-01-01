@@ -121,6 +121,7 @@ describe('#9701 a setext line over a paragraph with a four-space line, then a cl
     const body = 'p\n--\n    x\n</x>\n# h\n````';
     expect(losers(body)).toEqual([]);
     expect(neutraliseBodyEnd(body, quiet)).toBe(body);
+    expect(reference.neutraliseBodyEnd(body, quiet)).toBe(body);
   });
   it('a `-` setext underline: closed by the usual closer', () => {
     const body = 'p\n-\n    x\n</x>\n# h\n````';
