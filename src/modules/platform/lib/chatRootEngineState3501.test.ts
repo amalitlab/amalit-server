@@ -452,3 +452,74 @@ it('3501: lazy seed on an unchanged encrypted turn is ciphertext at birth', asyn
   expect(state).toHaveProperty('__enc');
   expect(decryptNodeFields({ data: state }, info).data).toMatchObject({ stageName: 'first' });
 });
+
+/**
+ * #6332 A4 (acceptance 24 and 24(c); `memoryRowsEncrypted`, issue comments 8188195945 and 8188217037): through both doors
+ * a memory's saved chatbot values are sealed under its key, `user.` and `channel.` alike, and none is left readable. In the
+ * `race` case a turn has taken the memory row FOR SHARE (as the store's write door does) and written its value in plaintext
+ * when the flip arrives: the flip waits for it, and the pass after the flip seals it. Red on main: the rows stay plaintext.
+ */
+it.each(['encrypt', 'promote', 'promote-held-back', 'race'])('#6332 A4: %s leaves every saved value of the memory sealed', async method => {
+  const { memoryMutations } = await import('../../core/api/graphql/schema/resolvers.mutation.memory.js');
+  const { withTestOperationKey } = await import('../../../shared/test/operationKey.js');
+  const { isAuthenticatedDataEnvelope } = await import('../../core/lib/nodeCrypto.js');
+  const { ensureChannelWithRoot } = await import('./channels.js');
+  const memory = await db.memory.findUniqueOrThrow({ where: { id: root.memoryId } });
+  const app = await db.app.create({ data: { id: generateId(), name: 'values6332', urn: `values6332:${generateId()}`, organizationId: memory.organizationId!, identifyUserMethod: 'SECRET', createUserPermission: 'IMPLICIT' } });
+  await db.appAgent.create({ data: { appId: app.id, agentId: memory.userMemoryOfAgentId! } });
+  const { channel } = await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:values', name: 'values', createdBy: userId });
+  // BLIND F1 on #9777: a scratch memory is App-class, so a turn keeps its chat's values with no memory (`keptMemoryId`
+  // null, chatTurnValues.ts); the promotion makes it a private memory, so those rows become kept with it and are sealed.
+  const keptWith = (scope: 'APP' | 'CHANNEL') => (method.startsWith('promote') && scope === 'CHANNEL' ? null : memory.id);
+  const save = (c: Pick<typeof db, 'chatbotValue'>, scope: 'APP' | 'CHANNEL', key: string) => c.chatbotValue.create({ data: {
+    appId: app.id, scope, memoryId: keptWith(scope), channelId: scope === 'CHANNEL' ? channel.id : null,
+    ...(keptWith(scope) === null ? { userId: null, shared: null } : { userId, shared: false }),
+    key, value: { said: `plaintext-${key}` }, writtenByKind: 'AGENT',
+  } });
+  await save(db, 'APP', 'user-x');
+  await save(db, 'CHANNEL', 'channel-user-x');
+  const key = generateDataKey();
+  if (method.startsWith('promote')) {
+    await db.memory.update({ where: { id: memory.id }, data: { class: 'app', appId: app.id, userId: null, createdBy: null, anonymousExpiresAt: new Date(Date.now() + 86400000) } });
+    const promote = () => withTestOperationKey(key.raw.toString('base64'), app.id, () => memoryMutations.linkMemoryToUser(null, { memoryRef: memory.id, externalUserId: '6332-synthetic' }, { workerCredential: null, db, appId: app.id, roles: [] } as Context));
+    if (method === 'promote-held-back') {
+      // Security P3 4 on #9777: a row marked sealed that does not open under the key refuses the whole promotion with the
+      // content-free ENCRYPTION_INCOMPLETE, and the throw rolls everything back (the memory stays an unencrypted scratch).
+      await db.chatbotValue.create({ data: {
+        appId: app.id, scope: 'APP', memoryId: memory.id, userId, shared: false, key: 'forged', value: { __enc: 'not-a-ciphertext' }, isEncrypted: true, writtenByKind: 'AGENT',
+      } });
+      const err: any = await promote().then(() => null, (e) => e);
+      expect(err?.extensions?.code).toBe('ENCRYPTION_INCOMPLETE');
+      expect(JSON.stringify({ message: err.message, extensions: err.extensions })).not.toContain('not-a-ciphertext');
+      const after = await db.memory.findUniqueOrThrow({ where: { id: memory.id } });
+      expect([after.class, after.isEncrypted]).toEqual(['app', false]);
+      const plain = await db.chatbotValue.findMany({ where: { key: { not: 'forged' } }, select: { key: true, isEncrypted: true } });
+      expect(plain.map((r) => [r.key, r.isEncrypted]).sort()).toEqual([['channel-user-x', false], ['user-x', false]]);
+      return;
+    }
+    await promote();
+  } else {
+    await db.memory.update({ where: { id: memory.id }, data: { class: 'private' } });
+    const flip = () => encryptWithSecret(null, { memoryRef: memory.id, dataKey: key.raw.toString('base64') }, ctx);
+    if (method === 'encrypt') await flip();
+    else {
+      let flipping: Promise<unknown> | null = null;
+      await db.$transaction(async tx => {
+        const [row] = await tx.$queryRaw<Array<{ is_encrypted: boolean }>>`SELECT is_encrypted FROM memories WHERE id = ${memory.id} FOR SHARE`;
+        expect(row.is_encrypted).toBe(false);
+        await save(tx, 'CHANNEL', 'racing-turn');
+        flipping = flip();
+        await new Promise(resolve => setTimeout(resolve, 300));
+      }, { timeout: 30000 });
+      await flipping;
+    }
+  }
+  expect((await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).isEncrypted).toBe(true);
+  const rows = await db.chatbotValue.findMany({ where: { memoryId: memory.id }, select: { key: true, value: true, isEncrypted: true } });
+  expect(rows).toHaveLength(method === 'race' ? 3 : 2);
+  for (const row of rows) {
+    expect(row.isEncrypted, row.key).toBe(true);
+    expect(isAuthenticatedDataEnvelope(row.value, key), row.key).toBe(true);
+    expect(JSON.stringify(row.value)).not.toContain('plaintext');
+  }
+});
