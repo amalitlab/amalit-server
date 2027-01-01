@@ -8,6 +8,8 @@
     "MergeFieldOutcome": "value",
     "LinkServer": "value",
     "LinkServersPage": "envelope",
+    "LinkedServersPage": "envelope",
+    "LinkedServerRef": "value",
     "RenameServer": "value",
     "MergeEntitlementOutcome": "value",
     "MergePreviewBlocker": "value",
