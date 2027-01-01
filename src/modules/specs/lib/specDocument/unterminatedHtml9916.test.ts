@@ -114,6 +114,22 @@ describe('#9916 item 2: a paragraph holding an indented line, then a `-` line', 
     expect(referencePass(body, quiet)).toBe(out);
   });
 
+  // Also from the 300,000 run (seeds 2 and 4): marked reads no tag with a form feed in it, and keeps a `--` block with a `<<` line in it as one paragraph.
+  // Main wrote these closers; the new readings hold only in a text with no form feed, and after the indented line only where no other tag line follows.
+  it.each<[string, string]>([
+    ['a form feed in the tag after `q\n--`', 'p\n    c\nq\n--\n<y\f>\n```x'],
+    ['a form feed in the tag after a bare `-`', 'p\nc\n-\n<y\f>\n```x'],
+    ['the same over an indented line', 'p\n    c\n-\n<y\f>\n```x'],
+    ['a `<</pre>` line after the `--`', 'p\n    c\n--\n<</pre>\n/x>`xp\nc\n===\n</x>\n```x'],
+    ['a `<</pre>` line further down', 'p\n    c\n--\nq\n<</pre>\nc\n===\n</x>\n```x'],
+  ])('still closed, marked needs it: %s', (_name, body) => {
+    expect(losers(body)).toEqual(['marked']);
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out).toBe(`${body}\n\`\`\``);
+    expect(losers(out)).toEqual([]);
+    expect(referencePass(body, quiet)).toBe(out);
+  });
+
   it('a body no reader can keep stays as it was: a tag line taken as text above the `===`', () => {
     const body = 'p\n    c\nq\n</x>\n===\n</x>\n```x';
     expect(losers(body)).toEqual(['marked']);
