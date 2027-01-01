@@ -20,10 +20,13 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 
 const NEEDLE = 'okapi9642';
 const W1 = 'worker-9642s-one';
-const server = new ApolloServer<Context>({ typeDefs, resolvers });
+// #9870 (BLIND F5): as server.ts wires it. Without formatError a typed not-found (MemoryNotFoundError) reached these probes as
+// INTERNAL_SERVER_ERROR with its code only in the message, which read as a server fault that `createNode` does not have.
+const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 
 const u: Record<string, string> = {};
@@ -211,16 +214,14 @@ describe('#9642 condition 2, writes and the question tools: the asker changes no
     if (typeof r === 'string') return r.match(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/)?.[0] ?? `text: ${r.slice(0, 120)}`;
     const first = (r as { errors?: Array<{ message: string; extensions?: { code?: string } }> }).errors?.[0];
     if (!first) return 'NO_ERROR';
-    const code = first.extensions?.code ?? 'NO_CODE';
-    // A plain Error that names its code only in its message reaches the client as INTERNAL_SERVER_ERROR: keep both, so it shows.
-    return code === 'INTERNAL_SERVER_ERROR' ? `${code}/${first.message.match(/^[A-Z][A-Z_]+/)?.[0] ?? '?'}` : code;
+    return first.extensions?.code ?? 'NO_CODE';
   };
 
   const WRITES: Array<{ name: string; refusal: string; run: (who: Who, a: Asked) => Promise<unknown> }> = [
     { name: 'GraphQL updateNode', refusal: 'NODE_NOT_FOUND', run: (w, a) => gql(w, 'mutation($r: String) { updateNode(input: { ref: $r, description: "x" }) { id } }', { r: a.questionId }) },
     { name: 'GraphQL deleteNode', refusal: 'NODE_NOT_FOUND', run: (w, a) => gql(w, 'mutation($r: ID!) { deleteNode(nodeRef: $r) }', { r: a.questionId }) },
     { name: 'GraphQL restoreNode', refusal: 'NODE_NOT_FOUND', run: (w, a) => gql(w, 'mutation($r: ID!) { restoreNode(nodeRef: $r) { id } }', { r: a.questionId }) },
-    { name: 'GraphQL createNode under the log', refusal: 'INTERNAL_SERVER_ERROR/MEMORY_NOT_FOUND', run: (w, a) => gql(w, 'mutation($m: String) { createNode(input: { memoryRef: $m, loc: "questions:QX", name: "x" }) { id } }', { m: a.holdingId }) },
+    { name: 'GraphQL createNode under the log', refusal: 'MEMORY_NOT_FOUND', run: (w, a) => gql(w, 'mutation($m: String) { createNode(input: { memoryRef: $m, loc: "questions:QX", name: "x" }) { id } }', { m: a.holdingId }) },
     { name: 'GraphQL createEdge', refusal: 'NODE_NOT_FOUND', run: (w, a) => gql(w, 'mutation($s: ID!, $t: ID!) { createEdge(sourceRef: $s, targetRef: $t, name: "x") { id } }', { s: a.logNodeId, t: a.questionId }) },
     { name: 'MCP amalit_update_node', refusal: 'text: Memory not found.', run: (w, a) => call(w, 'amalit_update_node', { urn: a.nodeUrn, description: 'x' }) },
     { name: 'MCP amalit_delete_node', refusal: 'text: Node not found.', run: (w, a) => call(w, 'amalit_delete_node', { urn: a.nodeUrn }) },

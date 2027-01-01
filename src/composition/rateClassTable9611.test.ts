@@ -129,23 +129,23 @@ describe('#9611 what the rows say', () => {
     expect(RATE_CLASS_TABLE.get('Mutation.issueSecretReadClient')).toEqual({ status: 'own-check', fieldClass: 'CREDENTIALS' });
     expect(RATE_CLASS_TABLE.get('Mutation.beginMergeUsersConsent')).toMatchObject({ status: 'own-check', fieldClass: 'CREDENTIALS' });
   });
-  it('three rows are charged elsewhere: no class charges them', () => {
-    expect(rows('elsewhere')).toEqual(['Mutation.joinWaitingList', 'Mutation.sendContactMessage', 'Query.invitation']);
+  it('five rows are charged elsewhere: no class charges them (#8935: the registry limits the two suspend mutations)', () => {
+    expect(rows('elsewhere')).toEqual(['Mutation.joinWaitingList', 'Mutation.sendContactMessage', 'Mutation.suspendIdentity', 'Mutation.unsuspendIdentity', 'Query.invitation']);
   });
   it('the four session rows are charged to SESSION_CREDENTIALS since #9631, and the seven mailbox rows of QAQM are WRITES (#9614)', () => {
     for (const n of ['redeemLaunchGrant', 'redeemRelaunchGrant', 'reissueSessionCredential', 'resumeSession']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)).toEqual({ status: 'charged', fieldClass: 'SESSION_CREDENTIALS', countOnly: true });
     for (const n of ['emailCategorizeMessage', 'emailDeleteMessage', 'emailFlagMessage', 'emailMarkRead', 'emailSaveDraft', 'emailUpdateDraft', 'exchangeMoveMessage']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)).toMatchObject({ status: 'charged', fieldClass: 'WRITES' });
   });
-  it('nine CREDENTIALS rows are charged by this issue; #9612 adds fifteen OUTBOUND rows, #9613 86 FAN_OUT_READS rows, #9631 four SESSION_CREDENTIALS rows, #9614 419 WRITES rows and #9868 nine more, #9738 two more, #9615 230 OTHER_READS rows, and no other class is charged', () => {
+  it('nine CREDENTIALS rows are charged by this issue; #9612 adds fifteen OUTBOUND rows, #9613 86 FAN_OUT_READS rows, #9631 four SESSION_CREDENTIALS rows, #9614 419 WRITES rows and #9868 nine more, #9738 two more, #9907 one CREDENTIALS and one WRITES row, #9615 230 OTHER_READS rows, and no other class is charged', () => {
     const byClass = (c: string) => rows('charged').filter((k) => RATE_CLASS_TABLE.get(k)?.fieldClass === c);
     // The counts of the classes this test names; the charged total below is their sum, so a new issue changes one line here and nothing else.
     const pinned: Record<string, number> = {
-      CREDENTIALS: 9,
+      CREDENTIALS: 9 + 1,
       OUTBOUND: 15,
       FAN_OUT_READS: 86,
       SESSION_CREDENTIALS: 4,
-      WRITES: 419 + 9 + 2,
-      OTHER_READS: 230,
+      WRITES: 419 + 9 + 2 + 1,
+      OTHER_READS: 230 + 1,
     };
     for (const [c, n] of Object.entries(pinned)) expect(byClass(c), c).toHaveLength(n);
     // No class charges a row unless it is pinned above, and the total is what the pins add up to.
