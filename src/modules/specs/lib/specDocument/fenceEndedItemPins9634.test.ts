@@ -41,24 +41,17 @@ const F = '```';
 
 describe('#9634 (1) fenceHeldByItemBelowMarker: an item-ending line WITH indent above the held fence', () => {
   // `  > q` is indented to the item's content column, so CommonMark keeps it inside the item (a quote in the item), and the fence line below it
-  // is still the item's. `fenceStandsOutsideItem` honours that indent; `fenceHeldByItemBelowMarker` does not (ITEM_ENDING_LINE allows 0-3 columns
-  // of indent and answers "an item-ending line: not held"). The conservative answer is intended: a body with such a line is left as it is.
-  // Removing the ITEM_ENDING_LINE test from `fenceHeldByItemBelowMarker` turns the first row red (the closer is appended).
-  it('the fence the item holds sits below an indented quote line: the body stays as it is, in the pass and in the mirror', () => {
-    const body = `- a\n  > q\n  ~~~\n# h\n  ${F}`;
-    expect(pass(body)).toBe(body);
-    expect(referencePass(body, () => {})).toBe(body);
-  });
-
-  // KNOWN UNFIXED (#9800, from #9686 item 1): the conservative answer leaves the anchor lost. All three readers hide it, before and after the pass, so
-  // the pass does not help here. When a fix closes this gap, the first assertion below turns red and reads as the gap closing: change it to `[]` then; the second (`pass(body)` is the body) and the third (the copy's output is the body) go red too once the fix writes a closer, so update all three together.
+  // is still the item's. `fenceStandsOutsideItem` honours that indent, and since #9800 so does `fenceHeldByItemBelowMarker` (an item-ending line is
+  // one left of the item's content column), so such a body gets its closer like its plain twin. Reading the quote line as item-ending whatever its indent
+  // (the former `ITEM_ENDING_LINE` test with no column) turns these rows red again (#9800's pins hold the readers and the second pass).
   it.each([
-    ['three backticks', `- a\n  > q\n  ~~~\n# h\n  ${F}`],
-    ['four backticks', `- a\n  > q\n  ~~~\n# h\n  ${F}\``],
-  ])('KNOWN UNFIXED (#9800): the indented quote line above the held fence, %s: the pass writes nothing and commonmark.js, markdown-it and marked all lose the anchor', (_name, body) => {
-    expect(losers(pass(body))).toEqual(['commonmark', 'markdownIt', 'marked']);
-    expect(pass(body)).toBe(body);
-    expect(referencePass(body, () => {})).toBe(body); // the copy answers as the pass does (#9834), so a drift of the copy on these bodies is pinned
+    ['three backticks', `- a\n  > q\n  ~~~\n# h\n  ${F}`, F],
+    ['four backticks', `- a\n  > q\n  ~~~\n# h\n  ${F}\``, `${F}\``],
+  ])('the indented quote line above the held fence, %s (was KNOWN UNFIXED, #9800): the pass appends the closer and no reader loses the anchor', (_name, body, closer) => {
+    expect(losers(body)).toEqual(['commonmark', 'markdownIt', 'marked']);
+    expect(pass(body)).toBe(`${body}\n${closer}`);
+    expect(referencePass(body, () => {})).toBe(pass(body));
+    expect(losers(pass(body))).toEqual([]);
   });
 
   it('the same body with a plain line in place of the indented quote line gets its closer (so the indented line is the difference)', () => {

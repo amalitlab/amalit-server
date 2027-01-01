@@ -359,6 +359,14 @@ const KEY_CASES: Record<string, KeyCase[]> = {
       } })).id];
     },
   }],
+  'private_question_holders.node_id': [{
+    removes: true, table: 'private_question_holders', key: 'node_id', via: 'the holder row of a question in a purged memory',
+    plant: async (t, _live, mark) => {
+      const node = await nodeIn(t.systemMemoryId, 'asked');
+      await mark();
+      return [(await db.privateQuestionHolder.create({ data: { nodeId: node.id, holderUserId: 'u-9739' } })).nodeId];
+    },
+  }],
   'pending_edges.source_id': [{
     removes: true, ...id('pending_edges'), via: 'a pending edge from a purged node aimed at an address elsewhere',
     plant: async (t, _live, mark) => {
