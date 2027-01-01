@@ -92,7 +92,7 @@ it.skipIf(!PARALLEL_DBS)('internal#4 deploy, post-push and replay preserve legac
       // #6153: the embedding job announces its spend through core's register, which a process reads only after it has
       // loaded the composition (as the server and every job entry point do). The composition's graph needs ESM, so the
       // child is evaluated as a module (--input-type=module).
-      import ${JSON.stringify(resolve('src/composition/hooks.ts'))};
+      import ${JSON.stringify(resolve('src/composition/memoryOnly/fill.ts'))};
       import { embedNode, embeddingDispatcher, assertEmbeddingObligationsReconciled }
         from ${JSON.stringify(resolve('src/modules/core/jobs/embedNodes.ts'))};
       const db = new PrismaClient();

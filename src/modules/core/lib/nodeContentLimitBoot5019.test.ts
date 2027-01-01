@@ -8,8 +8,9 @@ const MARKER = 'x7Qmarker';
 describe('#5019 boot', () => {
   const boot = (value: string) => new Promise<{ code: number | null; out: string }>((done, fail) => {
     const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
-      import { createServer } from ${JSON.stringify(resolve('src/composition/server.ts'))};
-      await createServer();
+      import ${JSON.stringify(resolve('src/composition/memoryOnly/fill.ts'))};
+      import { createMemoryOnlyServer } from ${JSON.stringify(resolve('src/composition/memoryOnly/server.ts'))};
+      await createMemoryOnlyServer();
       console.log('BOOTED');
       process.exit(0);
     `], {

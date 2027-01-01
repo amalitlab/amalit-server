@@ -18,7 +18,7 @@ import { issueExchangeStartNonce, redeemExchangeStartNonce, redeemLoginCode } fr
 import { createSignIn } from '../../auth/signIn.js';
 import { lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import { closeServerIfStarted, createMemoryOnlyServerOnCleanDb } from '../../../../composition/memoryOnly/startServerFixture.js';
 
 let server: Server;
 let baseUrl: string;
@@ -29,7 +29,7 @@ let sourceId: string;
 let targetId: string;
 
 beforeAll(async () => {
-  server = createHttpServer(await createServerOnCleanDb());
+  server = createHttpServer(await createMemoryOnlyServerOnCleanDb());
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });

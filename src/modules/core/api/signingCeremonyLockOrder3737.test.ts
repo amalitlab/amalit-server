@@ -12,7 +12,7 @@ import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Client } from 'pg';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createServer } from '../../../composition/server.js';
+import { createMemoryOnlyServer } from '../../../composition/memoryOnly/server.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../auth/test/softPasskey.js';
@@ -102,7 +102,7 @@ beforeEach(async () => {
   requestId = (await db.$transaction((tx) => createSigningRequestInTransaction(tx, nodeId, {
     memoryId: graph.id, requester: { userId: requester.id, appId: null, workerId: null, sessionId: null }, mayWrite: async () => true,
   }))).id;
-  server = httpServer(await createServer());
+  server = httpServer(await createMemoryOnlyServer());
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   observer = new Client({ connectionString: process.env.DATABASE_URL });

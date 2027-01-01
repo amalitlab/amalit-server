@@ -18,7 +18,7 @@ vi.mock('../auth/email.js', async (importOriginal) => ({
   isEmailSenderConfigured: () => true,
 }));
 
-const { createServer } = await import('../../../composition/server.js');
+const { createMemoryOnlyServer } = await import('../../../composition/memoryOnly/server.js');
 const { db } = await import('../../../shared/integrations/db/client.js');
 const { cleanDb } = await import('../../../shared/test/helpers.js');
 
@@ -57,7 +57,7 @@ beforeAll(async () => {
 let ghIdentity = { id: 4242, login: 'octo-alice', name: 'Alice', avatar_url: 'https://a.example/x.png' };
 
 async function boot() {
-  server = httpServer(await createServer());
+  server = httpServer(await createMemoryOnlyServer());
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }

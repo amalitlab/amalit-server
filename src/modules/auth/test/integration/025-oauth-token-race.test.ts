@@ -27,7 +27,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { backendPid, waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { Client } from 'pg';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import { closeServerIfStarted, createMemoryOnlyServerOnCleanDb } from '../../../../composition/memoryOnly/startServerFixture.js';
 
 let server: Server;
 let baseUrl: string;
@@ -39,7 +39,7 @@ const TEST_CLIENT_ID = `dcr_${'a'.repeat(32)}`;
 let testUser: { id: string };
 
 beforeAll(async () => {
-  const app = await createServerOnCleanDb();
+  const app = await createMemoryOnlyServerOnCleanDb();
   server = createHttpServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as AddressInfo).port;

@@ -15,7 +15,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { signJwt } from './jwt.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
+import { closeServerIfStarted, createMemoryOnlyServerOnCleanDb } from '../../../composition/memoryOnly/startServerFixture.js';
 import { authorizeUrl as authorizeUrlOf, openConsent, type ConsentParams } from '../test/oauthConsentFixture.js';
 import { stubGitHubSignIn } from '../test/signInProviderEnv.js';
 
@@ -31,7 +31,7 @@ const LAST_COOKIE_READ = 2;
 const params = (): ConsentParams => ({ base, clientId, redirect: REDIRECT, resource: RESOURCE, state: 's5585' });
 
 beforeAll(async () => {
-  server = createHttpServer(await createServerOnCleanDb());
+  server = createHttpServer(await createMemoryOnlyServerOnCleanDb());
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });

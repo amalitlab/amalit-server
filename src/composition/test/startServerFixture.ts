@@ -10,9 +10,7 @@
  * in a hook without going through this helper.
  */
 import type { Express } from 'express';
-import type { Server } from 'node:http';
 import { createServer } from '../server.js';
-import { createMemoryOnlyServer } from '../memoryOnly/server.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { upsertPlatformActions } from '../../modules/platform/lib/grants/actions.js';
@@ -27,18 +25,5 @@ export async function createServerOnCleanDb(): Promise<Express> {
   return createServer();
 }
 
-/** Empty the worker database, then build the memory-only server's app (#6899 PR 4), for the same reason. */
-export async function createMemoryOnlyServerOnCleanDb(): Promise<Express> {
-  await cleanDb(db);
-  return createMemoryOnlyServer();
-}
-
-/**
- * Close a listener from `afterAll`. When `beforeAll` failed before the server was assigned,
- * this is a no-op, so the startup error stays the one that is reported.
- */
-export async function closeServerIfStarted(server: Server | undefined): Promise<void> {
-  if (!server?.listening) return; // never assigned, or startup failed before listen: nothing to close
-  server.closeAllConnections?.();
-  await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
-}
+/** The memory-only server's two helpers live with its fixture, which imports no module above `core` (#9494); a test of the whole server keeps importing them here. */
+export { closeServerIfStarted, createMemoryOnlyServerOnCleanDb } from '../memoryOnly/startServerFixture.js';

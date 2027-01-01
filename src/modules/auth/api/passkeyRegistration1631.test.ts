@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createServer } from '../../../composition/server.js';
+import { createMemoryOnlyServer } from '../../../composition/memoryOnly/server.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../test/softPasskey.js';
@@ -25,7 +25,7 @@ let bea: string;
 let ghId = 4242;
 
 async function boot() {
-  server = httpServer(await createServer());
+  server = httpServer(await createMemoryOnlyServer());
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
@@ -414,7 +414,7 @@ describe('Referrer-Policy keeps the real Origin (Chip #2210 browser QA 632934343
 describe('mounting', () => {
   it('a first-passkey window shorter than 72 hours fails at boot (cor:aut:040:07)', async () => {
     vi.stubEnv('PASSKEY_FIRST_WINDOW_HOURS', '48');
-    await expect(createServer()).rejects.toThrow(/PASSKEY_FIRST_WINDOW_HOURS/);
+    await expect(createMemoryOnlyServer()).rejects.toThrow(/PASSKEY_FIRST_WINDOW_HOURS/);
   });
 
   it('with the registration switch off nothing is mounted', async () => {
