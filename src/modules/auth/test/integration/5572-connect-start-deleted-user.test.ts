@@ -106,7 +106,7 @@ describe.each(PROVIDERS)('#5572 POST /auth/$route/start', ({ route }) => {
     const real = db.user.findFirst.bind(db.user);
     let seen = 0;
     const spy = vi.spyOn(db.user, 'findFirst').mockImplementation(((args: any) =>
-      args?.where?.deletedAt === null && Object.keys(args.select ?? {}).join() === 'roles,registrySuspendedAt,accessEpoch' && ++seen >= 1
+      args?.where?.deletedAt === null && Object.keys(args.select ?? {}).join() === 'roles,registrySuspendedAt,localSuspendedAt,accessEpoch' && ++seen >= 1
         ? Promise.reject(new Error('connection lost')) : real(args)) as never);
     try {
       const r = await start(route, adminId, ['READER']);

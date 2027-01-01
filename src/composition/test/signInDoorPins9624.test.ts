@@ -43,6 +43,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await closeServerIfStarted(server); vi.unstubAllEnvs(); });
 beforeEach(async () => {
+  mark = 'registry';
   await joinFake();
   resetSignInGateLogForTests();
   vi.stubEnv('REGISTRY_SUSPENSION_POLICY', 'block');
@@ -50,8 +51,13 @@ beforeEach(async () => {
 });
 afterEach(() => { leaveFake(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
-const suspend = () => applyChanges(db, [{ seq: 1, id: ID, change: 'suspended' }]);
-const lift = () => applyChanges(db, [{ seq: 2, id: ID, change: 'lifted' }]);
+/** amalit-server#9738: the doors run once per mark, the registry's and this server's own (`users.local_suspended_at`). */
+type Mark = 'registry' | 'local';
+const MARKS: Mark[] = ['registry', 'local'];
+let mark: Mark = 'registry';
+const setLocal = (at: Date | null) => db.user.updateMany({ where: { identityId: ID }, data: { localSuspendedAt: at } });
+const suspend = () => (mark === 'local' ? setLocal(new Date()) : applyChanges(db, [{ seq: 1, id: ID, change: 'suspended' }]));
+const lift = () => (mark === 'local' ? setLocal(null) : applyChanges(db, [{ seq: 2, id: ID, change: 'lifted' }]));
 /** The session cookie a response sets (a cookie that clears it, `name=;`, is not one). */
 const sessionCookie = (res: Response) => res.headers.getSetCookie().find((c) => c.startsWith(`${AUTH_COOKIE_NAME}=`) && !c.startsWith(`${AUTH_COOKIE_NAME}=;`));
 
@@ -165,7 +171,8 @@ async function providerSignIn(opts: {
     });
 }
 
-describe('#9624: a flagged account is refused at each sign-in door that only had a count pin', () => {
+describe.each(MARKS)('#9624 (%s mark): a flagged account is refused at each sign-in door that only had a count pin', (m) => {
+  beforeEach(() => { mark = m; });
   const PROVIDERS = [
     {
       name: 'Google', provider: 'google', column: 'googleId', sub: GOOGLE_SUB, aud: GOOGLE_AUD, iss: 'https://accounts.google.com',
