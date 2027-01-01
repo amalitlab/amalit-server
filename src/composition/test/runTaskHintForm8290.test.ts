@@ -5,10 +5,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import { hintInCurrentForm } from '../mcp/runTools.js';
-import { CURRENT_ORG_ROOT, FORMER_ORG_ROOTS } from '../../shared/lib/urnScheme.js';
+import { FORMER_ORG_ROOTS } from '../../shared/lib/urnScheme.js';
 
 const OLD = [...FORMER_ORG_ROOTS.keys()][0]!;
-const NEW = CURRENT_ORG_ROOT;
+const NEW = FORMER_ORG_ROOTS.get(OLD)!;
 
 describe('#8290 item 11 hintInCurrentForm', () => {
   it.each([

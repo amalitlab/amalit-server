@@ -1060,7 +1060,7 @@ let itemEndsOnCut = false;
 let verifyingStable = false;
 
 /** The index of the `<` that opens the first unterminated construct at or after `from`, or -1, as `model` reads the text. */
-function firstUnterminated(text: string, from: number, model: ReaderModel = 'commonmark'): number {
+function firstUnterminated(text: string, from: number, model: ReaderModel = 'commonmark', itemEndCloses = false): number {
   scansRun += 1;
   // #5265 — a bare CR ends a line for the readers but not for this walk, which then misreads the code line it sits in once the item-2 rule
   // has closed the list: a text holding one keeps main's list close.
@@ -1791,7 +1791,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         // CommonMark and markdown-it, and none in marked, which reads the block's later lines as markup: a fence opener there that nothing
         // closes takes the anchor in marked alone. It is written as character references, which the other readers' block passes on raw and
         // a browser decodes to the same characters (#5320's escape).
-        const f = markedFenceUnder(text, lineEndAt(tagEnd), containerEnd(i, true));
+        const f = markedFenceUnder(text, lineEndAt(tagEnd), containerEnd(i, true), itemEndCloses);
         if (f !== -1) return f;
       }
     }
@@ -1966,11 +1966,12 @@ function lastBlankLineOf(text: string): number {
  * line) and before `to` (the end of the HTML block that tag starts in CommonMark) with no line after it closing it; -1 otherwise. A line that
  * opens a closed fence or starts with a `<` ends the search: what marked reads after it is not judged here, so nothing is escaped (the safe
  * side for bytes; the over-escape check pins it). A fence inside an open list item is the exception: it is the item's code, closed or not
- * only by the item's own lines (read past `to` when the item goes on), and one the item ends while it is still open is returned. Only the item's
+ * only by the item's own lines (read past `to` when the item goes on). One the item ends while it is still open is returned, unless
+ * `itemEndCloses` (the escape step, #9789) and the ending line starts HTML that runs to the end of the text. Only the item's
  * first fence is looked for: once it closes, a later fence in the same item is not examined and the result is -1 (#6712 item 4: marked, CommonMark
  * and markdown-it all keep the anchor there, so escaping it would only over-escape; `unterminatedHtml6712.test.ts` pins it).
  */
-function markedFenceUnder(text: string, from: number, to: number): number {
+function markedFenceUnder(text: string, from: number, to: number, itemEndCloses: boolean): number {
   // After a list item's marker line, a fence indented to the item's content column is the item's content, which the item ends (#5465: a fence
   // indented less than that column is not). `listed` holds the content columns of the items still open, outermost first; the innermost one
   // decides, and with none open nothing is listed.
@@ -2025,7 +2026,8 @@ function markedFenceUnder(text: string, from: number, to: number): number {
   let codeCol = 0;
   // QA delta at 5d9a09e9: where that fence opens, and whether a line of the item has closed it. A fence the item ends while it is still open is
   // harmless in marked, but the closing pass's marked walk does not end a fence with its item, so no closer it tries can pass and the anchor is
-  // lost. Such a fence is escaped (which way to err: the module doc), as is one still open where this range ends with text after it.
+  // lost. Such a fence is returned (which way to err: the module doc), as is one still open where this range ends with text after it. The
+  // escape step does not escape one whose item ends into HTML that runs to the end (#9789, `itemEndCloses`); the closing pass's check does.
   let codeAt = -1;
   let codeRun = '';
   // Whether `line`, one of the open item's own lines, closes its fence: marked's closer (as in markedFenceAfter), up to three spaces past the
@@ -2114,7 +2116,9 @@ function markedFenceUnder(text: string, from: number, to: number): number {
         s = e + 1;
         continue;
       }
-      if (codeAt !== -1) return codeAt;
+      // #9789: ended by a line that starts an HTML block no blank line closes, the item leaves only raw HTML behind it, where no later fence
+      // opens: the fence ended with its item and the escape step has nothing to escape.
+      if (codeAt !== -1) return itemEndCloses && lastBlankLineOf(text) < s && text.indexOf('<!', s) === -1 && htmlRunsFrom(text, s) ? -1 : codeAt;
       codeCol = 0;
       const out = columnAfter(lead);
       while (listed.length > 0 && listed.at(-1)! > out) listed.pop();
@@ -2409,7 +2413,8 @@ function markedFenceBehindBogus(text: string, at: number, close: number): number
   const blank = /\n[ \t\r]*\n/g;
   blank.lastIndex = ls;
   const m = blank.exec(text);
-  return markedFenceUnder(text, le, m ? m.index : text.length);
+  // #9789: behind a bogus comment an ended item's fence is still returned.
+  return markedFenceUnder(text, le, m ? m.index : text.length, false);
 }
 
 /**
@@ -2515,7 +2520,7 @@ function escapeLoop(text: string): string {
   let cur = text;
   for (let k = 0; ; k += 1) {
     const ats = [
-      firstUnterminated(cur, 0, 'commonmark'), firstUnterminated(cur, 0, 'marked'),
+      firstUnterminated(cur, 0, 'commonmark', true), firstUnterminated(cur, 0, 'marked', true),
       ...(MAY_HAVE_ITEM_FENCE(cur) ? firstUnterminatedInItemReading(cur) : []),
       ...firstUnterminatedInQuotedItemReading(cur),
     ].filter((x) => x !== -1);
@@ -3195,6 +3200,28 @@ const DANGLING_LINK_LABEL = /^ {0,3}\[(?!\s*\])(?:\\[^]|[^[\]\\])+\]:[ \t]*\r?$/
 const HTML_BLOCK_START_LINE = new RegExp(`^ {0,3}(?:<(?:script|pre|style|textarea)(?:[\\s>]|$)|<!|<\\?|<\\/?(?:${BLOCK6})(?:[\\s/>]|$))`, 'i');
 /** A line, indent and trailing blanks cut, that is one complete open or close tag alone: an HTML block of type 7. */
 const HTML_ONE_TAG_LINE = { test: (line: string): boolean => CM_OPEN_TAG.test(line) || CM_CLOSE_TAG.test(line) };
+/** #9789 — a tag the pass may itself escape (its element holds raw text): once escaped, the line is no HTML and the reasoning below fails. */
+const RAW_TEXT_TAG = /^<\/?(?:script|pre|style|textarea|title|xmp|iframe|noembed|noframes|noscript|template|plaintext)(?![a-z0-9-])/i;
+/** #9789 — a line that is only paragraph text: a letter, or one or two backticks, at its start, and no pipe, bracket or `<`. */
+const PARAGRAPH_ONLY_LINE = /^ {0,3}(?:`{1,2}(?!`)|[A-Za-z])[^|[<]*\r?$/;
+/**
+ * #9789 — whether the text from the line at `at` is HTML for every reader up to its end, given that no blank line follows: that line, or the
+ * first after plain text lines, is a tag in column 0 whose whole name is in lower case that starts a block of type 6 (after text) or of type 6 or 7 (at once).
+ * An indented or upper-case tag is not counted: after paragraph text marked starts no HTML there, and the next fence opens. Nor is a
+ * line with a tab: marked's rule for a tag on a line of its own takes spaces only.
+ */
+function htmlRunsFrom(text: string, at: number): boolean {
+  for (let s = at, first = true; s < text.length; first = false) {
+    const e = text.indexOf('\n', s);
+    const line = text.slice(s, e === -1 ? text.length : e);
+    const rest = line.replace(/\r$/, '').replace(/[ \t]+$/, '');
+    if (/^<\/?[a-z][a-z0-9-]*(?![A-Za-z0-9-])/.test(rest) && !rest.includes('\t') && (HTML_BLOCK_START_LINE.test(rest) || (first && HTML_ONE_TAG_LINE.test(rest))) &&
+      !RAW_TEXT_TAG.test(rest)) return true;
+    if (e === -1 || !PARAGRAPH_ONLY_LINE.test(line)) return false;
+    s = e + 1;
+  }
+  return false;
+}
 /**
  * {@link tryCloseFenceAtEnd}: whether a line of the text's last block (back to a blank line) opens an HTML block, so the block may hold a label
  * at its end. A bare `<` or a tag with text after it (`<y></y>`) opens none (E001's LOCAL delta at a99c4fdc, F2). Read from the end.
@@ -3846,6 +3873,22 @@ function itemContentColumn(line: string): number {
   // Spaces only (a tab after the marker is left to the other passes); five or more make the content start one column after the marker.
   return m === null || THEMATIC_BREAK.test(line) ? -1 : m[1]!.length + m[2]!.length + (m[3]!.length > 4 ? 1 : m[3]!.length);
 }
+/**
+ * #9758: a marker line the readers hold NO paragraph for a closing tag to be a lazy line of: its content is a heading, or four or more spaces follow the
+ * marker (the content is code). When the closing tag stands directly under such a line (nothing between), the readers end the item at the tag and all
+ * three keep the anchor as written, so the closers read no item there. With a line between (a paragraph the heading item does not hold) marked still
+ * holds the fence, and the item is read as before.
+ */
+function marksNoParagraph(line: string, tagLine: string, above: string | null): boolean {
+  const m = ITEM_MARKER.exec(line);
+  if (m === null) return false;
+  // A numbered marker other than 1 cannot interrupt a paragraph: under a text line it is paragraph text, no item (QA F1 at 1c589d7f): left to the closer as before.
+  if (above !== null && above.trim() !== '' && /^\d+[.)]$/.test(m[2]!) && !/^1[.)]$/.test(m[2]!)) return false;
+  // A tag indented to the item's content column is a line of the item (the fence below stays held): the rule applies only left of that column.
+  if (/^ */.exec(tagLine)![0].length >= itemContentColumn(line)) return false;
+  const content = line.slice(m[1]!.length + m[2]!.length + m[3]!.length);
+  return m[3]!.length > 3 || /^#{1,6}(?:[ \t]|$)/.test(content);
+}
 function closeMarkedHeldFenceAtEnd(text: string): string {
   const eol = /\r?\n$/.exec(text);
   const body = eol === null ? text : text.slice(0, eol.index);
@@ -3872,7 +3915,11 @@ function closeMarkedHeldFenceAtEnd(text: string): string {
       for (let k = n - 3; k >= 0; k -= 1) {
         const col = itemContentColumn(lines[k]!);
         // An indented marker may be a nested item, whose content column is not the one marked takes the fence against: left to the other passes.
-        if (col !== -1) return /^ /.test(lines[k]!) ? null : { column: col, m2: false };
+        if (col !== -1) {
+          // #9758: the closing tag directly under a heading or code item: no item holds it (the M2 reading below may still apply).
+          if (k === n - 3 && marksNoParagraph(lines[k]!, lines[n - 2]!, k > 0 ? lines[k - 1]! : null)) break;
+          return /^ /.test(lines[k]!) ? null : { column: col, m2: false };
+        }
         if (ANY_MARKER.test(lines[k]!) || THEMATIC_BREAK.test(lines[k]!) || !PLAIN_ITEM_LINE.test(lines[k]!)) break;
       }
     }
@@ -4019,8 +4066,9 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
   let markerOrFenceSeen = false;
   // The rule took a tag line as paragraph text: a later `<` or list marker line is read differently by the readers and by this walk (a second pass could write again): not modelled.
   let paragraphTagTaken = false;
-  for (const raw of text.split('\n')) {
-    const line = raw.replace(/\r$/, '');
+  const textLines = text.split('\n');
+  for (let at = 0; at < textLines.length; at += 1) {
+    const line = textLines[at]!.replace(/\r$/, '');
     const blank = line.trim() === '';
     if (paragraphTagTaken && (line.includes('<') || ANY_MARKER.test(line))) return null;
     if (!markerOrFenceSeen && (ANY_MARKER.test(line) || /`{3}|~{3}/.test(line))) markerOrFenceSeen = true;
@@ -4079,7 +4127,8 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
       else if (column > 0) {
         // An indented marker may be a nested item, whose content column is not the one marked reads the fence against (#9529): not modelled.
         if (indent > 0) return null;
-        itemColumn = column;
+        // #9758: a heading or code item with the closing tag directly under it holds no paragraph: not an item here (the tag then returns null).
+        itemColumn = marksNoParagraph(line, (textLines[at + 1] ?? '').replace(/\r$/, ''), at > 0 ? textLines[at - 1]!.replace(/\r$/, '') : null) && CLOSING_TAG_LINE.test((textLines[at + 1] ?? '').replace(/\r$/, '')) ? 0 : column;
         itemClosingTag = false;
       }
       else if (blankAbove && indent < itemColumn) itemColumn = 0;
