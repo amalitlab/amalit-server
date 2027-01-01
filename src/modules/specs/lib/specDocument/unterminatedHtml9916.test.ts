@@ -130,6 +130,33 @@ describe('#9916 item 2: a paragraph holding an indented line, then a `-` line', 
     expect(referencePass(body, quiet)).toBe(out);
   });
 
+  // The LOCAL seat's corpus (PR #9965, ~660,000 bodies): the new readings drop main's closer only where the line after the `-` line starts an HTML block in
+  // marked too. A `</pre>` or `<prex>` line is paragraph text to marked (its type 7 refuses those names) and a block to CommonMark; under a paragraph holding
+  // an indented line the bare `-` is an empty item to marked, so a tag line indented to its content, or a text line, belongs to the item.
+  it.each<[string, string, string]>([
+    ['two `</pre>` lines after a bare `-`', 'c\n-\n</pre>\n</pre>\n~~~', '~~~'],
+    ['a tag line indented to the empty item after a bare `-`', 'c\n    c\n-\n  </x>\n```x', '```'],
+    ['a `</pre>` and a `<y>` line after an indented bare `-`', 'p\n  -\n</pre>\n<y>\n~~~', '~~~'],
+    ['a code line in the empty item after a bare `-`', '\n=\n\tc\n-\n    c\n</x>\n    -\n~~~x', '~~~'],
+    ['two `</pre>` lines after `q\n--` under an indented line', 'p\n    c\nq\n--\n</pre>\n</pre>\n~~~', '~~~'],
+    ['one `</pre>` line after a bare `-`', 'c\n-\n</pre>\n~~~', '~~~'],
+    ['a name marked refuses as a prefix (`</presto>`)', 'c\n-\n</presto>\n~~~', '~~~'],
+    ['an opening tag marked refuses as a prefix (`<prex>`)', 'c\n-\n<prex>\n~~~', '~~~'],
+  ])('main\'s closer kept, marked needs it: %s', (_name, body, closer) => {
+    expect(losers(body)).toEqual(['marked']);
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out).toBe(`${body}\n${closer}`);
+    expect(losers(out)).toEqual([]);
+    expect(referencePass(body, quiet)).toBe(out);
+  });
+
+  it('a tag line left of the empty item\'s content column still starts a block: no closer', () => {
+    const body = 'p\n    c\n-\n <y>\n~~~';
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(body);
+    expect(referencePass(body, quiet)).toBe(body);
+  });
+
   it('a body no reader can keep stays as it was: a tag line taken as text above the `===`', () => {
     const body = 'p\n    c\nq\n</x>\n===\n</x>\n```x';
     expect(losers(body)).toEqual(['marked']);
