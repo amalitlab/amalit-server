@@ -3577,12 +3577,11 @@ function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: Reade
   if (above.length > 1) return text;
   if (above.length === 1 && !fenceHeldByItemBelowMarker(lines, above[0]!, first)) return text;
   let open: { ch: string; len: number } | null = null;
-  let tabEnded = false; // #9804: a fence of the tail was closed by a run a tab follows (CommonMark and markdown-it close on it, marked does not)
   for (let k = first; k < lines.length; k += 1) {
     const l = lines[k]!;
     if (open !== null) {
       const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(l);
-      if (close && close[1]![0] === open.ch && close[1]!.length >= open.len) { if (l.includes('\t')) tabEnded = true; open = null; }
+      if (close && close[1]![0] === open.ch && close[1]!.length >= open.len) open = null;
       continue;
     }
     if (l.trim() === '' || PLAIN_TEXT_LINE.test(l)) continue;
@@ -3612,12 +3611,13 @@ function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: Reade
   itemContinuationFences = true;
   try {
     if (!hidden(t, 'commonmark') && !hidden(t, 'marked')) return t;
-    // #9804 (cor:spc:030:02 (b), Victor's ruling: all three readers keep the anchor): where the tail holds a run a tab follows and the one closer fails, it
-    // fails because marked does not take that run as a closer and reads the appended run as the opener of a new fence. Two lines hold all three: the run
-    // with a letter after it (no closer in CommonMark and markdown-it, which take it as text of the fence they hold open; an opener in marked, which
-    // holds none), then the run (the closer of whichever fence is open in each). Only for a body that loses the anchor as written, so a body that keeps it
+    // #9804 and #10031 (cor:spc:030:02 (b), Victor's ruling: all three readers keep the anchor): where the one closer fails, the run is no closer in one reader
+    // and the appended run opens a fence there instead of closing one. marked closes a fence on a run a tab follows, or one the other fence character follows
+    // (`~~~` then a backtick), where CommonMark and markdown-it do not, or the reverse; the two readers then hold the fence open at the end, or close it, differently. Two lines
+    // hold all three: the run with a letter after it (no closer in CommonMark and markdown-it, which take it as text of the fence they hold open; an opener in marked,
+    // which holds none), then the run (the closer of whichever fence is open in each). Only for a body that loses the anchor as written, so a body that keeps it
     // stays byte for byte, and only appended, so a second run finds every fence closed (the `settledOnly` walk above).
-    if (!tabEnded || (!hidden(text, 'commonmark') && !hidden(text, 'marked'))) return text;
+    if (!hidden(text, 'commonmark') && !hidden(text, 'marked')) return text;
     const run = open.ch.repeat(open.len);
     const two = `${text}${text.endsWith('\n') ? '' : '\n'}${run}x\n${run}`;
     return !hidden(two, 'commonmark') && !hidden(two, 'marked') ? two : text;
