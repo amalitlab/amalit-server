@@ -121,6 +121,7 @@ import { refusedAppUserMemoryPrincipal } from './appUserMemoryEligibility.js';
 import { loadChatScript, type ChatScript, type ScriptRule } from '../../../lib/chatScript.js';
 import { conversationStageOrder } from '../../../lib/chatRouting/nextStage.js';
 import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
+import { removeValuesOfDeletedChat } from '../../../lib/chatDeletionValues.js';
 
 type PromptNode = { content?: string | null; nodeType?: string | null; data?: unknown };
 
@@ -1973,7 +1974,6 @@ export const chatMutations = {
             const values = await saveTurnValuesOfChat(tx, {
               chat: chatRef,
               who: turnWho,
-              keyTurn: !!sentByApp,
               agentId: turnValueFields.agentId,
               fields: turnValueFields.fields,
               data,
@@ -2297,7 +2297,11 @@ export const chatMutations = {
           where: { id: { in: scope }, deletedAt: null },
           data: { deletedAt: at, deletedBy: ctx.userId },
         });
-        if (own) await tx.channel.updateMany({ where: { id: own.id, deletedAt: null }, data: { deletedAt: at, deletedBy: ctx.userId } });
+        if (own) {
+          await tx.channel.updateMany({ where: { id: own.id, deletedAt: null }, data: { deletedAt: at, deletedBy: ctx.userId } });
+          // #6332 A4 (item 12): the values the chat saved for itself go for good with it; a restore brings none back.
+          await removeValuesOfDeletedChat(tx, own.id);
+        }
       });
       return true;
     },

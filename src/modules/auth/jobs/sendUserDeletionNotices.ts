@@ -24,7 +24,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import type { PrismaClient } from '../../../generated/prisma/index.js';
+import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { isEmailSenderConfigured, sendAccessEndNotice, sendAccountDeletionNotice } from '../auth/email.js';
 import { decryptToken } from '../../../shared/lib/tokenCrypto.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
@@ -36,19 +36,41 @@ export const NOTICE_LEASE_MS = 5 * 60 * 1000;
 
 export interface NoticeSender {
   configured: () => boolean;
-  send: (to: string) => Promise<void>;
+  /** `act` is the access record's act (amalit-server#9738); the deletion notices have none. */
+  send: (to: string, act?: string) => Promise<void>;
 }
 
 const emailSender: NoticeSender = { configured: isEmailSenderConfigured, send: sendAccountDeletionNotice };
 const accessEndEmailSender: NoticeSender = { configured: isEmailSenderConfigured, send: sendAccessEndNotice };
 
 /** A notice intent's row: the same columns in `user_deletion_notices` and `user_access_end_notices` (#9637). */
-interface NoticeRow { auditId: string; recipientCiphertext: string | null; attempts: number }
-/** The two calls a pass makes on a notice table. Both Prisma delegates have exactly these. */
+interface NoticeRow { auditId: string; recipientCiphertext: string | null; attempts: number; audit?: { act: string } }
+/**
+ * The two calls a pass makes on a notice table. The two tables have the same columns, but Prisma's delegates are two types,
+ * so each table gets an adapter that states its own argument types: no cast, and a column that changed in one table
+ * stops compiling here.
+ */
 interface NoticeTable {
   findMany(args: { where: { status: 'PENDING' }; orderBy: { createdAt: 'asc' }; take: number }): Promise<NoticeRow[]>;
-  updateMany(args: { where: Record<string, unknown>; data: Record<string, unknown> }): Promise<{ count: number }>;
+  updateMany(args: { where: NoticeWhere; data: NoticeData }): Promise<{ count: number }>;
 }
+type NoticeWhere = Prisma.UserDeletionNoticeWhereInput & Prisma.UserAccessEndNoticeWhereInput & Prisma.UserSuspensionNoticeWhereInput;
+type NoticeData = Prisma.UserDeletionNoticeUpdateManyMutationInput & Prisma.UserAccessEndNoticeUpdateManyMutationInput
+  & Prisma.UserSuspensionNoticeUpdateManyMutationInput;
+
+const deletionNoticeTable = (db: PrismaClient): NoticeTable => ({
+  findMany: (args) => db.userDeletionNotice.findMany(args),
+  updateMany: (args) => db.userDeletionNotice.updateMany(args),
+});
+const accessEndNoticeTable = (db: PrismaClient): NoticeTable => ({
+  findMany: (args) => db.userAccessEndNotice.findMany(args),
+  updateMany: (args) => db.userAccessEndNotice.updateMany(args),
+});
+/** #9738: a suspension's or a lift's notice, read with its record's act, which chooses the text. */
+const suspensionNoticeTable = (db: PrismaClient): NoticeTable => ({
+  findMany: (args) => db.userSuspensionNotice.findMany({ ...args, include: { audit: { select: { act: true } } } }),
+  updateMany: (args) => db.userSuspensionNotice.updateMany(args),
+});
 
 /** One pass over the PENDING intents. Returns how many reached a terminal state. */
 export async function processUserDeletionNotices(
@@ -56,7 +78,7 @@ export async function processUserDeletionNotices(
   sender: NoticeSender = emailSender,
   now: () => Date = () => new Date(),
 ): Promise<number> {
-  return processNoticeIntents(db.userDeletionNotice as unknown as NoticeTable, sender, now);
+  return processNoticeIntents(deletionNoticeTable(db), sender, now);
 }
 
 /**
@@ -68,7 +90,11 @@ export async function processUserAccessEndNotices(
   sender: NoticeSender = accessEndEmailSender,
   now: () => Date = () => new Date(),
 ): Promise<number> {
-  return processNoticeIntents(db.userAccessEndNotice as unknown as NoticeTable, sender, now);
+  // End access's table holds only End access's notices; a suspension's or a lift's are in their own (#9738), with the
+  // record's act read for the text.
+  const ended = await processNoticeIntents(accessEndNoticeTable(db), { ...sender, send: (to) => sender.send(to, 'end-access') }, now);
+  const suspension = await processNoticeIntents(suspensionNoticeTable(db), sender, now);
+  return ended + suspension;
 }
 
 async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, now: () => Date): Promise<number> {
@@ -110,7 +136,7 @@ async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, no
     });
     if (claimed.count === 0) continue;
     try {
-      await sender.send(decryptToken(notice.recipientCiphertext));
+      await sender.send(decryptToken(notice.recipientCiphertext), notice.audit?.act);
     } catch {
       // Only the owner of this claim settles its failure: the last try is FAILED, an earlier one releases the lease.
       const last = notice.attempts + 1 >= MAX_NOTICE_ATTEMPTS;

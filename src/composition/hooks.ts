@@ -32,8 +32,8 @@
  * | Slot of `core` (`needs.ts`) | Filled by |
  * |---|---|
  * | `beforeMemoryRemoved` (required: the server does not start without it) | `platform` (a memory that contains a question is held) |
- * | `afterMemorySoftDeleted` (required, #8736) | `platform` (the Agents' links to a soft-deleted memory are removed in the delete's transaction) |
- * | `channelsOfMemory` (required, #8892) | `platform` (a memory's Channels: soft-deleted with it, moved by a merge, kept by a transfer, copied by a clone) |
+ * | `afterMemorySoftDeleted` (required, #8736) | `platform` (the Agents' links to a soft-deleted memory, and the chatbot values kept with it (#6332 A5), are removed in the delete's transaction) |
+ * | `channelsOfMemory` (required, #8892) | `platform` (a memory's Channels: soft-deleted with it, moved by a merge with their chatbot values (#6332 A5), kept by a transfer, copied by a clone) |
  * | `beforeMemoryReconfigured` (required) | `platform` (a memory that contains a question log is never git-mirrored or encrypted) |
  * | `ownedNodeFamilies` (required) | `platform` (the boot-prompt family, then the question family, the message family and the chat-root family: what `core`'s generic node doors refuse, leave out of a copy, or leave out of a merge's fold; each family makes only some of these claims) |
  * | `nodesUsed` (an effect, several) | `analytics` (the usage record of a node read or written) |
@@ -45,7 +45,7 @@
  * | `ownerKinds` (an answer, several) | `platform` (the App, then the Agent: the kinds of owner of a scope or a memory config template above `core`, the App also the context a scope name is resolved in; a word and a column are claimed once, checked here at the start) |
  * | `memoryAccessRules` (an answer the memory gate asks, required) | `platform` (its record of access rules: who manages a `system` memory's definition, the hold on a strict owner's memory made in an App, what a caller may do with an App's install memory, the locks a write's authority rests on, the App rules, the rules of the callers with no user, and who opens a `system` row's record; each rule loads its body on the call) |
  * | What a module above writes inside `core`'s memory doors, all required (the owner's ruling, Q3: A): | |
- * | `memoryEncryptedOnPromotion`, `memoryNodeEncrypted`, `memoryEncryptionHeldBack` | `platform` (a memory's chats: their state is sealed and their stored plaintext answers cleared when the memory is encrypted, in `core`'s transaction; a state that cannot be sealed refuses) |
+ * | `memoryEncryptedOnPromotion`, `memoryNodeEncrypted`, `memoryRowsEncrypted`, `memoryEncryptionHeldBack` | `platform` (a memory's chats: their state is sealed and their stored plaintext answers cleared when the memory is encrypted, in `core`'s transaction; a state that cannot be sealed refuses) |
  * | `beforeMemoryVisibilityChange`, `memoryVisibilityChanged` | `platform` (a PUBLIC Agent of the memory's own tenant refuses the narrowing, before and inside the transaction; then the Agent links the new visibility no longer justifies are soft-deleted in it) |
  * | `appRowActs` (an answer that takes locks and writes, required) | `platform+proj`, joined in `appRowActs.ts` (who acts on an `app` row's App for the asset link switch and its locks are `platform`'s; the record of an instructed act, a team event written in `core`'s transaction, is `proj`'s) |
  * | `memoryInheritance` (an answer the node reads ask, optional) | `platform` (what a memory inherits: an Agent's base chain, so a derived Agent's system memory reads its base's nodes; without it a read sees the memory's own nodes) |
@@ -177,7 +177,8 @@ import { platformAccessRules } from '../modules/platform/lib/auth/memoryAccessRu
 import { chatEncryptionHeldBack, chatOfNodeEncrypted, chatsEncryptedOnPromotion } from '../modules/platform/lib/chatEncryption.js';
 import { CLIENT_ERROR_MAPPINGS } from './api/graphql/clientErrorMappings.js';
 import { moduleToolRefusal } from './mcp/toolRefusals.js';
-import { removeAgentLinksOfMemory, removeAgentLinksOfOrganization } from '../modules/platform/lib/agentMemoryLinkCascade.js';
+import { removeAgentLinksOfOrganization } from '../modules/platform/lib/agentMemoryLinkCascade.js';
+import { platformAfterMemorySoftDeleted } from '../modules/platform/lib/memorySoftDeleted.js';
 import { platformChannelsOfMemory } from '../modules/platform/lib/channelsOfMemory.js';
 import { agentLinksBeforeVisibilityChange, agentLinksOnVisibilityChanged } from '../modules/platform/lib/agentPublicCongruence.js';
 import { registerOwnRightReader } from '../modules/platform/lib/appMemoryLinks.js';
@@ -192,7 +193,7 @@ import {
   deleteOwnerSecrets, endPersonGrants, erasePersonConnections, erasePersonMemberships, erasePersonOwnedData,
   releasePersonHoldsAndSessions, removeOrganizationChatTools,
 } from '../modules/platform/controller/operations/erasePersonData.js';
-import { eraseChatbotValuesAboutPerson } from '../modules/platform/lib/chatbotValues/store.js';
+import { eraseChatbotValuesAboutPerson, sealChatbotValuesOfMemory } from '../modules/platform/lib/chatbotValues/store.js';
 
 export function registerOwnerRootHooks(): void {
   registerOwnerRootRenamedHandler('core', coreOwnerRootRenamed);
@@ -267,9 +268,10 @@ export function provideCoreNeeds(): void {
   // What a module above writes inside `core`'s memory doors (`core/needs.ts`): encryption, then a visibility change.
   coreNeeds.provide('memoryEncryptedOnPromotion', 'platform', chatsEncryptedOnPromotion);
   coreNeeds.provide('memoryNodeEncrypted', 'platform', chatOfNodeEncrypted);
+  coreNeeds.provide('memoryRowsEncrypted', 'platform', sealChatbotValuesOfMemory);
   coreNeeds.provide('memoryEncryptionHeldBack', 'platform', chatEncryptionHeldBack);
   coreNeeds.provide('beforeMemoryVisibilityChange', 'platform', agentLinksBeforeVisibilityChange);
-  coreNeeds.provide('afterMemorySoftDeleted', 'platform', async (tx, { memoryId }) => { await removeAgentLinksOfMemory(tx, memoryId); });
+  coreNeeds.provide('afterMemorySoftDeleted', 'platform', platformAfterMemorySoftDeleted);
   // #8892: a memory's Channels go with the memory's delete, merge, transfer and clone (required).
   coreNeeds.provide('channelsOfMemory', 'platform', () => platformChannelsOfMemory);
   coreNeeds.provide('memoryVisibilityChanged', 'platform', agentLinksOnVisibilityChanged);

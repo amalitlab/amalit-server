@@ -24,6 +24,7 @@
 // (src/modules/auth/auth/pendingLoginState.ts) that feed it.
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { Prisma } from '../../../generated/prisma/index.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import type { AmalitJwtPayload } from './jwt.js';
 import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
@@ -203,9 +204,13 @@ function exchangeStartKind(provider?: string, origin: ExchangeStartOrigin = 'por
 }
 
 /** Mint an `exchange_start` nonce and return the raw opaque value. */
-export async function issueExchangeStartNonce(args: IssueExchangeStartArgs): Promise<string> {
+export async function issueExchangeStartNonce(
+  args: IssueExchangeStartArgs,
+  /** The transaction the caller holds the person's authority anchor in (amalit-server#9839): the row is written there. */
+  client: Pick<Prisma.TransactionClient, 'authHandoffCode'> = db,
+): Promise<string> {
   const rawCode = randomBytes(32).toString('hex');
-  await db.authHandoffCode.create({
+  await client.authHandoffCode.create({
     data: {
       codeHash: sha256(rawCode),
       kind: exchangeStartKind(args.provider, args.origin),

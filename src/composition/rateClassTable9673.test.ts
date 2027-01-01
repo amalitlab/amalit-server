@@ -97,7 +97,7 @@ describe('#9673 the wrapper changes only the charged fields', () => {
  * A variable, a helper or a tool description that shares a field's name (`edges`, `globalSearch`) is not a read of the map.
  *
  * Its limits: a name built at run time (`'create' + 'AppKey'`), a map passed through a function (a parameter, a returned value)
-  * or assigned after its declaration (`M = resolvers.Mutation`), a map held in an object (`{ m: resolvers.Mutation }.m`), and a
+ * or assigned after its declaration (`M = resolvers.Mutation`), a map held in an object (`{ m: resolvers.Mutation }.m`), and a
  * call made through a helper module outside an `mcp/` folder, are not seen (#9781: the known limit stays; the forms it does see
  * are pinned in the self-test below). None exists today; a tool reaches a field's resolver directly in its
  * own file.
@@ -184,6 +184,20 @@ describe('#9673 F12: an MCP tool that reaches a charged field, by any spelling, 
     expect(seen('let M = resolvers.Mutation; await M.createAppKey(_, a, ctx);')).toEqual(['createAppKey']);
   });
 
+  // #9868: the module-map pattern is `/[a-z](Queries|Mutations)$/`: a lower-case letter, then the word, then the end. A name that lacks the
+  // letter (`Mutations`), has the word in the middle (`allMutationsDone`) or is not capitalised (`mutations`) is no module's map.
+  it('a name that only looks like a module map is not one (#9868)', () => {
+    const seen = (src: string) => chargedNamesReached('probe.ts', src, new Set(['createAppKey']));
+    expect(seen('const M = nodeMutations; await M.createAppKey(_, a, ctx);')).toEqual(['createAppKey']); // control: the pattern's own shape
+    expect(seen('const M = Mutations; await M.createAppKey(_, a, ctx);')).toEqual([]);
+    expect(seen('const M = allMutationsDone; await M.createAppKey(_, a, ctx);')).toEqual([]);
+    expect(seen('const M = mutations; await M.createAppKey(_, a, ctx);')).toEqual([]);
+    // The pattern is case-sensitive: a lower-case word after a letter, or a shouted one, is no module's map either (a case-insensitive pattern would pass these).
+    expect(seen('const M = nodemutations; await M.createAppKey(_, a, ctx);')).toEqual([]);
+    expect(seen('const M = nodeMUTATIONS; await M.createAppKey(_, a, ctx);')).toEqual([]);
+    expect(seen('await nodeMutationsList.createAppKey(_, a, ctx);')).toEqual([]);
+  });
+
   it('the known limit, pinned so a change to it is deliberate (#9781): these forms are not seen', () => {
     const seen = (src: string) => chargedNamesReached('probe.ts', src, new Set(['createAppKey']));
     expect(seen("await resolvers.Mutation['create' + 'AppKey'](_, a, ctx);")).toEqual([]);
@@ -215,11 +229,14 @@ describe('#9673 F12: an MCP tool that reaches a charged field, by any spelling, 
       expect(span, `the off() call of ${o.tool}`).not.toBeNull();
       expect(chargedNamesReached(o.file, text.slice(span!.start, span!.end), charged)).toEqual(o.reaches);
     }
-    // Calls outside any registration are shared helpers. Each is behind charged tools (the node and app-memory writes) or
-    // behind switched-off ones (team chat). A new name here needs the same reading.
+    // Calls outside any registration are shared helpers. Each is behind charged tools (the node, edge and app-memory writes) or
+    // behind switched-off ones (team chat: `channelMessages` and `worker` serve only the `off(` reads). A new name here needs the same reading.
     expect([...new Set(reads.filter((r) => r.tool === null).map((r) => `${r.file}: ${r.name}`))].sort()).toEqual([
       'composition/mcp/teamChatTools.ts: advanceChannelReadState',
+      'composition/mcp/teamChatTools.ts: channelMessages',
       'composition/mcp/teamChatTools.ts: createChannelMessage',
+      'composition/mcp/teamChatTools.ts: worker',
+      'modules/core/mcp/edgeWriters.ts: edge',
       'modules/core/mcp/nodeWriteTools.ts: createNode',
       'modules/core/mcp/nodeWriteTools.ts: updateNode',
     ]);

@@ -1,6 +1,12 @@
 # Moving the organization URN root (`scripts/rename/move-org-root.ts`)
 
-The script moves the organization URN root `hadronmemory.com` to `us.amalit.ai` (hadron-server#8229, `cor:urn:030:01`). The logic is in `scripts/rename/moveOrgRoot.ts`; the header of the script lists the exit codes. On a production database every step below needs its own register row; nothing here is a grant.
+> **Do not run it: since amalit-server#9653 the script has no move to make and refuses every invocation with exit 5**,
+> before it reads an argument or the database. There is no fixed root rule on main: the root stays `hadronmemory.com` on
+> every server until an organization rename with aliases (amalit-server#9654, `cor:urn:030:01`), which reuses or removes
+> this script and this runbook. `us.amalit.ai`, which released command-line clients send, is read as `hadronmemory.com`
+> and never written. A deploy is no longer tied to a move. The rest of this page describes the script as #8274 built it.
+
+The script moved the organization URN root `hadronmemory.com` to `us.amalit.ai` (hadron-server#8229, `cor:urn:030:01`). The logic is in `scripts/rename/moveOrgRoot.ts`; the header of the script lists the exit codes. On a production database every step below needs its own register row; nothing here is a grant.
 
 ## Run it
 

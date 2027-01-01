@@ -706,6 +706,14 @@ async function issueSecretReadClient(ctx: Context, input: IssueReadClientInput) 
   }
 }
 
+/**
+ * The OTHER_READS charge of `secret` and `secrets`, once the caller is known to see the owner. An App's secret is charged as
+ * before. A person's or an organization's is counted the same way but count-only (#9615, log-only): it never refuses.
+ */
+async function chargeSecretRead(ctx: Context, ownerType: SecretOwnerType): Promise<void> {
+  await admitOperationRate(ctx, ctx.db, 'OTHER_READS', appRateIdentity(ctx), 1, ownerType !== 'app');
+}
+
 export const secretQueries = {
   mySecretReadClients: async (_: unknown, args: { limit?: number | null; offset?: number | null }, ctx: Context) => {
     // Callers that can never be a person get the empty answer before they reach the limiter, as before #3998 B.
@@ -732,7 +740,7 @@ export const secretQueries = {
     const secret = await findSecretByRef(ctx, ref);
     if (!secret) return null;
     if (!(await canSeeSecretOwner(ctx, secret.ownerType as SecretOwnerType, secret.ownerId))) return null;
-    if (secret.ownerType === 'app') await admitOperationRate(ctx, ctx.db, 'OTHER_READS', appRateIdentity(ctx));
+    await chargeSecretRead(ctx, secret.ownerType as SecretOwnerType);
     return secret;
   },
 
@@ -769,7 +777,7 @@ export const secretQueries = {
       throw e;
     }
     if (!(await canSeeSecretOwner(ctx, ownerType, ownerId))) return { items: [], total: 0 };
-    if (ownerType === 'app') await admitOperationRate(ctx, ctx.db, 'OTHER_READS', appRateIdentity(ctx));
+    await chargeSecretRead(ctx, ownerType);
 
     const where = { ownerType, ownerId };
     const take = clampListTake(args.limit);

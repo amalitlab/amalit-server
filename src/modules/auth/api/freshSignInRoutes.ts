@@ -24,6 +24,7 @@
  * ceremony steps (PR2 register, PR3 revoke); the step that consumes clears the cookie with
  * {@link clearCeremonyBrowserCookie}.
  */
+import { isSuspendedHere } from '../lib/registry/credentialSuspension.js';
 import { getProjectBaseUrl } from '../../../shared/lib/baseUrl.js';
 import { createHash, randomBytes } from 'node:crypto';
 import express, { type Express, type Request, type RequestHandler, type Response } from 'express';
@@ -202,6 +203,10 @@ export async function completeCeremonyLeg(
   if (!freshSignInSurface().served) return refusePage(res);
   const user = await input.lookup();
   if (!user) return refusePage(res);
+  // amalit-server#9738: no fresh sign-in is recorded for a suspended person; every act that spends one refuses them too.
+  if (isSuspendedHere(await db.user.findUnique({ where: { id: user.id }, select: { registrySuspendedAt: true, localSuspendedAt: true } }))) {
+    return refusePage(res);
+  }
   const { legId } = await recordIdpSignIn(db, { userId: user.id, method: input.provider, browserNonceHash: input.ceremonyNonceHash });
   setRenamedCookie(res, CEREMONY_LEG_COOKIE, legId, { ...cookieOptions(req, FRESH_SIGN_IN_CONFIRM_PATH), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
   res.status(303).set(PAGE_HEADERS).location(FRESH_SIGN_IN_CONFIRM_PATH).end();
@@ -278,8 +283,11 @@ export function mountFreshSignInRoutes(
       rememberNextPage(req, res, (req.body as { next?: unknown } | undefined)?.next);
       try {
         await sweep();
-        const user = await db.user.findFirst({ where: { email, deletedAt: null }, select: { id: true, email: true } });
-        if (user?.email) {
+        const user = await db.user.findFirst({
+          where: { email, deletedAt: null }, select: { id: true, email: true, registrySuspendedAt: true, localSuspendedAt: true },
+        });
+        // amalit-server#9738: a suspended person gets no link, and the same answer as anyone.
+        if (user?.email && !isSuspendedHere(user)) {
           // #7110 (Jill, #7153): no leg for a link that can never be sent.
           if (!isEmailSenderConfigured()) throw new Error('mail sender is not configured');
           const { token } = await startEmailSignIn(db, { userId: user.id, browserNonceHash });
