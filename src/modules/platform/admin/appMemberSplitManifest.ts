@@ -49,7 +49,8 @@ export interface SplitManifest {
   /** Soft-deleted nodes (#9350, QAOC = A): left on the retired old memory, not moved, deleted or altered. `appId` is the App each would have gone to (null when no proof names it). */
   deletedNodes:Array<{sourceMemoryId:string;nodeId:string;appId:string|null}>;
   /** #6332 A6 (QAOG): per moved chat, how many of its chatbot values move with it to `appId`'s memory. A count only: no key, no value. */
-  movedChatValues:Array<{sourceMemoryId:string;channelId:string;appId:string;count:number}>;
+  /** #6332 A6: per moved chat, the values that move (`count`) and how many of them change App, from `fromAppId` (the source memory's) to `appId` (the chat's mapped App). Counts only. */
+  movedChatValues:Array<{sourceMemoryId:string;channelId:string;fromAppId:string;appId:string;count:number;restamped:number}>;
 }
 
 /** Stable value digest; JSON array order is significant. Never emits its input. */

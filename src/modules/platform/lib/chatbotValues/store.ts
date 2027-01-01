@@ -649,13 +649,14 @@ export async function moveChatbotValuesOfChat(
 
 /**
  * #6332 A6: the rows the offline App-member split judges, hashes into its proof and counts: the values of `channelIds` kept
- * with one of `memoryIds`, whole (a sealed value as its ciphertext), in id order. The split's preview and apply only.
+ * with one of `memoryIds` or with no memory (the split refuses those, Jamir BLIND P2-3), whole (a sealed value as its
+ * ciphertext), in id order. The split's preview and apply only.
  */
 export async function chatbotValuesOfSplitChats(
   tx: Prisma.TransactionClient,
   { channelIds, memoryIds }: { channelIds: string[]; memoryIds: string[] },
 ) {
-  return tx.chatbotValue.findMany({ where: { channelId: { in: channelIds }, memoryId: { in: memoryIds } }, orderBy: { id: 'asc' } });
+  return tx.chatbotValue.findMany({ where: { channelId: { in: channelIds }, OR: [{ memoryId: { in: memoryIds } }, { memoryId: null }] }, orderBy: { id: 'asc' } });
 }
 
 /**
@@ -665,29 +666,47 @@ export async function chatbotValuesOfSplitChats(
  * destination's. The split holds `chatbot_values` in EXCLUSIVE mode, counted these rows into its proof, and refused in its
  * preview a sealed row that does not open under the source key (`CHATBOT_VALUE_UNREADABLE`), so one that does not open here
  * throws and the whole split rolls back. An encrypted source never lands on a plaintext destination (the split refuses the
- * downgrade). A row of the chat kept with a third memory is that memory's and stays. Raw, so `updated_at` is not restamped:
+ * downgrade). Each row takes the chat's mapped App (`app.to`): a turn stamps the App of the chat's memory, so a row left with
+ * the source's App would be read by no turn at the destination (Ruth SECURITY F1 on #9973); a row of any App but the source's
+ * is refused (the preview blocks it as `CHATBOT_VALUE_APP_CONFLICT`). A row of the chat kept with a third memory is that memory's and stays. Raw, so `updated_at` is not restamped:
  * a move is not a write. Answers the count moved; no value, key or place is logged or returned.
  */
 export async function moveChatbotValuesOfSplitChat(
   tx: Prisma.TransactionClient,
-  move: { channelId: string; fromMemoryId: string; toMemoryId: string; sourceKey?: EncryptionKey; destination: { isEncrypted: boolean; key?: EncryptionKey } },
+  move: {
+    channelId: string; fromMemoryId: string; toMemoryId: string; sourceKey?: EncryptionKey; destination: { isEncrypted: boolean; key?: EncryptionKey };
+    /** The source memory's App (the one a turn there stamps) and the chat's mapped App, which the moved rows take. */
+    app: { from: string; to: string };
+  },
 ): Promise<{ moved: number }> {
   if (move.fromMemoryId === move.toMemoryId) return { moved: 0 };
   // An encrypted destination without its key would get plaintext: refuse, never write.
   if (move.destination.isEncrypted && !move.destination.key) throw new Error('SPLIT_DESTINATION_KEY_REQUIRED');
-  const rows = await tx.$queryRaw<Array<{ id: string; value: Prisma.JsonValue; is_encrypted: boolean }>>`
-    SELECT id, value, is_encrypted FROM chatbot_values
+  const rows = await tx.$queryRaw<Array<{ id: string; app_id: string; value: Prisma.JsonValue; is_encrypted: boolean }>>`
+    SELECT id, app_id, value, is_encrypted FROM chatbot_values
     WHERE channel_id = ${move.channelId} AND memory_id = ${move.fromMemoryId}
     ORDER BY id FOR UPDATE`;
+  // The preview refused a row of another App (`CHATBOT_VALUE_APP_CONFLICT`) and the proof holds the rows; refuse again here.
+  if (rows.some((r) => r.app_id !== move.app.from)) throw new Error('SPLIT_CHATBOT_VALUE_APP_CONFLICT');
   for (const row of rows) {
     let plain: unknown = row.value;
+    // A sealed value never lands in plaintext (the split refuses the downgrade before it gets here; refuse again).
+    if (row.is_encrypted && !move.destination.isEncrypted) throw new Error('SPLIT_DESTINATION_DOWNGRADE');
     if (row.is_encrypted) {
       if (!move.sourceKey || !isAuthenticatedDataEnvelope(row.value, move.sourceKey)) throw new Error('SPLIT_CHATBOT_VALUE_UNREADABLE');
       plain = decryptNodeFieldsWithKey({ data: row.value }, move.sourceKey).data;
     }
     const stored = move.destination.isEncrypted ? sealChatbotValue(plain, move.destination.key!) : plain;
-    await tx.$executeRaw`UPDATE chatbot_values SET value = ${JSON.stringify(stored ?? null)}::jsonb,
-      is_encrypted = ${move.destination.isEncrypted}, memory_id = ${move.toMemoryId} WHERE id = ${row.id}`;
+    try {
+      await tx.$executeRaw`UPDATE chatbot_values SET value = ${JSON.stringify(stored ?? null)}::jsonb,
+        is_encrypted = ${move.destination.isEncrypted}, memory_id = ${move.toMemoryId}, app_id = ${move.app.to} WHERE id = ${row.id}`;
+    } catch (e) {
+      // The preview refuses an occupied destination (`CHATBOT_VALUE_DESTINATION_OCCUPIED`); should the place index still
+      // refuse, the driver's detail names the key columns, so it is replaced by a code that carries none (Jamir BLIND P2-2).
+      const err = e as { code?: unknown; meta?: { code?: unknown } };
+      if (err.code === 'P2010' && err.meta?.code === '23505') throw new Error('SPLIT_CHATBOT_VALUE_PLACE_TAKEN');
+      throw e;
+    }
   }
   return { moved: rows.length };
 }

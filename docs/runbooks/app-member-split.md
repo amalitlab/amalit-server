@@ -141,10 +141,16 @@ their new access/encryption memory.
 A moved chat's chatbot values (`channel.` and `channel.user.`, amalit-server#6332 A6)
 move with it to the destination memory, in the same transaction: opened under the
 source's verified key and sealed under the destination's, never persisted in
-plaintext when the destination is encrypted. Their write times are kept. The
-manifest's `movedChatValues` lists, per moved chat, the destination App and how many
-values move (a count only, never a key or a value), and the proof hashes the rows,
-so a value written after the preview makes the proof stale. The source memory's own
+plaintext when the destination is encrypted. Their write times are kept. Each takes
+the chat's destination App: a turn stamps a value with the App of the chat's memory,
+so a value kept with the source carries the source's App and is restamped, or the
+destination App's turns would not read it. The manifest's `movedChatValues` lists, per
+moved chat, the App they leave (`fromAppId`, the source memory's), the destination App,
+how many values move and how many of them are restamped (counts only, never a key
+or a value), and the proof hashes the rows and
+those counts, so a value written after the preview makes the proof stale. If the apply
+would move a different number of values than the manifest counted, it refuses with
+`SPLIT_CHATBOT_VALUE_DRIFT` and nothing moves. The source memory's own
 values (`user.` values kept with it, not with a chat) do not move. The apply fences
 `chatbot_values` with the other tables.
 
@@ -200,7 +206,12 @@ counted as migrated. R203 covers cross-App links and shared files only.
 Current explicit blockers include ambiguous external asset references, foreign snapshot capture, a chat
 whose persisted App or Agent differs from the one it moves to, a sealed chatbot value
 of a moved chat that does not open under its source's key (`CHATBOT_VALUE_UNREADABLE`,
-by row id), unresolved
+by row id), a chatbot value of a moved chat stamped with an App other than its source
+memory's (`CHATBOT_VALUE_APP_CONFLICT`, by row id; no turn there writes one, so it is
+refused, never restamped, even when it already carries the chat's destination App), a
+chatbot value of a moved chat already kept with its destination memory
+(`CHATBOT_VALUE_DESTINATION_OCCUPIED`, by row id: it would collide with or silently join
+the arriving values) or kept with no memory (`CHATBOT_VALUE_UNKEPT`, by row id), unresolved
 pending edges, source configuration, incompatible comment destinations
 and source policy/integration shapes the shared seam cannot
 carry safely. These unruled classes are not automatically removed or copied. No-App

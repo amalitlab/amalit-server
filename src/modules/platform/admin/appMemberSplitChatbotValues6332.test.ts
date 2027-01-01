@@ -15,12 +15,16 @@ import { generateDataKey, type EncryptionKey } from '../../../shared/lib/crypto.
 import { encryptNodeFieldsWithKey, decryptNodeFieldsWithKey } from '../../core/lib/nodeCrypto.js';
 import { makeKeyVerifier } from '../../core/lib/memoryUnlock.js';
 import { sealChatbotValue } from '../lib/chatbotValues/store.js';
+import { chatbotValueReadFilter } from '../lib/chatbotValues/access.js';
 import { previewMemberSplitGroup, applyMemberSplitGroup as applySplitRaw, SPLIT_LOCKED_TABLES } from './appMemberSplitExecutor.js';
 
 const applyMemberSplitGroup = withSplitRefusalReport(applySplitRaw, SPLIT_LOCKED_TABLES);
 let owner: string, source: string, a: string, b: string, root: string, channelId: string, agentId: string, orgId: string;
 let proofs: any[];
-/** The chat's two values (`channel.topic`, `channel.user.goal`) and the source's own `user.name`, kept with the source. */
+/**
+ * The chat's two values (`channel.topic`, `channel.user.goal`) and the source's own `user.name`, kept with the source. Stamped
+ * as a turn stamps them: with the App of the memory the chat is in (`chatTurnOf`), App `a`, never the chat's mapped App `b`.
+ */
 let topic: string, goal: string, name: string;
 
 const open = (stored: unknown, key: EncryptionKey) => decryptNodeFieldsWithKey({ data: stored as any }, key).data;
@@ -45,9 +49,9 @@ beforeEach(async () => {
   await db.node.create({ data: { memoryId: source, loc: 'chat:anywhere:msg', name: 'message', content: 'private B message', createdBy: owner } });
   await db.node.create({ data: { memoryId: source, loc: 'note', name: 'ordinary A', content: 'A note', createdBy: owner } });
   channelId = (await db.channel.create({ data: { memoryId: source, loc: 'chat:anywhere', name: 'channel', chatRootNodeId: root, createdBy: owner } })).id;
-  topic = (await db.chatbotValue.create({ data: { appId: b, scope: 'CHANNEL', channelId, memoryId: source, key: 'topic', value: 'gardening', writtenByKind: 'AGENT' } })).id;
-  goal = (await db.chatbotValue.create({ data: { appId: b, scope: 'CHANNEL', channelId, memoryId: source, userId: owner, shared: false, key: 'goal', value: { text: 'grow tomatoes' }, writtenByKind: 'AGENT' } })).id;
-  name = (await db.chatbotValue.create({ data: { appId: b, scope: 'APP', memoryId: source, userId: owner, shared: false, key: 'name', value: 'Ann', writtenByKind: 'AGENT' } })).id;
+  topic = (await db.chatbotValue.create({ data: { appId: a, scope: 'CHANNEL', channelId, memoryId: source, key: 'topic', value: 'gardening', writtenByKind: 'AGENT' } })).id;
+  goal = (await db.chatbotValue.create({ data: { appId: a, scope: 'CHANNEL', channelId, memoryId: source, userId: owner, shared: false, key: 'goal', value: { text: 'grow tomatoes' }, writtenByKind: 'AGENT' } })).id;
+  name = (await db.chatbotValue.create({ data: { appId: a, scope: 'APP', memoryId: source, userId: owner, shared: false, key: 'name', value: 'Ann', writtenByKind: 'AGENT' } })).id;
   proofs = [{ sourceMemoryId: source, provenance: { creatingApp: { appId: a, evidenceRef: 'reviewed-source' }, chats: [{ rootNodeId: root, appId: b, evidenceRef: 'reviewed-chat' }] } }];
 });
 
@@ -69,7 +73,7 @@ describe('#6332 A6: the offline App-member split moves a chat\'s values with it'
   it('moves the moved chat\'s channel. and channel.user. values to the destination; none names the source; the source\'s own value stays', async () => {
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
     expect(p.manifest.blockers).toEqual([]);
-    expect(p.manifest.movedChatValues).toEqual([{ sourceMemoryId: source, channelId, appId: b, count: 2 }]);
+    expect(p.manifest.movedChatValues).toEqual([{ sourceMemoryId: source, channelId, fromAppId: a, appId: b, count: 2, restamped: 2 }]);
     const r = await applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash });
     const target = r.destinations.find((d) => d.appId === b)!.memoryId;
     expect((await db.channel.findUniqueOrThrow({ where: { id: channelId } })).memoryId).toBe(target);
@@ -79,6 +83,31 @@ describe('#6332 A6: the offline App-member split moves a chat\'s values with it'
     expect(await db.chatbotValue.count({ where: { channelId, memoryId: source } })).toBe(0);
     // `user.name` is the source memory's, not the chat's (QAOG moves the chat's values only).
     expect(v[name].memoryId).toBe(source);
+  });
+
+  it('restamps the moved values with the chat\'s App: b\'s turn in the moved chat reads them, a\'s key no longer does', async () => {
+    const aKey = await chatbotValueReadFilter({ kind: 'appKey', appId: a });
+    const readByAKey = async () => (await db.chatbotValue.findMany({ where: { AND: [aKey, { channelId }] }, orderBy: { id: 'asc' } })).map((v) => v.id);
+    expect(await readByAKey()).toEqual([topic, goal].sort());
+    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+    const r = await applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash });
+    const target = r.destinations.find((d) => d.appId === b)!.memoryId;
+    const v = await valuesOf();
+    expect([v[topic].appId, v[goal].appId]).toEqual([b, b]);
+    // The source's own value is not the chat's: it keeps its App and its memory.
+    expect([v[name].appId, v[name].memoryId]).toEqual([a, source]);
+    const bTurn = await chatbotValueReadFilter({ kind: 'turn', turn: { appId: b, channelId, keptMemoryId: target, taskId: null, personId: owner, personAlone: true } });
+    expect((await db.chatbotValue.findMany({ where: bTurn, orderBy: { id: 'asc' } })).map((x) => x.id)).toEqual([topic, goal].sort());
+    expect(await readByAKey()).toEqual([]);
+  });
+
+  it('refuses a value of the moved chat stamped with an App other than its source memory\'s, by row id, and never restamps it', async () => {
+    await db.chatbotValue.update({ where: { id: goal }, data: { appId: b } });
+    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+    expect(p.manifest.blockers).toContainEqual({ code: 'CHATBOT_VALUE_APP_CONFLICT', ids: [goal] });
+    await expect(applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash })).rejects.toThrow('SPLIT_BLOCKED');
+    const v = await valuesOf();
+    expect([v[topic].memoryId, v[topic].appId, v[goal].memoryId, v[goal].appId]).toEqual([source, a, source, b]);
   });
 
   it('keeps the moved values\' write times (a move is not a write)', async () => {
@@ -163,7 +192,7 @@ describe('#6332 A6: the offline App-member split moves a chat\'s values with it'
     // Past the proof check, inside the apply's own transaction: a third value of the chat the manifest never counted.
     const extra = generateId();
     await expect(applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash, onStage: async (stage, tx) => {
-      if (stage === 'destinations') await tx.chatbotValue.create({ data: { id: extra, appId: b, scope: 'CHANNEL', channelId, memoryId: source, key: 'mood', value: 'sunny', writtenByKind: 'AGENT' } });
+      if (stage === 'destinations') await tx.chatbotValue.create({ data: { id: extra, appId: a, scope: 'CHANNEL', channelId, memoryId: source, key: 'mood', value: 'sunny', writtenByKind: 'AGENT' } });
     } })).rejects.toThrow('SPLIT_CHATBOT_VALUE_DRIFT');
     expect((await db.channel.findUniqueOrThrow({ where: { id: channelId } })).memoryId).toBe(source);
     expect((await db.chatbotValue.findMany({ where: { id: { in: [topic, goal] } } })).map((v) => v.memoryId)).toEqual([source, source]);
@@ -175,13 +204,33 @@ describe('#6332 A6: the offline App-member split moves a chat\'s values with it'
     const kept = (await db.chatbotValue.create({ data: { appId: b, scope: 'CHANNEL', channelId, memoryId: third, userId: owner, shared: false, key: 'note', value: 'third', writtenByKind: 'AGENT' } })).id;
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
     expect(p.manifest.blockers).toEqual([]);
-    expect(p.manifest.movedChatValues).toEqual([{ sourceMemoryId: source, channelId, appId: b, count: 2 }]);
+    expect(p.manifest.movedChatValues).toEqual([{ sourceMemoryId: source, channelId, fromAppId: a, appId: b, count: 2, restamped: 2 }]);
     const r = await applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash });
     const target = r.destinations.find((d) => d.appId === b)!.memoryId;
     const v = await valuesOf();
     expect([v[topic].memoryId, v[goal].memoryId]).toEqual([target, target]);
     expect(v[kept].memoryId).toBe(third);
     expect(v[kept].value).toBe('third');
+  });
+
+  it('refuses a value of the moved chat already kept with its destination, by row id, before anything moves', async () => {
+    const target = await db.memory.create({ data: { name: 'target', urn: `target-${generateId()}.example:holding`, organizationId: orgId, appId: b, userId: owner, userMemoryOfAgentId: agentId, class: 'personal', appMemberHolding: true } });
+    // Same place as `topic` once restamped (the place index would refuse it), and a different place (it would silently join).
+    const same = (await db.chatbotValue.create({ data: { appId: b, scope: 'CHANNEL', channelId, memoryId: target.id, key: 'topic', value: 'sailing', writtenByKind: 'AGENT' } })).id;
+    const other = (await db.chatbotValue.create({ data: { appId: b, scope: 'CHANNEL', channelId, memoryId: target.id, key: 'other', value: 'x', writtenByKind: 'AGENT' } })).id;
+    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+    expect(p.manifest.blockers).toContainEqual({ code: 'CHATBOT_VALUE_DESTINATION_OCCUPIED', ids: [same, other].sort() });
+    expect(JSON.stringify(p.manifest)).not.toContain('sailing');
+    await expect(applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash })).rejects.toThrow('SPLIT_BLOCKED');
+    expect((await db.chatbotValue.findUniqueOrThrow({ where: { id: topic } })).memoryId).toBe(source);
+  });
+
+  it('refuses a value of the moved chat kept with no memory, by row id', async () => {
+    const unkept = (await db.chatbotValue.create({ data: { appId: a, scope: 'CHANNEL', channelId, key: 'loose', value: 'x', writtenByKind: 'AGENT' } })).id;
+    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
+    expect(p.manifest.blockers).toContainEqual({ code: 'CHATBOT_VALUE_UNKEPT', ids: [unkept] });
+    await expect(applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash })).rejects.toThrow('SPLIT_BLOCKED');
+    expect((await db.chatbotValue.findUniqueOrThrow({ where: { id: unkept } })).memoryId).toBeNull();
   });
 
   it('fences chatbot_values: a writer holding the table refuses the apply as SPLIT_TABLES_BUSY and nothing moves', async () => {

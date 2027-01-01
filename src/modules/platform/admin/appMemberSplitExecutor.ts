@@ -352,19 +352,36 @@ async function collect(tx:Tx,input:SplitGroupInput){
   }
   // #6332 A6 (QAOG): a moved chat's values move with it, re-sealed under the destination key. Counted per chat (never a key or
   // a value); a sealed value that does not open under its source's key cannot be re-sealed, so it blocks the group, by row id.
-  const unreadable:string[]=[];
+  // A turn stamps a value with the App of the chat's memory, so a value kept with the source carries the source's App; the move
+  // restamps it with the chat's mapped App (Ruth SECURITY F1, Peter #221813), counted here and proven below. A value of any other
+  // App is one no turn in this memory wrote: it is refused by row id, never restamped (#8859 D1; Victor, #9973 comment 8278169396).
+  // This rests on turns being the only writers of a chat's values. Once an App can save values with its key (Slice C), the
+  // source's App may be the right App for such a value and the stamp alone cannot tell: Slice C must revisit this restamp.
+  // A row of a moved chat already kept with its destination would collide with, or silently join, the arriving values; a row
+  // of a moved chat kept with no memory is not the split's to place. Both are refused by row id (Jamir BLIND P2-2, P2-3).
+  const unreadable:string[]=[],foreignApp:string[]=[],occupied:string[]=[],unkept:string[]=[];
   for(const channel of channels){
     const mapped=channel.chatRootNodeId===null?undefined:manifest.nodes.find(n=>n.nodeId===channel.chatRootNodeId);
     if(!mapped)continue;
+    const destination=memories.find(x=>x.appMemberHolding && x.appId===mapped.appId);
+    for(const v of splitChatValues)if(v.channelId===channel.id && ((destination && v.memoryId===destination.id) || v.memoryId===null))(v.memoryId===null?unkept:occupied).push(v.id);
     const rows=splitChatValues.filter(v=>v.channelId===channel.id && v.memoryId===mapped.sourceMemoryId);
     if(!rows.length)continue;
-    manifest.movedChatValues.push({sourceMemoryId:mapped.sourceMemoryId,channelId:channel.id,appId:mapped.appId,count:rows.length});
     const memory=sources.find(m=>m.id===mapped.sourceMemoryId)!;
+    for(const row of rows)if(row.appId!==memory.appId)foreignApp.push(row.id);
+    const restamped=memory.appId===mapped.appId?0:rows.filter(r=>r.appId===memory.appId).length;
+    manifest.movedChatValues.push({sourceMemoryId:mapped.sourceMemoryId,channelId:channel.id,fromAppId:memory.appId!,appId:mapped.appId,count:rows.length,restamped});
     const key=memoryKey(input,memory);
     for(const row of rows)if(row.isEncrypted && (!key || !isAuthenticatedDataEnvelope(row.value,key)))unreadable.push(row.id);
   }
   manifest.movedChatValues.sort((a,b)=>a.channelId.localeCompare(b.channelId));
   if(unreadable.length)block('CHATBOT_VALUE_UNREADABLE',unreadable);
+  if(foreignApp.length)block('CHATBOT_VALUE_APP_CONFLICT',foreignApp.sort());
+  if(occupied.length)block('CHATBOT_VALUE_DESTINATION_OCCUPIED',occupied.sort());
+  if(unkept.length)block('CHATBOT_VALUE_UNKEPT',unkept.sort());
+  // The restamp belongs to the proof, so what the preview counted is what the apply writes (absent when no chat has values,
+  // so the proof of a split without values is unchanged).
+  if(manifest.movedChatValues.length)manifest.proofHash=splitRowSetHash({manifestHash:manifest.proofHash,movedChatValues:manifest.movedChatValues});
   manifest.proofHash=splitProofHash({proofHash:manifest.proofHash,blockers:manifest.blockers});
   return {manifest,sources,memories,nodes,edges,revisions,assets,channels,sessions,pending,comments,shares,destShares};
 }
@@ -524,7 +541,7 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
           const mapped=mappingById.get(channel.chatRootNodeId!)!;
           await tx.channel.update({where:{id:channel.id},data:{memoryId:target.id,loc:mapped.destLoc}});
           // #6332 A6 (QAOG): the chat's values move with it, re-sealed under the destination key, in this transaction.
-          const {moved}=await moveChatbotValuesOfSplitChat(tx,{channelId:channel.id,fromMemoryId:source.id,toMemoryId:target.id,sourceKey:cap.sourceKey,destination:{isEncrypted:target.isEncrypted,key:cap.destinationKey}});
+          const {moved}=await moveChatbotValuesOfSplitChat(tx,{channelId:channel.id,fromMemoryId:source.id,toMemoryId:target.id,sourceKey:cap.sourceKey,destination:{isEncrypted:target.isEncrypted,key:cap.destinationKey},app:{from:source.appId!,to:own.appId}});
           if(moved!==(m.movedChatValues.find(v=>v.channelId===channel.id)?.count??0))return fail('SPLIT_CHATBOT_VALUE_DRIFT');
         }
       };
