@@ -122,6 +122,8 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
     ['an open tag with an attribute under the item paragraph, a four-backtick run (the KNOWN LIMIT body of #9534)', '- a\n<x a="b">\n  ~~~\n````', '\n````x\n````'],
     ['a self-closing tag under the item paragraph, a four-backtick run (the KNOWN LIMIT body of #9534)', '- a\n<x/>\n  ~~~\n````', '\n````x\n````'],
     ['a body that ends in a line end: the pair follows it, no empty line between', '# h\n````  \n `````~\n- i\n  ```\n  ~~~\n', '````x\n````'],
+    ['an item fence, a less indented tilde, a longer run (itemFenceLiveBody9704 kept it as written with a warning until #9682)', '- b\n  ~~~\n ~~~\n~~~~~\n   ```', '\n```x\n```'],
+    ['four backticks in the item, tildes after it (itemFenceLiveBody9704 kept it as written with a warning until #9682)', '- b\n  ````\n ~~~\n~~~\n  ~~~', '\n~~~x\n~~~'],
     ['a heading above, CRLF line ends: the pair ends its lines as the body does', '# h\r\n````  \r\n `````~\r\n- i\r\n  ```\r\n  ~~~', '\r\n````x\r\n````'],
   ])('only G holds a fence open (#9682): %s', (_name, body, append) => {
     const out = neutraliseBodyEnd(body, quiet);
