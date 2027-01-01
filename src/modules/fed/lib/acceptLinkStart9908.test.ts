@@ -20,6 +20,7 @@ import { applyChanges } from './applyChange.js';
 import { registrySourceUnlinked } from './registrySourceUnlinked.js';
 import { AcceptLinkRefused, acceptLinkStart, linkDirectory, LINK_DIRECTORY_FRESH_SECONDS, sha256Hex } from './acceptLinkStart.js';
 import { ageDirectory } from '../test/registryFixture.js';
+import { PrismaClient } from '../../../generated/prisma/index.js';
 
 const realFetch = globalThis.fetch;
 let fake: FakeRegistry;
@@ -182,6 +183,9 @@ describe('#9908 item 1: the pending row is written after checks 1 to 6, before t
     expect(await refusal(acceptLinkStart(db, token))).toBe('LINK_REFUSED');
     expect(paths()).toEqual(['GET /v1/directory']);
     expect(await db.registryPendingLink.findMany({ select: { ceremonyHash: true } })).toEqual([{ ceremonyHash: 'other' }]);
+    // Its own line, with no check number: this start passed check 2 (BLIND P3 4 on #9968).
+    expect(events().find((e) => e.event === 'fed.link.refused_pending')).toMatchObject({ issuer: 'a' });
+    expect(events().filter((e) => e.event === 'fed.link.refused')).toEqual([]);
   });
 
   it('if the insert fails, the link is refused and no query is sent', async () => {
@@ -214,6 +218,40 @@ describe('#9908 item 2: a directory at most 10 seconds old is fresh for a link',
     const tokens = [await linkFor(await personAtA('pat')), await linkFor(await personAtA('sam'))];
     await Promise.all(tokens.map((t) => acceptLinkStart(db, t)));
     expect(paths().filter((p) => p === 'GET /v1/directory')).toHaveLength(1);
+  });
+
+  it('a start that read the old copy before another start\'s fetch ended shares that fetch, not a second one (BLIND P2 1)', async () => {
+    await refreshDirectory(db);
+    await ageDirectory(11);
+    sent = [];
+    // The second start's reads are answered only once the first start is done: its age read, sent while the first fetch is out, sees the
+    // copy still 11 s old, and it goes on only after that fetch has ended and stored a fresh copy. Checking the age outside the shared
+    // flight, it would then find no fetch in flight and send a second one.
+    let firstDone!: () => void;
+    const first = new Promise<void>((resolve) => { firstDone = resolve; });
+    const held = new Proxy(db, {
+      get(target, key) {
+        if (key === '$queryRaw') {
+          return (...args: Parameters<typeof db.$queryRaw>) => target.$queryRaw(...args).then(async (rows: unknown) => { await first; return rows; });
+        }
+        const value = Reflect.get(target, key) as unknown;
+        return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    let second: Promise<unknown> | undefined;
+    const toFake = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (!second && String(input instanceof Request ? input.url : input).endsWith('/v1/directory')) {
+        second = linkDirectory(held);
+        // Long enough for the second start's age read to reach the database while the copy is still 11 s old.
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
+      return toFake(input, init);
+    }) as typeof fetch;
+    await linkDirectory(db);
+    firstDone();
+    await second;
+    expect(paths()).toEqual(['GET /v1/directory']);
   });
 
   it('a start after 11 seconds fetches again', async () => {
@@ -251,11 +289,40 @@ describe('#9908 item 2: a directory at most 10 seconds old is fresh for a link',
     const before = Date.now();
     const { fetchedAt } = await linkDirectory(db);
     expect(sent).toEqual([]);
-    expect(before - fetchedAt.getTime()).toBeGreaterThanOrEqual(9_000 - 50);
+    // Within a second of 9 s: the age is read by the database a moment after `before` (BLIND P3 3: no tight tolerance).
+    expect(before - fetchedAt.getTime()).toBeGreaterThanOrEqual(8_000);
     expect(before - fetchedAt.getTime()).toBeLessThan(10_000);
     await ageDirectory(11);
     const again = await linkDirectory(db);
     expect(paths()).toEqual(['GET /v1/directory']);
     expect(Date.now() - again.fetchedAt.getTime()).toBeLessThan(2_000);
+  });
+});
+
+describe('#9908 item 2: the copy\'s age is read in UTC whatever the session\'s zone (SECURITY P3 F1 on #9968)', () => {
+  // `directory_fetched_at` is a TIMESTAMP without a zone holding UTC. Read through the session's zone (`now() - directory_fetched_at`), a
+  // session west of UTC sees every copy as hours in the future (fresh for ever) and one east of it sees every copy as hours old. Each call
+  // runs through a client whose own connection carries the zone (the #3174 harness, as in acceptLinkStart.test.ts).
+  const clients: PrismaClient[] = [];
+  const zoneClient = (zone: string) => {
+    const url = new URL(process.env.DATABASE_URL!);
+    url.searchParams.set('options', `-c TimeZone=${zone}`);
+    const client = new PrismaClient({ datasourceUrl: url.toString() });
+    clients.push(client);
+    return client;
+  };
+  afterEach(async () => { await Promise.all(clients.splice(0).map((c) => c.$disconnect())); });
+
+  it.each(['UTC', 'Europe/Berlin', 'Asia/Tokyo', 'America/Los_Angeles'])('%s: a copy 1 s old is used, one 11 s old is fetched again', async (zone) => {
+    await refreshDirectory(db);
+    const zoned = zoneClient(zone);
+    expect((await zoned.$queryRaw<Array<{ TimeZone: string }>>`SHOW TIME ZONE`)[0]!.TimeZone).toBe(zone);
+    await ageDirectory(1);
+    sent = [];
+    await linkDirectory(zoned);
+    expect(paths()).toEqual([]);
+    await ageDirectory(11);
+    await linkDirectory(zoned);
+    expect(paths()).toEqual(['GET /v1/directory']);
   });
 });

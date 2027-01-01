@@ -153,19 +153,31 @@ async function fetchedAt(db: PrismaClient): Promise<Date> {
  */
 export const LINK_DIRECTORY_FRESH_SECONDS = 10;
 
+/** The one age check and fetch of step 5 running in this process, shared by every start that arrives while it runs. */
+let linkDirectoryInFlight: Promise<{ directory: Directory; fetchedAt: Date }> | null = null;
+
 /**
  * Step 5: the directory for this link and when it was fetched. The stored copy when its last successful fetch (this path's, a push's or
- * the background loop's) is at most {@link LINK_DIRECTORY_FRESH_SECONDS} old; otherwise a fetch, shared with any already in flight.
- * Never a refusal of its own: a copy too old is fetched, and a failed fetch is what it was before (the registry is down). The date is
- * the copy's real one, read in the same statement as the copy, so the verifier judges its true age.
+ * the background loop's) is at most {@link LINK_DIRECTORY_FRESH_SECONDS} old; otherwise a fetch. Never a refusal of its own: a copy too
+ * old is fetched, and a failed fetch is what it was before (the registry is down). The date is the copy's real one, read in the same
+ * statement as the copy, so the verifier judges its true age.
+ *
+ * The age check and the fetch run as ONE shared flight (BLIND P2 1 on #9968): a start that arrives while another start's check or fetch
+ * runs takes its answer, and a start that arrives after it re-reads the age, which that fetch has just renewed. Checking the age first and
+ * sharing only the fetch would let a start that read the old copy before another's fetch ended fetch a second time.
  */
-export async function linkDirectory(db: PrismaClient): Promise<{ directory: Directory; fetchedAt: Date }> {
-  const held = await storedDirectoryWithAge(db);
-  if (held && held.ageSeconds <= LINK_DIRECTORY_FRESH_SECONDS) {
-    return { directory: held.directory, fetchedAt: fetchedAtFromAge(held.ageSeconds, Date.now()) };
+export function linkDirectory(db: PrismaClient): Promise<{ directory: Directory; fetchedAt: Date }> {
+  if (!linkDirectoryInFlight) {
+    linkDirectoryInFlight = (async () => {
+      const held = await storedDirectoryWithAge(db);
+      if (held && held.ageSeconds <= LINK_DIRECTORY_FRESH_SECONDS) {
+        return { directory: held.directory, fetchedAt: fetchedAtFromAge(held.ageSeconds, Date.now()) };
+      }
+      const directory = await refreshDirectory(db);
+      return { directory, fetchedAt: await fetchedAt(db) };
+    })().finally(() => { linkDirectoryInFlight = null; });
   }
-  const directory = await refreshDirectory(db);
-  return { directory, fetchedAt: await fetchedAt(db) };
+  return linkDirectoryInFlight;
 }
 
 /** Step 8: the name in this server's own pool. Null when the person may go on; otherwise the log event that says why not. */
@@ -240,13 +252,16 @@ export async function acceptLinkStart(db: PrismaClient, linkToken: unknown): Pro
         });
       }));
     } catch (error) {
-      // Any failure of the insert: the link cannot be guarded against a suspension, so it is not checked further (gate, 8269937273).
+      // Any failure of the insert: the link cannot be guarded against a suspension, so it is not checked further (gate, 8269937273). Its
+      // id is used up (check 2 ran), so the person needs a new link. If the insert committed and only its answer was lost, the row stays
+      // until the sweep at its `expires_at` (at most 300 s): this start cannot tell it wrote it, so it does not remove it.
       log.error({ event: 'fed.link.pending_store_failed', error: error instanceof Error ? error.name : 'unknown' });
       throw new AcceptLinkRefused('LINK_REFUSED');
     }
     if (count !== 1) {
       // Another start of this link holds the row; it is that start's, so this one leaves it (and, having written nothing, removes nothing).
-      log.info({ event: 'fed.link.refused', check: 2, reason: 'pending', issuer: issuerForLog });
+      // Its own event, with no check number: this start passed check 2 (BLIND P3 4 on #9968).
+      log.info({ event: 'fed.link.refused_pending', issuer: issuerForLog });
       throw new AcceptLinkRefused('LINK_REFUSED');
     }
     written = identityId;

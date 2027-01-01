@@ -179,11 +179,15 @@ and asks the person to confirm. It creates no account and tells the registry not
   trip of S8b, and posts it to the start route. On an island the page says this server does not accept account links.
 - `POST /auth/link/start` `{ "link" }` (`lib/acceptLinkStart.ts`), in this order: (1) an island refuses; (2) the token's shape is read
   without trusting it (the package's schemas; a receipt of kind `org` ends here); (3) the feed cursor, which the feed loop's boot pass has
-  normally set already; (4) the link's id is stored as **pending** in `registry_pending_links`, before anything is fetched, so that a
-  suspension the registry pushes meanwhile flags it; (5) the directory is **fetched for this link**: the background copy is never used,
-  whatever its age; (6) `verifyLink`, the package's eight checks, records the id as used (check 2) and asks the registry's **prefix query**
-  (check 7) with at most `prefix_length` characters of the id; (7) a failed check removes the pending row and logs one line,
-  `fed.link.refused`, with the check number and the issuer's id; (8) this server's own names: a name held here by another account
+  normally set already; (4) the **directory**: the stored copy when its last successful fetch is at most 10 seconds old, otherwise
+  fetched, one fetch shared by the starts that need it at once (amalit-server#9908); no link is refused because of the window; (5)
+  `verifyLink`, the package's eight checks, records the id as used (check 2); (6) once checks 1 to 6 have passed, and before the
+  registry's **prefix query** (check 7, at most `prefix_length` characters of the id) leaves, the link's id is stored as **pending** in
+  `registry_pending_links`, keyed by the verified identity id, so that a suspension from before the query is in its answer and one pushed
+  after it flags the row. A link that fails checks 1 to 6 never writes one, so it cannot hold off a merge of the account; a row of the
+  same id already there (another start of the link), or an insert that fails, refuses the link and sends no query; (7) a failed check
+  removes the pending row this start wrote, never another start's, and logs one line, `fed.link.refused`, with the check number and the
+  issuer's id; (8) this server's own names: a name held here by another account
   refuses (`LINK_HANDLE_TAKEN_HERE`, and an error line `fed.link.handle_taken_here` with the issuer, never the handle). A `released` name
   lets the person through only when its release reason is `deletion`. A rename's release refuses with its own line,
   `fed.link.handle_released_by_rename`. A release with no reason or a `displacement` refuses with `fed.link.handle_released_here`.
@@ -192,7 +196,8 @@ and asks the person to confirm. It creates no account and tells the registry not
   info read or the prefix query failed). Ten starts in 15 minutes per client address (429 `RATE_LIMITED`).
 - `POST /auth/link/cancel` `{ "link", "ceremony" }`: removes the pending row when both hashes match; 204 always.
 - **What the registry hears**: the directory fetch and one prefix query (and `GET /v1/info` once, if `prefix_length` is empty): never a
-  name and never a whole id. A link that fails checks 1 to 6 sends only the directory fetch.
+  name and never a whole id. A link that fails checks 1 to 6 sends only the directory fetch, and none when a copy at most 10 seconds old
+  is used.
 - **What is kept**: the pending row holds the SHA-256 of the token and of the browser's ceremony secret, never either one; it ends at the
   link's `exp` or 300 seconds after the start, whichever is first, and the sweep removes it. A refused or abandoned link leaves only its
   used id (`registry_used_link_ids`) until `exp`, if it got as far as check 2. The id is recorded as used only by check 2, so a link
@@ -201,7 +206,8 @@ and asks the person to confirm. It creates no account and tells the registry not
 - **A stale `prefix_length`.** When the registry answers `PREFIX_TOO_LONG` (this server's stored length is longer than the registry's
   now), the start reads `GET /v1/info` again, stores the length and asks once more; only if that fails too is the link
   `REGISTRY_UNAVAILABLE`.
-- **Refused before the checks.** A token whose shape does not parse, or whose id is already pending or used, logs
-  `fed.link.refused_early` with `reason` (`shape` or `seen`; for `seen`, the issuer's id), and no check number.
+- **Refused before the checks.** A token whose shape does not parse logs `fed.link.refused_early` with `reason: 'shape'` and no check
+  number. An id already used is refused at check 2 (`fed.link.refused`, `check: 2`). An id another start of the link holds as pending
+  logs `fed.link.refused_pending` with the issuer's id. A pending insert that fails logs `fed.link.pending_store_failed` at error level.
 - **The receipt's issuer** must equal `REGISTRY_URL` exactly (check 3). A deployment whose `REGISTRY_URL` differs from the registry's own
   `REGISTRY_PUBLIC_URL` refuses every link at check 3, and the `fed.link.refused` line says so.
