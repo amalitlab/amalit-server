@@ -147,6 +147,20 @@ describe('#9721 a nested item\'s fence ends with the item, at every level', () =
     expect(mirror(body)).toBe(body);
   });
 
+  // Known limits (#9960, Victor's acceptance 3): lost as written in every reader, saved by main's pass, left lost by this one. The walk sees no marker
+  // past three columns of indent and no HTML start on an item's continuation line, so it reads these bodies otherwise than the readers do. No reader
+  // that keeps the anchor as written loses it here; the rows pin the current output so that #9960 sees what changes.
+  it.each<[string, string, string[]]>([
+    ['a continuation line, then a column-0 comment opener (main saved commonmark.js and markdown-it)', '1. a\n   - b\n       x\n<!--\n      ````\n   ~~~\n````', ['marked']],
+    ['a continuation line, then a comment opener at column 1 (main saved commonmark.js and markdown-it)', '- a\n   - b\n        x\n <!--\n     ```\n  ~~~ x\n ~~~~', ['marked']],
+    ['a sibling item at four columns (main saved all three)', '1) a\n   - b\n    - b\n     ```\n \n    ````\n        `````\n    <!--\n      ``` x', READERS],
+    ['an ordered item at four columns, then tags on continuation lines (main saved all three)', '1. a\n   - b\n    1) b\n        ````\n   <!--\n    <div>\n     ``` x\n     <!--\n    ````', ['commonmark.js', 'markdown-it']],
+  ])('known limit (#9960), lost as written: %s', (_name, body, lostAfter) => {
+    expect(losers(body)).toEqual(READERS);
+    expect(losers(pass(body))).toEqual(lostAfter);
+    expect(mirror(body)).toBe(pass(body));
+  });
+
   it('a second pass changes nothing', () => {
     for (const body of [...KEPT.map(([, b]) => b), ...MORE_KEPT.map(([, b]) => b), LOST]) expect(pass(pass(body))).toBe(pass(body));
   });
