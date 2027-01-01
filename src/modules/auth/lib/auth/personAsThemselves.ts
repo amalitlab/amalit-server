@@ -25,6 +25,19 @@ export async function requirePersonAsThemselves(ctx: PersonGateContext, refuse: 
   return ctx.userId;
 }
 
+/** The credential fields a person gate that admits no key or App reads (#9907, F1 of the design seat). */
+export interface KeyOrAppShape { apiKeyId?: string; appId?: string; appKeyId?: string; sessionId?: string }
+
+/**
+ * A user API key (`apiKeyId`, OAuth-issued keys included), an App or App key (`appId`, `appKeyId`) and a session
+ * (`sessionId`) are not a person on a sign-in. `requirePersonAsThemselves` does not read these four, so a door that admits
+ * only a person's own sign-in calls this first. One list for `requireFreshPortalPerson` and the doors of
+ * amalit-server#9907, so the two cannot drift.
+ */
+export function refuseKeyOrApp(ctx: KeyOrAppShape, refuse: () => Error): void {
+  if (ctx.apiKeyId || ctx.appId || ctx.appKeyId || ctx.sessionId) throw refuse();
+}
+
 /** The kinds of caller {@link notPersonShape} names, in the order it judges them (#7269). */
 export type NotPersonShape = 'IMPERSONATION' | 'RUN' | 'WORKER_SESSION';
 
