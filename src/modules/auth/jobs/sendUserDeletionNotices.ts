@@ -92,9 +92,17 @@ export async function processUserAccessEndNotices(
 ): Promise<number> {
   // End access's table holds only End access's notices; a suspension's or a lift's are in their own (#9738), with the
   // record's act read for the text.
-  const ended = await processNoticeIntents(accessEndNoticeTable(db), { ...sender, send: (to) => sender.send(to, 'end-access') }, now);
-  const suspension = await processNoticeIntents(suspensionNoticeTable(db), sender, now);
-  return ended + suspension;
+  // Both passes run whatever the other does (amalit-server#9979): a throw in End access's pass (a database error on its table) must not skip the
+  // suspension notices until the loop retries, nor the reverse. What the passes settled is counted; a failure is then raised, so the caller logs
+  // it and the job line records the failed pass (never swallowed).
+  const settled = await Promise.allSettled([
+    processNoticeIntents(accessEndNoticeTable(db), { ...sender, send: (to) => sender.send(to, 'end-access') }, now),
+    processNoticeIntents(suspensionNoticeTable(db), sender, now),
+  ]);
+  const failures = settled.flatMap((r) => (r.status === 'rejected' ? [r.reason as unknown] : []));
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, 'both notice passes failed');
+  return settled.reduce((sum, r) => sum + (r.status === 'fulfilled' ? r.value : 0), 0);
 }
 
 async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, now: () => Date): Promise<number> {
