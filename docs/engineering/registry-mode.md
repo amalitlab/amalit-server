@@ -216,7 +216,7 @@ This is the reference wording the portal, the apps and the docs site copy (`src/
 that another account is deleted):
 
 - On the confirmation page, for one's own account: "This deletes your account on this server only. Accounts on other Amalit servers are
-  not affected." When the account has an identity id: "Your name is not given to anyone else." When it has linked servers, a row
+  not affected." Then: "Nobody else gets your name on this server." When it has linked servers, a row
   "You asked for a link from here to" with their addresses (the id for a server no longer in the directory copy) and "If you have an
   account on any of these servers, sign in there to delete it too."
 - For an administrator deleting someone else's account: only "This deletes the account on this server only." No list: the list goes to the
@@ -227,6 +227,11 @@ that another account is deleted):
 - `accountDeletionScope` (query, the signed-in person, their own account): `thisServerOnly` (true in registry mode, false on an island) and
   `linkedServers(limit, offset)`, a page (20 by default, at most 200) of `{ id, url }`; `url` is null for a server no longer in the
   directory copy. A client that needs the whole list follows the pages. Empty on an island.
+- **A client shows the scope before it deletes.** Not everyone sees the server's page: a person with no passkey deletes their own account in the
+  `deleteUser` call itself (#9724), and so does a server where the passkey switches are off. They learn the scope only if the client shows it.
+  The portal and the apps read `accountDeletionScope` (`thisServerOnly`, `linkedServers`) and show the scope and the linked servers **before** they
+  call `deleteUser`, in the wording above.
+- The mail names this server by its address (`BASE_URL`, else its id at the registry), never by the product's name, which is the same on every server.
 - Island: the page, the mail and the API behave as before.
 - The release reason `deletion` is recorded on the principal only when the account had a **stored receipt** (S2b's `hadReceipt`, read
   before the receipt is removed); an account deleted while its claim was still open carries none (#8927 point 3).

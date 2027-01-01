@@ -73,7 +73,9 @@ describe('#8936 the mail after an administrator deletes the account', () => {
       { id: 'b', url: 'https://b.example.test' }, { id: 'c', url: 'https://c.example.test' }, { id: 'gone-server', url: null },
     ]]);
     const html = accountDeletionNoticeContent({ registry: true, linkedServers: sent[0] }).html;
-    expect(html).toContain('This deleted your account on');
+    // The server by its address, not the product's name: `Amalit` is the same on every server (Victor's FIT).
+    expect(html).toContain('<p>This deleted your account on eu only.</p>');
+    expect(html).not.toContain('on Amalit only');
     expect(html).toContain('You asked for a link from here to:');
     expect(html).toContain('https://b.example.test');
     expect(html).toContain('gone-server');

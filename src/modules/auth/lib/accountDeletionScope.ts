@@ -9,8 +9,8 @@
 export const SELF_SCOPE_SENTENCE = 'This deletes your account on this server only. Accounts on other Amalit servers are not affected.';
 /** An administrator deletes someone else's account (the confirmation page): no list, the person gets it by mail. */
 export const ADMIN_SCOPE_SENTENCE = 'This deletes the account on this server only.';
-/** The name of an account that had an identity id stays with this server's records and is given to no one else. */
-export const NAME_KEPT_SENTENCE = 'Your name is not given to anyone else.';
+/** The name stays released here: true for every account, with or without a receipt (Victor's FIT, #8936). It says nothing about the registry. */
+export const NAME_KEPT_SENTENCE = 'Nobody else gets your name on this server.';
 /** The label of the list of servers a link was issued to. */
 export const LINKED_SERVERS_LABEL = 'You asked for a link from here to';
 /** What to do about an account on one of them. */

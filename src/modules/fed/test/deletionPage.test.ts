@@ -64,7 +64,7 @@ describe('#8936 the confirmation page on a registry server', () => {
     const s = await summaryOf(orgMutations.deleteUser(undefined, {}, person(ana.id)), ana.key);
     expect(s.note).toBe('You will be signed out everywhere, and your API keys will stop working. ' +
       'This deletes your account on this server only. Accounts on other Amalit servers are not affected. ' +
-      'Your name is not given to anyone else. ' +
+      'Nobody else gets your name on this server. ' +
       'If you have an account on any of these servers, sign in there to delete it too.');
     expect(s.details).toEqual([['You asked for a link from here to', 'https://b.example.test, https://c.example.test']]);
   });
@@ -83,10 +83,11 @@ describe('#8936 the confirmation page on a registry server', () => {
     expect(s.details).toEqual([]);
   });
 
-  it('an account with no identity id does not say its name is kept', async () => {
+  it('an account with no identity id says the same: the name stays released here whether or not there is a receipt', async () => {
     const di = await self('s11p-di', { identity: 0, links: [] });
     const s = await summaryOf(orgMutations.deleteUser(undefined, {}, person(di.id)), di.key);
-    expect(s.note).not.toContain('Your name is not given');
+    expect(s.note).toContain('Nobody else gets your name on this server.');
+    expect(s.note).not.toContain('not given to anyone');
   });
 
   it('an administrator deleting another person sees the scope sentence only: no list of the person\'s servers', async () => {

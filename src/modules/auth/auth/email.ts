@@ -7,6 +7,7 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { brandName, brandNameHtml } from '../../../shared/lib/brandName.js';
 import type { LinkedServer } from '../needs.js';
+import { activeRegistryConfig } from '../../../shared/lib/registryConfig.js';
 import { LINKED_SERVERS_ADVICE, LINKED_SERVERS_LABEL } from '../lib/accountDeletionScope.js';
 
 /** Magic-link lifetime. Exported so the OAuth email-entry pages (#804)
@@ -87,7 +88,11 @@ export function accountDeletionNoticeContent(opts: { registry?: boolean; linkedS
   // (the same sentences as the confirmation page: it says only what it knows). The address is the server's, escaped like any tenant text.
   const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const servers = opts.registry ? opts.linkedServers ?? [] : [];
-  const scope = opts.registry ? `<p>This deleted your account on ${brand} only.</p>` : '';
+  // Victor's FIT (#8936): the server by its own address, not the product's name (`brand` is the same on every server). Without an address
+  // set, the id this server has at the registry.
+  const base = process.env.BASE_URL?.trim();
+  const here = esc(base && /^https?:\/\//.test(base) ? base : activeRegistryConfig()?.serverId ?? 'this server');
+  const scope = opts.registry ? `<p>This deleted your account on ${here} only.</p>` : '';
   const linked = servers.length === 0 ? '' :
     `<p>${LINKED_SERVERS_LABEL}:</p><ul>${servers.map((s) => `<li>${esc(s.url ?? s.id)}</li>`).join('')}</ul><p>${LINKED_SERVERS_ADVICE}</p>`;
   return {

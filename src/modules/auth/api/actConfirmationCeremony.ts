@@ -106,8 +106,7 @@ async function summarize(db: PrismaClient | Prisma.TransactionClient, r: ActConf
       // amalit-server#8936: on a server that has joined a registry, what the deletion reaches. On an island nothing changes.
       if (authNeeds.use('registryMode')() === 'registry') {
         const linked = await authNeeds.use('accountLinkedServers')(db, r.requester_id);
-        const self = await db.user.findUnique({ where: { id: r.requester_id }, select: { identityId: true } });
-        note += ` ${SELF_SCOPE_SENTENCE}${self?.identityId ? ` ${NAME_KEPT_SENTENCE}` : ''}`;
+        note += ` ${SELF_SCOPE_SENTENCE} ${NAME_KEPT_SENTENCE}`;
         if (linked.length > 0) {
           details.push([LINKED_SERVERS_LABEL, linked.map((s) => s.url ?? s.id).join(', ')]);
           note += ` ${LINKED_SERVERS_ADVICE}`;
