@@ -1062,15 +1062,24 @@ let verifyingStable = false;
 /**
  * #9916 (PR #9965, LOCAL seat): what starts an HTML block in marked (its `html` block rule, types 1 to 7, spaces only before it). Marked's type 7 refuses any
  * name that starts with `script`, `pre`, `style` or `textarea` (`</pre>`, `<prex>`: paragraph text to marked, a block to CommonMark), and its type 6 list is its
- * own (it has `meta`) and wants a space, `>`, `/>` or the line end after the name.
+ * own and wants a space, `>`, `/>` or the line end after the name. `meta` is left out of it: CommonMark's list has no `meta`, and a start marked alone takes is not one here.
  */
 const MARKED_HTML_START = '<(?:script|pre|style|textarea)[\\s>]|<!--|<\\?|<![a-z]|<!\\[CDATA\\[' +
-  '|</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?: +|/?>|$)' +
+  '|</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?: +|/?>|$)' +
   '|<(?!script|pre|style|textarea)[a-z][\\w-]*(?: +[a-z:_][\\w.:-]*(?: *= *"[^"]*"| *= *\'[^\']*\'| *= *[^\\s"\'=<>`]+)?)*? */?>[ \\t]*$' +
   '|</(?!script|pre|style|textarea)[a-z][\\w-]*\\s*>[ \\t]*$';
 const MARKED_HTML_START_LINE = new RegExp(`^ {0,3}(?:${MARKED_HTML_START})`, 'i');
-/** #9916: a line that starts with `<` (at most three spaces in) and starts no HTML block in marked. Global, for {@link Lookups.match}. */
-const MARKED_TEXT_TAG_LINE = new RegExp(`^ {0,3}(?!(?:${MARKED_HTML_START}))<`, 'gim');
+/**
+ * #9916 (PR #9965, LOCAL delta): the lines from `from` on hold one that {@link markedTopFenceOpenAtEnd} reads as a tag line (an HTML block start to CommonMark)
+ * and marked reads as text: no HTML block start in marked ({@link MARKED_HTML_START_LINE}), as `</pre>`, `</presto>` or `<prex>`.
+ */
+function markedTextTagLineFrom(lines: readonly string[], from: number): boolean {
+  for (let j = from; j < lines.length; j += 1) {
+    const line = lines[j]!.replace(/\r$/, '');
+    if ((HTML_BLOCK_START_LINE.test(line) || HTML_ONE_TAG_LINE.test(trimEndCrAndBlanks(line.replace(/^ {0,3}/, '')))) && !MARKED_HTML_START_LINE.test(line)) return true;
+  }
+  return false;
+}
 
 /** The index of the `<` that opens the first unterminated construct at or after `from`, or -1, as `model` reads the text. */
 function firstUnterminated(text: string, from: number, model: ReaderModel = 'commonmark', itemEndCloses = false): number {
@@ -1101,19 +1110,16 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   let firstLtAt: number | undefined;
   // #9916: the readings #9916 adds hold only in a text with no form feed (marked reads no tag with one in it, where CommonMark does).
   let noFormFeed: boolean | undefined;
-  // #9916 (PR #9965, LOCAL seat): the readings #9916 adds drop main's closer only where marked reads the lines after the `-` line as the walk does. No line
-  // from there on may start with `<` and start no HTML block in marked ({@link MARKED_TEXT_TAG_LINE}): a `</pre>` or `<prex>` line is a block to CommonMark
-  // (and to the walk) but paragraph text to marked, and the fence after it opens. Under a paragraph holding an indented line a bare `-` is an empty item to
-  // marked, so there the next line must also start such a block, left of the item's content column (two past the `-`): a line indented to it, or a text line, is the item's.
+  // #9916 (PR #9965, LOCAL and BLIND seats): the readings #9916 adds drop main's closer only where the line right after the `-` line starts an HTML block in marked
+  // ({@link MARKED_HTML_START_LINE}), which CommonMark and the walk take for one too. Every reader then holds the lines up to the next blank line as raw HTML, and reads
+  // alike after it. Any other line there may be read otherwise by marked: a `</pre>` or `<prex>` line is paragraph text to marked and a block to CommonMark, and a `=`
+  // or `-` line under a paragraph holding an indented line is an underline to CommonMark and text to marked (#9701), so a tag after it starts no block in marked.
+  // Under a paragraph holding an indented line a bare `-` is an empty item to marked, so the tag line must also stand left of its content column (two past the `-`).
   const markedBlockAfter = (dashLine: string, lineEnd: number): boolean => {
     if (lineEnd >= n) return false;
-    if (paraIndented && dashLine.trim() === '-') {
-      const e = text.indexOf('\n', lineEnd + 1);
-      const next = text.slice(lineEnd + 1, e === -1 ? n : e).replace(/\r$/, '');
-      if (!MARKED_HTML_START_LINE.test(next) || /^ */.exec(next)![0].length >= /^ */.exec(dashLine)![0].length + 2) return false;
-    }
-    MARKED_TEXT_TAG_LINE.lastIndex = 0;
-    return !MARKED_TEXT_TAG_LINE.test(text.slice(lineEnd));
+    const e = text.indexOf('\n', lineEnd + 1);
+    const next = text.slice(lineEnd + 1, e === -1 ? n : e).replace(/\r$/, '');
+    return MARKED_HTML_START_LINE.test(next) && (!paraIndented || dashLine.trim() !== '-' || /^ */.exec(next)![0].length < /^ */.exec(dashLine)![0].length + 2);
   };
   let fence: OpenFence | null = null;
   let fenceContainers: Container[] = [];
@@ -4310,7 +4316,8 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
         // follows is read as after a paragraph with no indented line. Only in a plain text (#9873's gate) and where the next line is text, not an
         // underline or a blank: elsewhere the pass's CommonMark walk misreads what follows, and the closer this walk wrote is what kept CommonMark's fence closed.
         // Right after the indented line, the lines up to the next underline hold no tag but the F4 shape ({@link noTagBeforeUnderline}): marked's heading stops at one.
-        else if (paragraphIndented && /^ {0,3}-+ *$/.test(line) && /^ {0,3}[^ \t=-]/.test((textLines[at + 1] ?? '').replace(/\r$/, '')) && (plain ??= plainForMarkedDash(text)) && (!lastLineIndented || noTagBeforeUnderline(textLines, at))) paragraphIndented = false;
+        // No line after the `-` line is a tag line this walk reads as a block and marked as text ({@link markedTextTagLineFrom}; PR #9965 LOCAL delta).
+        else if (paragraphIndented && /^ {0,3}-+ *$/.test(line) && /^ {0,3}[^ \t=-]/.test((textLines[at + 1] ?? '').replace(/\r$/, '')) && (plain ??= plainForMarkedDash(text)) && (!lastLineIndented || noTagBeforeUnderline(textLines, at)) && !markedTextTagLineFrom(textLines, at + 1)) paragraphIndented = false;
         else {
           if (paragraphOpen && indent >= 4) paragraphIndented = true;
           lastLineIndented = indent >= 4;
