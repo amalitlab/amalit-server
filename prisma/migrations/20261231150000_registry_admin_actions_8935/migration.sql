@@ -11,6 +11,8 @@ CREATE TABLE "registry_admin_actions" (
     CONSTRAINT "registry_admin_actions_pkey" PRIMARY KEY ("id")
 );
 
+CREATE INDEX "registry_admin_actions_actor_user_id_idx" ON "registry_admin_actions"("actor_user_id");
+
 CREATE INDEX "registry_admin_actions_target_user_id_idx" ON "registry_admin_actions"("target_user_id");
 
 CREATE INDEX "registry_admin_actions_created_at_idx" ON "registry_admin_actions"("created_at");

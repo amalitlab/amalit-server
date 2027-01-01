@@ -70,6 +70,10 @@ describe('User.registrySuspended', () => {
     const stranger = ctxOf('someone-else', {}, 0, ['READER']);
     expect(await U.registrySuspended!(row, {}, stranger)).toBeNull();
     expect(await U.registrySuspended!(row, {}, ctxOf(admin, { impersonation: { actorUserId: 'x' } }))).toBeNull();
+    // the person's own id on a credential that is not a person on a portal: an impersonation, an App key, a worker (a user's own API key is the person, as for organizationMemberships)
+    for (const extra of [{ impersonation: { actorUserId: 'x' } }, { appKeyId: 'a' }, { workerCredential: { workerId: 'w' } }]) {
+      expect(await U.registrySuspended!(row, {}, ctxOf(person, extra, 0, ['READER'])), JSON.stringify(extra)).toBeNull();
+    }
     expect(await U.registrySuspended!(row, {}, { db, roles: [] } as unknown as Context)).toBeNull();
     const clean = await db.user.findUniqueOrThrow({ where: { id: admin } });
     expect(await U.registrySuspended!(clean, {}, ctxOf(admin))).toBe(false);

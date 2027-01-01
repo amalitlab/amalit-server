@@ -9,7 +9,8 @@
  * before the clear, would be wiped for good, the cursor having passed it.
  *
  * The request carries the identity id (the one place besides `unsuspend` that may), in a POST body, and nothing else: no reason, no name, no user
- * id. The id is in no log line and no row here: the action row names the actor and the local user.
+ * id. The id is in no log line and no row here: the action row names the actor and the local user, and is written before the call (outcome
+ * `attempted`, then `applied` or `failed`).
  */
 import { RegistryClientError } from '@amalit/registry-client';
 import { GraphQLError } from 'graphql';
@@ -35,16 +36,21 @@ async function change(db: PrismaClient, input: { actorUserId: string; targetUser
   if (!activeRegistryConfig()) throw island();
   // An admin who suspends themselves has no way back in (the signed-in session is refused at the next sign-in, and only this server or Amalit lifts it).
   if (action === 'suspend' && input.actorUserId === input.targetUserId) throw refusal('BAD_USER_INPUT', 'You cannot suspend your own identity.');
-  const target = await db.user.findFirst({ where: { id: input.targetUserId, deletedAt: null }, select: { identityId: true } });
+  // A suspension lifts for a user since deleted here too (the identity stays suspended at the registry until this server lifts it); only a suspend needs a live user.
+  const target = await db.user.findFirst({ where: { id: input.targetUserId, ...(action === 'suspend' ? { deletedAt: null } : {}) }, select: { identityId: true } });
   if (!target) throw refusal('BAD_USER_INPUT', 'No such user.');
   const identityId = target.identityId;
   if (!identityId) throw refusal('NO_IDENTITY', 'This user has no identity at the registry, so there is nothing to suspend.');
+  // The attempt is recorded before the call, so a change the registry applied is never unrecorded (a crash, or a lost answer); the outcome follows.
+  const row = await db.registryAdminAction.create({ data: { actorUserId: input.actorUserId, action, targetUserId: input.targetUserId, detail: { outcome: 'attempted' } } });
+  const outcome = (value: 'applied' | 'failed') => db.registryAdminAction.update({ where: { id: row.id }, data: { detail: { outcome: value } } }).catch(() => undefined);
   let answer: SuspensionAnswer;
   try {
     answer = await callRegistry((c) => (action === 'suspend' ? c.suspend(identityId) : c.unsuspend(identityId)), {
       keep: ['NOT_PERMITTED', 'IDENTITY_UNKNOWN', 'RATE_LIMITED'],
     });
   } catch (error) {
+    await outcome('failed');
     if (!(error instanceof RegistryClientError)) throw error;
     if (error.code === 'NOT_PERMITTED') throw refusal('REGISTRY_NOT_PERMITTED', 'This server is not permitted to suspend identities at the registry.');
     if (error.code === 'RATE_LIMITED') throw refusal('REGISTRY_RATE_LIMITED', 'The registry limits how often a server may suspend identities. Try again later.');
@@ -55,7 +61,7 @@ async function change(db: PrismaClient, input: { actorUserId: string; targetUser
     }
     throw error;
   }
-  await db.registryAdminAction.create({ data: { actorUserId: input.actorUserId, action, targetUserId: input.targetUserId } });
+  await outcome('applied');
   // The registry has the change; the flag here follows the feed, in its order. A failed pull is the push's to cover.
   await pullFeed(db).catch(() => log.warn({ event: 'fed.suspend.pull_failed', action }));
   return { state: answer.state };

@@ -26,7 +26,8 @@ async function setUp(canSuspend: boolean) {
   return { admin: admin.id, person: person.id, identityId };
 }
 const flag = async (id: string) => (await db.user.findUniqueOrThrow({ where: { id } })).registrySuspendedAt;
-const actions = () => db.registryAdminAction.findMany({ orderBy: { createdAt: 'asc' } });
+const actions = () => db.registryAdminAction.findMany({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+const outcomes = async () => (await actions()).map((a) => (a.detail as { outcome: string }).outcome);
 
 let who: Awaited<ReturnType<typeof setUp>>;
 beforeEach(async () => {
@@ -41,7 +42,7 @@ describe('suspendIdentityFromHere', () => {
     expect(await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'suspended' });
     expect((await b.suspended('')).ids).toContain(who.identityId);
     expect(await flag(who.person)).not.toBeNull();
-    expect(await actions()).toMatchObject([{ actorUserId: who.admin, action: 'suspend', targetUserId: who.person }]);
+    expect(await actions()).toMatchObject([{ actorUserId: who.admin, action: 'suspend', targetUserId: who.person, detail: { outcome: 'applied' } }]);
     expect(ctx.fake.pendingPush('b')).toHaveLength(1);
   });
 
@@ -72,7 +73,7 @@ describe('suspendIdentityFromHere', () => {
     const w = await setUp(false);
     await expect(suspendIdentityFromHere(db, { actorUserId: w.admin, targetUserId: w.person })).rejects.toMatchObject({ extensions: { code: 'REGISTRY_NOT_PERMITTED' } });
     expect(await flag(w.person)).toBeNull();
-    expect(await actions()).toEqual([]);
+    expect(await outcomes()).toEqual(['failed']);
   });
 
   it('a user with no identity id cannot be suspended this way; neither can a deleted user or the admin themselves', async () => {
@@ -80,29 +81,57 @@ describe('suspendIdentityFromHere', () => {
     await expect(suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: bare.id })).rejects.toMatchObject({ extensions: { code: 'NO_IDENTITY' } });
     await db.user.update({ where: { id: who.person }, data: { deletedAt: new Date() } });
     await expect(suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+    await expect(suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: 'no-such-user' })).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
     await expect(suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.admin })).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
     expect(await actions()).toEqual([]);
     expect(ctx.fake.calls().filter((c) => c.path.includes('suspend'))).toEqual([]);
   });
 
-  it('the registry down: REGISTRY_UNAVAILABLE, no flag, no action row', async () => {
+  it('a user deleted here since can still be lifted (the identity stays suspended at the registry until this server lifts it); unsuspending yourself is allowed', async () => {
+    await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person });
+    await db.user.update({ where: { id: who.person }, data: { deletedAt: new Date() } });
+    expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'active' });
+    const self = await provisionEmailUser(db, 'self@example.test');
+    await unsuspendIdentityFromHere(db, { actorUserId: self.id, targetUserId: self.id });
+  });
+
+  it('a lift by a server without can_suspend is refused with REGISTRY_NOT_PERMITTED only when the registry says so; IDENTITY_UNKNOWN is an internal error with a log line and no id', async () => {
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (String(input instanceof Request ? input.url : input).endsWith('/v1/identities/unsuspend')) {
+        return new Response(JSON.stringify({ error: { code: 'IDENTITY_UNKNOWN' } }), { status: 404, headers: { 'content-type': 'application/json' } });
+      }
+      return inner(input, init);
+    }) as typeof fetch;
+    try {
+      await expect(unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).rejects.toThrow('does not know the identity');
+    } finally { globalThis.fetch = inner; }
+    expect(lines.join('\n')).toContain('fed.suspend.identity_unknown');
+    expect(lines.join('\n')).not.toContain(who.identityId);
+    expect(await flag(who.person)).toBeNull();
+  });
+
+  it('the registry down: REGISTRY_UNAVAILABLE, no flag, the attempt recorded as failed', async () => {
     ctx.fake.setDown(true);
     await expect(suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).rejects.toMatchObject({ extensions: { code: 'REGISTRY_UNAVAILABLE' } });
     expect(await flag(who.person)).toBeNull();
-    expect(await actions()).toEqual([]);
+    expect(await outcomes()).toEqual(['failed']);
   });
 
-  it("the registry's hourly limit answers REGISTRY_RATE_LIMITED (not REGISTRY_UNAVAILABLE), with no row", async () => {
+  it("the registry's hourly limit answers REGISTRY_RATE_LIMITED (not REGISTRY_UNAVAILABLE), the attempt recorded as failed", async () => {
     // The fake does not enforce the suspend limit: its own refusal body is served for this one route.
     const inner = globalThis.fetch;
     globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      if (String(input instanceof Request ? input.url : input).endsWith('/v1/identities/suspend')) {
+      if (String(input instanceof Request ? input.url : input).match(/\/v1\/identities\/(un)?suspend$/)) {
         return new Response(JSON.stringify({ error: { code: 'RATE_LIMITED' } }), { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '3600' } });
       }
       return inner(input, init);
     }) as typeof fetch;
-    await expect(suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).rejects.toMatchObject({ extensions: { code: 'REGISTRY_RATE_LIMITED' } });
-    expect(await actions()).toEqual([]);
+    try {
+      await expect(suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).rejects.toMatchObject({ extensions: { code: 'REGISTRY_RATE_LIMITED' } });
+      await expect(unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).rejects.toMatchObject({ extensions: { code: 'REGISTRY_RATE_LIMITED' } });
+    } finally { globalThis.fetch = inner; }
+    expect(await outcomes()).toEqual(['failed', 'failed']);
     expect(await flag(who.person)).toBeNull();
   });
 
