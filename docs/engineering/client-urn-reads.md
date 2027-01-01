@@ -38,11 +38,14 @@ not read a parser by anything but its name (below).
     sources; an inline wrapped resolver (`withAuth(async (p, args) => ...)`) is.
   - **A name is matched by its text, in the whole file.** A parser imported under an alias (`parseUrnInput as p`) is not a
     parser to the guard, so `p(args.urn)` is refused: it fails closed, use the parser's own name. A local function that is
-    only named like a parser, a `CLEAN_RESULT` name (`count`, `has`, ...) on any object, and a `COMPOSED` name anywhere in its
-    file read as clean.
-  - **The client's own `where` object** reaches a `where` as a const alias (`const w = args.where`), a destructured name
-    (`const { where } = args`), or a relation filter (`{ memory: args.rel }`), and is not refused: the tree builds NodeWhere
-    predicates that way, and they are not Prisma URN reads. `where: args.where` itself is refused.
+    only named like a parser, a `CLEAN_RESULT` name (`count`, `has`, ...) on any object (a database call or a test that
+    answers a fact), and a `COMPOSED` name anywhere in its file read as clean.
+  - **The client's own `where` object** as a const alias (`const w = args.where`) or a destructured name
+    (`const { where } = args`) is refused where it is the filter of a Prisma delegate call (`db.x.findMany({ where: w })`) and
+    stays clean elsewhere (a NodeWhere predicate, `firstUndeclaredField(schema, t, { match, where })`). A relation filter fed by
+    a client value (`{ memory: args.rel }`) is **not** refused: a known hole, its value may be an object with a URN key.
+  - **A collector that is not a bare local** (`acc.urns.push(args.urn)`, `splice`, `Object.assign`) and a filter built by a
+    named callback (`args.urns.map(toFilter)`), `Array.from(args.urns, cb)` or `reduce` are not read; only an inline `map`.
   - **The index of an element access** (`args.urns[i]`) is not read apart from the array; a value put into a local by index
     (`us[0] = args.urn`) or by `Map.set` is not followed; only `.ts` files are read.
 - **`hintInCurrentForm`** (`src/composition/mcp/runTools.ts`) maps a run-task hint by hand and is not a lookup: the

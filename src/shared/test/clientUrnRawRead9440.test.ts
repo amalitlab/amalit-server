@@ -119,6 +119,22 @@ describe('#9440 a client URN is read only through a urn.ts parser', () => {
         resolver('return db.memory.findFirst({ where: { urn: new String(args.urn) as string } });'), 'where'],
       ['a new Set of client values', 'modules/core/api/graphql/schema/resolvers.x.ts',
         'const Query = { m: async (_p: unknown, args: { urns: string[] }) => db.memory.findMany({ where: { urn: { in: [...new Set(args.urns)] } } }) };', 'where'],
+      // #9971 (BLIND P2-2): the client's own `where` by a const alias or a destructured name, as the filter of a Prisma delegate call.
+      ['a const alias of args.where as the filter of a delegate call (fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const w = args.where; return db.memory.findFirst({ where: w });'), 'fail-closed'],
+      ['a name destructured from args as the shorthand filter of a delegate call (fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        'const Query = { m: async (_p: unknown, args: { where: unknown }) => { const { where } = args; return db.memory.findFirst({ where }); } };', 'fail-closed'],
+      ['a cast alias of args.where in updateMany (fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const w = args.where as object; return db.memory.updateMany({ where: w, data: { name: "x" } });'), 'fail-closed'],
+      // #9971 (BLIND P3-7): the names the removed lists held, each red at the top level: no list is needed.
+      ['String of a client value', 'modules/core/api/graphql/schema/resolvers.x.ts', resolver('return db.memory.findFirst({ where: { urn: String(args.urn) } });'), 'where'],
+      ['decodeURIComponent of a client value', 'modules/core/api/graphql/schema/resolvers.x.ts', resolver('return db.memory.findFirst({ where: { urn: decodeURIComponent(args.urn) } });'), 'where'],
+      ['inCurrentForm of a client value', 'modules/core/api/graphql/schema/resolvers.x.ts', resolver('return db.memory.findFirst({ where: { urn: inCurrentForm(args.urn) } });'), 'where'],
+      ['stripUrnPrefix of a client value', 'modules/core/api/graphql/schema/resolvers.x.ts', resolver('return db.memory.findFirst({ where: { urn: stripUrnPrefix(args.urn) } });'), 'where'],
+      ['hintInCurrentForm of a client value', 'modules/core/api/graphql/schema/resolvers.x.ts', resolver('return db.memory.findFirst({ where: { urn: hintInCurrentForm(args.urn) } });'), 'where'],
+      ['toLowerCase of a client value at the top level', 'modules/core/api/graphql/schema/resolvers.x.ts', resolver('return db.memory.findFirst({ where: { urn: args.urn.toLowerCase() } });'), 'where'],
+      ['a spread pushed into a local array (BLIND P3-3)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        'const Query = { m: async (_p: unknown, args: { urns: string[] }) => { const us: string[] = []; us.push(...args.urns); return db.memory.findMany({ where: { urn: { in: us } } }); } };', 'where'],
       // #9971 (Rico F3): a parser imported under an alias is not a parser to the guard, so the guard fails closed on it.
       ['a parser imported under an alias (matched by name, so it is refused)', 'modules/core/api/graphql/schema/resolvers.x.ts',
         "import { parseUrnInput as p } from '../../../../shared/lib/urn.js';\n" + resolver('return db.memory.findFirst({ where: { urn: p(args.urn).value } });'), 'where'],
@@ -173,9 +189,9 @@ describe('#9440 a client URN is read only through a urn.ts parser', () => {
       ['a local function that is only NAMED like a parser is read as one (matched by name)', 'function parseUrnInput(x: string) { return { value: x }; }\n'
         + resolver('return db.memory.findFirst({ where: { urn: parseUrnInput(args.urn).value } });')],
       ['a CLEAN_RESULT name on any object answers clean, whatever went in', resolver('return db.memory.findFirst({ where: { urn: cache.count(args.urn) } });')],
-      ['a const alias of args.where is not refused (its five real NodeWhere sites are not Prisma URN reads)', resolver('const w = args.where; return db.memory.findFirst({ where: w });')],
-      ['a name destructured from args is not refused', 'const Query = { m: async (_p: unknown, args: { where: unknown }) => { const { where } = args; return db.memory.findFirst({ where }); } };'],
-      ['a relation filter fed by a client value is not refused', resolver('return db.node.findFirst({ where: { memory: args.rel } });')],
+      ['a relation filter fed by a client value is not refused (a KNOWN hole: the value may be an object with a URN key; follow-up)', resolver('return db.node.findFirst({ where: { memory: args.rel } });')],
+      ['a const alias of args.where that is NOT the filter of a Prisma delegate call (a NodeWhere predicate) stays clean', resolver('const w = args.where; return validateFilter(schema, { match: 1, where: w });')],
+      ['a name destructured from args, passed in a non-Prisma object, stays clean', 'const Query = { m: async (_p: unknown, args: { where: unknown }) => { const { where } = args; return firstUndeclaredField(schema, t, { match, where, sort }); } };'],
     ])('#9971 named blind spot, unchanged: %s', (_name, source) => {
       expect(show(rawClientUrnReads('modules/core/api/graphql/schema/resolvers.x.ts', source))).toEqual([]);
     });
