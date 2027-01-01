@@ -80,6 +80,8 @@ const accessEndNoticeTable = (db: PrismaClient): NoticeTable => ({
 });
 /** #9738: a suspension's or a lift's notice, read with its record's act, which chooses the text. */
 const suspensionNoticeTable = (db: PrismaClient): NoticeTable => ({
+  terminalExtra: {},
+  scoped: false,
   findMany: (args) => db.userSuspensionNotice.findMany({ ...args, include: { audit: { select: { act: true } } } }),
   updateMany: (args) => db.userSuspensionNotice.updateMany(args),
 });
