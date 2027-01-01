@@ -7,7 +7,7 @@ recorded operator authority; a code-review receipt is not it.
 Before a run, stop the application: the executor takes `EXCLUSIVE` locks on its
 dependency tables (it fails fast with no queueing), which stop every writer for
 the run (the transaction timeout is 10 minutes, below). It refuses to start against a
-production `DATABASE_URL` only by this rule and the register grant, not by code.
+production `DATABASE_URL` only by this rule and a grant, not by code.
 
 One person's group is applied in one transaction, so a failed split changes nothing
 and nobody reads a half-split home. The transaction's limit is 10 minutes

@@ -6,7 +6,7 @@
  *
  *   DATABASE_URL=<url> pnpm tsx scripts/db/check-action-drift.ts
  *
- * A run against production needs its own register grant, like any production read.
+ * A run against production needs its own grant, like any production read.
  *
  * Exit codes: 0 no drift, 1 failed (the line names a class, `connect`, `query` or `other`, and nothing of the error), 2 no database URL,
  * 3 drift found. Exit 0 also when rows are ONLY MISSING: the deploy inserts a missing name and a missing name is no drift, so read the

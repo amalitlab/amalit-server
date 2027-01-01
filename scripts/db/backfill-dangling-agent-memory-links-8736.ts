@@ -19,7 +19,7 @@
  * database keeps them. The script logs counts only, never which links it removed, so the backup is the only record to restore
  * from.
  *
- * NO production run, not even the dry run, is granted by this file: each needs its own register grant (AGENTS.md, "Production database").
+ * NO production run, not even the dry run, is granted by this file: each needs its own grant (AGENTS.md, "Production database").
  * Output is counts, never an id, a name or a role.
  *
  * Exit codes: 0 done (dry run: reported); 1 failed; 2 usage.

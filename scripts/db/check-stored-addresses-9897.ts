@@ -8,7 +8,7 @@
  * READ-ONLY: findMany and findFirst reads, and the pin captures a run makes before it starts; no write, no flag that writes. No argument.
  *
  * NO production run, not even this one, is granted by this file: running it, or the v3 count it prints, against a production server
- * needs its own authorizations-register row (CLAUDE.md, "Production database"). Run it TWICE on a server: BEFORE the rename, for the v3 pins
+ * needs its own grant (CLAUDE.md, "Production database"). Run it TWICE on a server: BEFORE the rename, for the v3 pins
  * (their owners are told from that list) and for the pins already stale, and AFTER it, for the addresses that do not open and the pins the rename
  * broke; a pin already stale from an edit of its pages looks the same as one the rename broke, so the before-run is the baseline to compare with.
  * Its output carries addresses (names of organizations and memories) and ids: read it where the server's own logs are read, not in a public place.
@@ -200,7 +200,7 @@ export async function checkStoredAddresses(db: Db, log: (line: string) => void, 
 
 export async function main(argv: readonly string[], io: StoredAddressesIo): Promise<number> {
   if (argv.length !== 0) {
-    io.log(`${TAG}.usage: (no arguments; read-only; a production server needs its own authorizations-register row)`);
+    io.log(`${TAG}.usage: (no arguments; read-only; a production server needs its own grant)`);
     return 2;
   }
   if (!io.env.DATABASE_URL) {
