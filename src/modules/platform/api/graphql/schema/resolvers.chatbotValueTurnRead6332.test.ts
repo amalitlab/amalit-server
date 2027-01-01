@@ -407,19 +407,21 @@ describe('#6332 A3 the seats\' findings at cc144bfc', () => {
     });
   }
 
-  it('BLIND 1: an App-key turn reads no person\'s value in its prompt AND in its routing, through the resolvers', async () => {
+  // #6332 A5 (QAOH): a key's turn is the turn of the person it was admitted for (Ana, whose chat it is), in its prompt and
+  // in its routing alike, through the resolvers. Until A5 it read no person's value.
+  it('BLIND 1, #6332 A5: an App-key turn reads as the person it was admitted for, in its prompt AND in its routing, through the resolvers', async () => {
     const chat = await anaSavesEverything();
     const key = await db.appKey.create({ data: { id: generateId(), appId, keyHash: `h-6332r-${generateId()}`, keyPreview: 'x' } as never });
     const sent = await resolvers.Mutation.sendChatMessage({}, { chatId: chat.chatId, userMessage: 'for Ana' }, keyCtx(key.id));
     const prompt = sent.systemMessage as string;
-    expect([read(prompt, 'age'), read(prompt, 'nick'), read(prompt, 'weight')]).toEqual(['', '', '']);
+    expect([read(prompt, 'age'), read(prompt, 'nick'), read(prompt, 'weight')]).toEqual(['30', 'Annie', '68']);
     expect([read(prompt, 'plan'), read(prompt, 'topic')]).toEqual(['gold', 'Lisbon']);
-    // The same key turn's routing: a rule on Ana's value is not taken; one on the App's value is (it reads at all).
-    await detour({ or: [{ '==': [{ var: 'user.age' }, 30] }, { '==': [{ var: 'user.nickname' }, 'Annie'] }] });
+    // The same key turn's routing reads her value as her own turn does.
+    await detour({ '==': [{ var: 'user.age' }, 30] });
     const routed = await resolvers.Mutation.processChatResponse(
       {}, { chatId: chat.chatId, toolResponse: { message: 'r', data: {}, next_stage: null, goal_reached: true, onTrack: true } }, keyCtx(key.id),
     ) as { conversationHandoff?: string | null };
-    expect(routed.conversationHandoff ?? null).toBeNull();
+    expect(routed.conversationHandoff).toBe('detour');
   });
 
   it('BLIND 1 (control): the same key turn\'s routing reads the App\'s value', async () => {

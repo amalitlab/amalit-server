@@ -277,9 +277,13 @@ describe('#6332 A5 a key turn saves the person\'s own words for the person it wa
     bob = await db.user.create({ data: { githubId: 70519, githubUsername: 'bob-7051-a5', roles: ['READER'] }, select: { id: true, handle: true } });
     await db.appMember.create({ data: { appId: app.id, userId: bob.id, role: 'member' } });
     annHandle = (await db.user.findUniqueOrThrow({ where: { id: ann }, select: { handle: true } })).handle;
-    chatLoc = (await db.node.findUniqueOrThrow({ where: { id: sharedChat }, select: { loc: true } })).loc;
+    // `sharedChat` is the chat's loc in the shared home (the chat id the doors take), not a node id.
+    chatLoc = sharedChat;
   });
-  const channelOfShared = async () => (await db.channel.findFirstOrThrow({ where: { chatRootNodeId: sharedChat } })).id;
+  const channelOfShared = async () => {
+    const root = await db.node.findFirstOrThrow({ where: { loc: sharedChat, memoryId: sharedHome }, select: { id: true } });
+    return (await db.channel.findFirstOrThrow({ where: { chatRootNodeId: root.id } })).id;
+  };
   /** A stored message of the chat, as a turn would have written it (`createdBy` null: the platform wrote it). */
   const storedMessage = (n: number, createdBy: string | null, data: Record<string, unknown>) =>
     db.node.create({ data: { id: generateId(), memoryId: sharedHome, loc: `${chatLoc}:messages:${String(n).padStart(3, '0')}-user`, name: `m${n}`, nodeType: 'chat-message', content: 'hi', createdBy, data: data as never } });
