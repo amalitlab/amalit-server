@@ -4018,6 +4018,15 @@ const restTypeDefs = `#graphql
     count: Int!
   }
 
+  """amalit-server#9898: why the preview does not count what still holds the old address."""
+  enum OrganizationRenameNotCountedReason {
+    """
+    This server does not count them yet: the counts are those amalit-server#9897 (slice C) defines. The null means unknown,
+    never none: do not plan a rename window on it.
+    """
+    NOT_YET_COUNTED
+  }
+
   """amalit-server#9898: how many rows of one stored field still hold the old address after the rename (resolved through the alias)."""
   type OrganizationRenameStoredAddressCount {
     table: String!
@@ -4042,8 +4051,16 @@ const restTypeDefs = `#graphql
     aliasesWritten: Int!
     """Private memories addressed under their user's handle: the rename leaves them as they are."""
     privateMemoriesLeftUnderHandle: Int!
-    """Per stored field (schedules, webhooks, polls, detached triggers, runs, boot prompts), the rows that still hold the old address afterwards. Text in pages is not counted."""
-    storedAddresses: [OrganizationRenameStoredAddressCount!]!
+    """
+    Per stored field (schedules, webhooks, polls, detached triggers, runs, boot prompts), the rows that still hold the old
+    address afterwards. Text in pages is not counted. Null when not counted (oldAddressNotCountedReason says why): unknown,
+    never none.
+    """
+    storedAddresses: [OrganizationRenameStoredAddressCount!]
+    """The pins the rename would change. Null when not counted (oldAddressNotCountedReason says why): unknown, never 0."""
+    pinsChanged: Int
+    """Why storedAddresses and pinsChanged are null; null when they are counted."""
+    oldAddressNotCountedReason: OrganizationRenameNotCountedReason
     """Says that this is not a guarantee."""
     notice: String!
   }

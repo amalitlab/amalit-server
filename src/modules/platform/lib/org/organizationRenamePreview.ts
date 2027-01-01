@@ -9,12 +9,13 @@
  *   addresses cannot drift apart.
  * - **A name it will not explain.** A new name that is reserved or held by anyone, and a new address another row holds, is
  *   reported as TAKEN (the availability check's word), never as reserved and never whose.
+ * - **What still holds the old address is not counted yet.** The count per stored field and the pins that would change use
+ *   the counts #9897's slice C defines; until it lands they answer null with `oldAddressNotCountedReason`, never 0.
  * - **It is not a guarantee.** The rename checks everything again in its own transaction, and rolls back whole.
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { organizationRootProblem } from '../../../auth/lib/org/organizationRenameGate.js';
 import { countOrganizationMemoriesLeftUnderHandle, planOrganizationMemories } from '../../../core/lib/ownerRootRename.js';
-import { anyUrnPrefixes } from '../../../../shared/lib/urnScheme.js';
 import { planOrganizationPlatformUrns, type MovingPlatformRow } from './propagateOrgUrnRename.js';
 
 /** Each statement of the preview's transaction gives up after this long, so a large organization cannot hold a connection. */
@@ -24,21 +25,11 @@ export const RENAME_PREVIEW_NOTICE =
   'A preview, not a guarantee: the rename checks everything again in its own transaction and rolls back whole if anything is in the way.';
 
 /**
- * The stored fields that hold a node address and that an organization rename does not rewrite (#9897's list, the fields of
- * its item 1). They keep the old address and resolve through the alias. Text in pages is not counted.
+ * Why the preview leaves the old-address counts (stored fields and pins) empty: #9897's slice C defines those counts, and
+ * until it lands on this server they are not counted. Null with this reason, never 0: a zero would read as "nothing in the
+ * way" to whoever plans a rename window (Xabat's ruling on amalit-server#9898, 2027-01-01).
  */
-export const STORED_ADDRESS_FIELDS = [
-  ['agent_schedules', 'entry_node_urn'],
-  ['agent_webhooks', 'entry_node_urn'],
-  ['webfetch_poll_bindings', 'entry_node_urn'],
-  ['trigger_detachments', 'entry_node_urn'],
-  ['app_runs', 'entry_node_urn'],
-  ['app_runs', 'cur_node_urn'],
-  ['agents', 'boot_prompt_urn'],
-  ['app_agents', 'boot_prompt_urn'],
-  ['app_agent_customizations', 'boot_prompt_urn'],
-  ['workers', 'boot_prompt_urn'],
-] as const;
+export const OLD_ADDRESS_NOT_COUNTED = 'NOT_YET_COUNTED' as const;
 
 export type RenameBlockerReason = 'INVALID' | 'TAKEN';
 export type RenameBlockerSubject = 'NAME' | 'ADDRESS';
@@ -56,7 +47,12 @@ export interface OrganizationRenamePreview {
   aliasesWritten: number;
   /** Private memories addressed under their user's handle: the rename leaves them where they are. */
   privateMemoriesLeftUnderHandle: number;
-  storedAddresses: Array<{ table: string; field: string; count: number }>;
+  /** Per stored field, the rows that still hold the old address afterwards. Null: not counted (see `oldAddressNotCountedReason`). */
+  storedAddresses: Array<{ table: string; field: string; count: number }> | null;
+  /** The pins the rename would change. Null: not counted (see `oldAddressNotCountedReason`). */
+  pinsChanged: number | null;
+  /** Why `storedAddresses` and `pinsChanged` are null; null when they are counted. */
+  oldAddressNotCountedReason: typeof OLD_ADDRESS_NOT_COUNTED | null;
   notice: string;
 }
 
@@ -88,23 +84,6 @@ async function takenAddresses(
   return (row?.n ?? 0) + clashes(memories) + clashes(agents) + clashes(apps);
 }
 
-/** Per stored field, the rows whose address is rooted at `root`: `<scheme>:node:<root>:…` or the bare `<root>:…`. */
-async function storedAddressCounts(tx: Tx, root: string): Promise<OrganizationRenamePreview['storedAddresses']> {
-  const prefixes = [...anyUrnPrefixes('node').map((p) => `${p.toLowerCase()}${root}:`), `${root}:`];
-  const out: OrganizationRenamePreview['storedAddresses'] = [];
-  for (const [table, field] of STORED_ADDRESS_FIELDS) {
-    // Table and column come from the closed list above, never from input, so naming them raw is safe.
-    const column = Prisma.raw(`t."${field}"`);
-    const [row] = await tx.$queryRaw<{ n: number }[]>`
-      SELECT count(*)::int AS n FROM ${Prisma.raw(`"${table}"`)} t
-      WHERE ${column} IS NOT NULL
-        AND EXISTS (SELECT 1 FROM unnest(${prefixes}::text[]) AS p(prefix) WHERE starts_with(lower(${column}), p.prefix))
-    `;
-    out.push({ table, field, count: row?.n ?? 0 });
-  }
-  return out;
-}
-
 export async function previewOrganizationRename(
   db: PrismaClient,
   organizationId: string,
@@ -118,7 +97,9 @@ export async function previewOrganizationRename(
     const currentUrn = org.urn;
     const empty: OrganizationRenamePreview = {
       organizationId, currentUrn, newUrn, blockers: [], memories: 0, agents: 0, apps: 0, aliasesWritten: 0,
-      privateMemoriesLeftUnderHandle: 0, storedAddresses: [], notice: RENAME_PREVIEW_NOTICE,
+      privateMemoriesLeftUnderHandle: 0,
+      // Not counted until #9897's slice C defines the counts: null with a reason, never 0 (see OLD_ADDRESS_NOT_COUNTED).
+      storedAddresses: null, pinsChanged: null, oldAddressNotCountedReason: OLD_ADDRESS_NOT_COUNTED, notice: RENAME_PREVIEW_NOTICE,
     };
     const problem = await organizationRootProblem(tx, currentUrn, newUrn);
     // A name that is not valid: nothing can be planned under it, and the answer says only that.
@@ -140,7 +121,6 @@ export async function previewOrganizationRename(
       apps: apps.length,
       aliasesWritten: 1 + memories.length + agents.length + apps.length,
       privateMemoriesLeftUnderHandle: await countOrganizationMemoriesLeftUnderHandle(tx, organizationId, currentUrn, newUrn),
-      storedAddresses: await storedAddressCounts(tx, currentUrn.toLowerCase()),
     };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }
