@@ -115,7 +115,10 @@ export type Taken = 'stored' | 'mismatch' | 'replaced';
 export async function takeIssued(db: PrismaClient, directory: Directory, serverId: string, row: RegistryReceipt, receipt: string): Promise<Taken> {
   try {
     const [next, old] = [await verifyReceipt(receipt, directory.registryKeys), decodeJwt(row.receipt)];
-    if (next.name !== old.name || next.kind !== old.kind || next.sub !== old.sub || next.holder.server !== serverId) return 'mismatch';
+    const holder = old.holder as { server?: string; kid?: string } | undefined;
+    const same = next.iss === old.iss && next.name === old.name && next.kind === old.kind && next.sub === old.sub
+      && next.holder.server === serverId && holder?.server === serverId && next.holder.kid === holder.kid;
+    if (!same) return 'mismatch';
   } catch {
     // Neither read can be trusted past a failure, and one bad receipt must not stop the ones after it.
     return 'mismatch';

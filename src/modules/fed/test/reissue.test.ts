@@ -167,6 +167,8 @@ describe('#8938 S14 reissue', () => {
     ['id', { sub: 'f'.repeat(32) }, 'eu'],
     ['holder', {}, 'ap'],
     ['kind', { kind: 'org' }, 'eu'],
+    ['holder key', { holder: { server: 'eu', kid: 'another-key' } }, 'eu'],
+    ['issuer', { iss: 'https://elsewhere.test' }, 'eu'],
   ])('a new receipt with another %s than the old one is not stored', async (_what, claims, serverId) => {
     const old = await receiptFrom(await own(), 'alice');
     const alice = await keep('alice', old);
@@ -275,6 +277,34 @@ describe('#8938 S14 reissue', () => {
     expect(said).toContain('fed.reissue.finished');
     for (const secret of ['zelda', 'yannick', old.split('.')[1]!, old.split('.')[2]!]) expect(said).not.toContain(secret);
     for (const spy of spies) spy.mockRestore();
+  });
+
+  it('an account erased while its new receipt is being stored is not written back', async () => {
+    const old = await receiptFrom(await own(), 'alice');
+    const alice = await keep('alice', old);
+    fake.openReissue();
+    await step();
+    await judge();
+    const issued = (await (await own()).reissue({ held: [old] })).held![0] as { receipt: string };
+    const directory = await refreshDirectory(db);
+    const asSent = await row(alice);
+    let erased = () => undefined as void;
+    let commit = () => undefined as void;
+    const deleted = new Promise<void>((resolve) => { erased = resolve; });
+    const held = new Promise<void>((resolve) => { commit = resolve; });
+    const erasing = db.$transaction(async (tx) => {
+      await tx.registryReceipt.delete({ where: { principalId: alice } });
+      erased();
+      await held;
+    });
+    await deleted;
+    const taking = takeIssued(db, directory, 'eu', asSent, issued.receipt);
+    // Long enough for the store to reach the row and wait on it; the erasure then commits first.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    commit();
+    await erasing;
+    expect(await taking).toBe('replaced');
+    expect(await db.registryReceipt.count({ where: { principalId: alice } })).toBe(0);
   });
 
   it('the close counts a name still under review as review and as lost', async () => {
