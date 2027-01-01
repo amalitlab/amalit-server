@@ -24,7 +24,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import type { PrismaClient } from '../../../generated/prisma/index.js';
+import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { isEmailSenderConfigured, sendAccessEndNotice, sendAccountDeletionNotice, sendSignInRemovalNotice } from '../auth/email.js';
 import { decryptToken } from '../../../shared/lib/tokenCrypto.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
@@ -50,18 +50,38 @@ const signInRemovalEmailSender: NoticeSender = {
   },
 };
 
-/** A notice intent's row: the same columns in `user_deletion_notices` and `user_access_end_notices` (#9637). */
-export interface NoticeRow {
-  /** The row's key: `auditId` in the audit notices, `requestId` in `sign_in_removal_notices` (#9907, `keyField`). */
-  auditId?: string; requestId?: string; recipientCiphertext: string | null; attempts: number;
-  /** Only `sign_in_removal_notices`: what the text names. */
-  provider?: string; effectiveAt?: Date;
-}
-/** The two calls a pass makes on a notice table. Both Prisma delegates have exactly these. */
+/**
+ * A notice intent's row: the same columns in `user_deletion_notices` and `user_access_end_notices` (#9637) and in
+ * `sign_in_removal_notices` (#9907). `key` is the row's key, whatever its column is called (`auditId` in the first two,
+ * `requestId` in the third); `provider` and `effectiveAt` are only on the third, whose text names them.
+ */
+export interface NoticeRow { key: string; recipientCiphertext: string | null; attempts: number; provider?: string; effectiveAt?: Date }
+/**
+ * The two calls a pass makes on a notice table. The two tables have the same columns, but Prisma's delegates are two types,
+ * so each table gets an adapter that states its own argument types: no cast, and a column that changed in one table
+ * stops compiling here.
+ */
 interface NoticeTable {
   findMany(args: { where: { status: 'PENDING' }; orderBy: { createdAt: 'asc' }; take: number }): Promise<NoticeRow[]>;
-  updateMany(args: { where: Record<string, unknown>; data: Record<string, unknown> }): Promise<{ count: number }>;
+  /** `key` names the row; `where` is the rest of the condition. */
+  updateMany(args: { key: string; where: NoticeWhere; data: NoticeData }): Promise<{ count: number }>;
 }
+type NoticeWhere = Prisma.UserDeletionNoticeWhereInput & Prisma.UserAccessEndNoticeWhereInput & Prisma.SignInRemovalNoticeWhereInput;
+type NoticeData = Prisma.UserDeletionNoticeUpdateManyMutationInput & Prisma.UserAccessEndNoticeUpdateManyMutationInput
+  & Prisma.SignInRemovalNoticeUpdateManyMutationInput;
+
+const deletionNoticeTable = (db: PrismaClient): NoticeTable => ({
+  findMany: async (args) => (await db.userDeletionNotice.findMany(args)).map((r) => ({ ...r, key: r.auditId })),
+  updateMany: ({ key, where, data }) => db.userDeletionNotice.updateMany({ where: { ...where, auditId: key }, data }),
+});
+const accessEndNoticeTable = (db: PrismaClient): NoticeTable => ({
+  findMany: async (args) => (await db.userAccessEndNotice.findMany(args)).map((r) => ({ ...r, key: r.auditId })),
+  updateMany: ({ key, where, data }) => db.userAccessEndNotice.updateMany({ where: { ...where, auditId: key }, data }),
+});
+const signInRemovalNoticeTable = (db: PrismaClient): NoticeTable => ({
+  findMany: async (args) => (await db.signInRemovalNotice.findMany(args)).map((r) => ({ ...r, key: r.requestId })),
+  updateMany: ({ key, where, data }) => db.signInRemovalNotice.updateMany({ where: { ...where, requestId: key }, data }),
+});
 
 /** One pass over the PENDING intents. Returns how many reached a terminal state. */
 export async function processUserDeletionNotices(
@@ -69,7 +89,7 @@ export async function processUserDeletionNotices(
   sender: NoticeSender = emailSender,
   now: () => Date = () => new Date(),
 ): Promise<number> {
-  return processNoticeIntents(db.userDeletionNotice as unknown as NoticeTable, sender, now);
+  return processNoticeIntents(deletionNoticeTable(db), sender, now);
 }
 
 /**
@@ -81,7 +101,7 @@ export async function processUserAccessEndNotices(
   sender: NoticeSender = accessEndEmailSender,
   now: () => Date = () => new Date(),
 ): Promise<number> {
-  return processNoticeIntents(db.userAccessEndNotice as unknown as NoticeTable, sender, now);
+  return processNoticeIntents(accessEndNoticeTable(db), sender, now);
 }
 
 /**
@@ -94,10 +114,10 @@ export async function processSignInRemovalNotices(
   sender: NoticeSender = signInRemovalEmailSender,
   now: () => Date = () => new Date(),
 ): Promise<number> {
-  return processNoticeIntents(db.signInRemovalNotice as unknown as NoticeTable, sender, now, 'requestId');
+  return processNoticeIntents(signInRemovalNoticeTable(db), sender, now);
 }
 
-async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, now: () => Date, keyField: 'auditId' | 'requestId' = 'auditId'): Promise<number> {
+async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, now: () => Date): Promise<number> {
   const pending = await table.findMany({
     where: { status: 'PENDING' },
     orderBy: { createdAt: 'asc' },
@@ -106,10 +126,9 @@ async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, no
   let terminal = 0;
   const terminalData = { recipientCiphertext: null, leaseUntil: null, claimToken: null };
   for (const notice of pending) {
-    const key = { [keyField]: notice[keyField] };
     if (!notice.recipientCiphertext || !sender.configured()) {
       const done = await table.updateMany({
-        where: { ...key, status: 'PENDING', OR: [{ leaseUntil: null }, { leaseUntil: { lt: now() } }] },
+        key: notice.key, where: { status: 'PENDING', OR: [{ leaseUntil: null }, { leaseUntil: { lt: now() } }] },
         data: { status: 'UNAVAILABLE', ...terminalData },
       });
       terminal += done.count;
@@ -119,7 +138,7 @@ async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, no
     // The ceiling: an expired lease on the last try is a crashed final attempt. No further send.
     if (notice.attempts >= MAX_NOTICE_ATTEMPTS) {
       const done = await table.updateMany({
-        where: { ...key, status: 'PENDING', attempts: { gte: MAX_NOTICE_ATTEMPTS }, OR: [{ leaseUntil: null }, { leaseUntil: { lt: at } }] },
+        key: notice.key, where: { status: 'PENDING', attempts: { gte: MAX_NOTICE_ATTEMPTS }, OR: [{ leaseUntil: null }, { leaseUntil: { lt: at } }] },
         data: { status: 'FAILED', ...terminalData },
       });
       terminal += done.count;
@@ -127,8 +146,8 @@ async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, no
     }
     const token = randomBytes(12).toString('hex');
     const claimed = await table.updateMany({
+      key: notice.key,
       where: {
-        ...key,
         status: 'PENDING',
         attempts: notice.attempts,
         OR: [{ leaseUntil: null }, { leaseUntil: { lt: at } }],
@@ -142,7 +161,7 @@ async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, no
       // Only the owner of this claim settles its failure: the last try is FAILED, an earlier one releases the lease.
       const last = notice.attempts + 1 >= MAX_NOTICE_ATTEMPTS;
       const done = await table.updateMany({
-        where: { ...key, status: 'PENDING', claimToken: token },
+        key: notice.key, where: { status: 'PENDING', claimToken: token },
         data: last ? { status: 'FAILED', ...terminalData } : { leaseUntil: null, claimToken: null },
       });
       if (last) terminal += done.count;
@@ -151,7 +170,7 @@ async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, no
     // Delivered: SENT whichever claim this is, and never overwritten after. A late ack may follow a FAILED settled by a
     // newer claim's failure; the truth is that it was sent.
     const sent = await table.updateMany({
-      where: { ...key, status: { in: ['PENDING', 'FAILED'] } },
+      key: notice.key, where: { status: { in: ['PENDING', 'FAILED'] } },
       data: { status: 'SENT', ...terminalData },
     });
     terminal += sent.count;

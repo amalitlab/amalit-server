@@ -2,7 +2,7 @@
  * Encrypting a memory, promoting an anonymous memory as an encrypted one, and changing a memory's visibility: the
  * moments at which `core`'s memory doors let a module above do its own part inside their transaction (#6153).
  *
- * What is asked are `core`'s required slots `memoryEncryptedOnPromotion`, `memoryNodeEncrypted`,
+ * What is asked are `core`'s required slots `memoryEncryptedOnPromotion`, `memoryNodeEncrypted`, `memoryRowsEncrypted`,
  * `memoryEncryptionHeldBack`, `beforeMemoryVisibilityChange` and `memoryVisibilityChanged` (`../needs.ts`, section
  * "What a module above writes inside `core`'s memory doors", where each filler's contract is). The doors call the
  * functions here, at the place each moment has in their order.
@@ -22,6 +22,14 @@ export function encryptAboveOnPromotion(tx: Prisma.TransactionClient, memoryId: 
 /** A node of a memory being encrypted is converted: in the node's conversion transaction, before `core` encrypts the node's fields. */
 export function encryptAboveForNode(tx: Prisma.TransactionClient, memoryId: string, nodeId: string, key: EncryptionKey): Promise<NodeEncryptionOutcome> {
   return coreNeeds.use('memoryNodeEncrypted')(tx, { memoryId, nodeId, key });
+}
+
+/**
+ * #6332 A4: a memory is encrypted, by either door, and the flag has flipped. Asked once, in the door's transaction: the
+ * module above seals its rows of the memory that belong to no node, and answers how many it held back (a count only).
+ */
+export function encryptAboveRows(tx: Prisma.TransactionClient, memoryId: string, key: EncryptionKey): Promise<number> {
+  return coreNeeds.use('memoryRowsEncrypted')(tx, { memoryId, key });
 }
 
 /**

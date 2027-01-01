@@ -50,6 +50,8 @@ $queryRaw {"sql":"SELECT id FROM apps WHERE id IN (?) ORDER BY id FOR UPDATE","v
 Memory.updateMany {"data":{"appId":null,"appMemberHolding":false,"appUserMemory":false,"userMemoryOfAgentId":null},"where":{"appId":{"in":["<APP>"]},"class":{"in":["personal","private"]},"userId":{"not":"<ANA>"}}}
 Memory.findMany {"select":{"id":true},"where":{"NOT":{"class":{"in":["personal","private"]},"userId":{"not":"<ANA>"}},"OR":[{"app":{"ownerUserId":"<ANA>"}},{"userId":"<ANA>"},{"ownerUserId":"<ANA>"}]}}
 Asset.findMany {"select":{"id":true,"memoryId":true,"storageKey":true},"where":{"memoryId":{"in":["<ANA_SYSTEM>","<APP_MEMORY>","<PERSONAL>","<TENANT>"]}}}
+Memory.findMany {"select":{"id":true},"where":{"NOT":{"class":{"in":["personal","private"]},"userId":{"not":"<ANA>"}},"OR":[{"app":{"ownerUserId":"<ANA>"}},{"userId":"<ANA>"},{"ownerUserId":"<ANA>"}]}}
+ChatbotValue.deleteMany {"where":{"OR":[{"appId":{"in":["<APP>"]}},{"memoryId":{"in":["<ANA_SYSTEM>","<APP_MEMORY>","<PERSONAL>","<TENANT>"]}},{"channel":{"memoryId":{"in":["<ANA_SYSTEM>","<APP_MEMORY>","<PERSONAL>","<TENANT>"]}}}]}}
 AgentImport.deleteMany {"where":{"importedAgent":{"ownerUserId":"<ANA>"}}}
 AppRun.deleteMany {"where":{"ownerUserId":"<ANA>"}}
 App.deleteMany {"where":{"ownerUserId":"<ANA>"}}

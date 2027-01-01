@@ -1,6 +1,6 @@
 import { isUndeletableSystemMemory, requireMemoryDeleteAccess, undeletableSystemMemoryError } from './resolvers.memoryDeleteAccess.js';
 import {
-  askBeforeVisibilityChange, encryptAboveForNode, encryptAboveOnPromotion, refuseHeldBackEncryption, visibilityChangedInTransaction,
+  askBeforeVisibilityChange, encryptAboveForNode, encryptAboveOnPromotion, encryptAboveRows, refuseHeldBackEncryption, visibilityChangedInTransaction,
 } from '../../../lib/memoryChangeHooks.js';
 import { findUnsplitAppMemberHolding, lockAppMemberHolding, lockAppMemberHoldingUser } from '../../../lib/appMemberHolding.js';
 // memoryMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
@@ -2300,6 +2300,14 @@ export const memoryMutations = {
               scanFinished: true, progressCommitted: false,
             });
           }
+          // #6332 A4 (`memoryRowsEncrypted`): the rows of the modules above that belong to no node are sealed in this same
+          // transaction. One held back refuses the whole promotion with the content-free ENCRYPTION_INCOMPLETE (a count is
+          // all that is answered), and the throw rolls everything back.
+          if ((await encryptAboveRows(tx, resolvedMemoryId, key)) > 0) {
+            throw new GraphQLError('Encryption of the memory is incomplete; retry completion.', {
+              extensions: { code: 'ENCRYPTION_INCOMPLETE', memoryId: resolvedMemoryId },
+            });
+          }
           // #5671 (hrn:node:hadronmemory.com:specs:cor:urn:010:01): a user's private memory is addressed under the
           // user's handle. A stored handle that cannot be a root keeps the organization's, so no sign-up is refused.
           const userRoot = await userHandleRoot(tx, { handle: owner.handle, principalId: owner.principal_id });
@@ -2825,6 +2833,20 @@ export const memoryMutations = {
       }
       if (!revisionConverged) {
         throw new GraphQLError('Encrypted revision history did not converge; retry completion.', {
+          extensions: { code: 'ENCRYPTION_INCOMPLETE', memoryId: resolvedMemoryId },
+        });
+      }
+      // #6332 A4 (`memoryRowsEncrypted`, issue comments 8188195945 and 8188217037): asked once, after the flag flipped and
+      // the passes above, before the held-back refusal, under the memory row FOR SHARE with authority and key checked again.
+      // A turn that read the flag unset committed before the flip and is sealed here; a turn after it seals its own write.
+      // A row it held back keeps the encryption from completing: the existing content-free ENCRYPTION_INCOMPLETE, a count
+      // only behind it, never a key, a value or a row id. Its sealing commits, so a retry finds only what is still left.
+      const heldBackRows = await ctx.db.$transaction(async (tx) => {
+        await lockConversionMemory(tx);
+        return encryptAboveRows(tx, resolvedMemoryId, key);
+      });
+      if (heldBackRows > 0) {
+        throw new GraphQLError('Encryption of the memory is incomplete; retry completion.', {
           extensions: { code: 'ENCRYPTION_INCOMPLETE', memoryId: resolvedMemoryId },
         });
       }
