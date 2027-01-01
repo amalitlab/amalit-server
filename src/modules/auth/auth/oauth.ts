@@ -890,7 +890,7 @@ async function getSessionFromCookie(req: Request): Promise<{ userId: string; sig
   // reading as "not signed in" (pinned, #5585 item 1). The id is unique, so `findUnique`; the mint re-reads this under
   // `FOR SHARE` (#5585 item 2), because a deletion can commit between this read and the issue.
   const live = await db.user.findUnique({
-    where: { id: session.userId }, select: { id: true, deletedAt: true, registrySuspendedAt: true, accessEpoch: true },
+    where: { id: session.userId }, select: { id: true, deletedAt: true, registrySuspendedAt: true, localSuspendedAt: true, accessEpoch: true },
   });
   if (!live || live.deletedAt !== null) return null;
   // amalit-server#9637 (End access): a cookie signed before the access was ended is no sign-in (the same row, no query added).
@@ -2184,12 +2184,12 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
           AND expires_at > (clock_timestamp() AT TIME ZONE 'UTC')`;
       // Lost the race (or the code expired while this waited on the anchor or the row).
       if (claimed !== 1) return { kind: 'lost' };
-      const live = await tx.$queryRaw<Array<{ id: string; registry_suspended_at: Date | null }>>`
-        SELECT id, registry_suspended_at FROM users WHERE id = ${authCode.userId} AND deleted_at IS NULL FOR SHARE`;
+      const live = await tx.$queryRaw<Array<{ id: string; registry_suspended_at: Date | null; local_suspended_at: Date | null }>>`
+        SELECT id, registry_suspended_at, local_suspended_at FROM users WHERE id = ${authCode.userId} AND deleted_at IS NULL FOR SHARE`;
       if (!live[0]) throw new Error('User not found');
       // amalit-server#9623: a code a connected client got before its person was suspended gives no key during the
       // suspension. Thrown, so the claim rolls back: the code is not used up, and still gives the key after the lift.
-      if (isSuspendedHere({ registrySuspendedAt: live[0].registry_suspended_at })) throw new AccountSuspended();
+      if (isSuspendedHere({ registrySuspendedAt: live[0].registry_suspended_at, localSuspendedAt: live[0].local_suspended_at })) throw new AccountSuspended();
       // #155: the client row last, FOR UPDATE, after the anchor, the code and the user. A
       // soft-deleted (collected) client mints nothing; the transaction still commits, so the claim
       // stands and the answer is the lost-race one (no client-state oracle, Xabat's CHECKED Q2).

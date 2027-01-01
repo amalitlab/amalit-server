@@ -307,7 +307,7 @@ describe('the notice', () => {
     const sent: Array<{ to: string; provider?: string; day?: Date }> = [];
     const n = await processSignInRemovalNotices(db as any, {
       configured: () => true,
-      send: async (to, notice) => { sent.push({ to, provider: notice?.provider, day: notice?.effectiveAt }); },
+      send: async (to, _act, notice) => { sent.push({ to, provider: notice?.provider, day: notice?.effectiveAt }); },
     });
     expect(n).toBe(1);
     expect(sent).toEqual([{ to: 'sue9907@example.test', provider: 'apple', day: expect.any(Date) }]);

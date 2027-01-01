@@ -31,6 +31,13 @@ export interface AuthContext {
    * transport that keeps this context open.
    */
   appKeyId?: string;
+  /**
+   * amalit-server#9906: set (true) only when the caller authenticated with an `hdr_appr_` key, the App key that reads its
+   * owner's private memory and writes nothing. It is the one fact the write refusal reads: the flavour of a key is fixed when
+   * the key is made and never changes, so a context kept open cannot hold a stale answer. What the key reads is NOT read from
+   * here: `personalAppKeyRead.ts` judges it from the database on every request.
+   */
+  readOnlyKey?: true;
   sessionId?: string;      // Session.id — set when operating inside an active session
   /**
    * amalit-server#9074 (QGV = A; cor:aut:020:02): over MCP, the App the session this request is in belongs to (`Session.appId`),
@@ -119,6 +126,12 @@ export interface AuthContext {
 // App Keys use a distinct prefix so the middleware can route them without
 // ambiguity. The raw key is `hdr_app_<64 hex chars>`.
 export const APP_KEY_PREFIX = 'hdr_app_';
+/**
+ * amalit-server#9906: the App key that reads its owner's private memory and writes nothing. Its prefix does not start with
+ * `hdr_app_`, so a server from before this prefix existed refuses it as an unknown credential (it never serves it as an
+ * ordinary key, which can write): the rollback rule of the slice. The row's `readsPrivateMemory` must say the same as the prefix.
+ */
+export const APP_PRIVATE_READ_KEY_PREFIX = 'hdr_appr_';
 
 // User API Keys (spec 025-oauth-for-mcp): user-scoped credential issued
 // either portal-side (createUserApiKey GraphQL mutation) or by the OAuth
@@ -305,7 +318,7 @@ async function resolveAuthContextInner(
   const token = authHeader.slice(7);
 
   let ctx: AuthContext;
-  if (token.startsWith(APP_KEY_PREFIX)) {
+  if (token.startsWith(APP_KEY_PREFIX) || token.startsWith(APP_PRIVATE_READ_KEY_PREFIX)) {
     ctx = await resolveKeyCredentialLookup(() => resolveAppKey(token, db));
   } else if (token.startsWith(USER_API_KEY_PREFIX)) {
     ctx = await resolveKeyCredentialLookup(() => resolveUserApiKey(token, db));
@@ -343,7 +356,7 @@ async function resolveWorkerSessionCredential(raw: string, db: PrismaClient): Pr
     if (check.reason !== 'unknown') console.info('worker-session-credential.refused', { reason: check.reason });
     return { workerCredential: null };
   }
-  const { id, sessionId, workerId, appId, organizationId, holderUserId, holderRegistrySuspendedAt } = check.credential;
+  const { id, sessionId, workerId, appId, organizationId, holderUserId, holderRegistrySuspendedAt, holderLocalSuspendedAt } = check.credential;
   const ctx: AuthContext = {
     userId: holderUserId,
     appId,
@@ -353,7 +366,7 @@ async function resolveWorkerSessionCredential(raw: string, db: PrismaClient): Pr
     workerCredential: Object.freeze({ id, sessionId, workerId }),
   };
   // #9623: the holder's suspension, read with the holder's row the liveness check already reads.
-  return isSuspendedHere({ registrySuspendedAt: holderRegistrySuspendedAt }) ? suspended(ctx) : ctx;
+  return isSuspendedHere({ registrySuspendedAt: holderRegistrySuspendedAt, localSuspendedAt: holderLocalSuspendedAt }) ? suspended(ctx) : ctx;
 }
 
 async function resolveAppKey(
@@ -365,15 +378,18 @@ async function resolveAppKey(
   // SHA-256 is fine here because the raw key is a 256-bit random value, so
   // dictionary/rainbow attacks against the hash are not a concern.
   const keyHash = hashAppKey(rawKey);
+  // #9738: the owner's two suspension marks come in the same query (a join), so judging them adds none.
   const appKey = await db.appKey.findUnique({
     where: { keyHash },
-    include: { app: true },
+    include: { app: { include: { ownerUser: { select: { registrySuspendedAt: true, localSuspendedAt: true } } } } },
   });
   if (!appKey || appKey.revokedAt || appKey.app.deletedAt) return { workerCredential: null };
-  // #9623: the key of an App a PERSON owns is that person's; an organization's App key is nobody's and is never refused. The
-  // one query this adds is made only for a person-owned App, and only where a suspension blocks.
-  const ownerSuspended = appKey.app.ownerUserId !== null && suspensionBlocks()
-    && isSuspendedHere(await db.user.findUnique({ where: { id: appKey.app.ownerUserId }, select: { registrySuspendedAt: true } }));
+  // #9906: the prefix and the row say the same, or the key is no credential (one that says otherwise was made wrongly).
+  const readOnly = rawKey.startsWith(APP_PRIVATE_READ_KEY_PREFIX);
+  if (Boolean(appKey.readsPrivateMemory) !== readOnly) return { workerCredential: null };
+  // #9623: the key of an App a PERSON owns is that person's; an organization's App key is nobody's and is never refused.
+  // #9738: the owner's marks are read with the key (above), so this adds no query.
+  const ownerSuspended = appKey.app.ownerUserId !== null && isSuspendedHere(appKey.app.ownerUser);
   if (ownerSuspended) {
     return suspended({ workerCredential: null, appId: appKey.app.id, appKeyId: appKey.id, roles: [] });
   }
@@ -388,6 +404,7 @@ async function resolveAppKey(
     workerCredential: null,
     appId: appKey.app.id,
     appKeyId: appKey.id,
+    ...(readOnly ? { readOnlyKey: true as const } : {}),
     // A user-owned App (spec 047) has no organizationId — undefined
     // matches the field's existing "unscoped" convention.
     organizationId: appKey.app.organizationId ?? undefined,
@@ -437,11 +454,11 @@ export async function getCurrentUserRoles(
 export async function getCurrentPrincipal(
   db: DbClient,
   auth: Pick<AuthContext, 'userId' | 'impersonation' | 'workerCredential'>,
-): Promise<{ roles: NonNullable<AuthContext['roles']>; registrySuspendedAt: Date | null; accessEpoch: number } | null> {
-  if (!auth.userId || auth.impersonation) return { roles: [], registrySuspendedAt: null, accessEpoch: 0 };
+): Promise<{ roles: NonNullable<AuthContext['roles']>; registrySuspendedAt: Date | null; localSuspendedAt: Date | null; accessEpoch: number } | null> {
+  if (!auth.userId || auth.impersonation) return { roles: [], registrySuspendedAt: null, localSuspendedAt: null, accessEpoch: 0 };
   const user = await db.user.findFirst({
     where: { id: auth.userId, deletedAt: null },
-    select: { roles: true, registrySuspendedAt: true, accessEpoch: true },
+    select: { roles: true, registrySuspendedAt: true, localSuspendedAt: true, accessEpoch: true },
   });
   // `null` is deliberately distinct from an ordinary user with no platform
   // roles. Long-lived MCP transports retain the authenticated identity fields,
@@ -449,7 +466,7 @@ export async function getCurrentPrincipal(
   // every non-role-based tool after account deletion.
   if (!user) return null;
   return {
-    roles: carriesNoPlatformRole(auth) ? [] : validatedUserRoles(user.roles), registrySuspendedAt: user.registrySuspendedAt,
+    roles: carriesNoPlatformRole(auth) ? [] : validatedUserRoles(user.roles), registrySuspendedAt: user.registrySuspendedAt, localSuspendedAt: user.localSuspendedAt,
     accessEpoch: user.accessEpoch,
   };
 }
@@ -696,7 +713,7 @@ async function resolveJwt(token: string, db: PrismaClient): Promise<AuthContext>
     // ADMIN/OWNER authorized until the signed claim expired.
     const user = await db.user.findFirst({
       where: { id: payload.sub, deletedAt: null },
-      select: { id: true, roles: true, registrySuspendedAt: true, accessEpoch: true },
+      select: { id: true, roles: true, registrySuspendedAt: true, localSuspendedAt: true, accessEpoch: true },
     });
     if (!user) return { workerCredential: null };
     // #9637 (End access): a token signed before the account's access was ended is no credential, as a deleted account's
@@ -811,7 +828,7 @@ async function resolveImpersonationJwt(
     db.user.findFirst({ where: { id: session.targetUserId, deletedAt: null }, select: { id: true } }),
     db.user.findFirst({
       where: { id: session.adminUserId, deletedAt: null },
-      select: { id: true, roles: true, registrySuspendedAt: true },
+      select: { id: true, roles: true, registrySuspendedAt: true, localSuspendedAt: true },
     }),
   ]);
   if (!target || !admin) {

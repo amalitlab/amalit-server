@@ -10,19 +10,39 @@ import { isPlatformAdmin } from '../../../../auth/lib/auth/platformRole.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { setUserSuspendedHere } from '../../../../auth/controller/operations/suspendUserHere.js';
 import { processUserAccessEndNotices } from '../../../../auth/jobs/sendUserDeletionNotices.js';
 import { endUserAccess, type AccessEndCounts } from '../../../controller/operations/endUserAccess.js';
 
 const forbidden = () => new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
 
 /** The reason of an End access: trimmed, 1 to 500 code points (as an administrator's account deletion takes). */
-function auditReason(reason: string | null | undefined): string {
+function auditReason(reason: string | null | undefined, what = 'end an account\'s access'): string {
   const trimmed = (reason ?? '').trim();
   const length = [...trimmed].length;
   if (length < 1 || length > 500) {
-    throw new GraphQLError('A reason of 1-500 characters is required to end an account\'s access.', { extensions: { code: 'BAD_USER_INPUT' } });
+    throw new GraphQLError(`A reason of 1-500 characters is required to ${what}.`, { extensions: { code: 'BAD_USER_INPUT' } });
   }
   return trimmed;
+}
+
+/**
+ * amalit-server#9738: suspend on this server, or lift it. The doors are endUserAccess's, in its order, so a refused caller
+ * learns nothing about the account. The administrator role (and that the administrator is not suspended) is judged again
+ * under the act's locks.
+ */
+async function suspensionDoor(
+  deliverNotices: (db: PrismaClient) => Promise<unknown>, name: string, userRef: string, reason: string, ctx: Context, suspend: boolean,
+) {
+  if (!ctx.userId) throw new GraphQLError(`${name} requires an authenticated user`, { extensions: { code: 'UNAUTHENTICATED' } });
+  const actorUserId = await requireFreshPortalPerson(ctx);
+  if (!isPlatformAdmin(ctx)) throw forbidden();
+  const trimmed = auditReason(reason, suspend ? 'suspend an account' : 'lift a suspension');
+  const { id: targetUserId } = await resolveUserRef(ctx.db, userRef);
+  const result = await setUserSuspendedHere(ctx.db, { actorUserId, targetUserId, reason: trimmed, suspend });
+  // The committed notice goes to the sender now, best effort; the recurring loop resumes anything this misses.
+  void deliverNotices(ctx.db).catch((err) => { console.error('[user-suspension-notice] post-commit send failed:', err); });
+  return result;
 }
 
 /**
@@ -45,6 +65,10 @@ export const createEndUserAccessMutations = (deliverNotices: (db: PrismaClient) 
     const { id: targetUserId } = await resolveUserRef(ctx.db, userRef);
     return endUserAccess(ctx.db, { actorUserId, targetUserId, reason: trimmed, deliverNotices });
   },
+  suspendUserHere: (_: unknown, { userRef, reason }: { userRef: string; reason: string }, ctx: Context) =>
+    suspensionDoor(deliverNotices, 'suspendUserHere', userRef, reason, ctx, true),
+  liftUserSuspensionHere: (_: unknown, { userRef, reason }: { userRef: string; reason: string }, ctx: Context) =>
+    suspensionDoor(deliverNotices, 'liftUserSuspensionHere', userRef, reason, ctx, false),
 });
 
 /** The server's door: the real pass of the notice sender runs after the commit. */
@@ -74,7 +98,7 @@ export const endUserAccessQueries = {
       where: targetUserId ? { targetUserId } : {},
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take, skip,
-      include: { notice: { select: { status: true } } },
+      include: { notice: { select: { status: true } }, suspensionNotice: { select: { status: true } } },
     });
     return rows.map((r) => {
       const ended: AccessEndCounts = {
@@ -83,8 +107,8 @@ export const endUserAccessQueries = {
         pendingSignIns: r.pendingSignIns, pendingActs: r.pendingActs, impersonations: r.impersonations,
       };
       return {
-        id: r.id, actorUserId: r.actorUserId, userId: r.targetUserId, reason: r.reason, accessEpoch: r.accessEpoch, ended,
-        organizationAppKeysListed: r.organizationAppKeysListed, noticeStatus: r.notice?.status ?? 'UNAVAILABLE', createdAt: r.createdAt,
+        id: r.id, act: r.act, actorUserId: r.actorUserId, userId: r.targetUserId, reason: r.reason, accessEpoch: r.accessEpoch, ended,
+        organizationAppKeysListed: r.organizationAppKeysListed, noticeStatus: (r.notice ?? r.suspensionNotice)?.status ?? 'UNAVAILABLE', createdAt: r.createdAt,
       };
     });
   },

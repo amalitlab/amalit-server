@@ -16,10 +16,11 @@ import { startRateMemoryCounting } from '../modules/auth/lib/rateLimit/index.js'
 import { signJwt } from '../modules/auth/auth/jwt.js';
 import { createServer } from './server.js';
 import { resolvers } from './api/graphql/schema/resolvers.js';
-import { RATE_CLASS_TABLE, rateKey } from './rateClassTable.js';
+import { RATE_CLASS_TABLE, TIMER_CALLED, rateKey } from './rateClassTable.js';
 import { chargeToolClass, withRootFieldClassCharge } from './rateClassCharge.js';
 
-const MUTATIONS = `endUserAccess emailCategorizeMessage emailDeleteMessage emailFlagMessage emailMarkRead emailSaveDraft emailUpdateDraft
+// amalit-server#9738 adds suspendUserHere and liftUserSuspensionHere, charged as endUserAccess is (419 + 2).
+const MUTATIONS = `endUserAccess suspendUserHere liftUserSuspensionHere emailCategorizeMessage emailDeleteMessage emailFlagMessage emailMarkRead emailSaveDraft emailUpdateDraft
 exchangeMoveMessage processChatResponse runTask sendChatMessage startChat triggerAppRun
 applyMemoryConfigTemplateToMemories approveMemoryNodes cloneMemory correctUsageCosts deleteMemory encryptMemory
 extractParentNodeToMemory mergeMemories purgeDeletedAgents renumberSpec replaceSubtree retryFailedEmbeddings
@@ -90,8 +91,6 @@ request_signature resolve_comment_thread restore_node retire_spec retract_questi
 revoke_automation_team_snapshot_grant set_asset_public_link set_automation_team_snapshot_grant start_session
 unlock_memory update_edge update_node update_node_data update_object update_review update_scope update_task
 web_poll_cancel withdraw_question withdraw_signing_request`.split(/\s+/).map((n) => `amalit_${n}`);
-const TIMER_CALLED = `registerHost collectHostOperations reportHostOperation acknowledgeWakes acknowledgeDeliveryBatches
-setHostWorkerTerminals setHostWorkerAvailability reportHostSessionModel recordHostSweepRun`.split(/\s+/);
 const ROWS = [...MUTATIONS.map((n) => rateKey('Mutation', n)), ...TOOLS.map((n) => rateKey('MCP', n))];
 /** Charged WRITES rows added after the issue's list, one at a time: #9907's stop of a sign-in removal. */
 const ADDED_LATER = ['stopSignInRemoval'];
@@ -144,7 +143,7 @@ const message = 'mutation { createTeamChatMessage(appRef:"missing", body:"x") { 
 
 describe('#9614 the table (acceptance 1)', () => {
   it('every field and tool of the issue is charged as WRITES, count-only, and no other row of the class is', () => {
-    expect(ROWS).toHaveLength(419);
+    expect(ROWS).toHaveLength(421);
     for (const k of ROWS) expect(RATE_CLASS_TABLE.get(k), k).toEqual({ status: 'charged', fieldClass: 'WRITES', countOnly: true });
     const charged = [...RATE_CLASS_TABLE].filter(([, r]) => r.status === 'charged' && r.fieldClass === 'WRITES').map(([k]) => k);
     expect(charged.sort()).toEqual([...WRITES_ROWS].sort());

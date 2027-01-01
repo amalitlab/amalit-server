@@ -380,6 +380,7 @@ export const RULES: Readonly<Record<string, Rule>> = {
   user_access_end_notices: 'none',
   sign_in_removal_events: 'none',
   sign_in_removal_notices: 'none',
+  user_suspension_notices: 'none',
   agent_purge_audits: 'none',
   agent_clone_audits: 'none',
   rate_limit_policy_audits: 'none',

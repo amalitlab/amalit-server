@@ -29,6 +29,6 @@ describe('amalit-server#9839: users.access_epoch has one writer', () => {
       if (/access_epoch\s*=(?!=)/i.test(text.replace(/--.*$/gm, '')) || /data:\s*\{[^}]*\baccessEpoch\b/s.test(text)) writers.push(relative(SRC, file));
     }
     expect(writers).toEqual([WRITER]);
-    expect(readFileSync(join(SRC, WRITER), 'utf8')).toMatch(/SET access_epoch = access_epoch \+ 1, updated_at = \$\{now\} WHERE id = \$\{targetUserId\}/);
+    expect(readFileSync(join(SRC, WRITER), 'utf8')).toMatch(/SET access_epoch = access_epoch \+ 1, updated_at = \$\{toNaiveUtc\(now\)\}::timestamp WHERE id = \$\{targetUserId\}/);
   });
 });

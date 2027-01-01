@@ -157,7 +157,7 @@ export function fillPlatformForTests(): void {
   });
   coreNeeds.provide('beforeMemoryVisibilityChange', 'platform', async (db, change) => (await agentLinks()).agentLinksBeforeVisibilityChange(db, change));
   coreNeeds.provide('memoryVisibilityChanged', 'platform', async (tx, change) => (await agentLinks()).agentLinksOnVisibilityChanged(tx, change));
-  coreNeeds.provide('afterMemorySoftDeleted', 'platform', async (tx, { memoryId }) => { await (await agentMemoryLinks()).removeAgentLinksOfMemory(tx, memoryId); });
+  coreNeeds.provide('afterMemorySoftDeleted', 'platform', async (tx, deletion) => (await import('../lib/memorySoftDeleted.js')).platformAfterMemorySoftDeleted(tx, deletion));
   coreNeeds.provide('channelsOfMemory', 'platform', () => platformChannelsOfMemory);
 
   // `core`'s answer slot `memoryInheritance`, `platform`'s record under the composition's name. The record imports only

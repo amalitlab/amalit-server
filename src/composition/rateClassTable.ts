@@ -18,11 +18,27 @@
  * lock, no wait (measured with 41 callers of one person, in runs of 369, 1 107 and 11 070 calls (the test pins 1 107): 0 transactions, 0 lock waiters, 0.6 ms median; counted exactly it
  * is 1.1 to 1.3 transactions a call, 3 waiters and 210 to 255 ms median). If WRITES turns ENFORCING the same rows are counted exactly, call by
  * call, and take the slower figure: that is for whoever decides the switch (#9868 leaves it).
+ * The switch site is `count` in `modules/auth/lib/rateLimit/memoryCounts.ts` (a class this process last read as LOG_ONLY is added in
+ * memory; any other is exact), called from `admitOperationRate`; `rateClassCharge9868.test.ts` pins the win (no transaction, no statement)
+ * and the ENFORCING figure (exact). A process that has not read the policy yet (a cold start) counts exactly too. With the policy store
+ * unreadable the exact path is tried, nothing is recorded and the call is served: the count-only row of a busy class never refuses
+ * (#9614 acceptance 6; the fail-open case of the test pins both).
+ * If a row that refuses is ever added to WRITES, the timer calls would not share its budget: a count-only call is counted in the bucket class
+ * `WRITES:count` (`admitRateInTx`, #9611), which no refusing call reads. Sharing it would take a change there, and a decision.
  *
  * MCP names are without `amalit_` in the data below. A tool that calls a field's resolver reaches the raw resolver map, which the
  * GraphQL endpoint's wrapper does not see, so a tool is charged by its own `MCP` row, once.
  */
 import type { FieldClass } from '../modules/auth/lib/rateLimit/config.js';
+
+/**
+ * The nine WRITES calls a host's poller makes on a timer (#9868): the one list the table, `rateClassCharge9614.test.ts` and
+ * `rateClassCharge9868.test.ts` read, so a tenth timer-called mutation is added here once and every place sees it.
+ */
+export const TIMER_CALLED = [
+  'acknowledgeDeliveryBatches', 'acknowledgeWakes', 'collectHostOperations', 'recordHostSweepRun', 'registerHost',
+  'reportHostOperation', 'reportHostSessionModel', 'setHostWorkerAvailability', 'setHostWorkerTerminals',
+] as const;
 
 export type RateStatus = 'charged' | 'own-check' | 'elsewhere' | 'not-charged-yet';
 export type RateWhere = 'Query' | 'Mutation' | 'MCP';
@@ -159,10 +175,7 @@ const BLOCKS: readonly Block[] = [
     'start_session', 'unlock_memory', 'update_edge', 'update_node', 'update_node_data', 'update_nodes', 'update_object',
     'update_review', 'update_scope', 'update_task', 'web_poll_cancel', 'withdraw_question', 'withdraw_signing_request',
   ]],
-  ['charged', 'WRITES', 'Mutation', [
-    'acknowledgeDeliveryBatches', 'acknowledgeWakes', 'collectHostOperations', 'recordHostSweepRun', 'registerHost',
-    'reportHostOperation', 'reportHostSessionModel', 'setHostWorkerAvailability', 'setHostWorkerTerminals',
-  ]],
+  ['charged', 'WRITES', 'Mutation', TIMER_CALLED],
   ['charged', 'WRITES', 'Mutation', [
     'acknowledgeAlarm', 'acquireEditorLock', 'addAgentTaskBlocker', 'addAgentTickerSubscription', 'addAgentToApp',
     'addAgentToAppWithGrantReport', 'addChannelMember', 'addMemoryMember', 'addMemoryToAgent', 'addOrgMember',
@@ -195,7 +208,7 @@ const BLOCKS: readonly Block[] = [
     'endSession', 'endUserAccess', 'ensureAppMember', 'exchangeMoveMessage', 'extractParentNodeToMemory',
     'finishAgentTask', 'freezePullRequestHead', 'giveHostLaunchConsent', 'grantApp', 'grantAppKeyScope', 'grantCredits',
     'handBackAgentTask', 'installAgentIntoApp', 'issueHostOperation', 'joinAgentTeamHost', 'joinApp', 'joinChannel',
-    'leaveApp', 'leaveChannel', 'liftTeamStopSignal', 'linkDefectToPullRequest', 'linkGithubApp', 'linkMemoryToUser',
+    'leaveApp', 'leaveChannel', 'liftTeamStopSignal', 'liftUserSuspensionHere', 'linkDefectToPullRequest', 'linkGithubApp', 'linkMemoryToUser',
     'makeAgentTaskReady', 'markOwnTeamChatRead', 'mergeMemories', 'mergeNodes', 'mergeUsers', 'mintActionTickets',
     'moveNode', 'parkAgentTask', 'processChatResponse', 'publishAgentImport', 'publishAgentImportWithGrantReport',
     'publishRevision', 'purgeDeletedAgents', 'purgeUnansweredQuestion', 'reAdoptAutomation', 'reassignAgentTask',
@@ -225,7 +238,7 @@ const BLOCKS: readonly Block[] = [
     'setReviewSchedule', 'setSaturationAlarmWakeRoles', 'setTeamPause', 'setTeamStopSignal', 'setUserApiKeyHidden',
     'setWorkerAvailability', 'setWorkerBootPrompt', 'setWorkerLeaveAlone', 'setWorkerLifecycle',
     'setWorkerOpenTaskLimit', 'setWorkerReportsTo', 'setWorkerWakeSettings', 'softDeleteAsset', 'startAgentSession',
-    'startAgentTask', 'startChat', 'startSession', 'stopImpersonation', 'stopSignInRemoval', 'subscribeWorker', 'takeSessionCheckpoint',
+    'startAgentTask', 'startChat', 'startSession', 'stopImpersonation', 'stopSignInRemoval', 'subscribeWorker', 'suspendUserHere', 'takeSessionCheckpoint',
     'transferMemoryOwnership', 'triggerAppRun', 'unassignHostWorker', 'uninstallAgentFromApp', 'uninstallApp',
     'unlinkGithubApp', 'unlockNodeRoleRule', 'unsubscribeWorker', 'updateAgent', 'updateAgentMemoryRole',
     'updateAgentSchedule', 'updateAgentTask', 'updateAgentTeamHost', 'updateAgentTickerTemplate',

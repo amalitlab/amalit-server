@@ -218,6 +218,23 @@ describe('connect GitHub', () => {
   });
 });
 
+describe('amalit-server#9738: a person suspended on this server', () => {
+  it('adds and removes no sign-in, and spends no fresh sign-in; after the lift they can', async () => {
+    const id = await user({ googleId: 'g-1', appleId: 'a-1', email: 'k@example.test', identityProvider: 'GOOGLE' });
+    await db.providerSignInRecord.createMany({ data: [
+      { userId: id, provider: 'google', addedVia: 'signup' }, { userId: id, provider: 'apple', addedVia: 'provider_fresh_sign_in' },
+    ] });
+    await fresh(id, 'apple');
+    await db.user.update({ where: { id }, data: { localSuspendedAt: new Date() } });
+    expect(await disconnect(id, 'google')).toEqual({ refused: 'FRESH_SIGN_IN_REQUIRED' });
+    expect('ok' in (await beginConnect(db, { userId: id, provider: 'github', browserNonceHash: BROWSER, legBrowserNonceHash: h('leg-s') }))).toBe(false);
+    expect(await row(id)).toMatchObject({ googleId: 'g-1', appleId: 'a-1' });
+    expect(await spent(id)).toEqual([]);
+    await db.user.update({ where: { id }, data: { localSuspendedAt: null } });
+    expect(await disconnect(id, 'google')).toEqual({ ok: true });
+  });
+});
+
 describe('disconnect', () => {
   it('removes the provider and its record, leaving email and identityProvider', async () => {
     const id = await user({ googleId: 'g-1', appleId: 'a-1', email: 'k@example.test', identityProvider: 'GOOGLE' });

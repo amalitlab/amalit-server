@@ -185,6 +185,7 @@ UserDeletionAudit	user_deletion_audits	auth	follows
 UserDeletionNotice	user_deletion_notices	auth	follows	
 UserAccessEndAudit	user_access_end_audits	auth	follows	
 UserAccessEndNotice	user_access_end_notices	auth	follows	
+UserSuspensionNotice	user_suspension_notices	auth	follows	
 WorkerReferenceFence	worker_reference_fences	platform	listed	
 ServedPrompt	served_prompts	platform	listed	
 AgentPurgeAudit	agent_purge_audits	platform	listed	

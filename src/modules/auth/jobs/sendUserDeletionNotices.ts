@@ -36,26 +36,26 @@ export const NOTICE_LEASE_MS = 5 * 60 * 1000;
 
 export interface NoticeSender {
   configured: () => boolean;
-  /** `notice` is the row being sent: a kind of notice whose text depends on it (#9907) reads it. */
-  send: (to: string, notice?: NoticeRow) => Promise<void>;
+  /** `act` is the access record's act (amalit-server#9738); the deletion notices have none. `notice` is the row being sent: a kind of notice whose text depends on it (#9907) reads it. */
+  send: (to: string, act?: string, notice?: NoticeRow) => Promise<void>;
 }
 
 const emailSender: NoticeSender = { configured: isEmailSenderConfigured, send: sendAccountDeletionNotice };
 const accessEndEmailSender: NoticeSender = { configured: isEmailSenderConfigured, send: sendAccessEndNotice };
 const signInRemovalEmailSender: NoticeSender = {
   configured: isEmailSenderConfigured,
-  send: (to, notice) => {
+  send: (to, _act, notice) => {
     if (!notice?.provider || !notice.effectiveAt) throw new Error('a sign-in removal notice needs its provider and day');
     return sendSignInRemovalNotice(to, notice.provider, notice.effectiveAt);
   },
 };
 
 /**
- * A notice intent's row: the same columns in `user_deletion_notices` and `user_access_end_notices` (#9637) and in
- * `sign_in_removal_notices` (#9907). `key` is the row's key, whatever its column is called (`auditId` in the first two,
- * `requestId` in the third); `provider` and `effectiveAt` are only on the third, whose text names them.
+ * A notice intent's row: the same columns in `user_deletion_notices`, `user_access_end_notices` (#9637), `user_suspension_notices` (#9738)
+ * and `sign_in_removal_notices` (#9907). `key` is the row's key, whatever its column is called (`auditId` in the first three,
+ * `requestId` in the last); `provider` and `effectiveAt` are only on the last, whose text names them; `audit` only on the suspension table.
  */
-export interface NoticeRow { key: string; recipientCiphertext: string | null; attempts: number; provider?: string; effectiveAt?: Date }
+export interface NoticeRow { key: string; recipientCiphertext: string | null; attempts: number; provider?: string; effectiveAt?: Date; audit?: { act: string } }
 /**
  * The two calls a pass makes on a notice table. The two tables have the same columns, but Prisma's delegates are two types,
  * so each table gets an adapter that states its own argument types: no cast, and a column that changed in one table
@@ -66,9 +66,10 @@ interface NoticeTable {
   /** `key` names the row; `where` is the rest of the condition. */
   updateMany(args: { key: string; where: NoticeWhere; data: NoticeData }): Promise<{ count: number }>;
 }
-type NoticeWhere = Prisma.UserDeletionNoticeWhereInput & Prisma.UserAccessEndNoticeWhereInput & Prisma.SignInRemovalNoticeWhereInput;
+type NoticeWhere = Prisma.UserDeletionNoticeWhereInput & Prisma.UserAccessEndNoticeWhereInput & Prisma.UserSuspensionNoticeWhereInput
+  & Prisma.SignInRemovalNoticeWhereInput;
 type NoticeData = Prisma.UserDeletionNoticeUpdateManyMutationInput & Prisma.UserAccessEndNoticeUpdateManyMutationInput
-  & Prisma.SignInRemovalNoticeUpdateManyMutationInput;
+  & Prisma.UserSuspensionNoticeUpdateManyMutationInput & Prisma.SignInRemovalNoticeUpdateManyMutationInput;
 
 const deletionNoticeTable = (db: PrismaClient): NoticeTable => ({
   findMany: async (args) => (await db.userDeletionNotice.findMany(args)).map((r) => ({ ...r, key: r.auditId })),
@@ -81,6 +82,11 @@ const accessEndNoticeTable = (db: PrismaClient): NoticeTable => ({
 const signInRemovalNoticeTable = (db: PrismaClient): NoticeTable => ({
   findMany: async (args) => (await db.signInRemovalNotice.findMany(args)).map((r) => ({ ...r, key: r.requestId })),
   updateMany: ({ key, where, data }) => db.signInRemovalNotice.updateMany({ where: { ...where, requestId: key }, data }),
+});
+/** #9738: a suspension's or a lift's notice, read with its record's act, which chooses the text. */
+const suspensionNoticeTable = (db: PrismaClient): NoticeTable => ({
+  findMany: async (args) => (await db.userSuspensionNotice.findMany({ ...args, include: { audit: { select: { act: true } } } })).map((r) => ({ ...r, key: r.auditId })),
+  updateMany: ({ key, where, data }) => db.userSuspensionNotice.updateMany({ where: { ...where, auditId: key }, data }),
 });
 
 /** One pass over the PENDING intents. Returns how many reached a terminal state. */
@@ -101,7 +107,11 @@ export async function processUserAccessEndNotices(
   sender: NoticeSender = accessEndEmailSender,
   now: () => Date = () => new Date(),
 ): Promise<number> {
-  return processNoticeIntents(accessEndNoticeTable(db), sender, now);
+  // End access's table holds only End access's notices; a suspension's or a lift's are in their own (#9738), with the
+  // record's act read for the text.
+  const ended = await processNoticeIntents(accessEndNoticeTable(db), { ...sender, send: (to) => sender.send(to, 'end-access') }, now);
+  const suspension = await processNoticeIntents(suspensionNoticeTable(db), sender, now);
+  return ended + suspension;
 }
 
 /**
@@ -156,7 +166,7 @@ async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, no
     });
     if (claimed.count === 0) continue;
     try {
-      await sender.send(decryptToken(notice.recipientCiphertext), notice);
+      await sender.send(decryptToken(notice.recipientCiphertext), notice.audit?.act, notice);
     } catch {
       // Only the owner of this claim settles its failure: the last try is FAILED, an earlier one releases the lease.
       const last = notice.attempts + 1 >= MAX_NOTICE_ATTEMPTS;
