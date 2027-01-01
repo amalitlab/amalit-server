@@ -1,6 +1,7 @@
 import { splitNodeUrn } from '../../../../shared/lib/urn.js';
 import { hasCurrentUrnPrefix } from '../../../../shared/lib/urnScheme.js';
 import { UrnTextBudgetError } from '../../../../shared/lib/urnTextBudget.js';
+import { splitLinesKeepingEnds } from '../../../../shared/lib/lineEnd.js';
 
 /** Settings an include tag may carry. Parsed and kept verbatim; S3 (#1838) owns qualification. */
 export interface IncludeSettings {
@@ -42,9 +43,12 @@ export class IncludeSyntaxError extends Error {
  * preserving length so offsets still line up: an include tag written as code
  * is text, not a partial. Mustache itself does not know markdown, so this is
  * the one place the "code is literal" rule lives (#2040).
+ *
+ * A line ends at CRLF, LF or a lone CR ({@link splitLinesKeepingEnds}), and the end is no part of the
+ * line, so a document reads the same whichever ends its lines; the ends are kept where they were.
  */
 export function maskCode(content: string): string {
-  const lines = content.split('\n');
+  const { lines, ends } = splitLinesKeepingEnds(content);
   let fence: string | null = null;
   let prevBlank = true;
   let inIndented = false;
@@ -88,7 +92,8 @@ export function maskCode(content: string): string {
     if (line.trim() === '') { flush(); out.push(line); } else para.push(line);
   }
   flush();
-  return out.join('\n');
+  // `out` holds one entry per line (every line is pushed once, blank or in a paragraph), so `ends` lines up with it.
+  return out.map((line, i) => line + ends[i]!).join('');
 }
 
 /**
