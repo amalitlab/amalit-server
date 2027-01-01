@@ -45,31 +45,31 @@ Amalit is this project's institutional memory — assume it covers things that a
 obvious from code alone (past incidents, decisions whose rationale isn't in the code,
 conventions baked into several places). Relevant memories:
 
-- `hrn:mem:hadronmemory.com:dev` — findings, conventions, ops, tasks (the routing index)
-- `hrn:mem:hadronmemory.com:hadron-server` — newer server findings/conventions
-- `hrn:mem:hadronmemory.com:specs` — product specs (loc-as-citation; `amalit spec …`)
-- `hrn:mem:hadronmemory.com:hadron-portal` — portal-specific info
+- `ama:mem:hadronmemory.com:dev` — findings, conventions, ops, tasks (the routing index)
+- `ama:mem:hadronmemory.com:hadron-server` — newer server findings/conventions
+- `ama:mem:hadronmemory.com:specs` — product specs (loc-as-citation; `amalit spec …`)
+- `ama:mem:hadronmemory.com:hadron-portal` — portal-specific info
 
 (1) **Before you read the code for a change or draft its plan, check Amalit for the area you'll touch.**
 
-- Read `hrn:node:hadronmemory.com:dev:preflight`, a routing index from symptoms to findings and conventions.
+- Read `ama:node:hadronmemory.com:dev:preflight`, a routing index from symptoms to findings and conventions.
 - Run `hadron_find_nodes` with 2–4 specific terms (the module, entity, function or error text), in
-  `hrn:mem:hadronmemory.com:dev` and `hrn:mem:hadronmemory.com:hadron-server`; use
-  `hrn:mem:hadronmemory.com:hadron-portal` for portal work.
+  `ama:mem:hadronmemory.com:dev` and `ama:mem:hadronmemory.com:hadron-server`; use
+  `ama:mem:hadronmemory.com:hadron-portal` for portal work.
 - Open with `hadron_get_node` every finding or convention whose title or abstract names that area, and nothing else.
-- Cite what you used by its full URN (`hrn:node:<org>:<memory>:<loc>`), never a bare loc.
+- Cite what you used by its full URN (`ama:node:<org>:<memory>:<loc>`), never a bare loc.
 
-(2) Call `hadron_get_node` with `urn: "hrn:node:hadronmemory.com:dev:instructions"` to load
+(2) Call `hadron_get_node` with `urn: "ama:node:hadronmemory.com:dev:instructions"` to load
 the project introduction (what Amalit is, URN grammar, the specs corpus
-(`hrn:mem:hadronmemory.com:specs`), core architecture). Read it once per session.
+(`ama:mem:hadronmemory.com:specs`), core architecture). Read it once per session.
 
 (3) When a non-obvious finding emerges — a convention you discovered, a gotcha you hit, a
 node that turned out to be wrong — capture, fix, or delete it immediately via
 `hadron_create_node` / `hadron_update_node` (don't batch to end-of-session; context decays).
 
 (4) The **Amalit CLI is a superset of the MCP tools** — use it as needed, e.g.
-`amalit node get hrn:node:hadronmemory.com:dev:preflight`, `amalit spec ls -m hadronmemory.com:specs`.
-(A **bare** v2 node URN is ambiguous to the CLI — keep the `hrn:node:` prefix, or pass
+`amalit node get ama:node:hadronmemory.com:dev:preflight`, `amalit spec ls -m hadronmemory.com:specs`.
+(A **bare** v2 node URN is ambiguous to the CLI — keep the `ama:node:` prefix, or pass
 `-m <org:memory>` with a bare loc.)
 When referring a human to a node, link `https://hadronmemory.com/app/u/<URN>`.
 
@@ -89,7 +89,7 @@ the PR body.
 How production is reached (the access recipe), the two-credential model (the owner role
 that migrates and the serve role the app runs as), which URL each procedure uses, and where
 the production cutover stands all live in Amalit, not in this public file:
-[`ops:alpha:db-access`](https://hadronmemory.com/app/u/hrn:node:hadronmemory.com:dev:ops:alpha:db-access)
+[`ops:alpha:db-access`](https://hadronmemory.com/app/u/ama:node:hadronmemory.com:dev:ops:alpha:db-access)
 (a link that needs an Amalit login).
 
 What stays here, because it governs what you may do:
@@ -164,7 +164,7 @@ personal-memory isolation). It prints each App's raw `hdr_app_…` key at the en
   `prisma/*.sql`, applied by `post-push.sql`.
 - **Migrations**: `prisma/migrations/<YYYYMMDDHHMMSS>_<name>/migration.sql`, hand-edited where Prisma can't express it,
   with a hand-typed timestamp prefix.
-- **Specs**: the platform law corpus `hrn:mem:hadronmemory.com:specs` (`amalit spec get <citation>`). The old Spec Kit
+- **Specs**: the platform law corpus `ama:mem:hadronmemory.com:specs` (`amalit spec get <citation>`). The old Spec Kit
   trees and the server constitution were retired on 2026-09-22; code comments citing them are history, not law.
   `no-agent-specific-code` exemptions: `.github/no-agent-specific-exemptions.txt`.
 
@@ -221,5 +221,5 @@ they are **first-class review criteria**, not "general security" to defer:
   on the composite-PK `OrgMember` (a `findUnique` can't filter `deletedAt`), per
   `requireOrgRole`. (PR #475)
 
-The Amalit review flow (`hrn:node:hadronmemory.com:hadron-server:review`) carries the
+The Amalit review flow (`ama:node:hadronmemory.com:hadron-server:review`) carries the
 runnable checklists for these; the `findings:` branch has the incidents.
