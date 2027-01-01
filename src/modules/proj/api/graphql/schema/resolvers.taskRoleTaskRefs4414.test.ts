@@ -3,8 +3,8 @@
  * assignee followed, `workedFromRoleTaskRefs`: optional, at most 10, judged before any write, kept as
  * {nodeId, urn, revision} in the order given, immutable with the result. Mirrors the #2662 findings pins.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { buildSchema } from 'graphql'; // the SDL-shape checks read the schema text; the execution goes through the served schema
 import { readFileSync, readdirSync } from 'node:fs';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -13,8 +13,12 @@ import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { ROLE_TASK_REFS_MAX } from '../../../lib/agentTasks/roleTaskRefs.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 
 const R = resolvers as any, M = R.Mutation;
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 let org: any, app: any, owner: any, assignee: any, outsider: any, task: any, mem: any, hidden: any;
 const ctx = (userId = assignee.id) => ({ db, userId, roles: ['READER'] });
 const finish = (refs?: unknown, c = ctx()) => M.finishAgentTask({}, { taskRef: task.id, result: { outcome: 'succeeded', summary: 'S', evidence: 'E', ...(refs === undefined ? {} : { workedFromRoleTaskRefs: refs }) } }, c);
@@ -143,12 +147,11 @@ it('GraphQL: the input takes [ID!], the result returns the typed list; a bad ref
   expect(schema.getType('AgentTaskRoleTaskRef')).toBeDefined();
   expect((schema.getType('AgentTaskResultInput') as any).getFields().workedFromRoleTaskRefs.type.toString()).toBe('[ID!]');
   expect((schema.getType('AgentTaskResult') as any).getFields().workedFromRoleTaskRefs.type.toString()).toBe('[AgentTaskRoleTaskRef!]');
-  const fieldResolver = (parent: any, args: any, c: any, info: any) => { const fn = R[info.parentType.name]?.[info.fieldName]; return typeof fn === 'function' ? fn(parent, args, c, info) : defaultFieldResolver(parent, args, c, info); };
   const before = await stored();
-  const bad = await graphql({ schema, source: 'mutation($id:ID!,$r:[ID!]){finishAgentTask(taskRef:$id,result:{outcome:"done",workedFromRoleTaskRefs:$r}){id}}', variableValues: { id: task.id, r: [generateId()] }, contextValue: ctx(), fieldResolver });
+  const bad = await served.run('mutation($id:ID!,$r:[ID!]){finishAgentTask(taskRef:$id,result:{outcome:"done",workedFromRoleTaskRefs:$r}){id}}', ctx(), { id: task.id, r: [generateId()] });
   expect(bad.errors?.[0]?.extensions?.code).toBe('TASK_ROLE_TASK_REFS_INVALID'); expect(await stored()).toEqual(before);
   const a = await node(mem, 'tasks:alpha');
-  const good = await graphql({ schema, source: 'mutation($id:ID!,$r:[ID!]){finishAgentTask(taskRef:$id,result:{outcome:"done",workedFromRoleTaskRefs:$r}){result{outcome workedFromRoleTaskRefs{nodeId urn revision}}}}', variableValues: { id: task.id, r: [a.id] }, contextValue: ctx(), fieldResolver });
+  const good = await served.run('mutation($id:ID!,$r:[ID!]){finishAgentTask(taskRef:$id,result:{outcome:"done",workedFromRoleTaskRefs:$r}){result{outcome workedFromRoleTaskRefs{nodeId urn revision}}}}', ctx(), { id: task.id, r: [a.id] });
   expect(good.errors).toBeUndefined();
   expect(good.data).toEqual({ finishAgentTask: { result: { outcome: 'done', workedFromRoleTaskRefs: [{ nodeId: a.id, urn: urnOf(mem, a), revision: 1 }] } } });
 });
