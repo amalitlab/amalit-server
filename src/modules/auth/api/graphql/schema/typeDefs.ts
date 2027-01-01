@@ -147,6 +147,11 @@ export const authTypeDefs = `#graphql
   }
 
   type User {
+    """
+    Is this identity suspended in the network (amalit-server#8935, hrn:node:hadronmemory.com:specs:cor:acl:070:00)? From the registry's feed; it does not
+    say which server or operator suspended it. Answers the person themselves and a platform admin; null for everyone else.
+    """
+    registrySuspended: Boolean
     "Live organization memberships, visible only to the person and platform admins. Empty for anyone else, and under impersonation, App keys, runs and worker sessions; \`organizationMembershipsWithheld\` tells such an empty list from a person with no organizations. Unpaged, ordered by membership creation."
     organizationMemberships: [UserOrganizationMembership!]!
     """

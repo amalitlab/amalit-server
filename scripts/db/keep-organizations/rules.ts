@@ -320,6 +320,7 @@ export const RULES: Readonly<Record<string, Rule>> = {
   registry_used_link_ids: 'none',
   registry_refused_links: 'none',
   registry_link_targets: 'none',
+  registry_admin_actions: 'none',
   exchange_connections: 'none',
   connection_flows: 'none',
   connection_grants: 'none',

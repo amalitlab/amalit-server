@@ -129,8 +129,8 @@ describe('#9611 what the rows say', () => {
     expect(RATE_CLASS_TABLE.get('Mutation.issueSecretReadClient')).toEqual({ status: 'own-check', fieldClass: 'CREDENTIALS' });
     expect(RATE_CLASS_TABLE.get('Mutation.beginMergeUsersConsent')).toMatchObject({ status: 'own-check', fieldClass: 'CREDENTIALS' });
   });
-  it('three rows are charged elsewhere: no class charges them', () => {
-    expect(rows('elsewhere')).toEqual(['Mutation.joinWaitingList', 'Mutation.sendContactMessage', 'Query.invitation']);
+  it('five rows are charged elsewhere: no class charges them (#8935: the registry limits the two suspend mutations)', () => {
+    expect(rows('elsewhere')).toEqual(['Mutation.joinWaitingList', 'Mutation.sendContactMessage', 'Mutation.suspendIdentity', 'Mutation.unsuspendIdentity', 'Query.invitation']);
   });
   it('the four session rows are charged to SESSION_CREDENTIALS since #9631, and the seven mailbox rows of QAQM are WRITES (#9614)', () => {
     for (const n of ['redeemLaunchGrant', 'redeemRelaunchGrant', 'reissueSessionCredential', 'resumeSession']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)).toEqual({ status: 'charged', fieldClass: 'SESSION_CREDENTIALS', countOnly: true });
