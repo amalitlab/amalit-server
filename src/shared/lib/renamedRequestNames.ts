@@ -29,7 +29,7 @@ export type RenamedHeader = (typeof RENAMED_HEADERS)[number];
 export const RENAMED_COOKIES = [
   'amalit_token', 'amalit_ceremony', 'amalit_pending_signin', 'amalit_act_confirmation', 'amalit_sign_in_account',
   'amalit_ceremony_browser', 'amalit_ceremony_browser_prev', 'amalit_ceremony_leg', 'amalit_ceremony_next',
-  'amalit_grant_selection_signing', 'amalit_grant_signing', 'amalit_secret_reveal', 'amalit_connect_bind', 'amalit_signing',
+  'amalit_grant_selection_signing', 'amalit_grant_signing', 'amalit_secret_reveal', 'amalit_secret_change', 'amalit_connect_bind', 'amalit_signing',
   '_amalit_csrf',
 ] as const;
 
@@ -39,8 +39,8 @@ export type FormerNameSurface = 'header' | 'cookie';
 /** The in-process tally: the former name (`x-hadron-session`, `hadron_token`) with its surface, to the reads that fell back to it. */
 const tally = new Map<string, { surface: FormerNameSurface; name: string; count: number }>();
 const KNOWN_FORMER: ReadonlySet<string> = new Set([
-  ...RENAMED_HEADERS.map((h) => `header:x-hadron-${h}`),
-  ...RENAMED_COOKIES.map((c) => `cookie:${c.replace('amalit', 'hadron')}`),
+  ...RENAMED_HEADERS.map((h) => `header:${formerHeader(h)}`),
+  ...RENAMED_COOKIES.map((c) => `cookie:${formerCookie(c)}`),
 ]);
 
 /** One read fell back to the former `name`. Nothing is added for a name outside the closed lists, and a failure here is lost. */
@@ -63,12 +63,17 @@ export function takeFormerNameUse(): Array<{ surface: FormerNameSurface; name: s
   return taken;
 }
 
+/** The name `x-amalit-<name>` had before. */
+function formerHeader(name: RenamedHeader): string {
+  return `x-hadron-${name}`;
+}
+
 /** The value of `x-amalit-<name>` when the request carries it, else of `x-hadron-<name>`, else undefined. */
 export function readRenamedHeader(req: Pick<Request, 'headers'>, name: RenamedHeader): string | string[] | undefined {
   const current = req.headers[`x-amalit-${name}`];
   if (current !== undefined) return current;
-  const former = req.headers[`x-hadron-${name}`];
-  if (former !== undefined) countFormerUse('header', `x-hadron-${name}`);
+  const former = req.headers[formerHeader(name)];
+  if (former !== undefined) countFormerUse('header', formerHeader(name));
   return former;
 }
 

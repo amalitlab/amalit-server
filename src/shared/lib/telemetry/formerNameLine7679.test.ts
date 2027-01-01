@@ -120,6 +120,49 @@ describe('#7679 the line', () => {
     expect(counts()).toEqual({ 'header:x-hadron-session': 1 });
   });
 
+  it('a quiet first interval does not spend first_interval: the first line written carries it', () => {
+    const lines = capture();
+    const line = startFormerNameLine({ intervalMs: 3_600_000 });
+    line.flush();
+    expect(lines).toEqual([]);
+    readRenamedHeader({ headers: { 'x-hadron-session': '1' } }, 'session');
+    line.flush();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ first_interval: true });
+  });
+
+  it('a logger that throws on one entry loses that line only: the others are still written', () => {
+    const written: string[] = [];
+    let n = 0;
+    undo.push(redirectLogOutput((l) => { n++; if (n === 1) throw new Error('stdout gone'); written.push(String(JSON.parse(l).name)); }, 'info'));
+    const line = startFormerNameLine({ intervalMs: 3_600_000 });
+    readRenamedHeader({ headers: { 'x-hadron-session': '1' } }, 'session');
+    readRenamedHeader({ headers: { 'x-hadron-client-id': '1' } }, 'client-id');
+    readRenamedCookie({ headers: { cookie: 'hadron_token=1' } }, 'amalit_token');
+    line.flush();
+    expect(n).toBe(3);
+    expect(written).toHaveLength(2);
+  });
+
+  it('stopping writes the pending count first, ends the timer, and the timer does not keep the process alive', () => {
+    const lines = capture();
+    const timers: Array<{ hasRef(): boolean }> = [];
+    const real = globalThis.setInterval;
+    globalThis.setInterval = ((...a: Parameters<typeof setInterval>) => { const t = real(...a); timers.push(t as never); return t; }) as typeof setInterval;
+    try { startFormerNameLine({ intervalMs: 3_600_000 }); } finally { globalThis.setInterval = real; }
+    expect(timers).toHaveLength(1);
+    expect(timers[0].hasRef()).toBe(false);
+    readRenamedHeader({ headers: { 'x-hadron-session': '1' } }, 'session');
+    stopFormerNameLine();
+    expect(lines.map((l) => l.count)).toEqual([1]);
+    expect(startFormerNameLine({ intervalMs: 3_600_000 })).not.toBe(undefined);
+  });
+
+  it('the server stops the line at shutdown beside the process line', () => {
+    const serve = readFileSync('src/composition/lib/serve.ts', 'utf8');
+    expect(serve).toMatch(/stopProcessMinuteLine\(\);\s*stopFormerNameLine\(\);/);
+  });
+
   it('a second start hands back the running line', () => {
     const a = startFormerNameLine({ intervalMs: 3_600_000 });
     expect(startFormerNameLine({ intervalMs: 5 })).toBe(a);
@@ -132,7 +175,7 @@ describe('#7679 the closed cookie list is the server\'s own', () => {
       .map((f) => join('src', f).split('\\').join('/')).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !/\/(test|generated)\//.test(f));
     const declared = new Set<string>();
     for (const f of files) {
-      for (const m of readFileSync(f, 'utf8').matchAll(/\b[A-Z_]*COOKIE[A-Z_]*(?:: RenamedCookie)? = '((?:amalit_[a-z_]+)|_amalit_csrf)'/g)) declared.add(m[1]);
+      for (const m of readFileSync(f, 'utf8').matchAll(/\b[A-Z_]*COOKIE[A-Z_]*(?:: RenamedCookie)? ?= ?'((?:amalit_[a-z_]+)|_amalit_csrf)'/g)) declared.add(m[1]);
     }
     expect(declared.size).toBeGreaterThan(10);
     expect([...declared].filter((c) => !(RENAMED_COOKIES as readonly string[]).includes(c))).toEqual([]);
