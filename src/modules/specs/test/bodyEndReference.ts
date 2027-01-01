@@ -3335,16 +3335,25 @@ function fenceStandsOutsideItem(lines: string[], k: number): boolean {
 }
 
 /**
+ * #9922 — the marker match of an item line, or null when the line is not one: a line the list-marker test takes for an item line, but whose parts the marker
+ * regex cannot split (a bare CR ends the `.`), is not an item line for the walks below, which go on past it as they do past any other line. The CR stays in the text.
+ */
+function itemMarkerOf(line: string): RegExpExecArray | null {
+  const marker = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)(.*)$/.exec(line);
+  return marker !== null && LIST_MARKER_LINE.test(line) ? marker : null;
+}
+
+/**
  * #9524 — whether the fence line at `k` is a line of the list item whose marker line is the nearest one above it (no line between them that ends an item or starts an HTML block), indented to that item's content column, with `to` the first line after the item.
  */
 function fenceHeldByItemBelowMarker(lines: string[], k: number, to: number): boolean {
   let j = k - 1;
-  while (j >= 0 && !LIST_MARKER_LINE.test(lines[j]!)) {
+  while (j >= 0 && itemMarkerOf(lines[j]!) === null) {
     if (ITEM_ENDING_LINE.test(lines[j]!) || SOLID_BREAK_LINE.test(lines[j]!) || SPACED_BREAK_LINE.test(lines[j]!) || HTML_BLOCK_START_LINE.test(lines[j]!)) return false;
     j -= 1;
   }
   if (j < 0) return false;
-  const marker = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)(.*)$/.exec(lines[j]!)!;
+  const marker = itemMarkerOf(lines[j]!)!;
   const markerEnd = marker[1]!.length + marker[2]!.length;
   const padding = columnAfter(marker[3]!, markerEnd) - markerEnd;
   const content = markerEnd + (marker[4]!.trim() !== '' && padding >= 1 && padding <= 4 ? padding : 1);
@@ -3360,9 +3369,9 @@ function fenceHeldByItemBelowMarker(lines: string[], k: number, to: number): boo
  */
 function itemFenceEndedBefore(lines: string[], e: number, to: number): boolean {
   let j = e - 1;
-  while (j >= 0 && !LIST_MARKER_LINE.test(lines[j]!)) j -= 1;
+  while (j >= 0 && itemMarkerOf(lines[j]!) === null) j -= 1;
   if (j < 0 || (/^ /.test(lines[j]!) && markerEnclosedAbove(lines, j))) return false;
-  const marker = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)(.*)$/.exec(lines[j]!)!;
+  const marker = itemMarkerOf(lines[j]!)!;
   const markerEnd = marker[1]!.length + marker[2]!.length;
   const padding = columnAfter(marker[3]!, markerEnd) - markerEnd;
   const content = markerEnd + (marker[4]!.trim() !== '' && padding >= 1 && padding <= 4 ? padding : 1);
