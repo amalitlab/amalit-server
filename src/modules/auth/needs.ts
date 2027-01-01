@@ -168,6 +168,8 @@ export type WorkerSessionCredentialAnswer =
       id: string; sessionId: string; workerId: string; appId: string; organizationId: string | null; holderUserId: string;
       /** amalit-server#9623: the holder's `users.registry_suspended_at`, as the liveness check read it; the token step judges it. */
       holderRegistrySuspendedAt: Date | null;
+      /** amalit-server#9738: the holder's `users.local_suspended_at` (Suspend on this server), read with the same row. */
+      holderLocalSuspendedAt: Date | null;
     };
   }
   | { live: false; reason: WorkerSessionCredentialNotLiveReason };

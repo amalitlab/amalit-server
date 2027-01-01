@@ -72,7 +72,20 @@ describe('the policy', () => {
     expect((await db.user.findUniqueOrThrow({ where: { id: f.source.id } })).deletedAt).not.toBeNull();
   });
 
-  it('on an island the guard never refuses', async () => {
+  it('amalit-server#9738: a suspension on this server refuses the merge on an island too, either side, and the preview lists it', async () => {
+    authNeeds.provide('registryMode', 'fed', () => 'island');
+    for (const side of ['source', 'target'] as const) {
+      await cleanDb(db);
+      const f = await fixture();
+      await db.user.update({ where: { id: f[side].id }, data: { localSuspendedAt: new Date() } });
+      await expect(f.merge()).rejects.toMatchObject({ extensions: { code: 'MERGE_ACCOUNT_SUSPENDED' } });
+      expect((await db.user.findUniqueOrThrow({ where: { id: f.source.id } })).deletedAt).toBeNull();
+      const plan = await preview({ source: f.source.id, target: f.target.id, consentProof: f.proof }, f.ctx);
+      expect(plan.blockers).toContainEqual({ code: 'MERGE_ACCOUNT_SUSPENDED', count: 1 });
+    }
+  });
+
+  it('on an island the registry guard never refuses', async () => {
     authNeeds.provide('registryMode', 'fed', () => 'island');
     const f = await fixture({ suspend: 'target' });
     await f.merge();

@@ -46,7 +46,7 @@ export async function privateAppKeyReadIds(db: DbClient, auth: AuthContext, only
   const owner = key?.app.ownerUserId;
   if (!key || !owner || key.app.organizationId !== null /* redundant with !owner (chk_app_owner_xor); kept so the rule names what it means */ || key.app.deletedAt || key.app.uninstalledAt || key.createdBy !== owner) return [];
   const [person, others] = await Promise.all([
-    db.user.findFirst({ where: { id: owner, deletedAt: null }, select: { registrySuspendedAt: true } }),
+    db.user.findFirst({ where: { id: owner, deletedAt: null }, select: { registrySuspendedAt: true, localSuspendedAt: true } }),
     db.appMember.count({ where: { appId: auth.appId, userId: { not: owner } } }),
   ]);
   if (!person || isSuspendedHere(person) || others > 0) return [];
