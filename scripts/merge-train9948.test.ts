@@ -33,6 +33,8 @@ interface World {
   frozen: Record<string, { head: string; pullRequest: string }[]>;
   /** Task ids whose `--parent` listing fails. */
   childrenFail?: string[];
+  /** Task ids whose `--parent` listing answers with this raw JSON instead of a task list. */
+  childrenReply?: Record<string, unknown>;
 }
 
 const fin = (over: Partial<Task> = {}): Task => ({
@@ -75,6 +77,7 @@ function runnerFor(w: World) {
       if (args.includes('--parent')) {
         const parent = args[args.indexOf('--parent') + 1];
         if (w.childrenFail?.includes(parent)) return ok('not json', 0);
+        if (w.childrenReply && parent in w.childrenReply) return ok(JSON.stringify(w.childrenReply[parent]));
         return page(w.tasks.filter((t) => t.parentTaskId === parent));
       }
       if (args.includes('--ref')) return page(w.tasks);
@@ -188,6 +191,24 @@ describe('#9948 what stays BUILD_TASK_AMBIGUOUS (pinned)', () => {
     expect(row.status).toBe('HELD');
     expect(codes(row)).toEqual(expect.arrayContaining(['DATA_UNAVAILABLE']));
     expect(() => record(w)).toThrow();
+  });
+
+  it('the finished one\'s children reply has no tasks array, or says hasMore: list holds the PR as record does (never "no children")', () => {
+    for (const reply of [{}, { total: 0 }, { tasks: [], hasMore: true }, { tasks: [] }, { tasks: 'x', hasMore: false }]) {
+      const w = world();
+      w.childrenReply = { [FIN]: reply };
+      const row = listOne(w);
+      expect(row.status).toBe('HELD');
+      expect(codes(row)).toEqual(expect.arrayContaining(['DATA_UNAVAILABLE']));
+      expect(() => record(w)).toThrow();
+    }
+  });
+
+  it('an open SEAT child of the finished build is not a completion child: it does not hold it', () => {
+    const w = world();
+    w.tasks.push({ id: FIN_COMPLETION, handle: 'AT0.20466.2.5.3.1.2', parentTaskId: FIN, status: 'STARTED', result: null, properties: { 'review.slot': 'qa' } });
+    expect(listOne(w).build).toBe('AT0.20466.2.5.3.2');
+    expect(record(w)).toBe(MERGE);
   });
 
   it('the finished row\'s result cannot be read: still held on it, never left out', () => {

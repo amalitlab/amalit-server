@@ -945,10 +945,16 @@ export function collect(run, repo, number, operator, now = Date.now()) {
   if (!unreadableBuild) {
     try {
       replaced = replacedFinishedBuilds(kept, (t) => {
-        const before = facts.errors.length;
-        const kids = page(`children of the finished build ${t.handle}`, ['--parent', t.id]);
-        if (facts.errors.length !== before) throw new DataError(`children of ${t.handle} unreadable`);
-        return kids;
+        // As `record` reads it: a reply without a tasks array, or with more than one page, is an unreadable read (fail closed),
+        // never "no children". The error holds the PR; the throw keeps both candidates.
+        const what = `children of the finished build ${t.handle}`;
+        const v = step(what, () => runJson(run, 'amalit', ['team', 'task', 'list', '--parent', t.id, '--limit', '200', '--json']).value);
+        if (v === undefined) throw new DataError(`${what} unreadable`); // `step` already recorded why
+        if (!Array.isArray(v?.tasks) || v.hasMore !== false) {
+          facts.errors.push(`${what}: the reply has no complete task list`);
+          throw new DataError(`${what} unreadable`);
+        }
+        return v.tasks;
       });
     } catch (e) {
       if (!(e instanceof DataError)) throw e; // the read error is already in facts.errors, which holds the PR
