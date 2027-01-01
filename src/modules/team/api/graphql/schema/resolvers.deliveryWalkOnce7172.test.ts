@@ -85,6 +85,7 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: org.id, userId: manager.id, role: 'ADMIN' } });
   agentId = (await M.createAgent({}, { orgRef: org.id, name: 'Team Agent' }, userCtx(manager.id))).id;
   app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `${org.urn}:team` }, select: { id: true, urn: true, organizationId: true, ownerUserId: true } });
+  await db.appAgent.create({ data: { appId: app.id, agentId } }); // #3628: a worker reads the App's register through an INSTALLED Agent
   const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
   hostKey = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label: 'orca1' }, select: { id: true } });
   await joinHostForKey(db, hostKey.id, 'orca1');
