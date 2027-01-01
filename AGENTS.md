@@ -188,6 +188,7 @@ personal-memory isolation). It prints each App's raw `hdr_app_…` key at the en
   `OwnerRef` (`requireOwnerRefOf(run)`), never a nullable organization id;
   `src/modules/platform/test/runPathOwnerGuard5077.test.ts` fails on a new `run.organizationId` read.
 - **Module boundaries**: see "Modules" above.
+- **A client's URN** reaches a lookup only through a `urn.ts` parser; a guard enforces it: `docs/engineering/client-urn-reads.md`.
 - **Composite-PK models** (`AgentSubscription`, `AppMember`, `AgentImport`, `AgentOrgGrant`) have no `id`; add new ones
   to `MODELS_WITHOUT_ID` in `src/shared/integrations/db/client.ts`.
 
