@@ -18,8 +18,8 @@ importers:
         specifier: ^4.0.7
         version: 4.0.7(zod@4.6.7)
       '@amalit/registry-client':
-        specifier: 0.1.2
-        version: 0.1.2(vitest@4.1.0(@opentelemetry/api@1.9.1)(@types/node@22.19.15)(vite@8.0.0(@emnapi/core@1.9.0)(@emnapi/runtime@1.9.0)(@types/node@22.19.15)(esbuild@0.27.4)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.8.3)))
+        specifier: 0.1.4
+        version: 0.1.4(vitest@4.1.0(@opentelemetry/api@1.9.1)(@types/node@22.19.15)(vite@8.0.0(@emnapi/core@1.9.0)(@emnapi/runtime@1.9.0)(@types/node@22.19.15)(esbuild@0.27.4)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.8.3)))
       '@amalit/urn-lib-js':
         specifier: 0.1.0
         version: 0.1.0
@@ -241,8 +241,8 @@ packages:
     resolution: {integrity: sha512-pfPoy9J1B1xV7cqJ8MYHOsDYrMv5tR3+EMNfI249OhkD2uRakvav3Fo7XpD2luuN/YNCBY7KfEQc7vEV7KEtyw==}
     engines: {node: '>=22'}
 
-  '@amalit/registry-client@0.1.2':
-    resolution: {integrity: sha512-zAwU4uMDxqsrNV423S9oykZ3aJDPjFzqNoTYTVzpuMGAvHNMz/2FkA/g6Uxq5hitPw1IiVyArYR0hM0dEN7UDw==}
+  '@amalit/registry-client@0.1.4':
+    resolution: {integrity: sha512-1iF0QU3BK1YVHb265Dy3tK3Nz3ALO2MxLRI9QOs8+Mn6VY+K+ZGjckSFlrRIYQ2gYEgmN7E1eqBDAHKnH+uxgQ==}
     peerDependencies:
       vitest: ^4.0.18
     peerDependenciesMeta:
@@ -2612,7 +2612,7 @@ snapshots:
     dependencies:
       json-schema: 0.4.0
 
-  '@amalit/registry-client@0.1.2(vitest@4.1.0(@opentelemetry/api@1.9.1)(@types/node@22.19.15)(vite@8.0.0(@emnapi/core@1.9.0)(@emnapi/runtime@1.9.0)(@types/node@22.19.15)(esbuild@0.27.4)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.8.3)))':
+  '@amalit/registry-client@0.1.4(vitest@4.1.0(@opentelemetry/api@1.9.1)(@types/node@22.19.15)(vite@8.0.0(@emnapi/core@1.9.0)(@emnapi/runtime@1.9.0)(@types/node@22.19.15)(esbuild@0.27.4)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.8.3)))':
     dependencies:
       jose: 6.2.1
       zod: 4.6.7
