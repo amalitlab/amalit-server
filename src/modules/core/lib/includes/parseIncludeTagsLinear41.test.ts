@@ -62,8 +62,10 @@ describe('fixed table: the built masking and tag activation are kept (hadron-int
     expect(targets('`one\n{{> a}}\ntwo` {{> b}}')).toEqual(['b']);
   });
 
-  it('CRLF: a CR after a fence run is not a fence (as built), the runs then pair inline', () => {
+  it('CRLF: a line end is no part of the line, so a fence line is a fence and the result is the LF twin\'s', () => {
+    expect(targets('```\r\n{{> a}}\r\n```\r\n{{> b}}')).toEqual(targets('```\n{{> a}}\n```\n{{> b}}'));
     expect(targets('```\r\n{{> a}}\r\n```\r\n{{> b}}')).toEqual(['b']);
+    expect(targets('`x\r\n{{> a}}\r\n` {{> b}}')).toEqual(targets('`x\n{{> a}}\n` {{> b}}'));
     expect(targets('`x\r\n{{> a}}\r\n` {{> b}}')).toEqual(['b']);
   });
 
