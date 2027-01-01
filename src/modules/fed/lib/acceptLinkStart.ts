@@ -143,6 +143,15 @@ async function fetchedAt(db: PrismaClient): Promise<Date> {
   return fetchedAtFromAge((await registryStateAges(db)).directoryAgeSeconds, Date.now());
 }
 
+/** #9908 item 2: how old a directory may be and still count as fresh for a link. */
+export const LINK_DIRECTORY_FRESH_SECONDS = 10;
+
+/** Step 5: the directory for this link, and when it was fetched. */
+export async function linkDirectory(db: PrismaClient): Promise<{ directory: Directory; fetchedAt: Date }> {
+  const directory = await refreshDirectory(db);
+  return { directory, fetchedAt: await fetchedAt(db) };
+}
+
 /** Step 8: the name in this server's own pool. Null when the person may go on; otherwise the log event that says why not. */
 async function poolRefusal(db: PrismaClient, name: string, sub: string): Promise<string | null> {
   const principal = await db.principal.findUnique({
@@ -217,8 +226,9 @@ export async function acceptLinkStart(db: PrismaClient, linkToken: unknown): Pro
     // already in flight, which may have left before the pending row was stored (BLIND F2). That is safe: the row guards against a
     // suspension of the person, and that is asked by the prefix query, which always leaves after the row; a server revoked or
     // suspended is in whichever directory comes back, at most as old as the in-flight fetch, and `directoryFetchedAt` says how old.
+    let directoryFetchedAt: Date;
     try {
-      directory = await refreshDirectory(db);
+      ({ directory, fetchedAt: directoryFetchedAt } = await linkDirectory(db));
     } catch (error) {
       if (error instanceof RegistryUnavailable || error instanceof CopiesStale) throw new AcceptLinkRefused('REGISTRY_UNAVAILABLE');
       throw error;
@@ -230,7 +240,7 @@ export async function acceptLinkStart(db: PrismaClient, linkToken: unknown): Pro
         // Choice (not in the plan): the receipt's `iss` must equal the registry's own name for itself; this server's `REGISTRY_URL` is it.
         registry: config.url,
         directory,
-        directoryFetchedAt: await fetchedAt(db),
+        directoryFetchedAt,
         now: new Date(),
         claimJti: async (jti, exp) => {
           // Through the client for the same reason as the pending row: the stored time is UTC whatever the session's zone.
