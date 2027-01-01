@@ -25,7 +25,7 @@ S=src/composition/mcp/server.ts
 H=src/modules/core/api/graphql/schema/resolvers.helpers.ts
 N=src/modules/core/api/graphql/schema/resolvers.mutation.node.ts
 C=src/modules/platform/api/graphql/schema/resolvers.channel.ts
-SPECS="src/modules/core/test/integration/mcp-existence-oracle-1316.test.ts
+SPECS="src/modules/platform/test/integration/mcp-existence-oracle-1316.test.ts
 src/modules/core/test/integration/memory-existence-oracle-1316.test.ts
 src/modules/core/api/graphql/schema/resolvers.accessControl.test.ts
 src/modules/platform/api/graphql/schema/resolvers.uniformReadSurface.test.ts
