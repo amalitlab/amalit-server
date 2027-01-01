@@ -63,10 +63,23 @@ const PLAIN: Array<[string, string, string]> = [
   ['a quote above the tag line', L('> q', '</x>', '--', '</x>', '```x'), '\n```'],
   ['an ordered item after the dashes (the body is not plain: the new reading is not asked)', L('code', '</x>', '-- ', '===', '1. i', '   ```', ' `````~', ' ```', '==='), '\n`````'],
   ['a quote above and a quote below (the body is not plain)', L('```', '    indented', '   ````~', '> q', '</x>', '   --', '    indented', '> q', '```'), '\n````~`'],
+  // Victor's run at 1a32a28b: a body with a `|`, a tab or a line of only `=` is not asked (each lost an anchor the readers keep on main). The outputs are main's.
+  ['a `|` line (a table row)', L('<x>y', '|-|', '<y>', '  --', '</x>', '=', '<x>y', '````'), '\n````'],
+  ['a tab after the dashes', L(': d', '<y>', '--\t', '=', '<b>', '----', '   ~~~'), '\n~~~'],
+  ['a line of only =', L('-', '  --', '<b>', '--', '<y>', '===', '~~~'), '\n~~~'],
+  ['a table row and no = line', L('', '*e*', '|-|', '<y>', '  --', '</x>', '-- ', '<!-- c -->', '```'), '\n```'],
   ['a quote line in the body', L('p', '</x>', '--', '> q', '```x'), '\n```'],
 ];
 
 describe('#9942 a dash underline under a paragraph that holds a tag-only line', () => {
+  it('a <style> line the escape stage changed, a tab after the dashes: the output of main, all readers keep the anchor', () => {
+    const body = L('<style>', '<y>', '--\t', '--', '<x a="1">', '---', '   ~~~');
+    const out = L('&lt;style>', '<y>', '--\t', '--', '<x a="1">', '---', '   ~~~', '~~~');
+    expect(pass(body)).toBe(out);
+    expect(referencePass(body, () => undefined)).toBe(out);
+    for (const render of Object.values(readers)) expect(keepsAnchor(out, render)).toBe(true);
+  });
+
   describe('bodies that keep the anchor as written stay byte for byte', () => {
     for (const [name, body] of KEEP) {
       describe(name, () => {

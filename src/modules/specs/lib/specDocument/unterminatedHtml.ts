@@ -3882,10 +3882,11 @@ export function tryCloseFenceAtEnd(text: string, legacy = false): string | null 
   // keeps the anchor as written. Asked only here and only where both walks then find nothing hidden (the body stays byte for byte): where they still find
   // something hidden the pass goes on with main's reading, so no closer is chosen by it.
   // Only in a plain body: no raw-text tag (`script`, `style`, `pre`, `textarea`, start or end: the readers' own rules for those blocks are read by the walk's own branches),
-  // no quote, bullet, ordered or definition line and no lone carriage return (the walk's reading of a fence in a container is its own, and main's closers saved bodies it got wrong).
+  // no quote, bullet, ordered or definition line, no `|`, no tab, no line of only `=` (Victor's run found bodies lost with each) and no lone carriage return (the walk's reading of a fence in a container is its own, and main's closers saved bodies it got wrong).
   // The one place the legacy pass differs from main's (#9942): the caller prefers a legacy closer that differs from the new pass's, so a settled body has to be settled in both.
   if (/^ {0,3}--+ *\r?$/m.test(text) && /^ {0,3}<\/?[A-Za-z]/m.test(text) && !/<\/?(?:script|style|pre|textarea)[\s/>]/i.test(text) && !/^ {0,3}>/m.test(text) &&
-    !/^ {0,3}(?:(?:[*+]|\d{1,9}[.)])(?:[ \t]|$)|-[ \t]+\S)/m.test(text) && !/^ {0,3}\[[^\]]*\]:/m.test(text) && !/\r(?!\n)/.test(text)) {
+    !/^ {0,3}(?:(?:[*+]|\d{1,9}[.)])(?:[ \t]|$)|-[ \t]+\S)/m.test(text) && !/^ {0,3}\[[^\]]*\]:/m.test(text) && !/\r(?!\n)/.test(text) &&
+    !/[|\t]/.test(text) && !/^ {0,3}=+[ \t]*$/m.test(text)) {
     dashGateOn = true;
     dashGateUsed = false;
     let settled: boolean;
