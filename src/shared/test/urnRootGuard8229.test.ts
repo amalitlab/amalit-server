@@ -15,8 +15,8 @@ import { describe, expect, it } from 'vitest';
 
 const SRC = join(__dirname, '..', '..');
 const ROOT_FILE = 'shared/lib/urnScheme.ts';
-/** The former root, as text and as a pattern source (`us\.amalit\.ai`), in any case. */
-const FORMER_ROOT = /us(?:\\*\.|\[\.\])amalit(?:\\*\.|\[\.\])ai/i;
+/** The former root, as text and as a pattern source (`us\.amalit\.ai`), in any case, not glued to a longer name on its left (`bus.amalit.ai` is another host) (#9926). */
+const FORMER_ROOT = /(?<![a-z0-9-])us(?:\\*\.|\[\.\])amalit(?:\\*\.|\[\.\])ai/i;
 const MATCHING_METHODS = new Set(['startsWith', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'replace', 'replaceAll', 'split', 'match', 'matchAll', 'search']);
 
 const files = readdirSync(SRC, { recursive: true, encoding: 'utf8' })
@@ -68,6 +68,10 @@ describe('#8229, #9653 the former organization root is spelled only in urnScheme
     ["// us.amalit.ai in a comment\nconst d = 'Pass hrn:mem:us.amalit.ai:dev or a name';", 0],
     ["const other = 'us.amalit.airline-x';", 1],
     ["const fine = 'hadronmemory.com:dev';", 0],
+    ["const other = 'bus.amalit.ai';", 0],
+    ["const other = 'my-us.amalit.ai';", 0],
+    ["const r = 'hrn:org:us.amalit.ai';", 1],
+    ["const r = 'api.us.amalit.ai';", 1],
   ])('reads %s as %i hit(s)', (source, count) => {
     expect(formerRootsInCode('x.ts', source as string)).toHaveLength(count as number);
   });

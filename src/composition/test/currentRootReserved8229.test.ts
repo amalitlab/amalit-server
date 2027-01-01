@@ -7,6 +7,7 @@
  * organizations by a direct write (`prisma/seed.ts`), and the bootstrap creates no organization
  * (`src/modules/auth/admin/mint-bootstrap-token.ts`), so neither passes these doors. The seed's route is pinned below.
  */
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -18,6 +19,24 @@ import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 const NEW = 'hadronmemory.com';
 const FORMER = 'us.amalit.ai';
 const TAKEN = /is already taken/i;
+
+/**
+ * The two statements of the #692 principal backfill that handle organizations, read from `prisma/post-push.sql` (#9926): a copy here
+ * could drift from the file the schema sync runs. Each runs from its head to its `;`.
+ */
+function orgBackfillStatements(): string[] {
+  const sql = readFileSync(new URL('../../../prisma/post-push.sql', import.meta.url), 'utf8');
+  const statementAround = (marker: string, head: string): string => {
+    const at = sql.indexOf(marker);
+    if (at === -1 || sql.indexOf(marker, at + 1) !== -1) throw new Error(`post-push.sql must hold ${JSON.stringify(marker)} exactly once`);
+    const start = sql.lastIndexOf(head, at);
+    return sql.slice(start, sql.indexOf(';', at));
+  };
+  return [
+    statementAround("lower(urn), 'org'", 'INSERT INTO principals'),
+    statementAround('UPDATE organizations o SET principal_id = p.id', 'UPDATE organizations'),
+  ];
+}
 let owner: { id: string };
 const ctx = (): Context => ({ db, userId: owner.id, roles: ['READER'] }) as Context;
 
@@ -55,16 +74,10 @@ describe('#8274 F1, #9653: the root and its former root are not mintable by an o
 
   // The change manager's condition on #9653 (team chat #220929): the refusal stays only if a fresh stack can still create
   // the organization. The seed writes an organization directly (`prisma/seed.ts`), and the schema sync's principal
-  // backfill (`prisma/post-push.sql`, the #692 block, run here as written) records its name; neither passes the mint.
+  // backfill (`prisma/post-push.sql`, the #692 block, read from that file and run here) records its name; neither passes the mint.
   it('the seed route still creates the organization, and the schema sync backfills its principal', async () => {
     const org = await db.organization.create({ data: { id: generateId(), name: 'Amalit', urn: NEW } });
-    await db.$executeRaw`INSERT INTO principals (id, name, kind, status, released_at, created_at, updated_at)
-      SELECT md5(random()::text || clock_timestamp()::text), lower(urn), 'org',
-             CASE WHEN deleted_at IS NULL THEN 'active' ELSE 'released' END,
-             deleted_at, (now() AT TIME ZONE 'utc'), (now() AT TIME ZONE 'utc')
-      FROM organizations o WHERE principal_id IS NULL ON CONFLICT (name) DO NOTHING`;
-    await db.$executeRaw`UPDATE organizations o SET principal_id = p.id
-      FROM principals p WHERE p.kind = 'org' AND p.name = lower(o.urn) AND o.principal_id IS NULL`;
+    for (const statement of orgBackfillStatements()) await db.$executeRawUnsafe(statement);
     const { principalId } = await db.organization.findUniqueOrThrow({ where: { id: org.id }, select: { principalId: true } });
     expect(await db.principal.findUniqueOrThrow({ where: { id: principalId! }, select: { name: true, status: true } }))
       .toEqual({ name: NEW, status: 'active' });
