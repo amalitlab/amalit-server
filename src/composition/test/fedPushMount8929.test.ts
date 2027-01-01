@@ -16,7 +16,7 @@ const server_ts = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 
 describe('fed\'s manifest and the composition', () => {
   it('server.ts mounts every route fed names, and only after the request frame', () => {
     const names = Object.keys(moduleManifests.fed.routes ?? {});
-    expect(names).toEqual(['push']);
+    expect(names).toEqual(['push', 'link']);
     for (const name of names) expect(server_ts, name).toMatch(new RegExp(`moduleManifests\\.fed\\.routes\\.${name}\\(app\\)`));
     expect(server_ts.indexOf('mountRequestFrame(app')).toBeLessThan(server_ts.indexOf('moduleManifests.fed.routes.push(app)'));
   });

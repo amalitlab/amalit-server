@@ -7605,8 +7605,9 @@ const restTypeDefs = `#graphql
 
   type Query {
     """
-    amalit-server#9637: the records of End access (endUserAccess), newest first, at most first (default 50, at most
-    200) after skip. userRef narrows them to one account (a deleted account by its id). Platform administrators
+    amalit-server#9637: the records of End access (endUserAccess) and, since #9738, of suspensions on this server and
+    their lifts (suspendUserHere, liftUserSuspensionHere), newest first, at most first (default 50, at most 200) after
+    skip; act says which. userRef narrows them to one account (a deleted account by its id). Platform administrators
     only, as a person, by their sign-in or their API key (reading needs no fresh sign-in); a worker session, a run,
     an App or an impersonated session is FORBIDDEN, and so is anyone else. A record never holds a key or a token:
     only who, whose account, the reason, when, and how many of each kind ended.
@@ -9396,8 +9397,10 @@ const restTypeDefs = `#graphql
     channels(filter: ChannelFilter, orgRef: ID, limit: Int, offset: Int): ChannelsPage!
 
     """
-    #8888 (#6382 C4): your own member row in a Channel, or null when you are not a member. A Worker session answers
-    with its Worker's row. A Channel you cannot read answers as a missing one.
+    #8888 (#6382 C4): your own member row in a Channel. Null only for a Channel you can read and are not a member of.
+    A Channel that does not exist and one you cannot read both fail with CHANNEL_NOT_FOUND, identically, so the answer
+    never tells which it was. A readable Channel whose encrypted host memory is closed fails with SESSION_EXPIRED.
+    A Worker session answers with its Worker's row.
     """
     myChannelMembership(channelRef: ID!): ChannelMember
 
@@ -10382,6 +10385,17 @@ const restTypeDefs = `#graphql
     organizationAppKeysToCheck: [OrganizationAppKeyToCheck!]!
   }
 
+  """amalit-server#9738: the answer of suspendUserHere and liftUserSuspensionHere."""
+  type UserSuspensionResult {
+    "The id of the record written (userAccessEndRecords)."
+    recordId: ID!
+    userId: ID!
+    "When the suspension began; null after a lift."
+    suspendedAt: DateTime
+    "False when the account already was as asked: nothing changed, and the call is recorded."
+    changed: Boolean!
+  }
+
   """
   amalit-server#9839: where the notice to the person of an End access stands. PENDING: not sent yet (it is retried); SENT; FAILED:
   given up, or settled without sending; UNAVAILABLE: the person had no address. A record with no notice row reads UNAVAILABLE.
@@ -10393,12 +10407,14 @@ const restTypeDefs = `#graphql
     UNAVAILABLE
   }
 
-  """amalit-server#9637: the never-changed record of one End access. Never a key or a token."""
+  """amalit-server#9637: the never-changed record of one End access (since #9738, also of a suspension or a lift). Never a key or a token."""
   type UserAccessEndRecord {
     id: ID!
-    "The platform administrator who ended the access."
+    "amalit-server#9738: the act: end-access, suspend or lift. A suspension or a lift ends nothing: its counts are 0."
+    act: String!
+    "The platform administrator who acted."
     actorUserId: ID!
-    "Whose access was ended."
+    "Whose account it was."
     userId: ID!
     reason: String!
     accessEpoch: Int!
@@ -12688,9 +12704,10 @@ const restTypeDefs = `#graphql
 
     #7051: an organization App's key is admitted exactly as on sendChatMessage: shared chats of its own
     App only, for a person it may act for, CHAT_NOT_FOUND for any other chat. The assistant message carries data.sentByApp
-    { appId, forUserId }. In a turn taken with the key, values about a person (user., task.user., channel.user.) are
-    not saved and are listed KEY_TURN_PERSONAL (amalit-server#6332, until the key turn's own rule is built); app.,
-    task. and channel. values are saved as in a person's turn. The key still cannot create, edit or delete a node in the App's
+    { appId, forUserId }. A turn taken with the key is the turn of the person it was admitted for (amalit-server#6332):
+    a value about that person is saved for them, a value that is not shared is saved for
+    nobody else (NOT_OWN_WORDS), and the turn's prompt reads what that person's own turn reads. The mark is the one this turn
+    was admitted with, never one read from a stored message. The key still cannot create, edit or delete a node in the App's
     shared space.
 """
     processChatResponse(chatId: String!, toolResponse: JSON!): ChatResponseResult!
@@ -14233,6 +14250,32 @@ const restTypeDefs = `#graphql
     endUserAccess(userRef: ID!, reason: String!): UserAccessEndResult!
 
     """
+    amalit-server#9738 (Suspend on this server): a platform administrator suspends an account here until a lift. While
+    it holds, everything the person does on this server is refused with ACCOUNT_SUSPENDED: their sign-in tokens and
+    pages, API keys (an OAuth client's too), worker session credentials, the keys of Apps they own, impersonating
+    someone else, and every new sign-in. It holds on a server with no registry too. Nothing is ended or revoked, and
+    passkeys and linked sign-ins stay: after the lift the same credentials work again. A suspension by the registry is
+    separate: lifting one does not lift the other. Not stopped: the person's scheduled runs and webhooks still start,
+    and a run's reads go on, but a write a run makes as the person is refused (ACCOUNT_SUSPENDED). A server
+    version from before this change does not read the mark, so during a deploy or after a rollback it lets the
+    person in.
+
+    The caller is judged as for endUserAccess (a person on a fresh portal sign-in, then a platform administrator;
+    FORBIDDEN the same whether or not the account exists), and reason is trimmed and 1 to 500 characters. The last
+    live administrator of this server cannot be suspended (LAST_PLATFORM_ADMIN). The change, the record
+    (userAccessEndRecords, act suspend) and a notice to the person (without the reason) commit together or not at
+    all. Suspending a suspended account changes nothing and is recorded, with no notice (noticeStatus UNAVAILABLE).
+    """
+    suspendUserHere(userRef: ID!, reason: String!): UserSuspensionResult!
+
+    """
+    amalit-server#9738: lifts a suspension made by suspendUserHere. The same caller, reason and record (act lift) as
+    suspendUserHere, and a notice to the person. A suspension by the registry is not lifted. Lifting an account that
+    is not suspended here changes nothing and is recorded, with no notice.
+    """
+    liftUserSuspensionHere(userRef: ID!, reason: String!): UserSuspensionResult!
+
+    """
     #2298: hide (or unhide) one of the caller's own REVOKED API keys in the default
     myUserApiKeys list. Hiding an active key is refused with BAD_USER_INPUT,
     reason KEY_ACTIVE, and changes nothing. Idempotent: the first hiddenAt is kept.
@@ -14474,8 +14517,8 @@ const restTypeDefs = `#graphql
     NO_PERSON
     "The chat has no App or no channel to save for."
     NO_PLACE
-    "About a person, in a turn an App key takes: not saved until that is built."
-    KEY_TURN_PERSONAL
+    "No longer given: a turn an App key takes saves for the person it was admitted for (amalit-server#6332)."
+    KEY_TURN_PERSONAL @deprecated(reason: "No longer given (amalit-server#6332): a key turn saves the admitted person's own values.")
     "The chat's memory is encrypted and its key is not open."
     MEMORY_LOCKED
     "The store could not keep it: a stored log that fails its shape check, or the database refused the row. The turn went on."

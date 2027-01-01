@@ -192,6 +192,9 @@ describe('#9673 F12: an MCP tool that reaches a charged field, by any spelling, 
     expect(seen('const M = Mutations; await M.createAppKey(_, a, ctx);')).toEqual([]);
     expect(seen('const M = allMutationsDone; await M.createAppKey(_, a, ctx);')).toEqual([]);
     expect(seen('const M = mutations; await M.createAppKey(_, a, ctx);')).toEqual([]);
+    // The pattern is case-sensitive: a lower-case word after a letter, or a shouted one, is no module's map either (a case-insensitive pattern would pass these).
+    expect(seen('const M = nodemutations; await M.createAppKey(_, a, ctx);')).toEqual([]);
+    expect(seen('const M = nodeMUTATIONS; await M.createAppKey(_, a, ctx);')).toEqual([]);
     expect(seen('await nodeMutationsList.createAppKey(_, a, ctx);')).toEqual([]);
   });
 

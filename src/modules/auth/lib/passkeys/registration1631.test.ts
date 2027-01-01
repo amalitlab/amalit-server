@@ -152,6 +152,11 @@ describe('first passkey: binding at the options step', () => {
     await db.user.update({ where: { id: ana }, data: { deletedAt: new Date() } });
     expect(await bindFirst(await ceremony())).toBeNull();
   });
+  it('amalit-server#9738: refuses a person suspended on this server', async () => {
+    await freshSignIn();
+    await db.user.update({ where: { id: ana }, data: { localSuspendedAt: new Date() } });
+    expect(await bindFirst(await ceremony())).toBeNull();
+  });
 });
 
 describe('later passkey: binding with a vouch', () => {

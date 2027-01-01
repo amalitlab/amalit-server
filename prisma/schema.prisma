@@ -457,6 +457,10 @@ model User {
   /// A sign-in token carries the number its account had when it was signed (claim `ae`; none counts as 0) and is refused
   /// once the account's number is higher. Read from the user row each place that accepts a sign-in token already reads.
   accessEpoch         Int       @default(0) @map("access_epoch")
+  /// amalit-server#9738 (Suspend on this server): set while a platform administrator of this server holds the account
+  /// suspended, cleared by their lift. A mark of its own: the registry's (`registrySuspendedAt`) neither sets nor lifts it,
+  /// and it holds on an island and under the policy `ignore` too. Judged with the registry's by `isSuspendedHere`.
+  localSuspendedAt    DateTime? @map("local_suspended_at")
 
   registryRefusedLinks          RegistryRefusedLink[]
   registryLinkTargets           RegistryLinkTarget[]
@@ -4567,6 +4571,12 @@ model AppKey {
   createdBy  String?   @map("created_by")
   lastUsedAt DateTime? @map("last_used_at")
   revokedAt  DateTime? @map("revoked_at")
+  /// amalit-server#9906 (hrn:node:hadronmemory.com:specs:cor:dmo:060:20): a key that reads its owner's PRIVATE memory and writes nothing, apart from the App's
+  /// ordinary keys. Fixed when the key is made and never changed (nothing in `src` writes it; a test pins that). The key is shown
+  /// as `hdr_appr_<...>`, a prefix an older server does not recognise, so after a rollback below this column it is refused
+  /// instead of served as an ordinary key that can write. It reads only while its creator is still the App's owner and the owner
+  /// is the App's only member, judged on every request (`personalAppKeyRead.ts`).
+  readsPrivateMemory Boolean @default(false) @map("reads_private_memory")
 
   app      App              @relation(fields: [appId], references: [id], onDelete: Cascade)
   scopes   AppKeyScope[]
@@ -11069,6 +11079,9 @@ model UserDeletionAudit {
 /// Rule: proposed as hrn:node:hadronmemory.com:specs:cor:aut:020:05 (not yet confirmed). Background: amalit-server#9637.
 model UserAccessEndAudit {
   id                     String   @id @map("id")
+  /// amalit-server#9738: which act this records: `end-access` (End access), `suspend` or `lift` (Suspend on this server and
+  /// its lift). A suspension or lift ends nothing, so its counts are 0 and its access number is the account's, unchanged.
+  act                    String   @default("end-access")
   actorUserId            String   @map("actor_user_id")
   targetUserId           String   @map("target_user_id")
   reason                 String
@@ -11098,6 +11111,8 @@ model UserAccessEndAudit {
   createdAt              DateTime @default(now()) @map("created_at")
 
   notice UserAccessEndNotice?
+  /// amalit-server#9738: the notice of a suspension or a lift (act `suspend` or `lift`), kept apart from End access's.
+  suspensionNotice UserSuspensionNotice?
 
   @@index([targetUserId, createdAt])
   @@index([createdAt])
@@ -11121,6 +11136,26 @@ model UserAccessEndNotice {
 
   @@index([status])
   @@map("user_access_end_notices")
+}
+
+/// amalit-server#9738 (Suspend on this server): the notice to the person of a suspension or a lift, one per record of act
+/// `suspend` or `lift` that changed something; never the reason. Its own table, not `user_access_end_notices`: a server
+/// image from before #9738 sends every notice it finds there with End access's text, and must never see one of these
+/// (BLIND F1). The same job (`processUserAccessEndNotices`) sends both, choosing the text by the record's act.
+model UserSuspensionNotice {
+  auditId             String                   @id @map("audit_id")
+  status              UserDeletionNoticeStatus @default(PENDING)
+  recipientCiphertext String?                  @map("recipient_ciphertext")
+  attempts            Int                      @default(0)
+  leaseUntil          DateTime?                @map("lease_until")
+  claimToken          String?                  @map("claim_token")
+  createdAt           DateTime                 @default(now()) @map("created_at")
+  updatedAt           DateTime                 @updatedAt @map("updated_at")
+
+  audit UserAccessEndAudit @relation(fields: [auditId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@map("user_suspension_notices")
 }
 
 /// Delivery state of the notice sent after an administrator erased a user's account: PENDING until sent, then
