@@ -104,6 +104,21 @@ describe('#9739 part 3: a worker\'s new holder does not read what it asked priva
     for (const who of Object.values(got)) expect(who).toEqual({ question: true, questionByCode: true, verifyQuestion: true });
   });
 
+  it('the worker itself, in a session under the holder it asked for, reads it before the handover', async () => {
+    const q = await asked();
+    for (const op of ['question', 'questionByCode', 'verifyQuestion']) expect(await asWorker(holger.id, (c) => OPS[op]!(c, q)), op).toBe(true);
+  });
+
+  it('an account merged after the ask: the holder\'s merged-into account, and the worker under it, read the question (the comparison goes through identitiesOf)', async () => {
+    const q = await asked();
+    await db.userMerge.create({ data: { sourceUserId: holger.id, targetUserId: mia.id, mergedBy: mia.id } });
+    await giveWorkerTo(mia.id);
+    for (const op of ['question', 'questionByCode', 'verifyQuestion']) {
+      expect(await OPS[op]!(as(mia.id), q), `${op} as the merged-into account`).toBe(true);
+      expect(await asWorker(mia.id, (c) => OPS[op]!(c, q)), `${op} as the worker under it`).toBe(true);
+    }
+  });
+
   for (const op of Object.keys(OPS)) {
     it(`${op}: after the handover the new holder and the worker under the new holder get the missing-question answer; the previous holder and the member still reach it`, async () => {
       const q = await asked();
