@@ -111,6 +111,13 @@ describe('#9906 each condition is judged on every request (Riana F1)', () => {
     await change(k);
     expect(await sees(k.ctx)).toBe(false);
   });
+  it('the row decides, not the context: an ordinary key whose context claims the flavour reads nothing, and a flavoured key whose context does not say so costs the ordinary key nothing', async () => {
+    const ordinary = await makeKey({ prefix: APP_KEY_PREFIX, readsPrivateMemory: false });
+    expect(await sees({ ...ordinary.ctx, readOnlyKey: true })).toBe(false);
+    const k = await makeKey();
+    const { readOnlyKey: _dropped, ...withoutFlag } = k.ctx;
+    expect(await sees(withoutFlag), 'the flag of the context only skips the read: without it nothing is read').toBe(false);
+  });
   it('a key with no creator, or made by someone who is not the owner, reads nothing (created_by NULL is not the owner)', async () => {
     const stranger = await db.user.create({ data: { handle: 'maker9906' } });
     for (const createdBy of [null, stranger.id]) expect(await sees((await makeKey({ createdBy })).ctx), String(createdBy)).toBe(false);

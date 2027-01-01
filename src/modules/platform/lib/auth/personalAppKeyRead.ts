@@ -34,6 +34,10 @@ export async function personalAppKeyReadIds(db: DbClient, auth: AuthContext, onl
  * key to one), made in this App or outside any App (the #6121 rule for personal memory); never another App's, never a share.
  */
 export async function privateAppKeyReadIds(db: DbClient, auth: AuthContext, onlyId?: OnlyMemoryIds): Promise<string[]> {
+  // The context may only SKIP the read, never grant: a key's flavour is fixed when it is made (nothing writes the column), so a context
+  // that does not say `readOnlyKey` is of an ordinary key and costs the ordinary key, the host poller's above all, no query. What the
+  // key reads is still judged from its row below (Riana F1), and the row must say the flavour.
+  if (auth.readOnlyKey !== true) return [];
   if (!auth.appId || !auth.appKeyId || !isPureAppKeyShape(auth) || isRunPrincipal(auth) || auth.requestSession?.refused || auth.requestSession?.sessionId) return [];
   const key = await db.appKey.findFirst({
     where: { id: auth.appKeyId, appId: auth.appId, revokedAt: null, readsPrivateMemory: true },
