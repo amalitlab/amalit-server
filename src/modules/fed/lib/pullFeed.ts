@@ -19,6 +19,8 @@ export const FEED_PAGE = 1000;
  *
  * With `signal` (amalit-server#10020: the pull after a suspend, under a time limit), aborting it ends the request on the wire, an answer
  * that still arrives is not applied, and no further page is asked for; a change already applied stays applied, and the rest is the next pull's or the push's.
+ * An `applyChanges` already running when the signal aborts is not stopped: it finishes the answer in hand, which is harmless, since each change
+ * is applied under the state-row lock and a change at or below the cursor writes nothing.
  */
 export async function pullFeed(db: PrismaClient, opts: { signal?: AbortSignal } = {}): Promise<void> {
   await ensureFeedCursor(db);

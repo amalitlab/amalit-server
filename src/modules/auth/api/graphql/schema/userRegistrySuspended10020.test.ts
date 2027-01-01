@@ -76,4 +76,20 @@ describe('#10020 (2) User.registrySuspended on a list reads the column once', ()
     expect(await Promise.all([userRegistrySuspended({ id: 'no-such-user' }, {}, ctx), userRegistrySuspended({ id: u.id }, {}, ctx)])).toEqual([false, true]);
     expect(reads).toHaveLength(1);
   });
+
+  it('a failed read fails every ask of its batch with that error: no user of the list reads as not suspended', async () => {
+    const admin = await db.user.create({ data: { email: 'adm10020f@example.test', handle: 'adm10020f', roles: ['ADMIN'] } });
+    const a = await db.user.create({ data: { email: 'f10020a@example.test', handle: 'f10020a', registrySuspendedAt: new Date() } });
+    const b = await db.user.create({ data: { email: 'f10020b@example.test', handle: 'f10020b' } });
+    const { ctx } = countingCtx(admin.id, ['ADMIN']);
+    const outage = new Error('the database is gone');
+    const failing = new Proxy(ctx.db, {
+      get: (target, prop, receiver) => (prop === 'user'
+        ? new Proxy(target.user, { get: (u, op, r) => (op === 'findMany' ? () => Promise.reject(outage) : Reflect.get(u, op, r)) })
+        : Reflect.get(target, prop, receiver)),
+    });
+    const onFailing = { ...ctx, db: failing } as AuthRequest;
+    const answers = await Promise.allSettled([userRegistrySuspended({ id: a.id }, {}, onFailing), userRegistrySuspended({ id: b.id }, {}, onFailing)]);
+    expect(answers).toEqual([{ status: 'rejected', reason: outage }, { status: 'rejected', reason: outage }]);
+  });
 });
