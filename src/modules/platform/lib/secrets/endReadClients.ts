@@ -5,7 +5,7 @@
  * ORDER: the server is stopped before the restore and starts only after a successful `--apply`). A restore brings back read clients that were revoked, or whose budget was spent,
  * after the backup was taken; this ends every one of them before the restored database serves reads again.
  *
- * Ops-script only (`scripts/db/end-secret-read-clients.ts`, run as the owner under a register grant; Bill's conditions,
+ * Ops-script only (`scripts/db/end-secret-read-clients.ts`, run as the owner under a grant; Bill's conditions,
  * team chat #121979): there is no GraphQL, CLI or MCP surface, as for the rotation tools (Victor under ruling 0265).
  *
  * - DRY RUN by default: counts the grants it would end and writes nothing. `apply` ends them.
@@ -65,7 +65,7 @@ export async function endLiveSecretReadClients(
     for (const { id } of rows) {
       const r = await endGrant(tx, id, { userId: opts.revokedBy, workerId: null, sessionId: null }, {
         kind: 'revoke',
-        authorize: () => undefined, // the authority is the owner credential and the register grant, not an App role
+        authorize: () => undefined, // the authority is the owner credential and the grant, not an App role
       });
       if (r.changed) ended++;
     }

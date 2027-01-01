@@ -1,7 +1,7 @@
 /**
  * GitHub issue snapshot for headless runs (#2485, epic #2435 slice C).
  *
- * Register row 2 (`hadron-dev-team-shared:coordination:authorizations`) lets
+ * The #2485 authorization (once row 2 of the retired authorization list) lets
  * the report run read GitHub issues "through the existing GitHub integration
  * the platform uses to sync memory with GitHub, read-only". The sync's own
  * credential (`getInstallationToken`) is org-wide and carries contents-write,

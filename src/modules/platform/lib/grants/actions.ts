@@ -271,7 +271,7 @@ export class ActionMeaningChangedError extends Error {
     super(`the deploy refuses to change a registered action's meaning: ${changes.map((c) => `${c.action} ${c.field}`).join(', ')}. `
       + 'A change of meaning is a new action with a new name, and the old one stays as it is (cor:acl:140:02). Nothing was written. '
       + 'If the code changed, ship the change under a new name. If the stored row was changed outside a deploy, the code is the source: '
-      + 'restoring the row to it is a recorded decision and a production write with its own register grant.');
+      + 'restoring the row to it is a recorded decision and a production write with its own grant.');
   }
 }
 

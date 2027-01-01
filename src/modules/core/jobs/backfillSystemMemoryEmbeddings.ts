@@ -16,7 +16,7 @@
  *  - IDEMPOTENT: a re-run stamps only what is still missing; a node with no abstract is never requeued forever.
  *  - PARTIAL RESULTS ARE SAID: `complete: false` means the budget ended the run before the walk did.
  *
- * It is NOT scheduled at boot. Running it against production needs the recorded grant (authorizations register); code
+ * It is NOT scheduled at boot. Running it against production needs the recorded grant; code
  * deploy and the production run are separate acts.
  *
  *   pnpm tsx scripts/jobs/backfillSystemMemoryEmbeddings.ts [--apply] [--node-limit N] [--memory-limit M] [--batch N] [--after memoryId:nodeId]

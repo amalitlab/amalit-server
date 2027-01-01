@@ -13,7 +13,7 @@
  * live (the grant guard's rule, `LIVE_ORG_MEMBERSHIP`): every owner under a deleted organization is listed. User-owned Apps are not listed
  * (the rule is about an organization's App).
  *
- * NO production run, not even this one, is granted by this file: it needs its own authorizations-register row
+ * NO production run, not even this one, is granted by this file: it needs its own grant
  * (CLAUDE.md, "Production database").
  *
  * Exit codes: 0 nothing found; 1 owners found, or failed; 2 usage.

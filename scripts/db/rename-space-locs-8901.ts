@@ -1,6 +1,6 @@
 /**
  * #8901: remove the white space from the stored node locs that hold it (QAHD = A; QAHF = A: no alias, the old addresses
- * stop resolving). Hand-run, by an operator, under a production register grant; nothing here grants a run.
+ * stop resolving). Hand-run, by an operator, under a production grant; nothing here grants a run.
  *
  *   DATABASE_URL=<url> pnpm tsx scripts/db/rename-space-locs-8901.ts [--out <mapping.json>]
  *       the dry run (the default): plans the rename, performs it inside one transaction and ROLLS IT BACK, prints the

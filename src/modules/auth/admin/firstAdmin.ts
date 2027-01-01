@@ -32,7 +32,7 @@
  *
  * **Who runs it.** The operator, on the host, with the owner credential: `MIGRATE_DATABASE_URL` when set (the
  * owner/serve split), else `DATABASE_URL` (single-role installs, local dev). This issue authorizes no production run; a
- * run on a production host needs its own register grant. The CLI wrapper is `scripts/admin-first-admin.ts`.
+ * run on a production host needs its own grant. The CLI wrapper is `scripts/admin-first-admin.ts`.
  */
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
 import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';

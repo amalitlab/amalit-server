@@ -14,7 +14,7 @@
  * transaction. Safe beside live installs (each pair is judged under the reconcile's locks) and safe to repeat: a second
  * apply changes nothing.
  *
- * NO production run, not even the dry run, is granted by this file: each needs its own register grant (AGENTS.md, "Production
+ * NO production run, not even the dry run, is granted by this file: each needs its own grant (AGENTS.md, "Production
  * database"). Output is counts, never an id, a name or a role.
  *
  * Scope: Apps not deleted, uninstalled ones included (their reinstall makes their pairs read installed again).

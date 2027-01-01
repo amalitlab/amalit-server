@@ -6,7 +6,7 @@
  *   pnpm tsx scripts/backfill-agent-skeleton-3833.ts --dry-run   # report only
  *   pnpm tsx scripts/backfill-agent-skeleton-3833.ts             # apply
  *
- * Runs against DATABASE_URL. Idempotent. Production runs need their own register grant.
+ * Runs against DATABASE_URL. Idempotent. Production runs need their own grant.
  */
 // The retrofit asks core's containerParents slot (hadron-server#6885), which the composition fills.
 import '../src/composition/hooks.js';

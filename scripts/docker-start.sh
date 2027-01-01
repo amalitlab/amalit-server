@@ -113,7 +113,7 @@ run_setup db.runtime_role.revoke_failed "$migration_url" pnpm tsx scripts/db/rev
 # That rollback holds only while the previous image tolerates the schema this boot already migrated (`migrate deploy` ran above and
 # is not undone), so a migration that the previous image cannot read is not a migration to ship in the same release as a meaning
 # change. If the CODE changed a meaning, ship it as a new action name. If the STORED ROW was changed outside a deploy (the code is the source), a
-# recorded decision restores it, as a production write with its own register grant; scripts/db/check-action-drift.ts names the
+# recorded decision restores it, as a production write with its own grant; scripts/db/check-action-drift.ts names the
 # rows and fields read-only first (it exits 0 when rows are only missing: a missing name is no drift, the deploy inserts it, and the
 # `db.actions_drift.missing` lines still name it; it exits 3 only for a changed meaning).
 actions_refused_file=$(mktemp "${TMPDIR:-/tmp}/hadron-actions-refused.XXXXXX")
@@ -129,7 +129,7 @@ if ! run_setup db.actions_upsert_failed "$migration_url" pnpm tsx scripts/db/ups
     [ -z "$refused_rest" ] || continue
     case $refused_action in ''|*[!A-Za-z0-9._-]*) continue ;; esac
     case $refused_field in source|parameters|tool|enforcement|issuerRule|summaryTemplate|maxUses|lifetimeSeconds) ;; *) continue ;; esac
-    echo "db.actions_upsert.refused action=$refused_action field=$refused_field: an action's meaning never changes under its name; a change of meaning is a new action with a new name. nothing was written: boot the previous image; a code change ships under a new name, a stored row changed outside a deploy is restored by a recorded decision (register grant)" >&2
+    echo "db.actions_upsert.refused action=$refused_action field=$refused_field: an action's meaning never changes under its name; a change of meaning is a new action with a new name. nothing was written: boot the previous image; a code change ships under a new name, a stored row changed outside a deploy is restored by a recorded decision (grant)" >&2
     actions_refused_printed=1
   done <"$actions_refused_file"
   if [ "$actions_refused_printed" = 0 ]; then

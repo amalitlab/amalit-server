@@ -6,7 +6,7 @@
  * requester asks again: the precedent is node signing's v3 migration (20261101130000, cor:dmo:130:03 S19).
  *
  * Not a migration: it runs only after the deploy that flips new requests to v2 has finished, since an older image still running
- * would go on creating v1 requests after a boot-time step (Xabat's order on #8365). Hand-run under its own register grant through
+ * would go on creating v1 requests after a boot-time step (Xabat's order on #8365). Hand-run under its own grant through
  * `scripts/db/end-pre-v2-grant-signing-requests-8365.ts`.
  *
  * The run refuses, writing nothing, when `flipDeployedAt` is after the database's now (#9282 BLIND P2-1: such a time would turn
