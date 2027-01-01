@@ -22,11 +22,11 @@ export interface JoinedFake {
   requests: string[];
 }
 
-/** A clean database and a server `eu` joined to a fresh fake. `feed` may rewrite the answer of `GET /v1/identities/changes`. */
-export async function joinFake(feed?: (real: Response, url: URL) => Promise<Response>): Promise<JoinedFake> {
+/** A clean database and a server `eu` joined to a fresh fake (with `canSuspend` when asked: amalit-server#8935). `feed` may rewrite the answer of `GET /v1/identities/changes`. */
+export async function joinFake(feed?: (real: Response, url: URL) => Promise<Response>, opts: { canSuspend?: boolean } = {}): Promise<JoinedFake> {
   await cleanDb(db);
   const fake = new FakeRegistry();
-  const { privateJwk, kid } = await fake.addServer({ id: 'eu' });
+  const { privateJwk, kid } = await fake.addServer({ id: 'eu', canSuspend: opts.canSuspend });
   vi.stubEnv('REGISTRY_URL', fake.url);
   vi.stubEnv('REGISTRY_SERVER_ID', 'eu');
   vi.stubEnv('REGISTRY_SERVER_KEYRING', JSON.stringify([{ ...privateJwk, kid }]));
