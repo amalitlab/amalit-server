@@ -4,10 +4,10 @@
 -- The migration refuses nothing and reads or writes no rows: this reads the catalog only (booleans and counts), to say which branch its
 -- DO block will take on this database. Every value is informational; none blocks the migration.
 
--- Statement 1: the server, the relation the unqualified table name resolves to, and whether the guard function is present yet
+-- Statement 1: the server, the relation public.user_merge_consents resolves to (qualified, as statement 2 is), and whether the guard function is present yet
 -- (false while 20261231060000_user_merge_consent_guard has not reached this database; the same deploy then brings it first).
 SELECT current_setting('server_version_num') AS server_version_num,
-       to_regclass('user_merge_consents')::text AS user_merge_consents_resolves_to,
+       to_regclass('public.user_merge_consents')::text AS user_merge_consents_resolves_to,
        to_regprocedure('public.hadron_user_merge_consent_guard()') IS NOT NULL AS guard_function_present;
 
 -- Statement 2: the guard trigger as it stands. guard_triggers is 0 or 1 (the name is unique per table). kept_as_is is 1 when every field

@@ -127,7 +127,10 @@ export async function renderQuestion(v: QuestionView, ctx: Context): Promise<str
     `Asked by ${actorLabel(askedBy)}${f('askedAt') ? ` at ${f('askedAt')}` : ''}`,
     `Assignee: ${assignee ? refLabel(assignee, 'user', f('effectiveAssigneeId') as string) : 'none'}`,
   ];
-  if (isPrivate) lines.push('Private: yes (asked of one member, in their personal memory; only they and the asker read it)');
+  // #9739 (c): always said, so the asker reads in the answer whether the question went to one member or to the whole team.
+  lines.push(isPrivate
+    ? 'Private: yes (asked of one member, in their personal memory; only they and the asker read it, and a worker\'s asker is whoever holds it now: a new holder reads it, the previous one no longer does)'
+    : 'Private: no');
   if (f('authorizes')) lines.push('Authorizes: yes (the answer authorizes an act)');
   if (f('neededBy')) lines.push(`Needed by: ${f('neededBy')}`);
   if (f('defaultAction')) lines.push(`If no answer in time: ${f('defaultAction')}`);
@@ -391,7 +394,7 @@ const SHAPE_HADRON_ASK_QUESTION = {
   // #4431 (Questions S7): the asking worker\'s own open task this question blocks; an answer then wakes that task\'s assignee.
   taskRef: z.string().optional().describe('The agent task this question blocks: its id or handle (e.g. AT3.405). Only a worker session, naming its own open task in the App of the log\'s memory; anything else is QUESTION_INVALID at /taskRef. An answer then wakes the task\'s current assignee (the nudge names the task and the question code, never the answer); taking an answer back wakes nobody.'),
   // #9642: a private ask to one member, in their personal memory in the App.
-  private: z.boolean().optional().describe('True to ask the one member named as assignee privately: give the App\'s shared log as logRef. The question goes into that member\'s personal memory; only they answer it, and only they and you read it (you read this question and its answer, nothing else there). No deciders. Refused for an App key, a run or an Agent session [question_private_asker_refused], and for a member whose personal memory is encrypted [question_log_encrypted].'),
+  private: z.boolean().optional().describe('True to ask the one member named as assignee privately: give the App\'s shared log as logRef. The question goes into that member\'s personal memory; only they answer it. Only that member and the asker read it. When a worker asks, the asker is that worker and whoever it works for: if the worker gets a new holder, the new holder can read it and the previous one no longer can. You read this question and its answer, nothing else there. No deciders. Refused for an App key, a run or an Agent session [question_private_asker_refused], and for a member whose personal memory is encrypted [question_log_encrypted].'),
 };
 
 const SHAPE_HADRON_GET_QUESTION = {

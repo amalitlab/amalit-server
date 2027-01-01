@@ -15,19 +15,16 @@ import { canReadMemory } from '../../../core/mcp/access-control.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
-import { type OwnerRef, ownedBy } from '../../../auth/lib/owner.js';
-import { splitNodeUrn, normalizeUrnForLookup, legacyMemoryUrnToCanonical } from '../../../../shared/lib/urn.js';
+import { type OwnerRef, isOwnedBy } from '../../../auth/lib/owner.js';
+import { memoryAtStoredAddress } from '../../../core/lib/entityRef/storedMemoryAddress.js';
+import { splitNodeUrn } from '../../../../shared/lib/urn.js';
 
 async function findFlowMemory(db: DbClient, memoryUrn: string, tenant: OwnerRef) {
-  const normalized = normalizeUrnForLookup(memoryUrn);
-  return db.memory.findFirst({
-    where: {
-      OR: [{ urn: normalized }, { urn: legacyMemoryUrnToCanonical(normalized) }],
-      ...ownedBy(tenant),
-      deletedAt: null,
-    },
-    select: { id: true, urn: true, isEncrypted: true },
-  });
+  // #9897: an address kept from before a rename still names its memory (the live address first, then the alias map); an alias gives no access, so
+  // the tenant's own-memory test runs on the memory the address leads to, and another owner's memory is not found, as for a live address.
+  const memory = await memoryAtStoredAddress(db, memoryUrn);
+  if (!memory || !isOwnedBy(memory, tenant)) return null;
+  return { id: memory.id, urn: memory.urn, isEncrypted: memory.isEncrypted };
 }
 
 /** Why a flow node cannot be loaded, in the order the lookup checks. */
