@@ -95,6 +95,19 @@ describe('#9523 a column-0 fence after a list item with an indented fence line',
       // the item above and the pass appends a closer to a body that keeps the anchor (#7716).
       '- a\n  ```\n- - -\n<x>\np\n  ~~~',
       '- a\n  ~~~\n- - -\n<x>\np\n  ```',
+      // #9900: the break above the tag, in every spelling the clause sees. Only a break that a list marker could be read for ("- - -", "* * *", and
+      // the longer or wider forms of them) is asked of the clause at all: a break with no space ("---", "***") or an underscore one ("___", "_ _ _") is
+      // neither a list marker nor plain text, so the guard before it is already false. Mutating the clause away turns the first five rows red; the last
+      // three hold under every mutant of the clause and are here as the neighbours that must stay as they were (the rules of those spellings are pinned
+      // in fenceAfterBreak7767.test.ts, where the break is read as the end of an item).
+      '- a\n  ```\n* * *\n<x>\np\n  ~~~',
+      '- a\n  ```\n- - - -\n<x>\np\n  ~~~',
+      '- a\n  ```\n-  -  -\n<x>\np\n  ~~~',
+      '- a\n  ~~~\n* * *\n<x>\np\n  ```',
+      '1. a\n   ```\n- - -\n<x>\np\n  ~~~',
+      '- a\n  ```\n---\n<x>\np\n  ~~~',
+      '- a\n  ```\n___\n<x>\np\n  ~~~',
+      '- a\n  ```\n_ _ _\n<x>\np\n  ~~~',
     ];
     for (const body of kept) {
       it(JSON.stringify(body), () => {
