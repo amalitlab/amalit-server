@@ -4544,6 +4544,305 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
   return open !== null && itemFence === null ? run : null;
 }
 
+// ---- #9975 BEGIN: the fences marked (F) and CommonMark (G) hold open at the end of a body, read line by line ----
+/**
+ * #9975 (cor:spc:030:02 (b), Victor's design on the issue, Xenophon's gate) — the fence each family holds open at the end of a body, read from the lines
+ * alone, for the bodies whose two families disagree through a list item: a fence in an item, or a lazy line. No reader runs at write time, and neither walk
+ * of the pass ({@link fenceHides}) is the judge here: the pass's own marked walk disagrees with the real readers on 9 to 23 percent of appended closers.
+ *
+ * `F` is the run marked holds open at the end, `G` the run CommonMark and markdown-it do. Each is `''` when the family holds nothing open and `null` when
+ * the walk cannot be sure ({@link hasNoAnswerLine} and the cases named in the two functions): the pass then does what it did before.
+ */
+
+/** The opener of a fence at the top level: up to three spaces, then a run of backticks with no backtick after it on the line, or a run of tildes. */
+const MODEL_FENCE_OPENER = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
+/** A thematic break of one character, with spaces between (`- - -`, `___`, `* * *`), up to three spaces in. */
+const MODEL_BREAK_LINE = /^ {0,3}(?:(?:- *){3,}|(?:_ *){3,}|(?:\* *){3,})$/;
+const MODEL_HEADING_LINE = /^ {0,3}#{1,6}(?= |$)/;
+/** A list marker line: the marker with up to three spaces before it, then nothing or a space and the content. Group 2 is the content after the one space. */
+const MODEL_MARKER_LINE = /^( {0,3}(?:[*+-]|\d{1,9}[.)]))(?: (.*))?$/;
+/** A marker that may interrupt a paragraph: a bullet, or `1.` / `1)`, with content after it. */
+const MODEL_MARKER_INTERRUPTS = /^ {0,3}(?:[*+-]|1[.)]) /;
+/** A setext underline: a run of `=` or of `-` on a line of its own. */
+const MODEL_UNDERLINE_LINE = /^ {0,3}(?:=+|-+) *$/;
+/**
+ * A line of an open tag (no attributes) with text after it (`<x>y`): no HTML block starts at it, in any reader, so it is a line of a paragraph. The names
+ * that do start a block (CommonMark's types 1 and 6, and `meta`, which marked adds) are left out. Group 1 is what follows the tag: the text must hold a
+ * non-blank character ({@link isTagWithTextLine}); it is matched by a pattern of its own so that a long line with a `<` at its end costs one pass, not one per split.
+ */
+const MODEL_TAG_LINE = new RegExp(`^ {0,3}<(?!(?:${BLOCK6}|meta|script|pre|style|textarea)\\b)[a-z][a-z0-9-]*>([^<>]*)$`, 'i');
+const isTagWithTextLine = (line: string): boolean => {
+  const m = MODEL_TAG_LINE.exec(line);
+  return m !== null && m[1]!.trim() !== '';
+};
+
+/**
+ * The lines of `body` as the models read them. A line end of CRLF is a line end, as it is to every reader, so a CRLF body is read as its LF twin (#9526's
+ * twin rule); a carriage return anywhere else (a bare one, or one the body ends on) stays in its line and gives no answer ({@link hasTabOrCr}).
+ */
+const modelLines = (body: string): string[] => body.split('\n').map((line, at, all) => (at < all.length - 1 && line.endsWith('\r') ? line.slice(0, -1) : line));
+
+const columnOfFirstNonBlank = (line: string): number => line.search(/\S/);
+
+/**
+ * A line neither model reads, anywhere in the body, also inside a fence: a tab (it may follow a closing run, which marked reads as text and CommonMark
+ * does not, and it changes the indent of a line) or a carriage return that {@link modelLines} left in the line (one that is no part of a CRLF line end).
+ */
+const hasTabOrCr = (line: string): boolean => /[\t\r]/.test(line);
+
+/**
+ * A line neither model reads outside a fence: a `|` (a table), a quote or a line that starts with `[` (a link reference), and a `<` anywhere but in
+ * {@link isTagWithTextLine} (an HTML block). The walk answers `null` for the body.
+ */
+function hasNoAnswerLine(line: string): boolean {
+  return hasTabOrCr(line) || line.includes('|') || /^ *[>[]/.test(line) || (line.includes('<') && !isTagWithTextLine(line));
+}
+
+/** A line that holds only a run of fence characters (backticks and tildes, in any mix) and spaces, up to three spaces in: that run, else null. */
+function closerRunOf(line: string): string | null {
+  const m = /^ {0,3}([`~]+) *$/.exec(line);
+  return m === null ? null : m[1]!;
+}
+
+/** Whether `line` closes the fence `run` opened at the top level, as marked reads it: the run itself, then any number of `~` and backticks, then spaces. */
+const closesMarkedFence = (line: string, run: string): boolean => closerRunOf(line)?.startsWith(run) === true;
+
+/** Whether `line` closes a fence of `run` as CommonMark does: a run of the same character, at least as long, then spaces (up to three spaces in). */
+function closesCommonmarkFence(line: string, run: string): boolean {
+  const closer = closerRunOf(line);
+  return closer !== null && closer.length >= run.length && closer.split(run[0]!).length === closer.length + 1;
+}
+
+type ShallowLineTests = { fence: RegExp; heading: RegExp; block: RegExp[]; thematicBreak: RegExp };
+const shallowLineTestsBySpaces: ShallowLineTests[] = [];
+/**
+ * The lines that end a marked list item by shape (rule 2 below), for an item whose content column is `column`: "shallow" is at most `min(3, column - 1)` spaces
+ * in. Only four widths exist (0 to 3), so each set of patterns is built once.
+ */
+function shallowLineTests(column: number): ShallowLineTests {
+  const spaces = Math.min(3, column - 1);
+  const built = shallowLineTestsBySpaces[spaces];
+  if (built !== undefined) return built;
+  const shallow = (rest: string): RegExp => new RegExp(`^ {0,${spaces}}${rest}`, 'i');
+  const thematicBreak = shallow('(?:(?:- *){3,}|(?:_ *){3,}|(?:\\* *){3,})$');
+  return (shallowLineTestsBySpaces[spaces] = {
+    fence: shallow('(?:```|~~~)'),
+    heading: shallow('#'),
+    block: [shallow('#'), shallow('(?:```|~~~)'), shallow('<(?:[a-z].*>|!--)'), shallow('(?:[*+-]|\\d{1,9}[.)])(?: .*)?$'), thematicBreak],
+    thematicBreak,
+  });
+}
+
+/** The item marked's walk is in (`column` 0: none): what {@link markedItemEndsAt} needs to judge the next line. */
+interface MarkedItem {
+  column: number;
+  /** The marker line holds nothing after the marker. */
+  emptyMarkerLine: boolean;
+  /** The next line is the one right after the marker line. */
+  firstLine: boolean;
+  /** The line before was blank (for the marker line: empty). */
+  blankAbove: boolean;
+  /** The line before, with the `column` characters of the item cut off (the marker line: what follows the marker). */
+  above: string;
+  tests: ShallowLineTests;
+}
+
+/**
+ * marked's list tokenizer decides where an item ends from the shape of its lines alone: it never asks whether a fence is open inside the item. So the
+ * walk below follows no fence of an item. It finds where the item ends, and only a fence opened at the top level can be `F`.
+ *
+ * `column` is the item's content column (`f` in Victor's table); a line is "shallow" when it is indented at most `min(3, column - 1)` spaces. The
+ * lines after the marker line end the item by these rules, checked in this order:
+ *  1. a blank line right after an empty marker line;
+ *  2. a shallow line that starts with a fence run, `#`, `<` and a letter ... `>`, `<!--`, `>`, a list marker, or is a thematic break: also while the
+ *     item's fence is open. A closing tag (`</x>`) is not in this rule;
+ *  3. a blank line, or a line indented to the content column or more: the item goes on;
+ *  4. any other line (a lazy line) ends the item when the line before it was blank, was indented four or more past the column, or was itself a fence
+ *     run, a heading or a thematic break. marked cuts `column` characters off the line before, also when that was a lazy line;
+ *  5. any other lazy line: the item goes on.
+ * The line that ends an item is read again at the top level.
+ */
+function markedItemEndsAt(line: string, item: MarkedItem): boolean {
+  const blank = line.trim() === '';
+  if (item.firstLine && item.emptyMarkerLine && blank) return true; // rule 1
+  if (item.tests.block.some((re) => re.test(line))) return true; // rule 2
+  if (blank || columnOfFirstNonBlank(line) >= item.column) return false; // rule 3
+  // Rules 4 and 5: a lazy line.
+  const above = item.above;
+  return item.blankAbove || columnOfFirstNonBlank(above) >= 4 || item.tests.fence.test(above) || item.tests.heading.test(above) || item.tests.thematicBreak.test(above);
+}
+
+/**
+ * `F`: the run marked holds open at the end of `body`, `''` when none, `null` for no answer. Besides the lines of {@link hasNoAnswerLine}, no answer for an
+ * underline under a paragraph of more than one line and for a thematic break right under a paragraph (marked and the lines here may read them differently).
+ */
+export function markedFenceOpenAtEnd(body: string): string | null {
+  let fence = ''; // the run of the top-level fence that is open
+  let paragraph = false;
+  let paragraphLines = 0;
+  const item: MarkedItem = { column: 0, emptyMarkerLine: false, firstLine: false, blankAbove: false, above: '', tests: shallowLineTests(1) };
+  for (const line of modelLines(body)) {
+    if (fence !== '') {
+      if (hasTabOrCr(line)) return null;
+      if (closesMarkedFence(line, fence)) fence = '';
+      continue;
+    }
+    if (hasNoAnswerLine(line)) return null;
+    const blank = line.trim() === '';
+    if (item.column > 0) {
+      if (!markedItemEndsAt(line, item)) {
+        item.firstLine = false;
+        item.blankAbove = blank;
+        item.above = line.slice(item.column);
+        continue;
+      }
+      item.column = 0;
+      paragraph = false;
+    }
+    if (blank) { paragraph = false; continue; }
+    const opener = MODEL_FENCE_OPENER.exec(line);
+    if (opener !== null) { fence = opener[1]!; paragraph = false; continue; }
+    if (columnOfFirstNonBlank(line) >= 4) { if (paragraph) paragraphLines += 1; continue; } // indented code, or a lazy line of the paragraph
+    if (MODEL_HEADING_LINE.test(line)) { paragraph = false; continue; }
+    if (paragraph && MODEL_UNDERLINE_LINE.test(line)) {
+      if (paragraphLines > 1) return null;
+      paragraph = false;
+      continue;
+    }
+    if (MODEL_BREAK_LINE.test(line)) {
+      if (paragraph) return null;
+      continue;
+    }
+    const marker = MODEL_MARKER_LINE.exec(line);
+    if (marker !== null && (!paragraph || MODEL_MARKER_INTERRUPTS.test(line))) {
+      // An item starts. Its content column is the marker and the spaces after it (one when five or more, or when the line holds nothing else).
+      const rest = line.slice(marker[1]!.length);
+      const spaces = columnOfFirstNonBlank(rest);
+      item.emptyMarkerLine = rest.trim() === '';
+      item.firstLine = true;
+      item.blankAbove = item.emptyMarkerLine;
+      item.above = rest;
+      item.column = marker[1]!.length + (item.emptyMarkerLine || spaces > 4 ? 1 : spaces);
+      item.tests = shallowLineTests(item.column);
+      paragraph = false;
+      continue;
+    }
+    paragraphLines = paragraph ? paragraphLines + 1 : 1;
+    paragraph = true;
+  }
+  return fence;
+}
+
+/**
+ * `G`: the run CommonMark and markdown-it hold open at the end of `body`, `''` when none, `null` for no answer. One level of items only (an item inside an
+ * item is no answer), and a lazy line only in a paragraph (`<x>y` is such a line). A fence in an item ends with the item, so it is no `G` at the end.
+ */
+export function commonmarkFenceOpenAtEnd(body: string): string | null {
+  let fence = '';
+  let fenceColumn = 0; // the content column of the item the fence is in, 0 for a top-level fence
+  let paragraph = false;
+  let column = 0; // the content column of the item the walk is in, 0 for none
+  let emptyMarkerLine = false;
+  for (const line of modelLines(body)) {
+    const blank = line.trim() === '';
+    // The part of the line that belongs to the item: the whole line of a blank line or one indented to the column; else the item has ended or the line is lazy.
+    const inItem = column > 0 && (blank || columnOfFirstNonBlank(line) >= column);
+    if (fence !== '') {
+      if (hasTabOrCr(line)) return null;
+      if (fenceColumn === 0 || (inItem && column === fenceColumn)) {
+        const content = blank ? '' : line.slice(fenceColumn === 0 ? 0 : column);
+        if (closesCommonmarkFence(content, fence)) fence = '';
+        continue;
+      }
+      // A line less indented than the item's fence ends the item, and the fence with it. The line is read again below.
+      fence = '';
+      fenceColumn = 0;
+      column = 0;
+      paragraph = false;
+    }
+    if (hasNoAnswerLine(line)) return null;
+    if (blank) {
+      paragraph = false;
+      if (emptyMarkerLine) { column = 0; emptyMarkerLine = false; } // a blank line right after an empty marker line ends the item
+      continue;
+    }
+    const content = inItem ? line.slice(column) : line;
+    const itemIndent = inItem ? column : 0;
+    const opener = MODEL_FENCE_OPENER.exec(content);
+    const marker = MODEL_MARKER_LINE.exec(content);
+    const isBreak = MODEL_BREAK_LINE.test(content);
+    const underlinesParagraph = paragraph && itemIndent === column && MODEL_UNDERLINE_LINE.test(content);
+    const startsBlock = opener !== null || MODEL_HEADING_LINE.test(content) || isBreak ||
+      (marker !== null && (!paragraph || itemIndent !== column || (marker[2] !== undefined && marker[2].trim() !== '' && MODEL_MARKER_INTERRUPTS.test(content))));
+    if (column > 0 && itemIndent === 0) {
+      // Not indented into the item: a lazy line of its paragraph, or the item ends here.
+      if (!startsBlock && paragraph) continue;
+      column = 0;
+      paragraph = false;
+    }
+    emptyMarkerLine = false;
+    if (columnOfFirstNonBlank(content) >= 4) continue; // indented code, or a lazy line
+    if (opener !== null) { fence = opener[1]!; fenceColumn = column; paragraph = false; continue; }
+    if (underlinesParagraph || MODEL_HEADING_LINE.test(content) || isBreak) { paragraph = false; continue; }
+    if (startsBlock && marker !== null) {
+      if (column > 0) return null; // an item inside an item
+      const rest = content.slice(marker[1]!.length);
+      const spaces = columnOfFirstNonBlank(rest);
+      if (spaces < 0) { column = marker[1]!.length + 1; emptyMarkerLine = true; paragraph = false; continue; }
+      column = marker[1]!.length + (spaces > 4 ? 1 : spaces);
+      if (spaces > 4) { paragraph = false; continue; } // the content is indented code
+      const first = content.slice(column); // the item's first line of content
+      if (MODEL_MARKER_LINE.test(first) || MODEL_BREAK_LINE.test(first) || MODEL_HEADING_LINE.test(first)) return null;
+      const firstOpener = MODEL_FENCE_OPENER.exec(first);
+      if (firstOpener !== null) { fence = firstOpener[1]!; fenceColumn = column; paragraph = false; } else paragraph = true;
+      continue;
+    }
+    paragraph = true;
+  }
+  return fenceColumn === 0 ? fence : '';
+}
+
+/**
+ * The lines that close both `F` and `G`, for a body both hold open (Victor's rule of #9679): the same character, the longer run (it closes the other too);
+ * different characters, `G` (closes CommonMark's), then `Fx` (marked reads it as a line of its fence, CommonMark as a fence of its own with an info string),
+ * then `F` (closes that one and marked's).
+ */
+export function closersForBoth(f: string, g: string): string[] {
+  if (f[0] === g[0]) return [f.length >= g.length ? f : g];
+  return [g, `${f}x`, f];
+}
+
+/** Appends the closers of {@link closersForBoth} to `text`, with the body's own line end, and closes a bare `<textarea` last as the passes before do. */
+const withCloserForBoth = (text: string, f: string, g: string): string => {
+  const eol = bodyLineEnding(text);
+  return closeBareTextareaAtEnd(`${text}${text.endsWith('\n') ? '' : eol}${closersForBoth(f, g).join(eol)}`);
+};
+
+/**
+ * #9975 — the closers for a body whose fence marked holds open (`F`) and whose fence CommonMark holds open (`G`) are both open, where the passes before
+ * left one of them open. `pre` is the body before the closers, `today` the output of the passes before.
+ *  - No answer from either model: `today`, as before.
+ *  - Nothing open in either: `pre`, the body as written (a closer the passes before wrote there closes nothing; only a bare `<textarea` is still closed).
+ *  - Both open: `today` if the models then find nothing open in it; else `pre` with the closers of {@link closersForBoth}. The pass only appends to the
+ *    author's lines, and its output is a body the models find nothing open in, so a second pass leaves it as it is.
+ *  - Only one open: `today`, as before, unless the closer `today` wrote opened a fence in the other family (`today` then holds both open): the closers of
+ *    {@link closersForBoth} go after it, as a second pass would write them (a second pass on the output must write nothing).
+ */
+function closeFencesBothFamiliesHold(pre: string, today: string): string {
+  const f = markedFenceOpenAtEnd(pre);
+  const g = commonmarkFenceOpenAtEnd(pre);
+  if (f === null || g === null) return today;
+  if (f === '' && g === '') return closeBareTextareaAtEnd(pre);
+  if (f !== '' && g !== '') {
+    if (markedFenceOpenAtEnd(today) === '' && commonmarkFenceOpenAtEnd(today) === '') return today;
+    return withCloserForBoth(pre, f, g);
+  }
+  const fToday = markedFenceOpenAtEnd(today);
+  const gToday = commonmarkFenceOpenAtEnd(today);
+  return fToday !== null && gToday !== null && fToday !== '' && gToday !== '' ? withCloserForBoth(today, fToday, gToday) : today;
+}
+// ---- #9975 END ----
+
 /**
  * #5523 — the part body as the document shows it: {@link escapeUnterminatedHtml}, then {@link escapeHashInterruptedListFence} (#6204, the one
  * fence a closer cannot serve, so it goes before the closer), then {@link closeFenceAtEnd}. The closing lines hold no `<`
@@ -4561,5 +4860,7 @@ export function neutraliseBodyEnd(text: string, onNoCloser?: () => void, meter?:
   // #9529: the body as the passes above left it, whose last fence marked holds open and the other readers do not. Read on their output, so that a
   // second pass finds the closer there and writes nothing (a body an earlier stage changed is read by the same rule).
   // #9682: the fence only CommonMark and markdown-it hold open, left open by the closers above: `Gx`, then `G`.
-  return closeBareTextareaAtEnd(closeCommonmarkOnlyFenceAtEnd(pre, closed, closeMarkedOnlyFenceAtEnd(closeMarkedHeldFenceAtEnd(closed))));
+  const today = closeBareTextareaAtEnd(closeCommonmarkOnlyFenceAtEnd(pre, closed, closeMarkedOnlyFenceAtEnd(closeMarkedHeldFenceAtEnd(closed))));
+  // #9975: where the line-by-line models of the two families answer, they judge the body: both open, a closer for each; nothing open, as written.
+  return closeFencesBothFamiliesHold(pre, today);
 }
