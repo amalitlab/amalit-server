@@ -72,3 +72,4 @@ ProviderSignInRecord.deleteMany {"where":{"provider":{"in":["apple","github","go
 ProviderLinkLeg.deleteMany {"where":{"userId":"<ANA>"}}
 PasskeyCeremony.deleteMany {"where":{"userId":"<ANA>"}}
 PasskeyRegistrationNotice.updateMany {"data":{"cancelTokenEnc":null,"claimToken":null,"failedAt":"<date>","leaseUntil":null},"where":{"failedAt":null,"sentAt":null,"userId":"<ANA>"}}
+UserAccessEndNotice.updateMany {"data":{"claimToken":null,"leaseUntil":null,"recipientCiphertext":null,"status":"FAILED"},"where":{"audit":{"targetUserId":"<ANA>"},"status":"PENDING"}}
