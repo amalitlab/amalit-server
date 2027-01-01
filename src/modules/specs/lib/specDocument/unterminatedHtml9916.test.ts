@@ -1,0 +1,126 @@
+/**
+ * #9916 (follow-up of #9873 / PR #9904, cor:spc:030:02 (b)), items 1, 2 and 5: needless closing fences left after #9904.
+ *
+ * Item 1, a bare `-` underline: every reader reads `p\n-\n</x>\n```x` so that the tag starts an HTML block holding the fence (CommonMark and markdown-it
+ * under a setext heading, marked under an empty list item), so the closer the pass wrote is needed by none. The walk now reads a bare `-` as the
+ * underline, under the same plain-text conditions as `--`, and also over a paragraph holding a line indented four or more (marked reads the `-` as
+ * an empty item there, not as text).
+ *
+ * Item 2, a paragraph holding a line indented four or more: marked ends that paragraph at a `-` line right after the indented line and reads what
+ * follows as a block of its own (a setext heading where a `=` or `-` underline comes, as in the #9810 F4 body), and it reads a line followed by a `-`
+ * underline as a heading of its own. The marked fence walk (`markedTopFenceOpenAtEnd`) took both for lines of the paragraph, and the body walk refused
+ * the `--` under a line that is not indented: both wrote a closer no reader needs. Where marked does read the paragraph on (a `--` right under the
+ * indented line with a tag line after it, `===`, a `--` followed by a tab), the closer is needed and still written.
+ *
+ * Item 5: the plain-text gate of the `--` underline reads through the pass's lookups, so the meter counts it.
+ *
+ * Judged in commonmark.js, markdown-it and marked, each body followed by the anchor and a heading; the reference pass writes the same.
+ */
+import * as commonmark from 'commonmark';
+import MarkdownIt from 'markdown-it';
+import { marked } from 'marked';
+import { parseHTML } from 'linkedom';
+import { describe, expect, it } from 'vitest';
+import type { LookupMeter } from './lookups.js';
+import { neutraliseBodyEnd } from './unterminatedHtml.js';
+import { neutraliseBodyEnd as referencePass } from '../../test/bodyEndReference.js';
+
+const parser = new commonmark.Parser();
+const html = new commonmark.HtmlRenderer();
+const md = new MarkdownIt({ html: true });
+const readers: Record<string, (source: string) => string> = {
+  commonmark: source => html.render(parser.parse(source)),
+  markdownIt: source => md.render(source),
+  marked: source => marked.parse(source, { async: false }),
+};
+function keepsAnchor(body: string, render: (source: string) => string): boolean {
+  const page = render(`${body}\n\n<a id="srv-a"></a>\n\n## Heading Z\nstate`);
+  const { document } = parseHTML(`<!doctype html><html><body>${page}</body></html>`);
+  const a = document.getElementById('srv-a');
+  return a !== null && a.tagName === 'A' && [...a.attributes].length === 1 &&
+    a.closest('textarea,script,style,title,xmp,iframe,noembed,noframes,noscript,template') === null &&
+    (document.body.textContent ?? '').includes('Heading Z');
+}
+const losers = (body: string) => Object.entries(readers).filter(([, render]) => !keepsAnchor(body, render)).map(([name]) => name);
+const quiet = () => {};
+
+describe('#9916 item 1: a bare `-` underline, no closer, as no reader needs one', () => {
+  it.each<[string, string]>([
+    ['over two lines', 'p\nc\n-\n</x>\n```x'],
+    ['over one line', 'p\n-\n</x>\n```x'],
+    ['an opening type 7 tag', 'p\nc\n-\n<y>\n```x'],
+    ['a tilde fence', 'p\nc\n-\n</x>\n~~~x'],
+    ['the tag indented two', 'p\nc\n-\n  </x>\n```x'],
+    ['over a paragraph with a line indented four', 'p\n    c\n-\n</x>\n```x'],
+    ['over a paragraph with a tab-indented line, an opening tag', 'p\n\tc\n-\n<y>\n```x'],
+  ])('unchanged: %s', (_name, body) => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(body);
+    expect(referencePass(body, quiet)).toBe(body);
+  });
+});
+
+describe('#9916 item 2: a paragraph holding an indented line, then a `-` line', () => {
+  it.each<[string, string]>([
+    ['the #9810 F4 body as garbled in the thread', 'p\n    c\n--\n</x>`xp\nc\n===\n</x>\n```x'],
+    ['`--`, a line, `===`: marked\'s heading starts at the `--`', 'p\n    c\n--\nq\n===\n</x>\n```x'],
+    ['`--`, two lines, `===`', 'p\n    c\n--\nq\nr\n===\n</x>\n```x'],
+    ['a line, then `--`: a heading of that line in marked', 'p\n    c\nq\n--\n</x>\n```x'],
+    ['the same with an opening tag', 'p\n    c\nq\n--\n<y>\n```x'],
+    ['the same with trailing spaces after the underline', 'p\n    c\nq\n--  \n</x>\n```x'],
+  ])('unchanged: %s', (_name, body) => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(body);
+    expect(referencePass(body, quiet)).toBe(body);
+  });
+
+  // Marked reads on, the fence opens, and the closer is needed: still written.
+  it.each<[string, string]>([
+    ['`--` right under the indented line, a closing tag (#9873)', 'p\n    c\n--\n</x>\n```x'],
+    ['`===` under the indented line (#9701)', 'p\n    c\n===\n</x>\n```x'],
+    ['a line, then `===`: marked takes `===` under such a paragraph for text', 'p\n    c\nq\n===\n</x>\n```x'],
+    ['`--` with a tab after it is no `-` line to marked', 'p\n    c\n--\t\nq\n===\n</x>\n```x'],
+  ])('still closed, as marked needs it: %s', (_name, body) => {
+    expect(losers(body)).toEqual(['marked']);
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out).toBe(`${body}\n\`\`\``);
+    expect(losers(out)).toEqual([]);
+    expect(referencePass(body, quiet)).toBe(out);
+  });
+
+  // STATED LIMITS: no reader needs these closers and they are still written. Two `-` lines make no plain text for the body walk (#9873's gate);
+  // a line indented four between the plain line and the `--` is the indented line again; a `-` with a trailing blank is an empty item to marked.
+  it.each<[string, string]>([
+    ['two `--` lines', 'p\n    c\n--\nq\n--\n</x>\n```x'],
+    ['an indented line right above the `--`', 'p\n    c\nq\n    r\n--\n</x>\n```x'],
+    ['a `-` with a trailing blank', 'p\nc\n- \n</x>\n```x'],
+  ])('KNOWN LIMIT, still closed: %s', (_name, body) => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(`${body}\n\`\`\``);
+    expect(referencePass(body, quiet)).toBe(`${body}\n\`\`\``);
+  });
+
+  it('a body no reader can keep stays as it was: a tag line taken as text above the `===`', () => {
+    const body = 'p\n    c\nq\n</x>\n===\n</x>\n```x';
+    expect(losers(body)).toEqual(['marked']);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(body);
+    expect(referencePass(body, quiet)).toBe(body);
+  });
+
+  it('a second pass changes nothing on the rows above', () => {
+    for (const body of ['p\nc\n-\n</x>\n```x', 'p\n    c\n-\n</x>\n```x', 'p\n    c\n--\n</x>`xp\nc\n===\n</x>\n```x', 'p\n    c\nq\n--\n</x>\n```x', 'p\n    c\n--\n</x>\n```x']) {
+      const once = neutraliseBodyEnd(body, quiet);
+      expect(neutraliseBodyEnd(once, quiet)).toBe(once);
+    }
+  });
+});
+
+describe('#9916 item 5: the underline gate reads through the metered lookups', () => {
+  // The gate scans the whole text once, where a `--` line is reached; a body without such a line never runs it. The difference in what the meter
+  // counts is at least one scan of the long tail (before #9916 the gate used unmetered string searches, and the two counts differed by nothing like it).
+  it('the meter counts the scans of the gate', () => {
+    const tail = `\n\n${'word '.repeat(4000)}`;
+    const reads = (body: string): number => { const meter: LookupMeter = { chars: 0 }; neutraliseBodyEnd(body, quiet, meter); return meter.chars; };
+    expect(reads(`p\n--\n</x>${tail}`) - reads(`p\nq\n</x>${tail}`)).toBeGreaterThanOrEqual(tail.length);
+  });
+});
