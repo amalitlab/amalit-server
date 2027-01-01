@@ -96,6 +96,7 @@ test-mock	src/modules/specs/test/integration/specAllocate1178.test.ts	1
 test-mock	src/modules/team/lib/contextReset/checkpoint3276.test.ts	3
 test-mock	src/modules/team/lib/tickers/tickRegisterReadability3048.test.ts	1
 test-mock	src/modules/team/mcp/tickerTools5899.test.ts	1
+test-mock	src/modules/team/test/integration/2087-error-diagnostics.test.ts	1
 test-mock	src/tools/gh/test/integration/archivePlan2054.test.ts	2
 test-mock	src/tools/gh/test/integration/resolvers.recovery2175.test.ts	1
 table-read-up	src/modules/auth/api/graphql/schema/authorizedTx.ts	3
@@ -436,7 +437,6 @@ test-composition	src/modules/core/mcp/systemMemoryWrite2206.test.ts	1
 test-composition	src/modules/core/test/diagnostics/nodeBatchRevisionPool2715.diag.test.ts	1
 test-composition	src/modules/core/test/graphql/node-role-filter-1322.test.ts	1
 test-composition	src/modules/core/test/integration/1146-branch-argument-injection.test.ts	1
-test-composition	src/modules/core/test/integration/2087-error-diagnostics.test.ts	1
 test-composition	src/modules/core/test/integration/2238-memory-subscriptions-live.test.ts	1
 test-composition	src/modules/core/test/integration/3009-encrypted-refusal-codes.test.ts	1
 test-composition	src/modules/core/test/integration/499-schema-discovery.test.ts	1
