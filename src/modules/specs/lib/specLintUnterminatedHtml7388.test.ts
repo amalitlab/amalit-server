@@ -52,9 +52,11 @@ const OPEN: [string, string][] = [
  * A body the pass has no closing lines for, so the document shows it as authored: marked closes the first fence on the tilde closer and holds the
  * last one in the item, CommonMark holds the first fence open (unterminatedHtml7708.test.ts pins it). It was the body of #7593 until that was fixed,
  * then the tab-closer KNOWN LIMIT of #7583 until #7708 closed it ({@link CLOSED_BY_7708}), then the fence of #9682's "only G" case until that closed it.
- * Now a body from a generated run (five fence-line shapes, the pass finds no closer and the three readers do not all keep the anchor): both open fences are #9683's "both open" case, and when that is closed this body goes too.
+ * Then a body from a generated run (five fence-line shapes, the pass finds no closer and the three readers do not all keep the anchor): both open fences, #9683's "both open" case.
+ * #9975 closed that one (its models read it); this body is one the models give no answer for, a tab after a closing run (marked reads it as text, CommonMark as a closer), so
+ * the pass still finds no closer: from the same generated run, the tab-closer shape of #7708 with two fences it cannot pair.
  */
-const NO_CLOSER = '- i\n```~\n```~\n   ~~~';
+const NO_CLOSER = '  ~~~\t\n- b\n~~~~\t\n  ```';
 /** #7708: a tab after the closer closes for CommonMark, not for marked; the document now closes both readers' fences, and the authored body is still open. */
 const CLOSED_BY_7708 = '```\ncode\n  ```\t\n</x>\n- a\n\n  ~~~';
 const CLOSED: [string, string][] = [
