@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { assetMutations } from './resolvers.mutation.asset.js';
+import type { Context } from './resolvers.helpers.js';
+import { headObject } from '../../../integrations/objectstore/index.js';
 import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 
 vi.mock('../../../integrations/objectstore/index.js', async (importOriginal) => ({
@@ -41,7 +43,7 @@ beforeEach(async () => {
 const ctxOf = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], apiKeyId: generateId(), workerCredential: null, ...extra });
 async function asset(uploadedBy: string | null, over: { memoryId?: string; deletedAt?: Date | null; isEncrypted?: boolean } = {}) {
   const id = generateId();
-  await db.asset.create({ data: { id, memoryId: over.memoryId ?? memoryId, filename: 'f.pdf', mimeType: 'application/pdf', sizeBytes: 10, storageKey: `k/${id}.pdf`, scanStatus: 'CLEAN', uploadedBy, deletedAt: over.deletedAt ?? null } });
+  await db.asset.create({ data: { id, memoryId: over.memoryId ?? memoryId, filename: 'f.pdf', mimeType: 'application/pdf', sizeBytes: 10, storageKey: over.isEncrypted ? `enc:v1:${id}` : `k/${id}.pdf`, scanStatus: 'CLEAN', uploadedBy, deletedAt: over.deletedAt ?? null } });
   return id;
 }
 const deletedAtOf = async (id: string) => (await db.asset.findUniqueOrThrow({ where: { id } })).deletedAt;
@@ -50,7 +52,7 @@ type Op = 'softDeleteAsset' | 'restoreAsset';
 describe.each<Op>(['softDeleteAsset', 'restoreAsset'])('#9946 %s on a memory with no organization', (op) => {
   const restoring = op === 'restoreAsset';
   const seed = (uploadedBy: string | null, over: { memoryId?: string } = {}) => asset(uploadedBy, { ...over, deletedAt: restoring ? new Date() : null });
-  const call = (ctx: Context, assetId: string) => resolvers.Mutation[op]({}, { assetId }, ctx);
+  const call = (ctx: Context, assetId: string) => assetMutations[op]({}, { assetId }, ctx);
   const done = async (id: string) => (restoring ? (await deletedAtOf(id)) === null : (await deletedAtOf(id)) instanceof Date);
 
   it('lets the memory owner act on an asset someone else uploaded', async () => {
@@ -87,20 +89,52 @@ describe.each<Op>(['softDeleteAsset', 'restoreAsset'])('#9946 %s on a memory wit
     expect(existing).toMatch(/^NOT_FOUND/);
     expect(await done(id)).toBe(false);
   });
-  it('does not widen what a worker run or an App key acting for the owner may do: it takes the owner\'s act only where the write gate admits it', async () => {
-    const app = await db.app.create({ data: { id: generateId(), ownerUserId: owner.id, urn: 'own9946:app', name: 'app' } });
-    const id = await seed(uploader.id);
-    const asRun = { db, ...runAuthContext({ id: generateId(), appId: app.id, userId: owner.id, organizationId: null }) } as Context;
-    const asKey = ctxOf(owner.id, { appId: app.id, appKeyId: generateId() });
-    for (const ctx of [asRun, asKey]) {
-      const { canWriteToMemory } = await import('../../../mcp/access-control.js');
-      const { projectAuthContext } = await import('../../../../auth/lib/auth/principalProjection.js');
-      const mayWrite = await canWriteToMemory(db, projectAuthContext(ctx), memoryId, { explicitRef: true } as never);
-      const outcome = await call(ctx, id).then(() => 'served', (e: { code?: string }) => e.code);
-      // Served exactly when the shared write gate admits the principal (as its person is the owner); never more.
-      expect(outcome === 'served').toBe(mayWrite);
-      if (!mayWrite) expect(await done(id)).toBe(false);
-    }
+  it('tells a caller with no access nothing about the asset\'s state either (a live asset on restore, a deleted one on delete)', async () => {
+    const otherState = await asset(uploader.id, { deletedAt: restoring ? null : new Date() });
+    const asked = async (assetId: string) => call(ctxOf(stranger.id), assetId).then(() => 'served', (e: { code?: string; message: string }) => `${e.code}: ${e.message}`);
+    expect(await asked(otherState)).toBe(await asked(generateId()));
+  });
+  it('judges the owner by ownerUserId, not userId: the owner of a plain user-owned knowledge memory (userId NULL) acts', async () => {
+    const plain = (await db.memory.create({ data: { id: generateId(), ownerUserId: owner.id, class: 'knowledge', urn: 'own9946:plain', name: 'plain', acceptsUploads: true } })).id;
+    expect((await db.memory.findUniqueOrThrow({ where: { id: plain } })).userId).toBeNull();
+    const id = await seed(uploader.id, { memoryId: plain });
+    await call(ctxOf(owner.id), id);
+    expect(await done(id)).toBe(true);
+  });
+  it('lets the owner of a private user-owned memory act (Xabat\'s ruling on #9946: ownerUserId, whatever the class)', async () => {
+    const priv = (await db.memory.create({ data: { id: generateId(), ownerUserId: owner.id, userId: owner.id, class: 'private', urn: 'own9946:priv', name: 'priv', acceptsUploads: true } })).id;
+    const id = await seed(null, { memoryId: priv });
+    await call(ctxOf(owner.id), id);
+    expect(await done(id)).toBe(true);
+  });
+  // #9946 condition 3: `caller.userId` is the person a principal acts for (a run's user, an App key's user). Such a principal gets the
+  // owner's act exactly where the shared write gate already admits it as that person, and nothing more.
+  describe('principals acting for a person', () => {
+    let appId: string;
+    beforeEach(async () => { appId = (await db.app.create({ data: { id: generateId(), ownerUserId: owner.id, urn: 'own9946:app', name: 'app' } })).id; });
+    const asRun = (userId: string) => ({ db, ...runAuthContext({ id: generateId(), appId, userId, organizationId: null }) }) as Context;
+    const asKey = (userId: string) => ctxOf(userId, { appId, appKeyId: generateId() });
+    it.each([['a worker run', asRun], ['an App key', asKey]] as const)('%s acting for the owner acts as the owner does (the gate admits it as that person)', async (_n, principal) => {
+      const id = await seed(uploader.id);
+      await call(principal(owner.id), id);
+      expect(await done(id)).toBe(true);
+    });
+    it.each([['a worker run', asRun], ['an App key', asKey]] as const)('%s acting for a writer who is neither uploader nor owner is refused', async (_n, principal) => {
+      const id = await seed(uploader.id);
+      await expect(call(principal(writer.id), id)).rejects.toMatchObject({ code: expect.stringMatching(/^(PERMISSION_DENIED|NOT_FOUND)$/) });
+      expect(await done(id)).toBe(false);
+    });
+    it.each([['a worker run', asRun], ['an App key', asKey]] as const)('%s acting for a stranger is refused', async (_n, principal) => {
+      const id = await seed(uploader.id);
+      await expect(call(principal(stranger.id), id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      expect(await done(id)).toBe(false);
+    });
+    it('an impersonation of the owner gains nothing: the write gate refuses it, so the owner test is never reached', async () => {
+      const id = await seed(uploader.id);
+      const impersonated = ctxOf(owner.id, { impersonation: { sessionId: generateId(), actorUserId: stranger.id, orgId: generateId(), expiresAt: new Date(Date.now() + 60_000) } as never });
+      await expect(call(impersonated, id)).rejects.toMatchObject({ code: expect.stringMatching(/^(PERMISSION_DENIED|NOT_FOUND)$/) });
+      expect(await done(id)).toBe(false);
+    });
   });
   it('a second act on the same asset is refused as before', async () => {
     const id = await seed(uploader.id);
@@ -122,9 +156,22 @@ describe.each<Op>(['softDeleteAsset', 'restoreAsset'])('#9946 %s on a memory wit
 describe('#9946 restoreAsset on an encrypted user-owned memory', () => {
   it('keeps its encryption answer for the owner (no session key), after the authorization', async () => {
     await db.memory.update({ where: { id: memoryId }, data: { isEncrypted: true } });
+    const id = await asset(uploader.id, { deletedAt: new Date(), isEncrypted: true });
+    await expect(assetMutations.restoreAsset({}, { assetId: id }, ctxOf(owner.id))).rejects.toMatchObject({ code: 'MEMORY_ENCRYPTED_NO_KEY' });
+    await expect(assetMutations.restoreAsset({}, { assetId: id }, ctxOf(writer.id))).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    expect(await deletedAtOf(id)).toBeInstanceOf(Date);
+  });
+});
+
+describe('#9946 restoreAsset: the owner is judged again in the final transaction', () => {
+  it('refuses a caller who was the owner at the start when the memory\'s owner changes during the byte check', async () => {
     const id = await asset(uploader.id, { deletedAt: new Date() });
-    await expect(resolvers.Mutation.restoreAsset({}, { assetId: id }, ctxOf(owner.id))).rejects.toMatchObject({ code: 'MEMORY_ENCRYPTED_NO_KEY' });
-    await expect(resolvers.Mutation.restoreAsset({}, { assetId: id }, ctxOf(writer.id))).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    vi.mocked(headObject).mockImplementationOnce(async () => {
+      // The owner changes while the R2 HEAD runs; the caller keeps write access through `userId`, so only the owner test can refuse.
+      await db.memory.update({ where: { id: memoryId }, data: { ownerUserId: stranger.id } });
+      return { exists: true } as never;
+    });
+    await expect(assetMutations.restoreAsset({}, { assetId: id }, ctxOf(owner.id))).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
     expect(await deletedAtOf(id)).toBeInstanceOf(Date);
   });
 });
