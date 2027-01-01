@@ -11,6 +11,7 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
+import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -194,17 +195,151 @@ describe('#9739 (2) two first asks at once: one makes the member\'s memory, the 
   it('both wait on the member\'s user anchor before either makes the memory: one memory, two questions, no error', async () => {
     // Held on Rupali's user anchor, so both asks have passed every check before their transaction and found no memory: each
     // goes the first-ask way. Released, one makes the memory; the other sees it under the locks and asks into it.
-    let one!: Promise<string>;
-    let two!: Promise<string>;
-    await whileAnchorHeld({ kind: 'user', id: rupali.id }, async (pid) => {
-      one = codeOf(workerAsks(privately({ title: 'One' })));
-      two = codeOf(askAs(as(mia.id), privately({ title: 'Two' })));
-      await waitForLockWaitersBlockedBy(db, pid, 2);
-    });
-    expect([await one, await two]).toEqual(['NO_ERROR', 'NO_ERROR']);
+    // #9870 (BLIND delta F2): both asks are in `asks` before the wait, so a wait that fails still leaves both settled, never running
+    // on into the next test's database.
+    const asks: Array<Promise<string>> = [];
+    try {
+      await whileAnchorHeld({ kind: 'user', id: rupali.id }, async (pid) => {
+        asks.push(codeOf(workerAsks(privately({ title: 'One' }))), codeOf(askAs(as(mia.id), privately({ title: 'Two' }))));
+        await waitForLockWaitersBlockedBy(db, pid, 2);
+      });
+    } finally {
+      await Promise.allSettled(asks);
+    }
+    expect(await Promise.all(asks)).toEqual(['NO_ERROR', 'NO_ERROR']);
     expect(await db.memory.count({ where: { appId, userId: rupali.id, appMemberHolding: true } })).toBe(1);
     const holding = (await holdingOf(rupali.id))!;
     expect((await db.node.findMany({ where: { memoryId: holding.id, role: 'question' }, select: { name: true } })).map((n) => n.name.replace(/^Q[A-Z]+: /, '')).sort()).toEqual(['One', 'Two']);
+  });
+});
+
+describe('#9870 each re-check inside a private ask\'s transaction, alone (SECURITY F1, F2, LOCAL F1)', () => {
+  // The transaction judges the ask three times after its anchors: `requirePrivateAskRight` as the entry's authorize callback (A), the
+  // encryption and mirror check of `writePrivateAsk` (C) and the same right again in each write's door gate (B), after the log row's
+  // lock. Any change that is already there when A runs is also seen by B, so a pin that holds A alone needs a state that is bad
+  // when A runs and good again by the time B runs; a pin that holds B alone needs a state that goes bad after A and C. Both are
+  // made with two held locks: the asker's user anchor (the ask waits on it before A) and the log row (the ask waits on it after C,
+  // before B). A mutant that drops one re-check turns only its pin red; the PR lists them.
+
+  /** Run `during` while a transaction holds a row lock taken by `lock`, and give it that transaction's backend pid. */
+  async function whileRowHeld(lock: (tx: Prisma.TransactionClient) => Promise<unknown>, during: (holderPid: number) => Promise<void>): Promise<void> {
+    await db.$transaction(async (tx) => {
+      await lock(tx);
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      await during(pid);
+    }, { timeout: 30_000 });
+  }
+
+  /** Hold the member's log row exclusively, as a writer of the log would: the ask waits on it after its first two re-checks and before its door gates. */
+  async function whileLogRowHeld(holdingId: string, during: (holderPid: number) => Promise<void>): Promise<void> {
+    const log = await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'questions', memoryId: holdingId } }, select: { id: true } });
+    await whileRowHeld((tx) => tx.$queryRaw`SELECT id FROM nodes WHERE id = ${log.id} FOR UPDATE`, during);
+  }
+
+  /** Hold the App's main Agent's row exclusively: a first ask waits on it when it inserts the member's memory (a share lock on the Agent it names), after its first re-check. */
+  const whileAgentRowHeld = (during: (holderPid: number) => Promise<void>) =>
+    whileRowHeld((tx) => tx.$queryRaw`SELECT id FROM agents WHERE id = ${agentId} FOR UPDATE`, during);
+
+  /** Until the ask has settled (a refusal at its first re-check) or is waiting on what `holderPid` holds (it passed). */
+  async function untilSettledOrBlockedBy(ask: Promise<string>, holderPid: number): Promise<void> {
+    let settled = false;
+    void ask.then(() => { settled = true; });
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      if (settled) return;
+      const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`
+        SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND ${holderPid}::int = ANY(pg_blocking_pids(pid))`;
+      if (n > 0) return;
+      if (Date.now() > deadline) throw new Error('the ask neither settled nor waited on the log row within 10s');
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  }
+
+  const dropMember = () => db.appMember.delete({ where: { appId_userId: { appId, userId: rupali.id } } });
+  const restoreMember = () => db.appMember.create({ data: { appId, userId: rupali.id, role: 'member' } });
+
+  it('SECURITY F1: the asker loses both roads to writing the log of the App while the ask waits: the write gate refuses, ahead of the membership check', async () => {
+    // Both refuse with QUESTION_FORBIDDEN once the asker has lost both roads; the two differ in their words, and the write gate comes
+    // first in `requirePrivateAskRight`. So the words show whether it is still there: without it the membership check answers.
+    await askAs(as(mia.id));
+    let ask!: Promise<unknown>;
+    await whileAnchorHeld({ kind: 'user', id: holger.id }, async (pid) => {
+      ask = workerAsks().then(() => 'NO_ERROR', (e: Error) => e.message);
+      await waitForLockWaitersBlockedBy(db, pid);
+      // Holger writes the shared log through his App membership or his organization's: both end, so the write gate refuses too.
+      await db.appMember.delete({ where: { appId_userId: { appId, userId: holger.id } } });
+      await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: holger.id } }, data: { deletedAt: new Date() } });
+    });
+    expect(await ask).toMatch(/^Asking or changing a question needs write access to its memory\./);
+  });
+
+  it('A alone: a member who is gone when the first re-check runs and back before the door gate runs: refused by the authorize callback', async () => {
+    await askAs(as(mia.id));
+    const holding = (await holdingOf(rupali.id))!;
+    const before = await footprint();
+    let ask!: Promise<string>;
+    await whileLogRowHeld(holding.id, async (logPid) => {
+      await whileAnchorHeld({ kind: 'user', id: holger.id }, async (pid) => {
+        ask = codeOf(workerAsks());
+        await waitForLockWaitersBlockedBy(db, pid);
+        await dropMember();
+      });
+      await untilSettledOrBlockedBy(ask, logPid);
+      await restoreMember();
+    });
+    expect(await ask).toBe('QUESTION_ASSIGNEE_NOT_MEMBER');
+    expect(await footprint()).toEqual(before);
+  });
+
+  it('A alone, a first ask: a member who is gone when the first re-check runs and back before the memory is made: refused by the authorize callback', async () => {
+    const before = await footprint();
+    let ask!: Promise<string>;
+    await whileAgentRowHeld(async (agentPid) => {
+      await whileAnchorHeld({ kind: 'user', id: holger.id }, async (pid) => {
+        ask = codeOf(workerAsks());
+        await waitForLockWaitersBlockedBy(db, pid);
+        await dropMember();
+      });
+      await untilSettledOrBlockedBy(ask, agentPid);
+      await restoreMember();
+    });
+    expect(await ask).toBe('QUESTION_ASSIGNEE_NOT_MEMBER');
+    expect(await footprint()).toEqual(before);
+    expect(await holdingOf(rupali.id)).toBeNull();
+  });
+
+  it('B alone: a member who leaves after the first re-check and the memory check, while the ask waits on the log row: refused by the door gate', async () => {
+    await askAs(as(mia.id));
+    const holding = (await holdingOf(rupali.id))!;
+    const before = await footprint();
+    let ask!: Promise<string>;
+    await whileLogRowHeld(holding.id, async (logPid) => {
+      ask = codeOf(workerAsks());
+      await waitForLockWaitersBlockedBy(db, logPid);
+      await dropMember();
+    });
+    expect(await ask).toBe('QUESTION_ASSIGNEE_NOT_MEMBER');
+    expect(await footprint()).toEqual(before);
+  });
+
+  // C, the encryption and mirror check of `writePrivateAsk`: neither change can land between A and C, because the ask holds the
+  // memory's FOR SHARE anchor from before A to the end and an encryption or a mirror attach waits on it (§3.2, §5.4); one made
+  // earlier is refused by A (encryption) or by C alone (a source, which A and the door gates never read: the case
+  // 'a mirrored memory refuses it' above, whose refusal only C makes). So C's encryption half is a second line behind A and B that
+  // no state can reach alone: it is kept, and no pin claims otherwise.
+
+  it('control: with nothing changed while it waits on the anchor and on the log row, the same ask is accepted', async () => {
+    await askAs(as(mia.id));
+    const holding = (await holdingOf(rupali.id))!;
+    let ask!: Promise<string>;
+    await whileLogRowHeld(holding.id, async (logPid) => {
+      await whileAnchorHeld({ kind: 'user', id: holger.id }, async (pid) => {
+        ask = codeOf(workerAsks());
+        await waitForLockWaitersBlockedBy(db, pid);
+      });
+      await untilSettledOrBlockedBy(ask, logPid);
+    });
+    expect(await ask).toBe('NO_ERROR');
   });
 });
 

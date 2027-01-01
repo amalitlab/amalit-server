@@ -54,3 +54,28 @@ it('a sign-up, a push, a gap pull and the jobs send no whole identity id in any 
     for (const body of bodies) expect(body, 'a body').not.toContain(id);
   }
 });
+
+it('suspend and unsuspend are the only requests whose body holds a whole identity id, and it is in a POST body, never a URL (amalit-server#8935)', async () => {
+  leaveFake();
+  ctx = await joinFake(undefined, { canSuspend: true });
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    if (typeof init?.body === 'string') bodies.push(`${String(input instanceof Request ? input.url : input)} ${init.body}`);
+    return inner(input, init);
+  }) as typeof fetch;
+  const { provisionEmailUser } = await import('../../auth/auth/userProvision.js');
+  const { suspendIdentityFromHere, unsuspendIdentityFromHere } = await import('../lib/suspendFromHere.js');
+  const admin = await db.user.create({ data: { email: 'adm-nwi@example.test', handle: 'admnwi', roles: ['ADMIN'] } });
+  const person = await provisionEmailUser(db, 'person-nwi@example.test');
+  const id = (await db.user.findUniqueOrThrow({ where: { id: person.id } })).identityId!;
+  bodies.length = 0;
+  ctx.requests.length = 0;
+  try {
+    await suspendIdentityFromHere(db, { actorUserId: admin.id, targetUserId: person.id });
+    await unsuspendIdentityFromHere(db, { actorUserId: admin.id, targetUserId: person.id });
+  } finally { globalThis.fetch = inner; }
+  for (const request of ctx.requests) expect(request, 'a URL').not.toContain(id);
+  const withId = bodies.filter((b) => b.includes(id));
+  expect(withId).toHaveLength(2);
+  expect(withId.map((b) => b.split(' ')[0]!.replace(/^.*\/v1/, '/v1'))).toEqual(['/v1/identities/suspend', '/v1/identities/unsuspend']);
+});
