@@ -106,6 +106,38 @@ describe('#9440 a client URN is read only through a urn.ts parser', () => {
         'const Query = { memory: withAuth(async (_p: unknown, args: { urn: string }) => db.memory.findFirst({ where: { urn: args.urn } })) };', 'where'],
       ['a wrapped resolver (withAuth)', 'modules/core/api/graphql/schema/resolvers.x.ts',
         'const Query = { memory: withAuth(async (_p: unknown, args: { urn: string }, ctx: unknown) => db.memory.findFirst({ where: { urn: args.urn } })) };', 'where'],
+      // #9971: blind spots closed. Each row is red on the guard as it stood and green only when the guard reads the shape.
+      ['an OR built by a map over the client values (an expression callback)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        'const Query = { m: async (_p: unknown, args: { urns: string[] }) => db.memory.findMany({ where: { OR: args.urns.map((u) => ({ urn: u })) } }) };', 'where'],
+      ['an OR built by a map over the client values (a block callback)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        'const Query = { m: async (_p: unknown, args: { urns: string[] }) => db.memory.findMany({ where: { OR: args.urns.map((u) => { return { legacyUrn: u.trim() }; }) } }) };', 'where'],
+      ['a client value pushed into a local array', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const us: string[] = []; us.push(args.urn); return db.memory.findMany({ where: { urn: { in: us } } });'), 'where'],
+      ['a client value added to a Set and spread', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const s = new Set<string>(); s.add(args.urn); return db.memory.findMany({ where: { urn: { in: [...s] } } });'), 'where'],
+      ['a new String of a client value', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('return db.memory.findFirst({ where: { urn: new String(args.urn) as string } });'), 'where'],
+      ['a new Set of client values', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        'const Query = { m: async (_p: unknown, args: { urns: string[] }) => db.memory.findMany({ where: { urn: { in: [...new Set(args.urns)] } } }) };', 'where'],
+      // #9971 (BLIND P2-2): the client's own `where` by a const alias or a destructured name, as the filter of a Prisma delegate call.
+      ['a const alias of args.where as the filter of a delegate call (fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const w = args.where; return db.memory.findFirst({ where: w });'), 'fail-closed'],
+      ['a name destructured from args as the shorthand filter of a delegate call (fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        'const Query = { m: async (_p: unknown, args: { where: unknown }) => { const { where } = args; return db.memory.findFirst({ where }); } };', 'fail-closed'],
+      ['a cast alias of args.where in updateMany (fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const w = args.where as object; return db.memory.updateMany({ where: w, data: { name: "x" } });'), 'fail-closed'],
+      // #9971 (BLIND P3-7): the names the removed lists held, each red at the top level: no list is needed.
+      ['String of a client value', 'modules/core/api/graphql/schema/resolvers.x.ts', resolver('return db.memory.findFirst({ where: { urn: String(args.urn) } });'), 'where'],
+      ['decodeURIComponent of a client value', 'modules/core/api/graphql/schema/resolvers.x.ts', resolver('return db.memory.findFirst({ where: { urn: decodeURIComponent(args.urn) } });'), 'where'],
+      ['inCurrentForm of a client value', 'modules/core/api/graphql/schema/resolvers.x.ts', resolver('return db.memory.findFirst({ where: { urn: inCurrentForm(args.urn) } });'), 'where'],
+      ['stripUrnPrefix of a client value', 'modules/core/api/graphql/schema/resolvers.x.ts', resolver('return db.memory.findFirst({ where: { urn: stripUrnPrefix(args.urn) } });'), 'where'],
+      ['hintInCurrentForm of a client value', 'modules/core/api/graphql/schema/resolvers.x.ts', resolver('return db.memory.findFirst({ where: { urn: hintInCurrentForm(args.urn) } });'), 'where'],
+      ['toLowerCase of a client value at the top level', 'modules/core/api/graphql/schema/resolvers.x.ts', resolver('return db.memory.findFirst({ where: { urn: args.urn.toLowerCase() } });'), 'where'],
+      ['a spread pushed into a local array (BLIND P3-3)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        'const Query = { m: async (_p: unknown, args: { urns: string[] }) => { const us: string[] = []; us.push(...args.urns); return db.memory.findMany({ where: { urn: { in: us } } }); } };', 'where'],
+      // #9971 (Rico F3): a parser imported under an alias is not a parser to the guard, so the guard fails closed on it.
+      ['a parser imported under an alias (matched by name, so it is refused)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        "import { parseUrnInput as p } from '../../../../shared/lib/urn.js';\n" + resolver('return db.memory.findFirst({ where: { urn: p(args.urn).value } });'), 'where'],
     ] as const)('%s turns the guard red', (_name, file, source, kind) => {
       const hits = rawClientUrnReads(file, source);
       expect(hits.length).toBeGreaterThan(0);
@@ -139,6 +171,28 @@ describe('#9440 a client URN is read only through a urn.ts parser', () => {
       ['a spread of a stored object', resolver('return db.memory.findFirst({ where: { ...base, id: args.urn } });')],
       ['a client value as data (a write, out of scope)', resolver('return db.memory.create({ data: { urn: args.urn } });')],
     ])('%s', (_name, source) => {
+      expect(show(rawClientUrnReads('modules/core/api/graphql/schema/resolvers.x.ts', source))).toEqual([]);
+    });
+
+    it.each([
+      ['a map over client values into a non-URN key', 'const Query = { m: async (_p: unknown, args: { names: string[] }) => db.memory.findMany({ where: { OR: args.names.map((n) => ({ name: n })) } }) };'],
+      ['a map of a parser over client values, in a URN key', 'const Query = { m: async (_p: unknown, args: { urns: string[] }) => db.memory.findMany({ where: { OR: args.urns.map((u) => ({ urn: parseUrnInput(u).value })) } }) };'],
+      ['a client value pushed into a local array that feeds a non-URN key', resolver('const ids: string[] = []; ids.push(args.urn); return db.memory.findMany({ where: { id: { in: ids } } });')],
+      ['a Set of parsed values', resolver('const s = new Set<string>(); s.add(parseUrnInput(args.urn).value); return db.memory.findMany({ where: { urn: { in: [...s] } } });')],
+      ['a map over a fixed list', resolver("return db.memory.findMany({ where: { OR: ['a', 'b'].map((x) => ({ urn: `${org.urn}:${x}` })) } });")],
+    ])('#9971 stays clean: %s', (_name, source) => {
+      expect(show(rawClientUrnReads('modules/core/api/graphql/schema/resolvers.x.ts', source))).toEqual([]);
+    });
+
+    // #9971 (Rico F3, Logan): the blind spots the header NAMES are pinned as they are, so a change to one is a choice made in a diff.
+    it.each([
+      ['a local function that is only NAMED like a parser is read as one (matched by name)', 'function parseUrnInput(x: string) { return { value: x }; }\n'
+        + resolver('return db.memory.findFirst({ where: { urn: parseUrnInput(args.urn).value } });')],
+      ['a CLEAN_RESULT name on any object answers clean, whatever went in', resolver('return db.memory.findFirst({ where: { urn: cache.count(args.urn) } });')],
+      ['a relation filter fed by a client value is not refused (a KNOWN hole: the value may be an object with a URN key; follow-up)', resolver('return db.node.findFirst({ where: { memory: args.rel } });')],
+      ['a const alias of args.where that is NOT the filter of a Prisma delegate call (a NodeWhere predicate) stays clean', resolver('const w = args.where; return validateFilter(schema, { match: 1, where: w });')],
+      ['a name destructured from args, passed in a non-Prisma object, stays clean', 'const Query = { m: async (_p: unknown, args: { where: unknown }) => { const { where } = args; return firstUndeclaredField(schema, t, { match, where, sort }); } };'],
+    ])('#9971 named blind spot, unchanged: %s', (_name, source) => {
       expect(show(rawClientUrnReads('modules/core/api/graphql/schema/resolvers.x.ts', source))).toEqual([]);
     });
 

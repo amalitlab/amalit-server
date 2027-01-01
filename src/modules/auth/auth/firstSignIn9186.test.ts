@@ -21,7 +21,7 @@ import { resolveAppleUser, type AppleIdentity } from './apple.js';
 type Tx = Parameters<Parameters<typeof db.$transaction>[0]>[0];
 
 const google = (over: Partial<GoogleIdentity> = {}): GoogleIdentity => ({
-  sub: `g-${randomBytes(6).toString('hex')}`, email: null, emailVerified: false, name: 'Ada', picture: null, authTime: null, ...over,
+  sub: `g-${randomBytes(6).toString('hex')}`, email: null, emailVerified: false, name: 'Ada', picture: null, ...over,
 });
 const apple = (over: Partial<AppleIdentity> = {}): AppleIdentity => ({
   sub: `a-${randomBytes(6).toString('hex')}`, email: null, emailVerified: false, isPrivateEmail: false, ...over,

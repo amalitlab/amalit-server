@@ -21,7 +21,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { log } from '../../shared/lib/log/index.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
-import { readChatbotValues } from '../../modules/platform/lib/chatbotValues/store.js';
+import { moveChatbotValuesOfChat, readChatbotValues } from '../../modules/platform/lib/chatbotValues/store.js';
 
 const M = resolvers.Mutation as Record<string, (...a: unknown[]) => Promise<any>>;
 const as = (id: string): Context => ({ workerCredential: null, db, userId: id, roles: [], clientId: `github:${id}` }) as Context;
@@ -184,6 +184,44 @@ describe('#6332 A5 a memory merge moves a chat with its values (QAOG)', () => {
     if (kind === 'an App-class source') await db.$executeRaw`UPDATE memories SET class = 'app', app_id = ${app}, visibility = NULL WHERE id = ${src.id}`;
     else await db.memory.update({ where: { id: src.id }, data: { isEncrypted: true } });
     expect(await codeOf(merge(true))).toBe(code);
+    expect((await rows('channel-x')).map((r) => r.memoryId)).toEqual([src.id]);
+  });
+});
+
+// #9958 F3 and F4 (the A5 SECURITY seat, P3): the two guards of the move that no merge path exercises on its own.
+describe('#9958 the value move\'s own guards (moveChatbotValuesOfChat)', () => {
+  it('F3: a move onto the memory the chat is already in changes nothing (without the guard every row is its own twin)', async () => {
+    const chat = await channelIn(src.id, 'chats:c1');
+    await value({ scope: 'CHANNEL', channelId: chat, memoryId: src.id, key: 'channel-x' });
+    await value({ scope: 'CHANNEL', channelId: chat, memoryId: src.id, userId: admin, key: 'channel-user-x' });
+    const out = await db.$transaction((tx) => moveChatbotValuesOfChat(tx, { channelId: chat, fromMemoryId: src.id, toMemoryId: src.id }));
+    expect(out).toEqual({ moved: 0 });
+    expect((await db.chatbotValue.findMany({ where: { channelId: chat }, select: { key: true, memoryId: true }, orderBy: { key: 'asc' } })))
+      .toEqual([{ key: 'channel-user-x', memoryId: src.id }, { key: 'channel-x', memoryId: src.id }]);
+  });
+
+  it('F4: the move locks every row it judges, one kept with the target it never writes included: a writer holding that row stops it', async () => {
+    const chat = await channelIn(src.id, 'chats:c1');
+    await value({ scope: 'CHANNEL', channelId: chat, memoryId: src.id, key: 'channel-x' });
+    // Kept with the target at another place: the move reads it to find twins and never writes it, so only the lock on the rows
+    // it judged (`FOR UPDATE OF v`) can make it wait for a writer holding it.
+    const judged = await value({ scope: 'CHANNEL', channelId: chat, memoryId: tgt.id, key: 'channel-y' });
+    let release!: () => void;
+    const released = new Promise<void>((r) => { release = r; });
+    let ready!: () => void;
+    const isReady = new Promise<void>((r) => { ready = r; });
+    const held = db.$transaction(async (tx) => {
+      try { await tx.$queryRaw`SELECT id FROM chatbot_values WHERE id = ${judged} FOR UPDATE`; ready(); await released; } finally { release(); }
+    }, { timeout: 30_000, maxWait: 10_000 });
+    held.catch(() => undefined);
+    await isReady;
+    try {
+      const moving = db.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL lock_timeout = '300ms'`;
+        return moveChatbotValuesOfChat(tx, { channelId: chat, fromMemoryId: src.id, toMemoryId: tgt.id });
+      });
+      await expect(moving).rejects.toThrow(/lock timeout|55P03/i);
+    } finally { release(); await held; }
     expect((await rows('channel-x')).map((r) => r.memoryId)).toEqual([src.id]);
   });
 });

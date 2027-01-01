@@ -1684,6 +1684,7 @@ model Node {
   compiledPromptRevisions  CompiledPromptRevision[]
   /// #1606 — present iff `nodeType = 'comment'` (deferred DB trigger).
   commentMeta              CommentMeta?                  @relation("CommentMetaNode")
+  privateQuestionHolder    PrivateQuestionHolder?
   /// #1606 — the comments (top-level and replies) whose target is this node.
   commentsOn               CommentMeta[]                 @relation("CommentMetaTarget")
   contentValidationReports NodeContentValidationReport[]
@@ -11138,6 +11139,67 @@ model UserAccessEndNotice {
   @@map("user_access_end_notices")
 }
 
+/// The never-changed record of a request that support remove a lost provider sign-in from an account after a notice
+/// period (amalit-server#9907, slice A; rule: hrn:node:hadronmemory.com:specs:cor:aut:030:01). One request is a `requested`
+/// row and at most one later row, of kind `stopped`, `applied` or `dropped`, with the same `requestId`. Nothing is
+/// stored as state: a request is open while it has a `requested` row and no other.
+///
+/// Relationships: the user columns are plain values, deliberately not foreign keys, so the record outlives a later
+/// deletion of either account.
+///
+/// Behaviour:
+/// - Append-only: a trigger refuses every update and delete (prisma/sign-in-removal-invariants.sql; TRUNCATE fires no row trigger and is the test-only cleanup path), and
+///   refuses a terminal row with no `requested` row of the same account and provider.
+/// - At most one `requested` row and one terminal row per `requestId` (partial unique indexes): a double run removes once
+///   and a stop racing the job has one winner.
+/// - Written by `requestSignInRemoval` and `stopSignInRemoval` (src/modules/auth/lib/signIns/signInRemoval.ts). Slice B
+///   (the job that takes effect) writes `applied` and `dropped`.
+model SignInRemovalEvent {
+  id            String   @id @map("id")
+  requestId     String   @map("request_id")
+  /// requested, stopped, applied or dropped (CHECK).
+  kind          String
+  accountUserId String   @map("account_user_id")
+  /// apple, google or github (CHECK).
+  provider      String
+  /// The administrator or the account's person; NULL only for the job's events.
+  actorUserId   String?  @map("actor_user_id")
+  /// administrator, account or system (CHECK).
+  actorKind     String   @map("actor_kind")
+  /// Only on `requested`: what support wrote, trimmed, 1 to 1000 characters. Never shown to the account's person.
+  reason        String?
+  /// Only on `requested`: when the removal takes effect, by the database clock.
+  effectiveAt   DateTime? @map("effective_at")
+  /// Only on `dropped`: why the job did not remove (closed set, CHECK).
+  dropCode      String?  @map("drop_code")
+  occurredAt    DateTime @default(now()) @map("occurred_at")
+
+  @@index([requestId])
+  @@index([accountUserId, provider])
+  @@index([kind, effectiveAt])
+  @@map("sign_in_removal_events")
+}
+
+/// The pending email that tells a person a removal of one of their sign-ins was requested (amalit-server#9907). Written in the
+/// same transaction as the `requested` event and sent after the commit by the deletion notices' sender, with the same states,
+/// lease and tries. It carries the provider, the address and the effective date, never the reason and never a link. The
+/// address is kept encrypted until the notice's own terminal state, then cleared. A stop does not touch it.
+model SignInRemovalNotice {
+  requestId           String                   @id @map("request_id")
+  provider            String
+  effectiveAt         DateTime                 @map("effective_at")
+  status              UserDeletionNoticeStatus @default(PENDING)
+  recipientCiphertext String?                  @map("recipient_ciphertext")
+  attempts            Int                      @default(0)
+  leaseUntil          DateTime?                @map("lease_until")
+  claimToken          String?                  @map("claim_token")
+  createdAt           DateTime                 @default(now()) @map("created_at")
+  updatedAt           DateTime                 @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@map("sign_in_removal_notices")
+}
+
 /// amalit-server#9738 (Suspend on this server): the notice to the person of a suspension or a lift, one per record of act
 /// `suspend` or `lift` that changed something; never the reason. Its own table, not `user_access_end_notices`: a server
 /// image from before #9738 sends every notice it finds there with End access's text, and must never see one of these
@@ -12560,6 +12622,23 @@ model RegistryLinkTarget {
   @@map("registry_link_targets")
 }
 
+/// amalit-server#8935 (S10) — one row per use of an admin action on the registry that changes the network (`suspend`, `unsuspend`; S13 adds its own):
+/// who did it and to which local user. **No identity id**, and no reason (the registry is sent none). `actorUserId` and `targetUserId` are user ids
+/// kept as plain text, not relations: the record of who did what outlives either account. `detail` holds the outcome of the attempt (`attempted`, then `applied`, `failed` or `unknown`).
+model RegistryAdminAction {
+  id           String   @id @default(cuid())
+  actorUserId  String   @map("actor_user_id")
+  action       String
+  targetUserId String?  @map("target_user_id")
+  detail       Json?
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([actorUserId])
+  @@index([targetUserId])
+  @@index([createdAt])
+  @@map("registry_admin_actions")
+}
+
 /// #9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:01): one row per change of an App's default question deciders: who, what it was, what it is now, why.
 /// `actorId` is NULL for the one-time move of the logs' lists up to the App (migration 20261230170000).
 model AppQuestionDeciderAudit {
@@ -12574,4 +12653,21 @@ model AppQuestionDeciderAudit {
 
   @@index([appId, createdAt])
   @@map("app_question_decider_audits")
+}
+
+/// #9739 part 3 (hrn:node:hadronmemory.com:specs:cor:dmo:140:05, Holger's QASN = b): who held the worker when it asked a PRIVATE
+/// question, one row per such question, written in the ask's own transaction from the worker row (never from the request).
+/// A worker's private question is read by the member, by this person (whoever holds the worker now) and by the worker only while
+/// its current holder is this person; a new holder does not read it. No row = the holder is unknown: the question is closed to
+/// every holder and open to the member only (fail closed; nothing is back-filled from the current holder).
+/// A side table, not a key in the question's data, because the question schemas are strict: an older image cannot parse a new key
+/// and would answer not-found to its own askers mid-deploy, while it ignores a table it does not know (expand-safe).
+/// `holderUserId` names no foreign key (as the question's stored asker ids do): a user's erasure never waits on it.
+model PrivateQuestionHolder {
+  nodeId       String   @id @map("node_id")
+  holderUserId String   @map("holder_user_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+  node         Node     @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+
+  @@map("private_question_holders")
 }

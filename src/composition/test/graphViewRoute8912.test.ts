@@ -74,6 +74,16 @@ const route = (id: string, query = '') => `/core/v1/graph/memories/${id}${query}
 /** A 200 answer, typed as the route's own answer. */
 const answer = async (path: string, auth?: string): Promise<GraphViewAnswer> => (await get(path, auth)).json() as Promise<GraphViewAnswer>;
 
+/**
+ * amalit-server#9969: the budget of a row that sends 120 or more requests from one address before it asserts (vitest's 5 s default timed one out on a
+ * loaded shard: the budget failed, not the code). A longer budget cannot let a slow loop straddle the limiter's own window: the address's count is
+ * a fixed window of 60 s that starts at the address's FIRST counted request (express-rate-limit's MemoryStore keeps a `resetTime` per client and
+ * recycles a client only when its own `resetTime` has passed; the store's interval only moves clients between its two maps, it resets no count), and
+ * a row's budget starts at or before its first counted request. So a row still looping after 60 s has already failed by its budget before its window
+ * could roll over and change an answer. No clock is needed.
+ */
+const LONG_LOOP_MS = 60_000;
+
 /** Nodes `n0`… in `memory`, each with a distinct content time, `n0` the oldest. */
 async function seed(count: number, memory = memoryId, prefix = 'n'): Promise<string[]> {
   const ids: string[] = [];
@@ -141,7 +151,7 @@ describe('#8943: HEAD and OPTIONS', () => {
       expect((await fetch(`${base}${route(memoryId)}`, { method: 'HEAD', headers: { authorization: reader } })).status).toBe(404);
     }
     expect((await get(route(memoryId), reader)).status).toBe(200);
-  });
+  }, LONG_LOOP_MS);
 
   it('HEAD does not read the graph (the 404 is not the only sign), and a GET does: the watch sees the read', async () => {
     await seed(2);
@@ -176,7 +186,7 @@ describe('#8943: HEAD and OPTIONS', () => {
     // More than the address's 120 a minute: a counted call would leave the GET after them a 429.
     for (let i = 0; i <= GRAPH_VIEW_ADDRESS_PER_MINUTE; i++) expect((await send(method, route(memoryId), reader)).status).toBe(404);
     expect((await get(route(memoryId), reader)).status).toBe(200);
-  });
+  }, LONG_LOOP_MS);
 
   it.each(['true', 'false'])('with the switch %s, HEAD and OPTIONS on the mount alone answer as an unknown path (no Allow naming the route)', async (on) => {
     process.env.GRAPH_VIEW_ROUTE_ENABLED = on;
@@ -465,7 +475,7 @@ describe('#8912: refusals', () => {
     // limit is cleared first so the half is deterministic; the address limit itself is pinned in the next test.
     await resetGraphViewAddressLimit();
     expect((await get(route(otherMemoryId), outsider)).status).toBe(200);
-  });
+  }, LONG_LOOP_MS);
 
   it('an address over 120 a minute is refused before its credential is read: a fresh principal, and a bad token, get 429', async () => {
     const org = (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).organizationId!;
@@ -500,7 +510,7 @@ describe('#8912: refusals', () => {
     expect(await fresh.text()).toBe('');
     // A bad token would answer 401 if its credential were read; the address limit answers first.
     expect((await get(route(memoryId), 'Bearer not-a-token')).status).toBe(429);
-  });
+  }, LONG_LOOP_MS);
 
   it('a refused credential is counted too, per client address, before its 401', async () => {
     const { before, refused } = await untilRefused('Bearer not-a-token');
@@ -510,7 +520,7 @@ describe('#8912: refusals', () => {
     expect(await refused!.text()).toBe('');
     // A signed-in caller from the same address is counted by its principal, not the address.
     expect((await get(route(memoryId), reader)).status).toBe(200);
-  });
+  }, LONG_LOOP_MS);
 });
 
 describe('#8912: no heavy column', () => {
