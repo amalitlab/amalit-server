@@ -3839,7 +3839,7 @@ function marksNoParagraph(line: string, tagLine: string, above: string | null): 
   const m = ITEM_MARKER.exec(line);
   if (m === null) return false;
   // A numbered marker other than 1 cannot interrupt a paragraph: under a text line it is paragraph text, no item (QA F1 at 1c589d7f): left to the closer as before.
-  if (above !== null && above.trim() !== '' && /^\d+[.)]$/.test(m[2]!) && parseInt(m[2]!, 10) !== 1) return false;
+  if (above !== null && above.trim() !== '' && /^\d+[.)]$/.test(m[2]!) && !/^1[.)]$/.test(m[2]!)) return false;
   // A tag indented to the item's content column is a line of the item (the fence below stays held): the rule applies only left of that column.
   if (/^ */.exec(tagLine)![0].length >= itemContentColumn(line)) return false;
   const content = line.slice(m[1]!.length + m[2]!.length + m[3]!.length);

@@ -72,6 +72,9 @@ describe('#9758 what is still read as an item', () => {
     // QA F1 at 1c589d7f: after a paragraph line a marker that cannot interrupt it (2., 10)) is paragraph text, no item: marked holds the fence, the closer writes it.
     ['a number other than 1 under a paragraph line', 'text\n2. # h\n  </p>\n~~~'],
     ['a parenthesis number under a paragraph line', 'text\n10) # h\n  </p>\n~~~'],
+    // BLIND F1 at 67d3847e: only a literal 1 interrupts a paragraph in marked (01. does not).
+    ['a zero-padded 1 under a paragraph line', 'text\n01. # h\n  </div>\n~~~'],
+    ['a zero-padded 1, a parenthesis, four spaces', 'text\n001)    b\n  </div>\n~~~'],
     ['four spaces after a number other than 1', 'text\n2.    b\n  </p>\n~~~'],
     ['a tag indented past the content column', '- # h\n   </div>\n~~~'],
   ])('%s: marked holds the fence, and the closer is the bare run', (_name, body) => {
