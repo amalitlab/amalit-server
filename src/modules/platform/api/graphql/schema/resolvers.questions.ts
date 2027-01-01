@@ -844,11 +844,16 @@ async function createFirstLogOfApp(
   // this row) commits before this or after it, and the read below refuses an uninstalled App. A demotion that finished before this ask
   // is seen by the owners read; one that runs at the same moment may go either way, and no fence is claimed for it (item 5, Victor's
   // ruling on cor:dmo:140:01: the list is the owners as the first ask finds them, and a later demotion does not edit it). Every other
-  // holder takes FOR SHARE (`holdAppOwnerRow`) or FOR UPDATE, and both conflict with FOR NO KEY UPDATE, so the fence against them is
-  // the one FOR UPDATE gave. It is not FOR UPDATE because that also conflicts with FOR KEY SHARE, which every insert of a row with a
-  // foreign key to `apps` holds to commit: a first ask would wait behind those inserts and block them. FOR NO KEY UPDATE leaves them
-  // alone (the key of the row does not change; `app.update` below takes this same lock, so there is no upgrade). None of the holders
-  // (FOR SHARE, FOR UPDATE, the FK inserts' FOR KEY SHARE) takes a row lock after this one that this transaction holds, so no cycle.
+  // holder of the App row conflicts with FOR NO KEY UPDATE, so the fence against them is the one FOR UPDATE gave: the FOR SHARE holders
+  // (`holdAppOwnerRow`), the FOR UPDATE holders (an uninstall, `setAppQuestionDeciders`), and the other FOR NO KEY UPDATE holders
+  // (`workerName.ts`, `resolvers.helpers.agentInstall.ts` twice, `grants/agentInstallDeparture.ts`). It is not FOR UPDATE because that also
+  // conflicts with FOR KEY SHARE, which every insert of a row with a foreign key to `apps` holds to commit: a first ask would wait behind
+  // those inserts and block them. FOR NO KEY UPDATE leaves them alone (the key of the row does not change; `app.update` below takes this
+  // same lock, so there is no upgrade), which has a price: an insert of an owner or a member (an `app_members` row) is not ordered
+  // against this ask's owners read, as a demotion is not (above): the list is the owners as the ask finds them. The question for a cycle
+  // is the reverse of "who waits for the ask": an insert that no longer waits for this ask (its FOR KEY SHARE does not conflict), and
+  // then takes a conflicting FOR SHARE or FOR UPDATE on this same App row while this ask waits on that insert's transaction. The review
+  // of #9866 found no such path in this ask's lock set (the seat's finding, read from the code, not a proof).
   await tx.$queryRaw`SELECT 1 FROM apps WHERE id = ${home.appId} FOR NO KEY UPDATE`;
   const app = await tx.app.findFirst({
     where: { id: home.appId, deletedAt: null, uninstalledAt: null },
