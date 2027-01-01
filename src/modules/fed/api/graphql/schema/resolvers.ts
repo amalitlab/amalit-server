@@ -24,17 +24,17 @@ const ENUM_OF: Record<LinkProofMethod, string> = { google: 'GOOGLE', github: 'GI
 
 const signInRequired = () => new GraphQLError('Sign in to read this.', { extensions: { code: 'UNAUTHENTICATED' } });
 
-/**
- * Suspending an identity (amalit-server#8935): a platform admin on a fresh portal sign-in, nobody else. An impersonation and a worker's credential
- * carry no platform role (`carriesNoPlatformRole`, whatever `roles` says), so they are refused before the sign-in is read; an API key, an App, a
- * session or a non-portal context is then refused by the fresh sign-in (cor:aut:020:03's ten minutes).
- */
 const { resolveRequiredRefArg } = refArgResolvers((e) => e instanceof UserNotFoundError);
 
 /** The typed answers of every user ref argument (a blank ref or an ambiguous email is `BAD_USER_INPUT`), with a user deleted here included or not. */
 const resolveTarget = (ctx: Ctx, ref: string, includeDeleted: boolean): Promise<string> =>
   resolveRequiredRefArg(ctx.db as never, (d, r) => resolveUserRefOrEmail(d, r, { includeDeleted }), { ref, label: 'user' });
 
+/**
+ * Suspending an identity (amalit-server#8935): a platform admin on a fresh portal sign-in, nobody else. An impersonation and a worker's credential
+ * carry no platform role (`carriesNoPlatformRole`, whatever `roles` says), so they are refused before the sign-in is read; an API key, an App, a
+ * session or a non-portal context is then refused by the fresh sign-in (cor:aut:020:03's ten minutes).
+ */
 async function requireSuspendingAdmin(ctx: Ctx): Promise<string> {
   if (carriesNoPlatformRole(ctx) || !isPlatformAdmin(ctx)) throw authorizationDenied();
   return requireFreshPortalPerson(ctx);

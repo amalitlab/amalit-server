@@ -26,6 +26,7 @@ import { AssetUploadError } from './beginAssetUpload.js';
 import type { AssetCallerContextV2 } from './beginAssetUpload.js';
 import type { IsAdminFor } from './softDeleteAsset.js';
 import { requireCurrentAssetMemoryWrite } from './assetMemoryWriteGate.js';
+import { requireUserOwnedAssetAuthority, requireUserOwnedAssetWriteGate } from './userOwnedAssetAuthority.js';
 
 export interface RestoreAssetInput {
   assetId: string;
@@ -53,9 +54,15 @@ export async function restoreAsset(
   if (!asset.memory) {
     throw new AssetUploadError('NOT_FOUND', 'asset has no memory to restore to');
   }
-  if (!asset.memory.organizationId) {
-    // isAdminFor is an org-admin check — not yet modeled for a user-owned memory.
-    throw new AssetUploadError('NOT_FOUND', 'asset restore is not supported for a user-owned memory yet');
+  // #9946: on a memory with no organization, the caller is judged BEFORE the asset's state is told (not deleted, past the window),
+  // so a caller with no access learns nothing about an asset id; the write gate and the owner-or-uploader rule run on the locked
+  // row, and the final transaction repeats them.
+  const userOwned = !asset.memory.organizationId;
+  if (userOwned) {
+    await db.$transaction(async (tx) => {
+      const memory = await requireUserOwnedAssetWriteGate(tx, caller, asset.memoryId!);
+      requireUserOwnedAssetAuthority(memory, asset.uploadedBy, caller, 'asset restore is not supported for a memory with no owner');
+    });
   }
   if (!asset.deletedAt) {
     throw new AssetUploadError('ASSET_NOT_DELETED', 'asset is not soft-deleted');
@@ -70,20 +77,22 @@ export async function restoreAsset(
     );
   }
 
-  const isUploader = asset.uploadedBy === caller.userId;
-  const isAdmin = isUploader
-    ? false
-    : await isAdminFor(db, caller.userId, asset.memory.organizationId);
-  if (!isUploader && !isAdmin) {
-    throw new AssetUploadError(
-      'PERMISSION_DENIED',
-      'caller is not the uploader or an org admin',
-    );
-  }
+  if (!userOwned) {
+    const isUploader = asset.uploadedBy === caller.userId;
+    const isAdmin = isUploader
+      ? false
+      : await isAdminFor(db, caller.userId, asset.memory.organizationId!);
+    if (!isUploader && !isAdmin) {
+      throw new AssetUploadError(
+        'PERMISSION_DENIED',
+        'caller is not the uploader or an org admin',
+      );
+    }
 
-  // Refuse a former tenant before probing the R2 object. The final write
-  // repeats this gate under its own lock because a transfer may follow HEAD.
-  await db.$transaction((tx) => requireCurrentAssetMemoryWrite(tx, caller, asset.memoryId!));
+    // Refuse a former tenant before probing the R2 object. The final write
+    // repeats this gate under its own lock because a transfer may follow HEAD.
+    await db.$transaction((tx) => requireCurrentAssetMemoryWrite(tx, caller, asset.memoryId!));
+  }
 
   // Verify the R2 bytes are still there. If the janitor swept ahead of
   // schedule (or a race lost), we can't actually recover the asset; tell
@@ -113,10 +122,9 @@ export async function restoreAsset(
   }
 
   const updated = await db.$transaction(async (tx) => {
-    const memory = await requireCurrentAssetMemoryWrite(tx, caller, asset.memoryId!);
-    if (!memory.organizationId) {
-      throw new AssetUploadError('NOT_FOUND', 'asset restore is not supported for a user-owned memory yet');
-    }
+    const memory = userOwned
+      ? await requireUserOwnedAssetWriteGate(tx, caller, asset.memoryId!)
+      : await requireCurrentAssetMemoryWrite(tx, caller, asset.memoryId!);
     const current = await tx.asset.findUnique({
       where: { id: asset.id }, select: { id: true, memoryId: true, deletedAt: true, uploadedBy: true, sizeBytes: true, scanStatus: true },
     });
@@ -129,10 +137,14 @@ export async function restoreAsset(
     if (!isWithinRetentionWindow(current.deletedAt)) {
       throw new AssetUploadError('ASSET_BYTES_GONE', `retention window of ${ASSET_RETENTION_WINDOW_MS / 1000}s expired`);
     }
-    const isCurrentUploader = current.uploadedBy === caller.userId;
-    const isCurrentAdmin = isCurrentUploader ? false : await isAdminFor(tx, caller.userId, memory.organizationId);
-    if (!isCurrentUploader && !isCurrentAdmin) {
-      throw new AssetUploadError('PERMISSION_DENIED', 'caller is not the uploader or an org admin');
+    if (!memory.organizationId) {
+      requireUserOwnedAssetAuthority(memory, current.uploadedBy, caller, 'asset restore is not supported for a memory with no owner');
+    } else {
+      const isCurrentUploader = current.uploadedBy === caller.userId;
+      const isCurrentAdmin = isCurrentUploader ? false : await isAdminFor(tx, caller.userId, memory.organizationId);
+      if (!isCurrentUploader && !isCurrentAdmin) {
+        throw new AssetUploadError('PERMISSION_DENIED', 'caller is not the uploader or an org admin');
+      }
     }
     // #5017: an un-delete adds live bytes, so the owner's file-bytes cap is judged here, before the row comes back. A BLOCKED file
     // is never counted, so restoring one adds nothing and is not checked. #5506: judged against the counts-for owner.
