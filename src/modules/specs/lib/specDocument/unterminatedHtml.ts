@@ -2548,6 +2548,9 @@ function firstUnterminatedInItemReading(text: string, meter?: LookupMeter): numb
  * inside a fence or an HTML block above it is code to the readers and is left alone, as is any run whose inner reading finds nothing, so a body that lost nothing
  * stays as it is. Only a `<` opener, as in the item reading.
  *
+ * #9862: a list item that opens with a quote (`- > - i`, F3) is a container too: its marker line and the lines indented to its content are read with that width taken off;
+ * and an item the walk placed a fence in is not judged past a quote line that ends it before the fence (F5, {@link itemEndedBeforeFence}).
+ *
  * NOT claimed (LOCAL P3, Anita): a quote run is the consecutive lines that start with `>`; a lazy continuation line (no marker) ends the run here
  * while the readers continue the quote, so an item fence whose `<!--` follows such a line is not read by this function.
  *
@@ -2556,38 +2559,36 @@ function firstUnterminatedInItemReading(text: string, meter?: LookupMeter): numb
  * {@link MAX_QUOTE_DEPTH} levels.
  */
 function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter | undefined, depth = 0): number[] {
-  if (depth >= MAX_QUOTE_DEPTH || !/^ {0,3}>/m.test(text)) return [];
+  if (depth >= MAX_QUOTE_DEPTH || !/^ {0,3}(?:(?:[-+*]|\d{1,9}[.)]) {1,4})?>/m.test(text)) return [];
   const lines = text.split('\n');
-  let pos = 0;
+  const offsets: number[] = []; // where each line starts in the text
+  for (let j = 0, at = 0; j < lines.length; at += lines[j]!.length + 1, j += 1) offsets.push(at);
   let refused = 0;
-  for (let k = 0; k < lines.length; ) {
-    if (!QUOTE_LINE.test(lines[k]!)) { pos += lines[k]!.length + 1; k += 1; continue; }
-    const runStart = pos;
+  /** One container's run: lines `from` on, each with `prefixes[j]` characters taken off. The positions of an accepted opener in the text, or `[]`. */
+  const readRun = (from: number, run: ContainerRun): number[] => {
     const inner: string[] = [];
     const starts: Array<[number, number]> = []; // per line: where its inner text starts in the inner body, and in the text
     let innerLen = 0;
-    while (k < lines.length && QUOTE_LINE.test(lines[k]!)) {
-      const line = lines[k]!;
-      const prefix = QUOTE_PREFIX.exec(line)![0];
-      starts.push([innerLen, pos + prefix.length]);
-      inner.push(line.slice(prefix.length));
-      innerLen += line.length - prefix.length + 1;
-      pos += line.length + 1;
-      k += 1;
-    }
+    run.forEach((prefix, j) => {
+      const line = lines[from + j]!;
+      starts.push([innerLen, offsets[from + j]! + prefix]);
+      inner.push(line.slice(prefix));
+      innerLen += line.length - prefix + 1;
+    });
     const body = inner.join('\n');
     const hits = [
-      ...(MAY_HAVE_ITEM_FENCE(body) ? firstUnterminatedInItemReading(body, meter) : []),
+      // An item that opens with a quote (#9862 F3) is its own container: only the quote inside it is read, not the item's own fences (those are the walk's).
+      ...(run.itemQuote || !MAY_HAVE_ITEM_FENCE(body) ? [] : firstUnterminatedInItemReading(body, meter).filter((hit) => !itemEndedBeforeFence(body, hit))),
       ...firstUnterminatedInQuotedItemReading(body, meter, depth + 1),
     ];
-    if (hits.length === 0) continue;
-    if (runStart > 0) {
-      const above = text.slice(0, runStart - 1);
+    if (hits.length === 0) return [];
+    if (offsets[from]! > 0) {
+      const above = text.slice(0, offsets[from]! - 1);
       if (hidesAt(above, 'commonmark', meter) || hidesAt(above, 'marked', meter)) {
         refused += 1;
         // Fail closed, as {@link MAX_RESTARTS} does: past the cap the run is read as not refused, so a real opener below many fenced examples is escaped (an example that
         // is escaped too shows `&lt;` in its code, which is harmless) and never left to lose the anchor (LOCAL delta P2, BLIND F4).
-        if (refused < MAX_QUOTE_PROBES) continue;
+        if (refused < MAX_QUOTE_PROBES) return [];
       }
     }
     return hits.map((hit) => {
@@ -2595,9 +2596,82 @@ function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter |
       while (starts[e]![0] > hit) e -= 1;
       return starts[e]![1] + (hit - starts[e]![0]);
     });
+  };
+  let itemEnd = -1; // the line after the last item run read: a quote run that reaches into that item is also read from there (#9862)
+  for (let k = 0; k < lines.length; ) {
+    const run = containerRunAt(lines, k);
+    if (run === null) { k += 1; continue; }
+    if (run.itemQuote) {
+      // An item's run only lends its lines to this reading: the scan goes on from the next line, so a quote that starts inside it is still read as the run it is.
+      const hits = readRun(k, run);
+      if (hits.length > 0) return hits;
+      itemEnd = k + run.length;
+      k += 1;
+      continue;
+    }
+    if (k < itemEnd && k + run.length > itemEnd) {
+      // The quote run started inside an item's run (`- > i` and `   > x`): the readers end the item where its indent ends, and the lines after it are a quote of their own.
+      const hits = readRun(itemEnd, run.slice(itemEnd - k));
+      if (hits.length > 0) return hits;
+    }
+    const hits = readRun(k, run);
+    if (hits.length > 0) return hits;
+    k += run.length;
   }
   return [];
 }
+/**
+ * #9862 (F5) — the item reading placed the fence on a line after the item's marker line in the item, but a quote line outside the item's content column stands between that marker line and the
+ * fence line: the quote ends the item, so the fence is the container's own and stays open past the line the reading ended it at (`- i\n> ```\n  ```\n<!--` inside a
+ * quote: the last line is code). Only a quote line BEFORE the fence line counts: one after it ends an item that holds a fence, as the reading has it. The nearest
+ * marker line above `hit` is the item taken; a body with no such line is not judged.
+ */
+function itemEndedBeforeFence(body: string, hit: number): boolean {
+  const lines = body.slice(0, hit).split('\n');
+  lines.pop(); // the hit's own line: its prefix is the hit's, not a line between an item and its fence
+  // A tab in a line's indent or after a marker is a tab stop of the whole line, quote marker included, which this body no longer has: such a body is not judged (main's reading stands).
+  if (lines.some((line) => /^[ \t]*\t|^ {0,3}(?:[-+*]|\d{1,9}[.)])[ ]*\t/.test(line))) return false;
+  const columns = lines.map((line) => /^ */.exec(line)![0].length);
+  let judged = false;
+  for (let j = 0; j < lines.length; j += 1) {
+    const m = BARE_ITEM_START.exec(lines[j]!);
+    if (m === null) continue;
+    const gap = (m[3] ?? '').length;
+    const width = m[1]!.length + m[2]!.length + (gap >= 1 && gap <= 4 ? gap : 1); // the item's content column
+    // This item's fence is the first line after its marker indented to its content column; a quote line outside that column before it ended the item.
+    for (let i = j + 1; i < lines.length; i += 1) {
+      if (columns[i]! >= width) { if (INDENTED_FENCE.test(lines[i]!)) return false; continue; } // the item's own quote does not end it
+      if (QUOTE_LINE.test(lines[i]!)) { judged = true; break; }
+    }
+  }
+  return judged;
+}
+const BARE_ITEM_START = /^( {0,3})([-+*]|\d{1,9}[.)])(?:([ \t]+)|$)/;
+const INDENTED_FENCE = /^[ \t]+(?:`{3}|~{3})/;
+/** #9862 (F3) — a run of one container: per line, how many characters of its marker or indent come off. `itemQuote` for a list item that opens with a quote. */
+type ContainerRun = number[] & { itemQuote?: true };
+/**
+ * The run of lines that starts at `lines[k]` and is the content of ONE container whose content is read as a document: a block quote (the consecutive lines that
+ * start with `>`), or (#9862 F3) a list item that opens with a quote (`- > - i`): the marker line and the lines after it indented to the item's content column,
+ * each with that many characters taken off. A blank line ends an item's run (reading less than the readers do is the status quo, never a loss). `null` when no run starts here.
+ */
+function containerRunAt(lines: string[], k: number): ContainerRun | null {
+  const first = lines[k]!;
+  if (QUOTE_LINE.test(first)) {
+    const run: ContainerRun = [];
+    for (let j = k; j < lines.length && QUOTE_LINE.test(lines[j]!); j += 1) run.push(QUOTE_PREFIX.exec(lines[j]!)![0].length);
+    return run;
+  }
+  const item = ITEM_QUOTE_LINE.exec(first);
+  if (item === null) return null;
+  const width = item[0].length - 1; // the content column: indent, marker and the spaces after it, up to the quote marker
+  const run: ContainerRun = [width];
+  run.itemQuote = true;
+  for (let j = k + 1; j < lines.length && lines[j]!.length > width && lines[j]!.slice(0, width).trim() === '' && lines[j]!.slice(width).trim() !== ''; j += 1) run.push(width);
+  return run;
+}
+/** #9862 (F3) — a list item whose content starts with a block quote: up to three spaces, a marker, one to four spaces, then `>`. */
+const ITEM_QUOTE_LINE = /^ {0,3}(?:[-+*]|\d{1,9}[.)]) {1,4}>/;
 /** #9816 — a line of a block quote (up to three spaces, then `>`), and its marker: one `>` with the one space after it. */
 const QUOTE_LINE = /^ {0,3}>/;
 const QUOTE_PREFIX = /^ {0,3}> ?/;
@@ -3143,8 +3217,11 @@ const TOP_LEVEL_BLOCK_LINE = /^(?:#{1,6}(?:[ \t][A-Za-z0-9 .,;:'"()-]*)?|>[ \t]?
  *
  * `onlyCertain` (#9514) also answers null for a fence run right under an item's paragraph line, which marked may read on in the item; without
  * it the walk names the run CommonMark opens there, as #7453's caller has always had it.
+ *
+ * `openOnly` (#9682) names the run CommonMark holds open even where a line of #9534's reading and a closer only marked takes stand in the text: the run is then
+ * the one only CommonMark and markdown-it hold open (the answer without it is null there, which keeps the caller's decision).
  */
-export function topFenceOpenPastItems(text: string, onlyCertain = false): string | null {
+export function topFenceOpenPastItems(text: string, onlyCertain = false, openOnly = false): string | null {
   let open: { run: string; inItem: boolean } | null = null;
   let item = 0; // the content column of the item the walk is in; 0 for none
   let held = 0; // the content column of an item that ended for CommonMark and may still be open for marked; 0 for none
@@ -3216,7 +3293,7 @@ export function topFenceOpenPastItems(text: string, onlyCertain = false): string
     item = content;
     paragraph = true;
   }
-  return open !== null && !open.inItem && !(sawModelledLine && sawMarkedOnlyCloser) ? open.run : null;
+  return open !== null && !open.inItem && (openOnly || !(sawModelledLine && sawMarkedOnlyCloser)) ? open.run : null;
 }
 
 /**
@@ -3280,6 +3357,8 @@ function closeOnce(text: string): string | null {
 
 function closeOnceMain(text: string): string | null {
   if (closedPastItems(text)) return text;
+  // #9682: this pass's own output (the run CommonMark holds open, `Gx`, `G`): left as it is by a second pass.
+  if (closedCommonmarkOnlyPair(text)) return text;
   // #9524: this pass's own output (a fence that stands after an ended item, closed) is left as it is by a second pass.
   if (closeFenceAfterEndedItem(text, fenceHides, true) === SETTLED) return text;
   // #9681: this pass's own output (an item's run, then marked's run), which the plain walk reads as hidden: left as it is by a second pass.
@@ -4188,6 +4267,47 @@ function closeMarkedOnlyFenceAtEnd(text: string): string {
   return text;
 }
 
+/**
+ * #9682 (cor:spc:030:02 (b), Victor's rule on #9679, "only G") — the fence `G` that CommonMark and markdown-it hold open at the end of the body, where the passes
+ * before this one left it open: a heading, a quote or a thematic break above it, a tag line that is no block of its own, or a closer of the other character. `G` is the
+ * run {@link topFenceOpenPastItems} names with `openOnly`, read on the output of the passes before. The closer is `Gx`, then `G`: marked reads `Gx` as a line of whatever it
+ * holds open and closes on `G`, CommonMark and markdown-it read `Gx` as code and close on `G`. It goes
+ *  - on `pre`, the body before {@link closeFenceAtEnd}, where the body itself ends on `G` and the walk names the same `G` there (the closer that pass wrote leaves `G` open: it is dropped), else
+ *  - after `closed`, the closer of the passes above staying (it may close a fence marked holds open: `~~~js` or a run with a character after it at the end).
+ * Not where marked holds a top-level fence open too ({@link markedTopFenceOpenAtEnd}): that is #9683's case (both open), and a closer for each is needed. Only appends to the
+ * author's lines, with the body's own line ending; a body whose `G` is closed comes back as the same string, and {@link closedCommonmarkOnlyPair} leaves the output as it is, so a second pass writes nothing.
+ */
+function closeCommonmarkOnlyFenceAtEnd(pre: string, fenceClosed: string, closed: string): string {
+  const g = topFenceOpenPastItems(closed, false, true);
+  if (g === null || /\r(?!\n)/.test(closed)) return closed;
+  // Only G: where marked holds a top-level fence open too, the pair is #9683's (both open) and a closer for each is needed: left as the passes above wrote it.
+  if (markedTopFenceOpenAtEnd(closed) !== null) return closed;
+  const pairOn = (base: string): string => {
+    const eol = bodyLineEnding(base);
+    return `${base}${base.endsWith('\n') ? '' : eol}${g}x${eol}${g}`;
+  };
+  // The text before the closer, where the walk names the same `G` there: the closer the passes above wrote leaves `G` open and is dropped.
+  // Only where the marked passes wrote nothing (`fenceClosed` is `closeFenceAtEnd`'s output, `closed` the text after the marked passes): their closers are not the pass's to drop.
+  const lead = pre !== fenceClosed && closed === fenceClosed && topFenceOpenPastItems(pre, false, true) === g && !/\r(?!\n)/.test(pre) ? pre : null;
+  // Where the body itself ends on `G`, the pair closes it.
+  if (lead !== null && lead.replace(/\r?\n$/, '').split('\n').pop()!.replace(/\r$/, '') === g) return pairOn(lead);
+  // Else the closer of the passes above stays: it may be marked's (it closes a fence marked holds open at the end: `~~~js`, a run with a character after it), and the pair goes after it.
+  return pairOn(closed);
+}
+
+/** #9682: whether `text` ends in the pair {@link closeCommonmarkOnlyFenceAtEnd} writes (`Gx`, then `G`) after a body whose walk names `G` open. */
+function closedCommonmarkOnlyPair(text: string): boolean {
+  const lines = text.replace(/\r?\n$/, '').split('\n').map(l => l.replace(/\r$/, ''));
+  const n = lines.length;
+  if (n < 3) return false;
+  const run = lines[n - 1]!;
+  if (!/^(?:`{3,}|~{3,})$/.test(run) || lines[n - 2] !== `${run}x`) return false;
+  const base = lines.slice(0, n - 2).join('\n');
+  // The writer's refusals, the same here: a bare CR (a line end to the readers and not to the walk), and a top-level fence marked holds open (#9683's case). The pair is no settled output there.
+  if (/\r(?!\n)/.test(text)) return false;
+  return topFenceOpenPastItems(base, false, true) === run && markedTopFenceOpenAtEnd(base) === null;
+}
+
 /** #9681: the run of the fence opener that is the last line of `text`, when the line above it is a list item's marker line and the opener stands in that item (no info string: the run is bare). Else null. */
 function trailingItemFenceRun(text: string): string | null {
   const lines = text.replace(/\r?\n$/, '').split('\n').map(l => l.replace(/\r$/, ''));
@@ -4343,8 +4463,10 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
  */
 export function neutraliseBodyEnd(text: string, onNoCloser?: () => void, meter?: LookupMeter): string {
   // #6473 comes last: a start the first pass escaped no longer matches it.
-  const closed = closeFenceAtEnd(escapeHashInterruptedListFence(escapeUnterminatedHtml(text, meter)), onNoCloser);
+  const pre = escapeHashInterruptedListFence(escapeUnterminatedHtml(text, meter));
+  const closed = closeFenceAtEnd(pre, onNoCloser);
   // #9529: the body as the passes above left it, whose last fence marked holds open and the other readers do not. Read on their output, so that a
   // second pass finds the closer there and writes nothing (a body an earlier stage changed is read by the same rule).
-  return closeBareTextareaAtEnd(closeMarkedOnlyFenceAtEnd(closeMarkedHeldFenceAtEnd(closed)));
+  // #9682: the fence only CommonMark and markdown-it hold open, left open by the closers above: `Gx`, then `G`.
+  return closeBareTextareaAtEnd(closeCommonmarkOnlyFenceAtEnd(pre, closed, closeMarkedOnlyFenceAtEnd(closeMarkedHeldFenceAtEnd(closed))));
 }

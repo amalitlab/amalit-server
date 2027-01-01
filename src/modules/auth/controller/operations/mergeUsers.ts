@@ -603,7 +603,7 @@ async function runMergeTxn(
     // FOR UPDATE above, so a suspension that arrives between the approval and now refuses the merge; before the consent is consumed, so a
     // refusal spends no approval (it rolls the whole transaction back in any case).
     if (mergeBlockedBySuspension(source, target)) {
-      throw new GraphQLError('An account the registry suspended cannot be merged.', { extensions: { code: 'MERGE_ACCOUNT_SUSPENDED' } });
+      throw new GraphQLError('A suspended account cannot be merged.', { extensions: { code: 'MERGE_ACCOUNT_SUSPENDED' } });
     }
     await assertSourceActorRowsFresh(tx, db, sourceUserId, targetUserId);
     await assertOwnerLimitSnapshotFresh(tx, db, [{ userId: sourceUserId }]);
@@ -637,6 +637,7 @@ async function runMergeTxn(
         email: null,
         identityId: null,
         registrySuspendedAt: null,
+        localSuspendedAt: null,
         emailCodeVerifiedAt: null,
         externalAppId: null,
         externalId: null,

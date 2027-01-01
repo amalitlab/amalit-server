@@ -10,8 +10,9 @@
  *
  * A call that names many items counts once per item (#9613 and #9614, QAQO = A): `nodeBatch`, `amalit_get_nodes`, `updateNodes`,
  * `amalit_update_nodes` and `applyMemoryConfigTemplateToMemories` count each ref as sent, also ones that do not exist. A call that
- * names no list counts once (a call by memory and location is one, as `approveMemoryNodes` is), and so does a call
- * refused for naming too many.
+ * names no list counts once (a call by memory is one, as `approveMemoryNodes`, which takes a `memoryRef` only, is), and so does
+ * a call refused for naming too many. A list the table does not name in `ITEMS` is one unit however long it is: the host poller's
+ * `acknowledgeWakes`, `acknowledgeDeliveryBatches` and `setHostWorkerTerminals` take a list and count once per call.
  *
  * Terms. A *busy class* (FAN_OUT_READS, WRITES, OTHER_READS) is one counted in memory and written in batches while memory counting runs
  * (else exactly, in the database); CREDENTIALS and OUTBOUND are *closed* classes, counted exactly. A *count-only* row (`countOnly`, every

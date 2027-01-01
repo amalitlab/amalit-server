@@ -18,6 +18,7 @@
  *
  * Every refusal is null, and the caller answers one uniform 403.
  */
+import { isSuspendedHere } from '../registry/credentialSuspension.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { verifyRegistrationResponse, type RegistrationResponseJSON } from '@simplewebauthn/server';
 import { isoCBOR } from '@simplewebauthn/server/helpers';
@@ -224,7 +225,9 @@ const refusedAsNull = (err: unknown) => { if (err instanceof RegistrationRefused
 
 /** The live user's handle, or null. */
 export async function liveUser(tx: Prisma.TransactionClient, userId: string): Promise<{ handle: string } | null> {
-  return tx.user.findFirst({ where: { id: userId, deletedAt: null }, select: { handle: true } });
+  const user = await tx.user.findFirst({ where: { id: userId, deletedAt: null }, select: { handle: true, registrySuspendedAt: true, localSuspendedAt: true } });
+  // amalit-server#9738: a suspended person (here, or by the registry where that blocks) adds and revokes no passkey.
+  return user && !isSuspendedHere(user) ? { handle: user.handle } : null;
 }
 
 /**
