@@ -215,6 +215,19 @@ describe('#9898 (4) what stops the rename: taken, never reserved and never whose
     expect(await everything()).toEqual(before);
   });
 
+  it('a name another owner holds says nothing about that owner\'s rows: the same answer whether a slug exists there or not', async () => {
+    // Two other organizations; only the first has a memory and an Agent under the slugs this organization moves (m1, a1).
+    const present = await db.organization.create({ data: { name: 'Has slugs', urn: 'rp9898-present.example' } });
+    await db.organization.create({ data: { name: 'No slugs', urn: 'rp9898-absent.example' } });
+    await db.memory.create({ data: { id: generateId(), name: 'secret', urn: 'rp9898-present.example::m1', class: 'knowledge', organizationId: present.id } as never });
+    await db.agent.create({ data: { name: 'Secret', urn: 'rp9898-present.example::a1', organizationId: present.id } });
+    const withSlugs = await preview('rp9898-present.example');
+    const without = await preview('rp9898-absent.example');
+    expect(withSlugs.blockers).toEqual([{ reason: 'TAKEN', subject: 'NAME', count: 1 }]);
+    expect(withSlugs.blockers).toEqual(without.blockers);
+    expect({ ...withSlugs, newUrn: '' }).toEqual({ ...without, newUrn: '' });
+  });
+
   it('two moving rows given the same new address are TAKEN (ADDRESS), and the rename then refuses and changes nothing', async () => {
     // The drifted memory moves to `${NEW}::drifted`; so would this one: two moving rows, one new address.
     await db.memory.create({ data: { id: generateId(), name: 'twin', urn: `${ORG}::drifted`, class: 'knowledge', organizationId: orgId } as never });
