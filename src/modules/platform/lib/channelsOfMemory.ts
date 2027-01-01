@@ -3,12 +3,15 @@
  * merges, transfers or clones the memory. `platform` fills `core`'s slot `channelsOfMemory` with this record; the slot's
  * table in `core/needs.ts` says when each member is asked, under which locks, and what it may write.
  *
- * Every member answers or writes; none refuses. The refusals (a Channel address taken in the target, a person member a
- * private memory would not admit) are `core`'s, made from these answers.
+ * Every member answers or writes, and only `rehome` refuses: a chat moving to a memory of another App while it holds a
+ * chatbot value of its own (#9980), judged there because that is the transaction that holds the chat's locks. The other
+ * refusals (a Channel address taken in the target, a person member a private memory would not admit, and #9980's
+ * fail-fast) are `core`'s, made from these answers.
  */
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
 import type { ChannelsOfMemory, MemoryChannel } from '../../core/needs.js';
+import { mergeChatValuesOfOtherAppError, mergeCrossesApps } from '../../core/lib/mergeChatValuesRefusal.js';
 
 type Reader = Prisma.TransactionClient | PrismaClient;
 
@@ -74,6 +77,13 @@ async function personMemberOtherThan(
  * A merge moves the Channel row itself: same id, so its members, read state and register rows stay with it. #6332 A5
  * (QAOG): its chatbot values kept with the memory it leaves move with it, in this transaction, so the chat still reads
  * them and no row names the memory it left.
+ *
+ * #9980 (QATX = a; cor:cht:010:02): into a memory of another App (a memory with no App counts as another), a chat that
+ * holds such a value is not moved: the move refuses `MERGE_CHAT_VALUES_OF_OTHER_APP`, and the transaction, the chat's
+ * relocated subtree with it, rolls back. This is the authoritative check; `mergeMemories`' preflight is fail-fast only.
+ * It runs under the locks a value write serializes with: the merge holds the chat's address locks and node rows (a turn
+ * takes the chat's path lock, then refuses a chat that moved: `withChatRootLock`), and the value rows are locked here
+ * `FOR UPDATE` before they are judged, so a value a turn committed first is seen, and a turn after the move saves nothing.
  */
 async function rehome(
   tx: Prisma.TransactionClient,
@@ -81,10 +91,29 @@ async function rehome(
 ): Promise<void> {
   const [from] = await tx.$queryRaw<Array<{ memory_id: string }>>`SELECT memory_id FROM channels WHERE id = ${channelId} FOR UPDATE`;
   if (!from) throw new Error(`rehome: Channel ${channelId} is gone; nothing was moved`);
-  await tx.channel.update({ where: { id: channelId }, data: { memoryId: toMemoryId, updatedBy: actor } });
   // Loaded when asked, like the store in `softDeleteAll` (coldImportGraph8004.test.ts).
-  const { moveChatbotValuesOfChat } = await import('./chatbotValues/store.js');
+  const { moveChatbotValuesOfChat, lockChatValuesKeptWith, countChatsHoldingValues } = await import('./chatbotValues/store.js');
+  // The merge holds both memory rows FOR SHARE, so neither App can change under this read.
+  const apps = new Map((await tx.memory.findMany({ where: { id: { in: [from.memory_id, toMemoryId] } }, select: { id: true, appId: true } }))
+    .map((m) => [m.id, m.appId]));
+  if (from.memory_id !== toMemoryId && mergeCrossesApps(apps.get(from.memory_id) ?? null, apps.get(toMemoryId) ?? null)) {
+    if ((await lockChatValuesKeptWith(tx, { channelId, memoryId: from.memory_id })) > 0) {
+      throw mergeChatValuesOfOtherAppError(await countChatsHoldingValues(tx, from.memory_id));
+    }
+  }
+  await tx.channel.update({ where: { id: channelId }, data: { memoryId: toMemoryId, updatedBy: actor } });
   await moveChatbotValuesOfChat(tx, { channelId, fromMemoryId: from.memory_id, toMemoryId });
+}
+
+/**
+ * #9980: how many live Channels of the memory hold a chatbot value of their own (`channel.` or `channel.user.`) kept with
+ * it: the rows a merge's `rehome` would move. A row of one of its chats kept with a third memory stays there, and is not
+ * counted. A count only (acceptance 2: no value, name, chat id or App).
+ */
+async function chatsHoldingValues(db: Reader, memoryId: string): Promise<number> {
+  // Loaded when asked, like the store in `softDeleteAll`; the store is the only door to the table (#6332 A1).
+  const { countChatsHoldingValues } = await import('./chatbotValues/store.js');
+  return countChatsHoldingValues(db, memoryId);
 }
 
 /**
@@ -115,4 +144,4 @@ async function copyForClone(
   return data.length;
 }
 
-export const platformChannelsOfMemory: ChannelsOfMemory = { softDeleteAll, live, personMemberOtherThan, rehome, copyForClone };
+export const platformChannelsOfMemory: ChannelsOfMemory = { softDeleteAll, live, personMemberOtherThan, rehome, chatsHoldingValues, copyForClone };

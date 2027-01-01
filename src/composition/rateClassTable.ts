@@ -80,7 +80,10 @@ const BLOCKS: readonly Block[] = [
     'createAgentTask', 'createAgentTasks', 'createSecret', 'deleteSecret', 'recordAppAction', 'setAppPiiAccessList',
     'setAppSecurityReviewers', 'setSecretProtected', 'updateSecret', 'withdrawSecretChangeRequest',
   ]],
-  // #8935: the registry's own limit of 60 suspends an hour per server is the control (and the caller is a platform admin on a fresh sign-in).
+  // #8935, #10020: `elsewhere` here means limited upstream, not charged in another class: the registry limits the two suspend mutations
+  // (the caller is also a platform admin on a fresh sign-in). `suspendIdentity` has the registry's 60 suspends an hour per server
+  // (LIMIT_SUSPEND_PER_HOUR); `unsuspendIdentity` does NOT share that budget: it has only the registry's general signed limit
+  // (LIMIT_SIGNED_PER_MINUTE, 600 a minute per server). amalit-registry `src/config.ts` and `src/api/identities.ts` at fe58a87b24.
   ['elsewhere', null, 'Mutation', [
     'joinWaitingList', 'sendContactMessage', 'suspendIdentity', 'unsuspendIdentity',
   ]],

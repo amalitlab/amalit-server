@@ -1598,7 +1598,7 @@
       "class": "parent-implies-child",
       "audience": "EffectiveAccess is returned only by Query.effectiveAccess and Query.effectiveAccesses (#8600: the same gates per resource, admitAudit) after the resource-open check and a self-audit or callerCanAudit; grants are the derivation of that same answer",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts::effectiveAccess",
-      "maskingTest": "src/modules/auth/api/graphql/schema/resolvers.effectiveAccess.test.ts::a non-privileged caller gets FORBIDDEN, not an empty result",
+      "maskingTest": "src/modules/platform/test/integration/resolvers.effectiveAccess.test.ts::a non-privileged caller gets FORBIDDEN, not an empty result",
       "target": "AccessGrant"
     },
     "EffectiveAccess.user": {
@@ -2452,7 +2452,7 @@
     "ScopeExplanation.memories": {
       "target": "Memory",
       "class": "child-gated",
-      "test": "src/modules/core/api/graphql/schema/resolvers.crossParentRows3238.test.ts::every Memory the lens returns is one the same principal reads directly (cor:acl:120:01)"
+      "test": "src/modules/platform/test/integration/resolvers.crossParentRows3238.test.ts::every Memory the lens returns is one the same principal reads directly (cor:acl:120:01)"
     },
     "ScopeExplanation.scope": {
       "target": "Scope",
@@ -2469,12 +2469,12 @@
     "ScopeExplanation.winner": {
       "target": "Memory",
       "class": "child-gated",
-      "test": "src/modules/core/api/graphql/schema/resolvers.crossParentRows3238.test.ts::the winner skips an unreadable memory that holds the loc earlier in the order"
+      "test": "src/modules/platform/test/integration/resolvers.crossParentRows3238.test.ts::the winner skips an unreadable memory that holds the loc earlier in the order"
     },
     "ScopeMemoryEntry.memory": {
       "target": "Memory",
       "class": "child-gated",
-      "test": "src/modules/core/api/graphql/schema/resolvers.crossParentRows3238.test.ts::for an ordinary member the lens is exactly the direct read, in scope order"
+      "test": "src/modules/platform/test/integration/resolvers.crossParentRows3238.test.ts::for an ordinary member the lens is exactly the direct read, in scope order"
     },
     "ScopesPage.items": {
       "class": "parent-implies-child",
