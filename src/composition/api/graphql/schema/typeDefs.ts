@@ -2175,9 +2175,10 @@ const restTypeDefs = `#graphql
     prefix: String!
     "How many codes have been issued (withdrawn and purged ones included)."
     lastCode: Int!
+    "The ids of defaultDeciders."
     defaultDeciderIds: [ID!]!
     eligibleDeciderIds: [ID!]!
-    "Who decides a question asked without naming deciders: the App's list (#9576, appQuestionDeciders) when it has one, else this log's own."
+    "Who decides a question asked without naming deciders: the App's list (#9576, appQuestionDeciders) when it has one, else this log's own. A log of private questions (#9642) shows its member alone (#9739, hrn:node:hadronmemory.com:specs:cor:dmo:140:05). Only what the log shows: the answer check is unchanged, so an authorizing question is still decided only by someone on the App's list."
     defaultDeciders: [CommentActorRef!]!
     "Who else a question may name as a decider. A question's deciders are narrowed from these, never widened."
     eligibleDeciders: [CommentActorRef!]!
@@ -2261,7 +2262,7 @@ const restTypeDefs = `#graphql
     noRecommendation: QuestionNoRecommendationInput
     "#4431 — the agent task this question blocks, by id or handle (a bare handle is in the App of the log\'s memory). Only a worker may name one, and only its own open task (pending or started) in the App the log\'s memory belongs to; anything else is QUESTION_INVALID at /taskRef, with one message whatever the reason. An answer then records question.answered on the task and wakes its current assignee; a take-back records question.answer-retracted and wakes nobody (hrn:node:hadronmemory.com:specs:cor:agt:050:11)."
     taskRef: ID
-    "#9642 (hrn:node:hadronmemory.com:specs:cor:dmo:140:05): ask the one member named as assignee privately. logRef is the App's shared log, and whoever may ask there may ask privately. The question goes into the log at questions in the member's personal memory in the App (made when missing); the member is its only decider; the asker reads that one question and its answer through the question operations, and nothing else in the memory. When a worker asks, the asker is that worker and the person it works for at that moment; if the worker later gets a new holder, the new holder can't read it. A person who asks is their own asker. Refused, with nothing made: QUESTION_PRIVATE_ASKER_REFUSED (an App key, a run, an Agent session or a session of another App), QUESTION_FORBIDDEN (the asker, or the person its worker works for, is not a member of the App, or cannot ask in the shared log), QUESTION_INVALID (no assignee, deciders named, a taskRef, or a logRef that is itself a log of private questions, which takes no other ask), QUESTION_ASSIGNEE_NOT_MEMBER, QUESTION_AUTHORIZING_NOT_ADDRESSABLE, QUESTION_LOG_ENCRYPTED (the member's personal memory is encrypted) and QUESTION_PRIVATE_UNAVAILABLE."
+    "#9642 (hrn:node:hadronmemory.com:specs:cor:dmo:140:05): ask the one member named as assignee privately. logRef is the App's shared log, and whoever may ask there may ask privately. The question goes into the log at questions in the member's personal memory in the App (made when missing); the member is its only decider; the asker reads that one question and its answer through the question operations, and nothing else in the memory. Only that member and the asker read it. When a worker asks, the asker is that worker and the person it works for at that moment. If the worker later gets a new holder, the new holder can't read it. A person who asks is their own asker. Refused, with nothing made: QUESTION_PRIVATE_ASKER_REFUSED (an App key, a run, an Agent session or a session of another App), QUESTION_FORBIDDEN (the asker, or the person its worker works for, is not a member of the App, or cannot ask in the shared log), QUESTION_INVALID (no assignee, deciders named, a taskRef, or a logRef that is itself a log of private questions, which takes no other ask), QUESTION_ASSIGNEE_NOT_MEMBER, QUESTION_AUTHORIZING_NOT_ADDRESSABLE, QUESTION_LOG_ENCRYPTED (the member's personal memory is encrypted) and QUESTION_PRIVATE_UNAVAILABLE."
     private: Boolean
   }
 
