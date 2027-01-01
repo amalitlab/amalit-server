@@ -12609,8 +12609,8 @@ const restTypeDefs = `#graphql
 
     #7051: an organization App's key is admitted exactly as on sendChatMessage: shared chats of its own
     App only, for a person it may act for, CHAT_NOT_FOUND for any other chat. The assistant message carries data.sentByApp
-    { appId, forUserId }. A turn taken with the key is the turn of the person it was admitted for (amalit-server#6332;
-    QAOH, the person's own words): a value about that person is saved for them, a value that is not shared is saved for
+    { appId, forUserId }. A turn taken with the key is the turn of the person it was admitted for (amalit-server#6332):
+    a value about that person is saved for them, a value that is not shared is saved for
     nobody else (NOT_OWN_WORDS), and the turn's prompt reads what that person's own turn reads. The mark is the one this turn
     was admitted with, never one read from a stored message. The key still cannot create, edit or delete a node in the App's
     shared space.
