@@ -27,7 +27,6 @@ import {
   buildGoogleAuthUrl,
   verifyGoogleIdToken,
   resolveGoogleUser,
-  googleReauthenticatedSince,
   type GoogleIdentity,
 } from './google.js';
 
@@ -65,21 +64,15 @@ describe('buildGoogleAuthUrl', () => {
     expect(url.searchParams.get('scope')).not.toMatch(/gmail/);
   });
 
-  it('#7540: asking for the account chooser and for re-authentication together sends both parameters, and neither alone sends the other', () => {
-    const both = new URL(buildGoogleAuthUrl('s', 'n', { reauthenticate: true, selectAccount: true })).searchParams;
-    expect(both.get('max_age')).toBe('0');
-    expect(both.get('prompt')).toBe('select_account');
+  it('#7540, #9920: the account chooser is asked for on request only, and there is no re-authentication parameter at all', () => {
+    const plain = new URL(buildGoogleAuthUrl('s', 'n')).searchParams;
+    expect(plain.has('prompt')).toBe(false);
+    expect(plain.has('max_age')).toBe(false);
     const picker = new URL(buildGoogleAuthUrl('s', 'n', { selectAccount: true })).searchParams;
     expect(picker.get('prompt')).toBe('select_account');
     expect(picker.has('max_age')).toBe(false);
-    const reauth = new URL(buildGoogleAuthUrl('s', 'n', { reauthenticate: true })).searchParams;
-    expect(reauth.get('max_age')).toBe('0');
-    expect(reauth.has('prompt')).toBe(false);
-  });
-
-  it('#1631: asks for re-authentication (max_age=0) only on the ceremony leg', () => {
-    expect(new URL(buildGoogleAuthUrl('s', 'n')).searchParams.get('max_age')).toBeNull();
-    expect(new URL(buildGoogleAuthUrl('s', 'n', { reauthenticate: true })).searchParams.get('max_age')).toBe('0');
+    // Google documents no max_age or auth_time for a re-authentication request (#9920): an option that sent one would be a lie to the reader.
+    expect(new URL(buildGoogleAuthUrl('s', 'n', { selectAccount: true, reauthenticate: true } as never)).searchParams.has('max_age')).toBe(false);
   });
 
   it('derives redirect_uri from BASE_URL, not per-request headers', () => {
@@ -145,13 +138,7 @@ describe('verifyGoogleIdToken', () => {
       emailVerified: true,
       name: 'Ada Lovelace',
       picture: 'https://lh3.googleusercontent.com/a/pic',
-      authTime: null,
     } satisfies GoogleIdentity);
-  });
-
-  it('#1631: reads auth_time, and ignores a non-numeric one', async () => {
-    expect((await verifyGoogleIdToken(await mintBound({ sub: '42', auth_time: 1_700_000_000 }), BOUND, getKey)).authTime).toBe(1_700_000_000);
-    expect((await verifyGoogleIdToken(await mintBound({ sub: '42', auth_time: '1700000000' }), BOUND, getKey)).authTime).toBeNull();
   });
 
   it('accepts the bare accounts.google.com issuer form', async () => {
@@ -245,7 +232,6 @@ describe('resolveGoogleUser', () => {
     emailVerified: true,
     name: 'Ada Lovelace',
     picture: 'https://pic.example/ada',
-    authTime: null,
   };
 
   it('(a) resolves a returning user by googleId', async () => {
@@ -367,18 +353,5 @@ describe('resolveGoogleUser', () => {
     const second = await resolveGoogleUser(identity);
     expect(second.id).toBe(first.id);
     expect(await db.user.count()).toBe(1);
-  });
-});
-
-describe('#1631 googleReauthenticatedSince (R154)', () => {
-  const started = new Date('2026-10-21T08:00:00Z');
-  const at = (iso: string) => Date.parse(iso) / 1000;
-  it('accepts an authentication at or after the leg began, within the skew', () => {
-    expect(googleReauthenticatedSince(at('2026-10-21T08:00:05Z'), started)).toBe(true);
-    expect(googleReauthenticatedSince(at('2026-10-21T07:59:00Z'), started)).toBe(true);
-  });
-  it('refuses an older authentication (a silent session) and a missing auth_time', () => {
-    expect(googleReauthenticatedSince(at('2026-10-21T07:58:59Z'), started)).toBe(false);
-    expect(googleReauthenticatedSince(null, started)).toBe(false);
   });
 });

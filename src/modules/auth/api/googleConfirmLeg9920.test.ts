@@ -5,6 +5,7 @@
  * against a mutant that removes it: the browser binding, the leg's own state and nonce, the match by Google's id only, single use,
  * the 10 minutes. The callback is driven through the REAL code with a stubbed, verified ID token (no mock of any check).
  */
+import { createHash } from 'node:crypto';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exportJWK, exportPKCS8, generateKeyPair, SignJWT, type CryptoKey, type JWK } from 'jose';
 import { createServer as httpServer, type Server } from 'node:http';
@@ -244,7 +245,12 @@ describe('#9920 what the leg keeps, unchanged by dropping auth_time (each red ag
     const u = await mk({ googleId: 'g-sub-1' });
     const { jar } = await googleLeg('register', 'g-sub-1');
     expect((await confirm(jar)).status).toBe(200);
-    await db.$executeRaw`UPDATE fresh_sign_ins SET signed_in_at = signed_in_at - make_interval(secs => ${FRESH_SIGN_IN_MAX_AGE_SECONDS + 5})`;
+    // Past the set-once guard, as `freshSignIn1631.test.ts` ages a row.
+    await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`);
+      await tx.$executeRaw`UPDATE fresh_sign_ins SET created_at = created_at - make_interval(secs => ${FRESH_SIGN_IN_MAX_AGE_SECONDS + 5}),
+        signed_in_at = signed_in_at - make_interval(secs => ${FRESH_SIGN_IN_MAX_AGE_SECONDS + 5}), confirmed_at = confirmed_at - make_interval(secs => ${FRESH_SIGN_IN_MAX_AGE_SECONDS + 5})`;
+    });
     const hash = h(jar.get('amalit_ceremony_browser')!);
     expect(await db.$transaction((tx) => consumeFreshSignIn(tx, { browserNonceHash: hash, actingUserId: u.id, purpose: 'register', strong: ['google'] }))).toBeNull();
   });
