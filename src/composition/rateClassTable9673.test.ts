@@ -192,6 +192,9 @@ describe('#9673 F12: an MCP tool that reaches a charged field, by any spelling, 
     expect(seen('const M = Mutations; await M.createAppKey(_, a, ctx);')).toEqual([]);
     expect(seen('const M = allMutationsDone; await M.createAppKey(_, a, ctx);')).toEqual([]);
     expect(seen('const M = mutations; await M.createAppKey(_, a, ctx);')).toEqual([]);
+    // The pattern is case-sensitive: a lower-case word after a letter, or a shouted one, is no module's map either (a case-insensitive pattern would pass these).
+    expect(seen('const M = nodemutations; await M.createAppKey(_, a, ctx);')).toEqual([]);
+    expect(seen('const M = nodeMUTATIONS; await M.createAppKey(_, a, ctx);')).toEqual([]);
     expect(seen('await nodeMutationsList.createAppKey(_, a, ctx);')).toEqual([]);
   });
 
@@ -226,11 +229,14 @@ describe('#9673 F12: an MCP tool that reaches a charged field, by any spelling, 
       expect(span, `the off() call of ${o.tool}`).not.toBeNull();
       expect(chargedNamesReached(o.file, text.slice(span!.start, span!.end), charged)).toEqual(o.reaches);
     }
-    // Calls outside any registration are shared helpers. Each is behind charged tools (the node and app-memory writes) or
-    // behind switched-off ones (team chat). A new name here needs the same reading.
+    // Calls outside any registration are shared helpers. Each is behind charged tools (the node, edge and app-memory writes) or
+    // behind switched-off ones (team chat: `channelMessages` and `worker` serve only the `off(` reads). A new name here needs the same reading.
     expect([...new Set(reads.filter((r) => r.tool === null).map((r) => `${r.file}: ${r.name}`))].sort()).toEqual([
       'composition/mcp/teamChatTools.ts: advanceChannelReadState',
+      'composition/mcp/teamChatTools.ts: channelMessages',
       'composition/mcp/teamChatTools.ts: createChannelMessage',
+      'composition/mcp/teamChatTools.ts: worker',
+      'modules/core/mcp/edgeWriters.ts: edge',
       'modules/core/mcp/nodeWriteTools.ts: createNode',
       'modules/core/mcp/nodeWriteTools.ts: updateNode',
     ]);

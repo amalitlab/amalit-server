@@ -2,10 +2,10 @@
  * #3578 / #3579 — pins on planNodeMove (cor:api:190:03): a role-writer refusal is the real move's refusal,
  * before any write, and the response bound is clamped to 1..1000 with omitted and explicit null alike.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GraphQLError, buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { GraphQLError } from 'graphql';
 import { writeNodeToGit } from '../../integrations/github/writeNodeToGit.js';
-import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../composition/test/servedSchema.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -14,6 +14,9 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 vi.mock('../../integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 let orgId: string; let memoryId: string; let memoryUrn: string; let destId: string;
 let admin: { id: string }; let contrib: { id: string };
 const as = (u: { id: string }): Context => ({ workerCredential: null, db, userId: u.id, roles: [], clientId: `user:${u.id}` });
@@ -146,15 +149,9 @@ describe('#3579 planNodeMove limit bounds', () => {
 
   it('through real GraphQL execution an explicit null limit reaches the resolver and means 100 (SDL: limit: Int = 100, nullable)', async () => {
     const args = await seed(150);
-    const schema = buildSchema(typeDefs);
-    const run = (variableValues: Record<string, unknown>) => graphql({
-      schema, contextValue: as(admin), variableValues,
-      source: `mutation($s:ID!,$t:String,$l:Int){ planNodeMove(sourceRef:$s,targetUrn:$t,limit:$l){ totalCount truncated nodes{ id } } }`,
-      fieldResolver: (parent, a, context, info) => {
-        const fn = (resolvers as any)[info.parentType.name]?.[info.fieldName];
-        return typeof fn === 'function' ? fn(parent, a, context, info) : defaultFieldResolver(parent, a, context, info);
-      },
-    });
+    const run = (variableValues: Record<string, unknown>) => served.run(
+      `mutation($s:ID!,$t:String,$l:Int){ planNodeMove(sourceRef:$s,targetUrn:$t,limit:$l){ totalCount truncated nodes{ id } } }`,
+      as(admin), variableValues);
     const before = await snapshot();
     const nulled = await run({ s: args.sourceRef, t: args.targetUrn, l: null });
     expect(nulled.errors).toBeUndefined();

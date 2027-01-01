@@ -32,9 +32,10 @@ describe('#9653 move-org-root has no move to make', () => {
   // Victor's second build point: a map swap must not turn the move around unnoticed. The moves are the script's own list.
   it('never takes its direction from the read rule', () => {
     const source = readFileSync(join(__dirname, 'moveOrgRoot.ts'), 'utf8');
-    const decl = /export const MOVES\b[^;]*;/.exec(source)?.[0];
-    expect(decl).toBeDefined();
-    expect(decl).not.toMatch(/FORMER_ORG_ROOTS|currentRootOf|inCurrentForm/);
+    // The initializer: from the `=` after the type annotation (which holds a `;` of its own) to the statement's `;` at the line's end (#9926).
+    const initializer = /export const MOVES\b[^=]*=([\s\S]*?);[ \t]*$/m.exec(source)?.[1];
+    expect(initializer).toMatch(/\S/);
+    expect(initializer).not.toMatch(/FORMER_ORG_ROOTS|rootReadAs|inCurrentForm/);
   });
 
   it.each([[[]], [['--apply', '--expect', 'plan.json']], [['--resume', '--expect', 'plan.json']]])(
