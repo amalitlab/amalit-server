@@ -25,10 +25,11 @@ import { encryptWithSecret } from '../../modules/platform/test/encryptMemoryWith
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideCoreNeeds } from '../hooks.js';
 import {
-  memoryOnlyBeforeVisibilityChange, memoryOnlyEncryptedOnPromotion, memoryOnlyEncryptionHeldBack, memoryOnlyNodeEncrypted,
+  memoryOnlyBeforeVisibilityChange, memoryOnlyEncryptedOnPromotion, memoryOnlyEncryptionHeldBack, memoryOnlyNodeEncrypted, memoryOnlyRowsEncrypted,
   memoryOnlyVisibilityChanged,
 } from '../memoryOnlyMemoryChanges.js';
 import { MEMORY_CHANGE_SLOTS } from './memoryChangeFillers.js';
+import { sealChatbotValuesOfMemory } from '../../modules/platform/lib/chatbotValues/store.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const fid = (n: number): string => `6153d${String(n).padStart(27, '0')}`;
@@ -43,6 +44,7 @@ const TAMPERED = { __enc: 'tampered-envelope' };
 const PLATFORM: { [K in (typeof MEMORY_CHANGE_SLOTS)[number]]: CoreNeeds[K] } = {
   memoryEncryptedOnPromotion: chatsEncryptedOnPromotion,
   memoryNodeEncrypted: chatOfNodeEncrypted,
+  memoryRowsEncrypted: sealChatbotValuesOfMemory,
   memoryEncryptionHeldBack: chatEncryptionHeldBack,
   beforeMemoryVisibilityChange: agentLinksBeforeVisibilityChange,
   memoryVisibilityChanged: agentLinksOnVisibilityChanged,
@@ -50,6 +52,7 @@ const PLATFORM: { [K in (typeof MEMORY_CHANGE_SLOTS)[number]]: CoreNeeds[K] } = 
 const MEMORY_ONLY: typeof PLATFORM = {
   memoryEncryptedOnPromotion: memoryOnlyEncryptedOnPromotion,
   memoryNodeEncrypted: memoryOnlyNodeEncrypted,
+  memoryRowsEncrypted: memoryOnlyRowsEncrypted,
   memoryEncryptionHeldBack: memoryOnlyEncryptionHeldBack,
   beforeMemoryVisibilityChange: memoryOnlyBeforeVisibilityChange,
   memoryVisibilityChanged: memoryOnlyVisibilityChanged,

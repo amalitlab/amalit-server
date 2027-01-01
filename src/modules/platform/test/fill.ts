@@ -145,6 +145,7 @@ export function fillPlatformForTests(): void {
 
   coreNeeds.provide('memoryEncryptedOnPromotion', 'platform', async (tx, promotion) => (await chatEncryption()).chatsEncryptedOnPromotion(tx, promotion));
   coreNeeds.provide('memoryNodeEncrypted', 'platform', async (tx, node) => (await chatEncryption()).chatOfNodeEncrypted(tx, node));
+  coreNeeds.provide('memoryRowsEncrypted', 'platform', async (tx, rows) => (await import('../lib/chatbotValues/store.js')).sealChatbotValuesOfMemory(tx, rows));
   coreNeeds.provide('memoryEncryptionHeldBack', 'platform', (report) => {
     if (encryptionHeldBack === null) {
       throw new Error(

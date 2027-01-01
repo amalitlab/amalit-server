@@ -1,12 +1,12 @@
 /**
- * hadron-server#8229 (cor:urn:030:01): the organization URN roots, former and current, are named in one place,
- * `src/shared/lib/urnScheme.ts`. This guard reads the source and fails on a former root spelled in code elsewhere: a
- * literal with no whitespace (a value: a URN, a root, a key), a literal handed to a text-matching method or to `RegExp`,
- * and a regex literal. Such code would compare with, build or look up the old root and miss what the move rewrote.
+ * hadron-server#8229, amalit-server#9653 (cor:urn:030:01): the former organization root `us.amalit.ai` is named in one
+ * place, `src/shared/lib/urnScheme.ts`, which reads it as `hadronmemory.com`. This guard reads the source and fails on
+ * the former root spelled in code elsewhere: a literal with no whitespace (a value: a URN, a root, a key), a literal
+ * handed to a text-matching method or to `RegExp`, and a regex literal. Such code would compare with, build or look up a
+ * root no stored data holds, or emit it. (Until #9653 the former root was `hadronmemory.com`, which is the root again.)
  *
  * Prose is allowed, because a person reads it and no code depends on it: comments, and strings with whitespace such as
- * descriptions and messages that show an example URN. The ~3,100 citations of the old root in comments and SDL
- * descriptions move in a generated follow-up; they are read through the parser rule meanwhile.
+ * descriptions and messages that show an example URN.
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, sep } from 'node:path';
@@ -15,8 +15,8 @@ import { describe, expect, it } from 'vitest';
 
 const SRC = join(__dirname, '..', '..');
 const ROOT_FILE = 'shared/lib/urnScheme.ts';
-/** The former root, as text and as a pattern source (`hadronmemory\.com`), in any case. */
-const FORMER_ROOT = /hadronmemory(?:\\*\.|\[\.\])com/i;
+/** The former root, as text and as a pattern source (`us\.amalit\.ai`), in any case. */
+const FORMER_ROOT = /us(?:\\*\.|\[\.\])amalit(?:\\*\.|\[\.\])ai/i;
 const MATCHING_METHODS = new Set(['startsWith', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'replace', 'replaceAll', 'split', 'match', 'matchAll', 'search']);
 
 const files = readdirSync(SRC, { recursive: true, encoding: 'utf8' })
@@ -49,7 +49,7 @@ export function formerRootsInCode(file: string, source: string): string[] {
   return hits;
 }
 
-describe('#8229 the former organization root is spelled only in urnScheme.ts', () => {
+describe('#8229, #9653 the former organization root is spelled only in urnScheme.ts', () => {
   it('no code outside urnScheme.ts spells it', () => {
     const hits = files.filter((f) => f !== ROOT_FILE).flatMap((f) => formerRootsInCode(f, readFileSync(join(SRC, f), 'utf8')));
     expect(hits).toEqual([]);
@@ -60,14 +60,14 @@ describe('#8229 the former organization root is spelled only in urnScheme.ts', (
   });
 
   it.each([
-    ["const r = 'hadronmemory.com';", 1],
-    ["const u = `hrn:org:hadronmemory.com:${slug}`;", 1],
-    ["if (x.startsWith('hadronmemory.com is old')) {}", 1],
-    ['const p = /^hadronmemory\\.com:/;', 1],
-    ["const p = new RegExp('HadronMemory\\\\.com');", 1],
-    ["// hadronmemory.com in a comment\nconst d = 'Pass hrn:mem:hadronmemory.com:dev or a name';", 0],
-    ["const other = 'hadronmemory.community-x';", 1],
-    ["const fine = 'us.amalit.ai:dev';", 0],
+    ["const r = 'us.amalit.ai';", 1],
+    ["const u = `hrn:org:us.amalit.ai:${slug}`;", 1],
+    ["if (x.startsWith('us.amalit.ai is old')) {}", 1],
+    ['const p = /^us\\.amalit\\.ai:/;', 1],
+    ["const p = new RegExp('US\\\\.Amalit\\\\.AI');", 1],
+    ["// us.amalit.ai in a comment\nconst d = 'Pass hrn:mem:us.amalit.ai:dev or a name';", 0],
+    ["const other = 'us.amalit.airline-x';", 1],
+    ["const fine = 'hadronmemory.com:dev';", 0],
   ])('reads %s as %i hit(s)', (source, count) => {
     expect(formerRootsInCode('x.ts', source as string)).toHaveLength(count as number);
   });
