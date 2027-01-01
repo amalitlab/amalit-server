@@ -186,8 +186,12 @@ the new receipts and stores each one that names the same account with this serve
 `fed.reissue.finished` (counts), `fed.reissue.mismatch` and `fed.reissue.receipt_invalid` (a user's principal id, never a name).
 
 A receipt still signed with the old key when the registry closes the run is marked `lost` (`registry_receipts.reissue_status`). The
-account keeps working here; it cannot be renamed or linked elsewhere. Ask Amalit. An account held here but whose home is another
-server answers `RECEIPT_REPLACED` to a link until the person links it again from that home server.
+account keeps working here; it cannot be renamed or linked elsewhere. Ask Amalit.
+
+While the stored receipt's key is neither `current` nor `verify_only`, a link answers `RECEIPT_REPLACED`. What to do depends on the
+account's home. An account here whose home is another server: the person links it again from that server, once it has its new
+receipt. An account whose home is this server: while the replacement runs, nothing (wait); where the receipt is `lost`, the person
+asks this server's admin. A client cannot yet tell the two apart: `homeServerState` (S14 item 5) will.
 
 ## Use another server
 

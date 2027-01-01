@@ -22,6 +22,8 @@ export async function storeReceipt(db: Db, { principalId, receipt, hops, holderS
     VALUES (${principalId}, ${receipt}, ${JSON.stringify(hops)}::jsonb, ${holderServer}, clock_timestamp() AT TIME ZONE 'UTC')
     ON CONFLICT (principal_id) DO UPDATE SET receipt = EXCLUDED.receipt, hops = EXCLUDED.hops,
       holder_server = EXCLUDED.holder_server,
+      -- #8938: a reissue's status belongs to the receipt it was given for; a new receipt starts without one.
+      reissue_status = CASE WHEN registry_receipts.receipt = EXCLUDED.receipt THEN registry_receipts.reissue_status END,
       stored_at = CASE WHEN registry_receipts.receipt = EXCLUDED.receipt AND registry_receipts.hops = EXCLUDED.hops
         THEN registry_receipts.stored_at ELSE EXCLUDED.stored_at END`;
 }

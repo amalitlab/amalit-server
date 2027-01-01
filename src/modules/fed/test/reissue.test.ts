@@ -4,12 +4,14 @@ import type { RegistryClient } from '@amalit/registry-client';
 import { FakeRegistry } from '@amalit/registry-client/fake';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
+import { withSweepLock } from '../../../shared/lib/sweepLock.js';
+import { provisionEmailUser } from '../../auth/auth/userProvision.js';
 import { fillFedSlots } from '../fill.js';
 import { refreshDirectory } from '../lib/directoryCopy.js';
 import { linkOptions } from '../lib/linkOptions.js';
 import { receiptKid, storeReceipt } from '../lib/receiptStore.js';
 import { setRegistryClientForTests } from '../lib/registryClient.js';
-import { runReissue } from '../lib/reissue.js';
+import { REISSUE_LOCK, runReissue, runReissueUnderLock, takeIssued } from '../lib/reissue.js';
 
 const realFetch = globalThis.fetch;
 let fake: FakeRegistry;
@@ -136,19 +138,63 @@ describe('#8938 S14 reissue', () => {
     expect(receiptKid(after.receipt)).not.toBe(receiptKid(old));
   });
 
-  it('a new receipt under another name is not stored', async () => {
+  it.each([
+    ['name', { name: 'erin' }, 'eu'],
+    ['id', { sub: 'f'.repeat(32) }, 'eu'],
+    ['holder', {}, 'ap'],
+  ])('a new receipt with another %s than the old one is not stored', async (_what, claims, serverId) => {
     const old = await receiptFrom(await own(), 'alice');
     const alice = await keep('alice', old);
     fake.openReissue();
     await step();
     await judge();
-    // The stored row is made to say another name than the one the registry issues for it.
-    const other = await receiptFrom(await own(), 'erin');
-    const swapped = old.split('.').map((part, i) => (i === 1 ? other.split('.')[1]! : part)).join('.');
-    await db.registryReceipt.update({ where: { principalId: alice }, data: { receipt: swapped } });
-    const report = await step();
-    expect(report.issued).toBe(0);
-    expect((await row(alice)).receipt).toBe(swapped);
+    // The registry's own new receipt for the old one: it verifies, so only the comparison can refuse it.
+    const issued = (await (await own()).reissue({ held: [old] })).held![0] as { status: string; receipt: string };
+    expect(issued.status).toBe('issued');
+    const [head, payload, signature] = old.split('.') as [string, string, string];
+    const said = { ...(JSON.parse(Buffer.from(payload, 'base64url').toString()) as object), ...claims };
+    const edited = [head, Buffer.from(JSON.stringify(said)).toString('base64url'), signature].join('.');
+    await db.registryReceipt.update({ where: { principalId: alice }, data: { receipt: edited } });
+    const directory = await refreshDirectory(db);
+    expect(await takeIssued(db, directory, serverId, await row(alice), issued.receipt)).toBe(false);
+    expect((await row(alice)).receipt).toBe(edited);
+    // The same receipt against the row as it was, about this server, is taken.
+    await db.registryReceipt.update({ where: { principalId: alice }, data: { receipt: old } });
+    expect(await takeIssued(db, directory, 'eu', await row(alice), issued.receipt)).toBe(true);
+  });
+
+  it('the close counts a name still under review as review and as lost', async () => {
+    const alice = await keep('alice', await receiptFrom(await own(), 'alice'));
+    await db.registryGoneName.create({ data: { name: 'alice' } });
+    fake.openReissue();
+    await step();
+    await judge();
+    await step();
+    fake.closeReissue({ acceptIncomplete: true });
+    expect(await step()).toMatchObject({ step: 'finished', review: 1, lost: 1 });
+    expect((await row(alice)).reissueStatus).toBe('lost');
+  });
+
+  it('sign-in with a lost receipt still works', async () => {
+    const alice = await keep('alice', await receiptFrom(await own(), 'alice'));
+    const user = await db.user.create({ data: { handle: 'alice', email: 'alice@example.test', principalId: alice } });
+    fake.openReissue();
+    await step();
+    await judge();
+    fake.closeReissue({ acceptIncomplete: true });
+    await step();
+    expect((await row(alice)).reissueStatus).toBe('lost');
+    expect((await provisionEmailUser(db, 'alice@example.test')).id).toBe(user.id);
+  });
+
+  it('two hosts run one step: while one holds the lock the other sends nothing', async () => {
+    await keep('alice', await receiptFrom(await own(), 'alice'));
+    fake.openReissue();
+    await refreshDirectory(db);
+    const held = await withSweepLock(REISSUE_LOCK, () => runReissueUnderLock(db));
+    expect(held).toMatchObject({ ran: true, value: { ran: false } });
+    expect(reissueCalls()).toEqual([]);
+    expect(await runReissueUnderLock(db)).toMatchObject({ ran: true, value: { step: 'presented' } });
   });
 
   it('a name under review stays and is asked again; after the operator settles it, it is issued', async () => {

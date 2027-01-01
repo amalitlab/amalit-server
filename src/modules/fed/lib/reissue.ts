@@ -9,11 +9,13 @@ import { RegistryClientError, verifyReceipt, type Directory, type ReissueHeldRes
 import type { PrismaClient, RegistryReceipt } from '../../../generated/prisma/index.js';
 import { log } from '../../../shared/lib/log/index.js';
 import { activeRegistryConfig } from '../../../shared/lib/registryConfig.js';
+import { withSweepLock, type SweepLockResult } from '../../../shared/lib/sweepLock.js';
 import { CopiesStale, directoryCopy, refreshDirectory } from './directoryCopy.js';
 import { receiptKid, storeReceipt } from './receiptStore.js';
 import { callRegistry } from './registryClient.js';
 import { clearReissueState, readRegistryState, setReissueDone, startReissueState } from './registryState.js';
 
+export const REISSUE_LOCK = 'registry-reissue';
 /** The most the route takes in one list. */
 const BATCH = 100;
 /** How old the directory copy may be for a run to act on it. */
@@ -106,8 +108,8 @@ async function presentAll(db: PrismaClient, directory: Directory, serverId: stri
   return report;
 }
 
-/** Stores a new receipt only if it verifies and says what the old one said, about this server as holder. */
-async function takeIssued(db: PrismaClient, directory: Directory, serverId: string, row: RegistryReceipt, receipt: string): Promise<boolean> {
+/** Stores a new receipt only if it verifies and says what the old one said, about this server as holder. Exported for its tests. */
+export async function takeIssued(db: PrismaClient, directory: Directory, serverId: string, row: RegistryReceipt, receipt: string): Promise<boolean> {
   try {
     const [next, old] = [await verifyReceipt(receipt, directory.registryKeys), decodeJwt(row.receipt)];
     if (next.name !== old.name || next.kind !== old.kind || next.sub !== old.sub || next.holder.server !== serverId) return false;
@@ -160,19 +162,26 @@ async function collect(db: PrismaClient, directory: Directory, serverId: string,
 /** The old key is revoked: what is still signed with it is lost, and the state is cleared. */
 async function finish(db: PrismaClient, serverId: string, oldKid: string): Promise<ReissueReport> {
   const left = await heldUnder(db, serverId, oldKid);
+  // Counted before the marking: what is still in review or refused is still under the old key, and becomes `lost` below.
+  const counts = {
+    issued: await db.registryReceipt.count({ where: { holderServer: serverId, reissueStatus: 'issued' } }),
+    review: left.filter((row) => row.reissueStatus === 'review').length,
+    refused: left.filter((row) => row.reissueStatus === 'refused' || row.reissueStatus === 'invalid').length,
+  };
   for (const row of left) await setStatus(db, row, 'lost');
   await clearReissueState(db);
-  const counts = { issued: 0, review: 0, refused: 0 };
-  for (const status of ['issued', 'review', 'refused'] as const) {
-    counts[status] = await db.registryReceipt.count({ where: { holderServer: serverId, reissueStatus: status } });
-  }
   log.info({ event: 'fed.reissue.finished', ...counts, lost: left.length });
   return { ...empty('finished'), ...counts, lost: left.length };
 }
 
+/** {@link runReissue} under the lock that keeps two hosts from sending the same lists together. */
+export function runReissueUnderLock(db: PrismaClient): Promise<SweepLockResult<ReissueReport>> {
+  return withSweepLock(REISSUE_LOCK, () => runReissue(db));
+}
+
 const keyState = (directory: Directory, kid: string) => directory.registryKeys.find((key) => key.kid === kid)?.state;
 
-/** One step of a reissue, if one is on. The caller holds the lock that keeps two hosts from running it together. */
+/** One step of a reissue, if one is on. Called through {@link runReissueUnderLock}. */
 export async function runReissue(db: PrismaClient): Promise<ReissueReport> {
   const serverId = activeRegistryConfig()?.serverId;
   if (!serverId) return empty('skipped');

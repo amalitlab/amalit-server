@@ -12,7 +12,7 @@ import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 import { withSweepLock } from '../../../shared/lib/sweepLock.js';
 import { refreshDirectory } from '../lib/directoryCopy.js';
 import { pullFeed, pullFeedIfSilent } from '../lib/pullFeed.js';
-import { runReissue } from '../lib/reissue.js';
+import { runReissueUnderLock } from '../lib/reissue.js';
 import { callRegistry } from '../lib/registryClient.js';
 import { setPrefixLength } from '../lib/registryState.js';
 
@@ -86,7 +86,7 @@ export function startFeedLoop(db: PrismaClient): () => void {
 /** amalit-server#8938: one step of a reissue every five minutes, under a sweep lock so two hosts do not send the same lists together. */
 export function startReissueLoop(db: PrismaClient): () => void {
   return loop('reissue', REISSUE_CHECK_INTERVAL_MS, async () => {
-    await runJobPass(REISSUE_JOB, () => withSweepLock('registry-reissue', () => runReissue(db)), {
+    await runJobPass(REISSUE_JOB, () => runReissueUnderLock(db), {
       lockHeld: (result) => !result.ran,
       didWork: (result) => result.ran && result.value.step !== 'idle' && result.value.step !== 'skipped',
     });
