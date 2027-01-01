@@ -92,6 +92,7 @@ export function maskCode(content: string): string {
     if (line.trim() === '') { flush(); out.push(line); } else para.push(line);
   }
   flush();
+  // `out` holds one entry per line (every line is pushed once, blank or in a paragraph), so `ends` lines up with it.
   return out.map((line, i) => line + ends[i]!).join('');
 }
 

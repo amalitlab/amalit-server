@@ -18,6 +18,7 @@ const SHAPES: Array<[string, string[], string[]]> = [
   ['a tab-indented block after a blank line', ['text', '', '\t{{> docs:inside }}', '{{> docs:after }}'], ['docs:after']],
   ['an inline span that wraps a line', ['`one', '{{> docs:inside }}', 'two` {{> docs:after }}'], ['docs:after']],
   ['an inline span that does not cross a blank line', ['a ` b', '', '{{> docs:real }} c ` d'], ['docs:real']],
+  ['a tag before a fence line that a CR used to hide: the span then no longer wraps it (text in the old reading, a tag here, as in LF)', ['`{{> docs:a }}', '```', '`'], ['docs:a']],
   ['an include tag in plain text', ['{{> docs:plain }}', '', '{{> docs:next }}'], ['docs:plain', 'docs:next']],
 ];
 
@@ -61,30 +62,36 @@ describe('the code mask reads a line end the same whether it is LF, CRLF or a lo
 
   // A lone CR followed by an LF is one CRLF, so two neighbouring ends can fuse into one: such a variant is a different document, not the LF twin.
   const sameLines = (text: string, lf: string): boolean => (text.match(/\r\n|\n|\r/g)?.length ?? 0) === (lf.match(/\n/g)?.length ?? 0);
+  /** What a reader takes from a text: its tags and the include-shaped text it reads as code. */
+  const read = (t: string): { tags: string[]; literal: string[] } => ({ tags: targets(t), literal: literal(t) });
   const variants = (lf: string, pick: (i: number) => string): string => { let i = 0; return lf.replace(/\n/g, () => pick(i++)); };
   const literal = (t: string): string[] => locateLiteralIncludeTags(t).map((l) => l.raw);
 
   it('every document of up to 6 symbols (fences, tag, blank, indent) reads the same in CRLF, CR and a mix as in LF', () => {
     const symbols = ['`', '~', '\n', ' ', '{{> a }}', 'x'];
+    let checked = 0;
     const walk = (prefix: string[]): void => {
       const lf = prefix.join('');
       for (const text of [variants(lf, () => '\r\n'), variants(lf, () => '\r'), variants(lf, (i) => ['\n', '\r\n', '\r'][i % 3]!)]) {
-        if (sameLines(text, lf) && (targets(text).join() !== targets(lf).join() || literal(text).join() !== literal(lf).join())) expect({ lf, text, got: targets(text) }).toEqual({ lf, text, got: targets(lf) });
+        if (sameLines(text, lf)) { checked += 1; expect({ lf, text, read: read(text) }).toEqual({ lf, text, read: read(lf) }); }
       }
       if (prefix.length < 6) for (const s of symbols) walk([...prefix, s]);
     };
     walk([]);
+    expect(checked).toBeGreaterThan(100_000); // the walk really reached its documents
   }, 120_000);
 
   it('seeded random documents: the ends of every line chosen at random give the LF result', () => {
     let seed = 0x97;
     const next = (): number => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };
     const parts = ['```', '````', '~~~', '~~~ x', '``` a`b', '', '', '    ', '\t', '{{> a }}', '{{> b rev=1 }}', '`', '``', 'text', '  {{> c }}', '    {{> d }}'];
+    let checked = 0;
     for (let n = 0; n < 4000; n++) {
       const lines = Array.from({ length: 1 + Math.floor(next() * 12) }, () => parts[Math.floor(next() * parts.length)]!);
       const lf = lines.join('\n');
       const text = variants(lf, () => ['\n', '\r\n', '\r'][Math.floor(next() * 3)]!);
-      if (sameLines(text, lf) && (targets(text).join() !== targets(lf).join() || literal(text).join() !== literal(lf).join())) expect(JSON.stringify({ lf, text, got: targets(text) })).toBe(JSON.stringify({ lf, text, got: targets(lf) }));
+      if (sameLines(text, lf)) { checked += 1; expect(JSON.stringify({ lf, text, read: read(text) })).toBe(JSON.stringify({ lf, text, read: read(lf) })); }
     }
+    expect(checked).toBeGreaterThan(1_000);
   }, 120_000);
 });

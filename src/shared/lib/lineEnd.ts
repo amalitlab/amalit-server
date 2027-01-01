@@ -3,7 +3,7 @@
  * (CommonMark, markdown-it, marked) reads it. The end belongs to no line, so a carriage return never keeps a
  * fence line from being one.
  */
-export const LINE_END = /\r\n|\n|\r/g;
+const LINE_END = /\r\n|\n|\r/g;
 
 /** A line's text without its CR: for a reader that splits on LF alone and must not see the CR of a CRLF end. */
 export const withoutLineEndCr = (line: string): string => (line.endsWith('\r') ? line.slice(0, -1) : line);
