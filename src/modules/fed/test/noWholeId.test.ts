@@ -31,7 +31,7 @@ it('a sign-up, a push, a gap pull and the jobs send no whole identity id in any 
   await setCursor(0);
   await refreshDirectory(db);
   // a sign-up claims a name (its identity id comes back; it is never sent)
-  const made = await resolveGoogleUser({ sub: 'g-nwi', email: 'g-nwi@example.test', emailVerified: true, name: 'Nia', picture: null, authTime: null });
+  const made = await resolveGoogleUser({ sub: 'g-nwi', email: 'g-nwi@example.test', emailVerified: true, name: 'Nia', picture: null });
   const mintedId = (await db.user.findUniqueOrThrow({ where: { id: made.id } })).identityId!;
   // a push with a gap: three changes, the server gets only the last
   ctx.fake.blockIdentity(held, 'suspended');

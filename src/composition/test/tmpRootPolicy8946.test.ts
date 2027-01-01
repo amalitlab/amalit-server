@@ -258,7 +258,7 @@ describe('#8946 a derived handle drops the stem rather than fail', () => {
 
   it('a Google sign-up whose name and email would derive tmp-x gets a handle without the prefix', async () => {
     const user = await resolveGoogleUser({
-      sub: 'g-sub-tmp', email: 'tmp-x@example.com', emailVerified: true, name: 'tmp-x', picture: null, authTime: null,
+      sub: 'g-sub-tmp', email: 'tmp-x@example.com', emailVerified: true, name: 'tmp-x', picture: null,
     });
     expect(isTmpRoot(user.handle)).toBe(false);
     expect(await principalCount(user.handle)).toBe(1);

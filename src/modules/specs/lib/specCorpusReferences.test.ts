@@ -2,9 +2,10 @@ import { withIncludeHistoryTransaction } from '../../core/lib/includes/includeHi
 import { waitForLockWaitersOfType } from '../../../shared/test/lockWait.js';
 import { drainNodeUsage } from '../../../shared/lib/pendingUsageWrites.js';
 /** #1449: backlinks, unresolved references and renumber in a draft spec corpus. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GraphQLError, buildSchema, graphql } from 'graphql';
-import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GraphQLError } from 'graphql';
+import { startServedSchema } from '../../../composition/test/servedSchema.js';
+import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js'; // the HTTP test at the end builds its own Apollo server
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -21,6 +22,10 @@ import { mirrorNodeMoveToGit } from '../../../tools/gh/integrations/github/mirro
 vi.mock('../../../tools/gh/integrations/github/mirrorNodeMove.js', () => ({
   mirrorNodeMoveToGit: vi.fn().mockResolvedValue(undefined),
 }));
+
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 
 let admin: { id: string };
 let outsider: { id: string };
@@ -921,13 +926,10 @@ describe('#6252/#6253 a node moves like any other', () => {
     const historic = `${draft.urn}:legacy`;
     await db.urnAlias.create({ data: { urn: historic, entityType: 'NODE', entityId: n.id, reason: 'RENAME' } });
     const before = await db.urnAlias.count({ where: { entityType: 'NODE', entityId: n.id } });
-    const result = await graphql({
-      schema: buildSchema(typeDefs),
-      source: 'mutation($source: ID!, $target: String!) { moveNode(sourceRef: $source, targetUrn: $target) { id } }',
-      variableValues: { source: n.id, target: `hrn:node:${draft.urn}:moved` },
-      contextValue: as(),
-      rootValue: { moveNode: (args: unknown, ctx: Context) => resolvers.Mutation.moveNode(null, args as never, ctx) },
-    });
+    const result = await served.run(
+      'mutation($source: ID!, $target: String!) { moveNode(sourceRef: $source, targetUrn: $target) { id } }',
+      as(), { source: n.id, target: `hrn:node:${draft.urn}:moved` },
+    );
     expect(result.errors).toBeUndefined();
     expect(result.data?.moveNode).toEqual({ id: n.id });
     expect((await db.node.findUniqueOrThrow({ where: { id: n.id } })).loc).toBe('moved');
