@@ -4,7 +4,7 @@
  * until `core` asked a register (`core/lib/scopes.ts`, `core/api/graphql/schema/resolvers.memoryConfigTemplate.ts`),
  * moved with its reads, their order and their client. Loaded on the call by `../ownerKinds.ts`.
  */
-import { isLifecycleActive } from '@hadron-memory/access-control';
+import { isLifecycleActive } from '@amalit/access-control';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireOwnerOrOrgRole } from '../../../core/api/graphql/schema/resolvers.helpers.js';

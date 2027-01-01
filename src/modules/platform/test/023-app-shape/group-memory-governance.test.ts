@@ -29,7 +29,7 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import {
   resolveMemoryAuthorization,
   type MemoryForAuth,
-} from '@hadron-memory/access-control';
+} from '@amalit/access-control';
 import { prismaAuthDeps } from '../../lib/auth/prismaAuthDeps.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
 

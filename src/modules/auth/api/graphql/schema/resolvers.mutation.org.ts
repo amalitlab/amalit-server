@@ -5,7 +5,7 @@ import { GraphQLError } from 'graphql';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
-import { parsePolicyLink } from '@hadron-memory/access-control';
+import { parsePolicyLink } from '@amalit/access-control';
 import { resolveOrgRef } from '../../../lib/entityRef/orgRef.js';
 import { resolveUserRef, resolveUserRefOrEmail } from '../../../lib/entityRef/userRef.js';
 import { requirePersonAsThemselves } from '../../../lib/auth/personAsThemselves.js';

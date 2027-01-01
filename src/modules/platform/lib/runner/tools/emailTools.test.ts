@@ -15,7 +15,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { isResendToolConfigured, sendResendEmail } from '../../resendToolClient.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
-import { evaluatePolicyChain, parsePolicyLink } from '@hadron-memory/access-control';
+import { evaluatePolicyChain, parsePolicyLink } from '@amalit/access-control';
 import { amalitSendEmail, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
 import { maskEmailAddress, MAX_EMAIL_SUBJECT_CHARS, MAX_EMAIL_TEXT_CHARS } from './emailTools.js';
 import { encryptResendApiKey } from '../../resendSenders.js';

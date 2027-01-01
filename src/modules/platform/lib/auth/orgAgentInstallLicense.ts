@@ -4,7 +4,7 @@
  * marketplace Agents (subscribed through createAgentOrgGrant). Shared by
  * createApp and installAgentIntoApp so their license gates cannot drift.
  */
-import { isLifecycleActive } from '@hadron-memory/access-control';
+import { isLifecycleActive } from '@amalit/access-control';
 import { GraphQLError } from 'graphql';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { AgentNotFoundError } from '../../../../shared/lib/entityRef/errors.js';

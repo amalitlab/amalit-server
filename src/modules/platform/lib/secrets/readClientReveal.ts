@@ -1,5 +1,5 @@
 import { requireProtectedSecretHolder } from './protection.js';
-import { evaluatePolicyChain } from '@hadron-memory/access-control';
+import { evaluatePolicyChain } from '@amalit/access-control';
 import { parseRunPolicySnapshot } from '../runner/runPolicy.js';
 /**
  * #3998 (S3 of #3991, cor:sec:060): the reveal. A WORKER bound to the request, holding an active, live `secret.reveal` grant

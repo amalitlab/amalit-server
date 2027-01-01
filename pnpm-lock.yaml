@@ -17,6 +17,9 @@ importers:
       '@ai-sdk/openai':
         specifier: ^4.0.7
         version: 4.0.7(zod@4.6.7)
+      '@amalit/access-control':
+        specifier: 0.4.0
+        version: 0.4.0
       '@amalit/registry-client':
         specifier: 0.1.2
         version: 0.1.2(vitest@4.1.0(@opentelemetry/api@1.9.1)(@types/node@22.19.15)(vite@8.0.0(@emnapi/core@1.9.0)(@emnapi/runtime@1.9.0)(@types/node@22.19.15)(esbuild@0.27.4)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.8.3)))
@@ -38,9 +41,6 @@ importers:
       '@aws-sdk/s3-request-presigner':
         specifier: ^3.1171.0
         version: 3.1171.0
-      '@hadron-memory/access-control':
-        specifier: 0.3.0
-        version: 0.3.0
       '@modelcontextprotocol/node':
         specifier: 2.1.2
         version: 2.1.2(@modelcontextprotocol/server@2.4.0)
@@ -240,6 +240,9 @@ packages:
   '@ai-sdk/provider@4.0.2':
     resolution: {integrity: sha512-pfPoy9J1B1xV7cqJ8MYHOsDYrMv5tR3+EMNfI249OhkD2uRakvav3Fo7XpD2luuN/YNCBY7KfEQc7vEV7KEtyw==}
     engines: {node: '>=22'}
+
+  '@amalit/access-control@0.4.0':
+    resolution: {integrity: sha512-ozsbtvVu8rOJCJR95kYO8h5V+e7TEBohOOMeJxnkcPunrfO67x9oPtqU9dVCxU3HC3NAitVl58Cd68usEQEXRg==}
 
   '@amalit/registry-client@0.1.2':
     resolution: {integrity: sha512-zAwU4uMDxqsrNV423S9oykZ3aJDPjFzqNoTYTVzpuMGAvHNMz/2FkA/g6Uxq5hitPw1IiVyArYR0hM0dEN7UDw==}
@@ -654,9 +657,6 @@ packages:
     resolution: {integrity: sha512-mB9oAsNCm9aM3/SOv4YtBMqZbYj10R7dkq8byBqxGY/ncFwhf2oQzMV+LCRlWoDSEBJ3COiR1yeDvMtsoOsuFQ==}
     peerDependencies:
       graphql: ^0.8.0 || ^0.9.0 || ^0.10.0 || ^0.11.0 || ^0.12.0 || ^0.13.0 || ^14.0.0 || ^15.0.0 || ^16.0.0 || ^17.0.0
-
-  '@hadron-memory/access-control@0.3.0':
-    resolution: {integrity: sha512-rEMpsY2emeckMtrFpj9uPzJQgApnDHF+pBrNczrGmI6GYo6roahYGvPxtohtSuQzi9MSQXP3Pjnzy71WZrDzVw==}
 
   '@hexagon/base64@1.1.28':
     resolution: {integrity: sha512-lhqDEAvWixy3bZ+UOYbPwUbBkwBq5C1LAJ/xPC8Oi+lL54oyakv/npbA0aU2hgCsx/1NUd4IBvV03+aUBWxerw==}
@@ -2612,6 +2612,8 @@ snapshots:
     dependencies:
       json-schema: 0.4.0
 
+  '@amalit/access-control@0.4.0': {}
+
   '@amalit/registry-client@0.1.2(vitest@4.1.0(@opentelemetry/api@1.9.1)(@types/node@22.19.15)(vite@8.0.0(@emnapi/core@1.9.0)(@emnapi/runtime@1.9.0)(@types/node@22.19.15)(esbuild@0.27.4)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.8.3)))':
     dependencies:
       jose: 6.2.1
@@ -3085,8 +3087,6 @@ snapshots:
   '@graphql-typed-document-node/core@3.2.0(graphql@16.13.1)':
     dependencies:
       graphql: 16.13.1
-
-  '@hadron-memory/access-control@0.3.0': {}
 
   '@hexagon/base64@1.1.28': {}
 

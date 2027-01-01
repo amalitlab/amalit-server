@@ -4,7 +4,7 @@
  * shared by the run tools and the interactive GraphQL / MCP surface (#1562).
  * hadrontool-webfetch owns job state; core owns which org a job belongs to.
  */
-import { evaluatePolicyChain, parsePolicyLink } from '@hadron-memory/access-control';
+import { evaluatePolicyChain, parsePolicyLink } from '@amalit/access-control';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { cancelPoll, listPolls, type WebPollStatus } from './webfetchClient.js';
 

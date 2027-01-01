@@ -24,7 +24,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { isSmsConfigured, sendSms } from '../../smsClient.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
-import { evaluatePolicyChain, parsePolicyLink } from '@hadron-memory/access-control';
+import { evaluatePolicyChain, parsePolicyLink } from '@amalit/access-control';
 import { amalitSendSms, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
 import { maskPhoneNumber, MAX_SMS_BODY_CHARS } from './smsTools.js';
 import type { AppRun } from '../../../../../generated/prisma/index.js';

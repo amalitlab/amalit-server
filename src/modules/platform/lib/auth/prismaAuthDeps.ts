@@ -16,7 +16,7 @@ import { resolveAppInstallation } from '../appInstallations.js';
  */
 
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
-import type { AuthDeps } from '@hadron-memory/access-control';
+import type { AuthDeps } from '@amalit/access-control';
 import { findLiveMemoryShare } from '../../../core/lib/memoryShareEnd.js';
 
 export function prismaAuthDeps(db: PrismaClient): AuthDeps {

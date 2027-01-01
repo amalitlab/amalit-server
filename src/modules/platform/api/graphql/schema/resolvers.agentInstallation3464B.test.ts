@@ -17,7 +17,7 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { lifecycleReason } from '../../../lib/appAgent.js';
 import { coarsen } from '../../../lib/agentInstallationStatus.js';
-import { isLifecycleActive } from '@hadron-memory/access-control';
+import { isLifecycleActive } from '@amalit/access-control';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const App = resolvers.App as any;

@@ -11,7 +11,7 @@
  * unchanged.
  */
 import { GraphQLError } from 'graphql';
-import { isLifecycleActive, type LifecycleLike } from '@hadron-memory/access-control';
+import { isLifecycleActive, type LifecycleLike } from '@amalit/access-control';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';

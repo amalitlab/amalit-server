@@ -59,7 +59,7 @@ import {
   type GrantWithCaps as InternalGrant,
   type Subject,
   type EffectiveAccessResult,
-} from '@hadron-memory/access-control';
+} from '@amalit/access-control';
 import { safeEntityUrnV2, safeNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { urnPrefix } from '../../../../shared/lib/urnScheme.js';
 import { isId } from '../../../../shared/lib/entityRef/shape.js';
@@ -72,7 +72,7 @@ export type {
   AccessGrant,
   EffectiveAccessResult,
   Subject,
-} from '@hadron-memory/access-control';
+} from '@amalit/access-control';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { orgRoleAtLeast } from '../../../auth/lib/auth/orgRole.js';
 import { SUBSCRIPTION_EXCLUDED_CLASSES, SUBSCRIPTION_WRITE_CLASSES } from '../../../core/lib/auth/memorySubscriptionAccess.js';

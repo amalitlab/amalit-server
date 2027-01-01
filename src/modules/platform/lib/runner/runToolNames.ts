@@ -20,7 +20,7 @@
  * against the registry, and fails if a registered run tool still has a `hadron_*` name; `src/modules/platform/jobs/runToolRename4534.test.ts`
  * holds the policy and the load; `runToolPolicyChain8160.test.ts` here holds the chain against the package.
  */
-import { allows, evaluatePolicyChain, explainPolicyChain, type PolicyAction, type PolicyLayerVerdict, type PolicyLink } from '@hadron-memory/access-control';
+import { allows, evaluatePolicyChain, explainPolicyChain, type PolicyAction, type PolicyLayerVerdict, type PolicyLink } from '@amalit/access-control';
 
 /** The run tools that had a `hadron_*` name, without their prefix. */
 const RENAMED_RUN_TOOLS = [

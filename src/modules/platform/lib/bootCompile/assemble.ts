@@ -35,7 +35,7 @@
 
 import { includeUrnTarget } from '../../../core/lib/includes/includeUrnTarget.js';
 import { splitNodeUrn } from '../../../../shared/lib/urn.js';
-import { isLifecycleActive } from '@hadron-memory/access-control';
+import { isLifecycleActive } from '@amalit/access-control';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import Mustache from 'mustache';
 import { agentBaseChain } from '../agentBase.js';

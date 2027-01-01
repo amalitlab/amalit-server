@@ -25,7 +25,7 @@ import { mintWebhookPlatformToken, generateWebhookSecret } from '../../webhooks.
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { nextCronOccurrence } from '../../../jobs/scheduler.js';
-import { parsePolicyLink, type PolicyAction } from '@hadron-memory/access-control';
+import { parsePolicyLink, type PolicyAction } from '@amalit/access-control';
 import { explainRunToolPolicy } from '../../../lib/runner/runToolNames.js';
 import {
   assertFullyQualifiedUrn,

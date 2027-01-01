@@ -28,7 +28,7 @@ import type { PrismaClient, Prisma, AppRun } from '../../../generated/prisma/ind
 import { generateId } from '../../../shared/lib/id.js';
 import { toNaiveUtc } from '../lib/sessionActivity.js';
 import { getBusClient } from '../../../shared/lib/bus/index.js';
-import { evaluatePolicyChain, parsePolicyLink, type PolicyAction } from '@hadron-memory/access-control';
+import { evaluatePolicyChain, parsePolicyLink, type PolicyAction } from '@amalit/access-control';
 import { parseRunPolicySnapshot } from '../lib/runner/runPolicy.js';
 import { runToolPolicyAllows } from '../lib/runner/runToolNames.js';
 export { parseRunPolicySnapshot } from '../lib/runner/runPolicy.js';
