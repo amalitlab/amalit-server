@@ -80,6 +80,7 @@ describe('#9916 item 2: a paragraph holding an indented line, then a `-` line', 
     ['`===` under the indented line (#9701)', 'p\n    c\n===\n</x>\n```x'],
     ['a line, then `===`: marked takes `===` under such a paragraph for text', 'p\n    c\nq\n===\n</x>\n```x'],
     ['`--` with a tab after it is no `-` line to marked', 'p\n    c\n--\t\nq\n===\n</x>\n```x'],
+    ['an indented line right above the `--`: marked reads the paragraph on', 'p\n    c\nq\n    r\n--\n</x>\n```x'],
   ])('still closed, as marked needs it: %s', (_name, body) => {
     expect(losers(body)).toEqual(['marked']);
     const out = neutraliseBodyEnd(body, quiet);
@@ -89,10 +90,9 @@ describe('#9916 item 2: a paragraph holding an indented line, then a `-` line', 
   });
 
   // STATED LIMITS: no reader needs these closers and they are still written. Two `-` lines make no plain text for the body walk (#9873's gate);
-  // a line indented four between the plain line and the `--` is the indented line again; a `-` with a trailing blank is an empty item to marked.
+  // a `-` with a trailing blank is an empty item to marked.
   it.each<[string, string]>([
     ['two `--` lines', 'p\n    c\n--\nq\n--\n</x>\n```x'],
-    ['an indented line right above the `--`', 'p\n    c\nq\n    r\n--\n</x>\n```x'],
     ['a `-` with a trailing blank', 'p\nc\n- \n</x>\n```x'],
   ])('KNOWN LIMIT, still closed: %s', (_name, body) => {
     expect(losers(body)).toEqual([]);

@@ -1653,7 +1653,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
           : prev === 'marker' && indent >= markerWidth + 4 ? 'marker' : 'other';
         if (prev === 'marker' && indent < 4) markerWidth = inner.trim().length + 1;
         paraIndented = prev === 'other' && inner.trim() !== '' && (indent >= 4 || (prevBefore === 'other' && paraIndented));
-        paraLastIndented = prev === 'other' && inner.trim() !== '' && indent >= 4;
+        paraLastIndented = paraIndented && indent >= 4; // a line indented four or more that leaves paraIndented set is one of the paragraph's (no second trim: #153's budget)
       }
     }
     const c = text[i];
