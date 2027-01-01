@@ -2565,7 +2565,7 @@ function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter |
   for (let j = 0, at = 0; j < lines.length; at += lines[j]!.length + 1, j += 1) offsets.push(at);
   let refused = 0;
   /** One container's run: lines `from` on, each with `prefixes[j]` characters taken off. The positions of an accepted opener in the text, or `[]`. */
-  const readRun = (from: number, run: ContainerRun): number[] => {
+  const readRun = (from: number, run: ContainerRun, counts = true): number[] => {
     const inner: string[] = [];
     const starts: Array<[number, number]> = []; // per line: where its inner text starts in the inner body, and in the text
     let innerLen = 0;
@@ -2578,17 +2578,17 @@ function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter |
     const body = inner.join('\n');
     const hits = [
       // An item that opens with a quote (#9862 F3) is its own container: only the quote inside it is read, not the item's own fences (those are the walk's).
-      ...(run.itemQuote || !MAY_HAVE_ITEM_FENCE(body) ? [] : firstUnterminatedInItemReading(body, meter).filter((hit) => !itemEndedBeforeFence(body, hit))),
+      ...(run.itemQuote || !MAY_HAVE_ITEM_FENCE(body) ? [] : firstUnterminatedInItemReading(body, meter).filter((hit) => !itemEndedBeforeFence(body, hit, meter))),
       ...firstUnterminatedInQuotedItemReading(body, meter, depth + 1),
     ];
     if (hits.length === 0) return [];
     if (offsets[from]! > 0) {
       const above = text.slice(0, offsets[from]! - 1);
       if (hidesAt(above, 'commonmark', meter) || hidesAt(above, 'marked', meter)) {
-        refused += 1;
+        if (counts) refused += 1;
         // Fail closed, as {@link MAX_RESTARTS} does: past the cap the run is read as not refused, so a real opener below many fenced examples is escaped (an example that
         // is escaped too shows `&lt;` in its code, which is harmless) and never left to lose the anchor (LOCAL delta P2, BLIND F4).
-        if (refused < MAX_QUOTE_PROBES) return [];
+        if (!counts || refused < MAX_QUOTE_PROBES) return [];
       }
     }
     return hits.map((hit) => {
@@ -2611,7 +2611,8 @@ function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter |
     }
     if (k < itemEnd && k + run.length > itemEnd) {
       // The quote run started inside an item's run (`- > i` and `   > x`): the readers end the item where its indent ends, and the lines after it are a quote of their own.
-      const hits = readRun(itemEnd, run.slice(itemEnd - k));
+      // #9981: the tail is read as a run of its own, but it is part of the run read below it: only that read counts toward the probe cap, or an item-quote example costs two probes.
+      const hits = readRun(itemEnd, run.slice(itemEnd - k), false);
       if (hits.length > 0) return hits;
     }
     const hits = readRun(k, run);
@@ -2626,7 +2627,9 @@ function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter |
  * quote: the last line is code). Only a quote line BEFORE the fence line counts: one after it ends an item that holds a fence, as the reading has it. The nearest
  * marker line above `hit` is the item taken; a body with no such line is not judged.
  */
-function itemEndedBeforeFence(body: string, hit: number): boolean {
+function itemEndedBeforeFence(body: string, hit: number, meter?: LookupMeter): boolean {
+  // #9981: the characters this reads are counted like the neighbouring reader's: the text above the hit (split, the tab test, the columns) and every line the scan below each marker walks.
+  if (meter) meter.chars += 3 * hit;
   const lines = body.slice(0, hit).split('\n');
   lines.pop(); // the hit's own line: its prefix is the hit's, not a line between an item and its fence
   // A tab in a line's indent or after a marker is a tab stop of the whole line, quote marker included, which this body no longer has: such a body is not judged (main's reading stands).
@@ -2640,6 +2643,7 @@ function itemEndedBeforeFence(body: string, hit: number): boolean {
     const width = m[1]!.length + m[2]!.length + (gap >= 1 && gap <= 4 ? gap : 1); // the item's content column
     // This item's fence is the first line after its marker indented to its content column; a quote line outside that column before it ended the item.
     for (let i = j + 1; i < lines.length; i += 1) {
+      if (meter) meter.chars += lines[i]!.length + 1;
       if (columns[i]! >= width) { if (INDENTED_FENCE.test(lines[i]!)) return false; continue; } // the item's own quote does not end it
       if (QUOTE_LINE.test(lines[i]!)) { judged = true; break; }
     }

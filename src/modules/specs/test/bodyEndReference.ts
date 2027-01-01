@@ -2475,7 +2475,7 @@ function firstUnterminatedInQuotedItemReading(text: string, depth = 0): number[]
   for (let j = 0, at = 0; j < lines.length; at += lines[j]!.length + 1, j += 1) offsets.push(at);
   let refused = 0;
   /** One container's run: lines `from` on, each with `prefixes[j]` characters taken off. The positions of an accepted opener in the text, or `[]`. */
-  const readRun = (from: number, run: ContainerRun): number[] => {
+  const readRun = (from: number, run: ContainerRun, counts = true): number[] => {
     const inner: string[] = [];
     const starts: Array<[number, number]> = []; // per line: where its inner text starts in the inner body, and in the text
     let innerLen = 0;
@@ -2495,10 +2495,10 @@ function firstUnterminatedInQuotedItemReading(text: string, depth = 0): number[]
     if (offsets[from]! > 0) {
       const above = text.slice(0, offsets[from]! - 1);
       if (hidesAt(above, 'commonmark') || hidesAt(above, 'marked')) {
-        refused += 1;
+        if (counts) refused += 1;
         // Fail closed, as {@link MAX_RESTARTS} does: past the cap the run is read as not refused, so a real opener below many fenced examples is escaped (an example that
         // is escaped too shows `&lt;` in its code, which is harmless) and never left to lose the anchor (LOCAL delta P2, BLIND F4).
-        if (refused < MAX_QUOTE_PROBES) return [];
+        if (!counts || refused < MAX_QUOTE_PROBES) return [];
       }
     }
     return hits.map((hit) => {
@@ -2521,7 +2521,8 @@ function firstUnterminatedInQuotedItemReading(text: string, depth = 0): number[]
     }
     if (k < itemEnd && k + run.length > itemEnd) {
       // The quote run started inside an item's run (`- > i` and `   > x`): the readers end the item where its indent ends, and the lines after it are a quote of their own.
-      const hits = readRun(itemEnd, run.slice(itemEnd - k));
+      // #9981: the tail is read as a run of its own, but it is part of the run read below it: only that read counts toward the probe cap, or an item-quote example costs two probes.
+      const hits = readRun(itemEnd, run.slice(itemEnd - k), false);
       if (hits.length > 0) return hits;
     }
     const hits = readRun(k, run);

@@ -1,0 +1,85 @@
+/**
+ * #9981 (cor:spc:030:02 (b)), follow-ups of #9892 on the item-end guard `itemEndedBeforeFence` and on `firstUnterminatedInQuotedItemReading`:
+ * (1) a marker-looking line inside a fence or an HTML block above the hit is read by its text, and changes nothing; (2) the probe cap counts
+ * an item-quote example once; (3) the guard's reads are metered like its neighbour's. Judged in commonmark.js, markdown-it and marked.
+ */
+import * as commonmark from 'commonmark';
+import MarkdownIt from 'markdown-it';
+import { marked } from 'marked';
+import { parseHTML } from 'linkedom';
+import { describe, expect, it } from 'vitest';
+import type { LookupMeter } from './lookups.js';
+import { neutraliseBodyEnd } from './unterminatedHtml.js';
+
+const parser = new commonmark.Parser();
+const html = new commonmark.HtmlRenderer();
+const md = new MarkdownIt({ html: true });
+const readers: Record<string, (source: string) => string> = {
+  commonmark: source => html.render(parser.parse(source)),
+  markdownIt: source => md.render(source),
+  marked: source => marked.parse(source, { async: false }),
+};
+function keepsAnchor(body: string, render: (source: string) => string): boolean {
+  const page = render(`${body}\n\n<a id="srv-a"></a>\n\n## Heading Z\nstate`);
+  const { document } = parseHTML(`<!doctype html><html><body>${page}</body></html>`);
+  const a = document.getElementById('srv-a');
+  return a !== null && a.tagName === 'A' && [...a.attributes].length === 1 &&
+    a.closest('textarea,script,style,title,xmp,iframe,noembed,noframes,noscript,template') === null &&
+    (document.body.textContent ?? '').includes('Heading Z');
+}
+const losers = (body: string) => Object.entries(readers).filter(([, render]) => !keepsAnchor(body, render)).map(([name]) => name);
+const all = ['commonmark', 'markdownIt', 'marked'];
+const quiet = () => {};
+const quoted = (lines: string[]) => lines.map(l => `> ${l}`).join('\n');
+const escapes = (out: string) => (out.match(/&lt;!--/g) ?? []).length;
+
+describe('#9981 (1) a marker-looking line inside a fence or an HTML block above the hit', () => {
+  // [name, the lines above the marker line, the marker line's neighbours]. Each body ends in an item whose fence the `<!--` then follows: every reader opens a comment there.
+  // A quote line after the marker-looking line is the one the guard would judge as ending an item, if it took that line for an item's marker.
+  it.each<[string, string[], string]>([
+    ['a backtick fence', ['```', '- x', '> q', '```'], 'the fence'],
+    ['a tilde fence', ['~~~', '1. x', '> q', '~~~'], 'the fence'],
+    ['an HTML block', ['<div>', '- x', '> q', ''], 'the HTML block'],
+  ])('%s: the same as with a plain line, and the anchor is kept', (_name, above, _where) => {
+    const tail = ['- i', '  ```', '<!--'];
+    for (const wrap of [(ls: string[]) => ls.join('\n'), quoted]) {
+      const body = wrap([...above, ...tail]);
+      const plain = wrap([...above.map(l => (/^(?:[-+*]|\d+\.) x$/.test(l) ? 'x' : l)), ...tail]);
+      expect(losers(body)).toEqual(all);
+      const out = neutraliseBodyEnd(body, quiet);
+      expect(out).toBe(`${body.slice(0, body.length - '<!--'.length)}&lt;!--`);
+      expect(losers(out)).toEqual([]);
+      expect(out.replace(/- x|1\. x/, 'x')).toBe(neutraliseBodyEnd(plain, quiet));
+    }
+  });
+});
+
+describe('#9981 (2) the probe cap counts an item-quote example once', () => {
+  // An item that opens with a quote, a quote line indented into it, then a quote run of its own that carries a fenced item and a comment: the run starts
+  // inside the item's run, so it is read as a tail and as a whole. Under an open fence above every example is code; past the cap the next one is escaped.
+  const example = '- > a\n  > x\n> - i\n>   ```\n> <!--';
+  const body = (n: number) => `~~~\n${Array.from({ length: n }, () => example).join('\n\n')}`;
+  it.each([1, 3, 4, 5, 7])('%i examples under an open fence: none is escaped', (n) => {
+    const out = neutraliseBodyEnd(body(n), quiet);
+    expect(escapes(out)).toBe(0);
+    expect(losers(out)).toEqual([]);
+  });
+  it('the eighth is the first one the cap escapes (MAX_QUOTE_PROBES is 8)', () => {
+    expect(escapes(neutraliseBodyEnd(body(8), quiet))).toBe(1);
+    expect(escapes(neutraliseBodyEnd(body(10), quiet))).toBe(3);
+  });
+});
+
+describe('#9981 (3) the guard is metered', () => {
+  // Measured on main at 0b44b9c007: a body of 12,000 marker lines, a quote line, an item with a fence and the hit (121 KB, near the
+  // 128,000-character cap) takes about 1.6 s, all of it in the guard: every marker above the quote line scans the lines below it (`O(markers x lines)`), and nothing
+  // counted it. Now the meter counts it (about 1.2 billion characters for that body), so a work test can see it. The cost itself is left as it is: a fix rewrites
+  // the scan (per-width tables of the next fence or quote line make it linear) and the gate allows no behaviour change; it is a follow-up.
+  it('the characters the guard reads are counted', () => {
+    const meter: LookupMeter = { chars: 0 };
+    const lines = [...Array.from({ length: 300 }, (_, i) => `- m${i}`), '> q', '- i', '  ```', '<!--'];
+    neutraliseBodyEnd(quoted(lines), quiet, meter);
+    // 300 markers each scan the lines below them to the quote line: about 300 x 300 / 2 x 6 characters, far more than the text read once.
+    expect(meter.chars).toBeGreaterThan(100_000);
+  });
+});
