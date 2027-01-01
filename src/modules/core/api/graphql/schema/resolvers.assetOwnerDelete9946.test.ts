@@ -19,7 +19,7 @@ vi.mock('../../../integrations/objectstore/index.js', async (importOriginal) => 
 let owner: { id: string }, uploader: { id: string }, writer: { id: string }, stranger: { id: string };
 let memoryId: string, orgMemoryId: string, orgWriter: { id: string }, orgUploader: { id: string };
 
-afterEach(() => { vi.mocked(headObject).mockReset().mockResolvedValue({ exists: true } as never); });
+afterEach(() => { vi.restoreAllMocks(); vi.mocked(headObject).mockReset().mockResolvedValue({ exists: true } as never); });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -50,6 +50,11 @@ async function asset(uploadedBy: string | null, over: { memoryId?: string; delet
   return id;
 }
 const deletedAtOf = async (id: string) => (await db.asset.findUniqueOrThrow({ where: { id } })).deletedAt;
+
+// The asset audit events a spy on console.log saw (`logAssetEvent` prints one JSON line each).
+const events = (spy: { mock: { calls: unknown[][] } }): Array<Record<string, unknown>> => spy.mock.calls
+  .map(([line]) => { try { return JSON.parse(String(line)) as Record<string, unknown>; } catch { return null; } })
+  .filter((e): e is Record<string, unknown> => e?.eventType === 'asset');
 
 type Op = 'softDeleteAsset' | 'restoreAsset';
 describe.each<Op>(['softDeleteAsset', 'restoreAsset'])('#9946 %s on a memory with no organization', (op) => {
@@ -202,19 +207,20 @@ describe('#9946 restoreAsset on a user-owned memory: the owner\'s assetBytes cap
     await expect(restore(owner.id, gone)).rejects.toMatchObject(limitReached);
     expect(await deletedAtOf(gone)).toBeInstanceOf(Date);
     expect(await deletedAtOf(live)).toBeNull();
-    expect(logged.mock.calls.filter(([line]) => String(line).includes('"restored"'))).toEqual([]);
-    logged.mockRestore();
+    expect(events(logged).filter((e) => e.operation === 'restored')).toEqual([]);
   });
   it('refuses the uploader the same restore over the cap', async () => {
     const { gone } = await overCap();
     await expect(restore(uploader.id, gone)).rejects.toMatchObject(limitReached);
     expect(await deletedAtOf(gone)).toBeInstanceOf(Date);
   });
-  it('admits the restore once the live file is gone and the bytes fit', async () => {
+  it('admits the restore once the live file is gone and the bytes fit, and logs the restored event (the control for the refusal above)', async () => {
     const { live, gone } = await overCap();
     await db.asset.update({ where: { id: live }, data: { deletedAt: new Date() } });
+    const logged = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     await restore(uploader.id, gone);
     expect(await deletedAtOf(gone)).toBeNull();
+    expect(events(logged).filter((e) => e.operation === 'restored')).toMatchObject([{ assetId: gone, memoryId, userId: uploader.id }]);
   });
 
   it('does not count a BLOCKED file: its restore is admitted at the cap', async () => {
@@ -230,9 +236,6 @@ describe('#9946 restoreAsset on a user-owned memory: the owner\'s assetBytes cap
 // #10056: the audit event and the side effects of a soft-delete on a user-owned memory. The organization path goes on to the same
 // `logAssetEvent`; the user-owned branch returns its own update, so the event and the untouched rows are pinned here.
 describe('#9946 softDeleteAsset on a user-owned memory: the audit event and nothing else changes', () => {
-  const events = (spy: { mock: { calls: unknown[][] } }): Array<Record<string, unknown>> => spy.mock.calls
-    .map(([line]) => { try { return JSON.parse(String(line)) as Record<string, unknown>; } catch { return null; } })
-    .filter((e): e is Record<string, unknown> => e?.eventType === 'asset');
   it('logs one soft-deleted event naming the asset, the memory and the caller, and changes only deleted_at', async () => {
     const id = await asset(uploader.id);
     const other = await asset(uploader.id);
@@ -240,7 +243,6 @@ describe('#9946 softDeleteAsset on a user-owned memory: the audit event and noth
     const logged = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     await assetMutations.softDeleteAsset({}, { assetId: id }, ctxOf(owner.id));
     const seen = events(logged);
-    logged.mockRestore();
     expect(seen).toMatchObject([{ operation: 'soft-deleted', assetId: id, memoryId, userId: owner.id, appId: null }]);
     const after = await db.asset.findUniqueOrThrow({ where: { id } });
     expect(after.deletedAt).toBeInstanceOf(Date);
@@ -253,7 +255,6 @@ describe('#9946 softDeleteAsset on a user-owned memory: the audit event and noth
     const logged = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     await expect(assetMutations.softDeleteAsset({}, { assetId: id }, ctxOf(writer.id))).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
     const seen = events(logged);
-    logged.mockRestore();
     expect(seen).toEqual([]);
   });
 });
@@ -262,23 +263,27 @@ describe('#9946 softDeleteAsset on a user-owned memory: the audit event and noth
 describe('#9946 the memory changes under a soft-delete or restore', () => {
   const afterPreRead = (change: () => Promise<unknown>) => {
     const real = db.asset.findUnique.bind(db.asset);
-    return vi.spyOn(db.asset, 'findUnique').mockImplementationOnce((async (args: never) => { const row = await real(args); await change(); return row; }) as never);
+    const state = { changed: false };
+    vi.spyOn(db.asset, 'findUnique').mockImplementationOnce((async (args: never) => { const row = await real(args); await change(); state.changed = true; return row; }) as never);
+    return state;
   };
-  afterEach(() => { vi.restoreAllMocks(); });
 
   it('refuses a soft-delete by the owner the memory had at the pre-read once its owner changes', async () => {
     const id = await asset(uploader.id);
-    afterPreRead(() => db.memory.update({ where: { id: memoryId }, data: { ownerUserId: stranger.id } }));
+    const race = afterPreRead(() => db.memory.update({ where: { id: memoryId }, data: { ownerUserId: stranger.id } }));
     await expect(assetMutations.softDeleteAsset({}, { assetId: id }, ctxOf(owner.id))).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+    expect(race.changed).toBe(true);
     expect(await deletedAtOf(id)).toBeNull();
   });
   it.each(['softDeleteAsset', 'restoreAsset'] as const)('%s: a memory that gains an organization after the pre-read is judged by the organization rule, not the owner\'s', async (op) => {
     const plain = (await db.memory.create({ data: { id: generateId(), ownerUserId: owner.id, class: 'knowledge', urn: 'own9946:flip', name: 'flip', acceptsUploads: true } })).id;
     const org = await db.organization.findFirstOrThrow({ where: { urn: 'org9946' } });
     const id = await asset(uploader.id, { memoryId: plain, deletedAt: op === 'restoreAsset' ? new Date() : null });
-    afterPreRead(() => db.memory.update({ where: { id: plain }, data: { organizationId: org.id, ownerUserId: null, visibility: 'ORGANIZATION' } }));
+    const race = afterPreRead(() => db.memory.update({ where: { id: plain }, data: { organizationId: org.id, ownerUserId: null, visibility: 'ORGANIZATION' } }));
     // The former owner is no organization member: the shared gate refuses, and a stranger gets the missing-asset answer.
     await expect(assetMutations[op]({}, { assetId: id }, ctxOf(owner.id))).rejects.toMatchObject({ code: 'NOT_FOUND' });
-    expect(await deletedAtOf(id) === null).toBe(op === 'softDeleteAsset');
+    expect(race.changed).toBe(true);
+    if (op === 'softDeleteAsset') expect(await deletedAtOf(id)).toBeNull();
+    else expect(await deletedAtOf(id)).toBeInstanceOf(Date);
   });
 });
