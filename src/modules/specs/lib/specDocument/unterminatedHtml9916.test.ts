@@ -176,11 +176,14 @@ describe('#9916 item 2: a paragraph holding an indented line, then a `-` line', 
     expect(referencePass(body, quiet)).toBe(body);
   });
 
-  it('a body no reader can keep stays as it was: a tag line taken as text above the `===`', () => {
+  // #9919 (merged on main after this row was written): marked reads no `===` underline under a tag-only line, so the pass now closes this body, as main does.
+  it('a tag line taken as text above the `===`: closed since #9919', () => {
     const body = 'p\n    c\nq\n</x>\n===\n</x>\n```x';
     expect(losers(body)).toEqual(['marked']);
-    expect(neutraliseBodyEnd(body, quiet)).toBe(body);
-    expect(referencePass(body, quiet)).toBe(body);
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out).toBe(`${body}\n\`\`\``);
+    expect(losers(out)).toEqual([]);
+    expect(referencePass(body, quiet)).toBe(out);
   });
 
   it('a second pass changes nothing on the rows above', () => {
