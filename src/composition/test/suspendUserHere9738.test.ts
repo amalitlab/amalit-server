@@ -21,6 +21,7 @@ const { portalPersonCtx } = await import('../../modules/auth/test/portalPerson.j
 const { processUserAccessEndNotices } = await import('../../modules/auth/jobs/sendUserDeletionNotices.js');
 const { accessEndNoticeContent, accessNoticeContentFor, suspensionNoticeContent } = await import('../../modules/auth/auth/email.js');
 const { resolvers } = await import('../api/graphql/schema/resolvers.js');
+const { createEndUserAccessMutations } = await import('../../modules/platform/api/graphql/schema/resolvers.endUserAccess.js');
 const { applyChanges } = await import('../../modules/fed/lib/applyChange.js');
 const { identityOf, joinFake, leaveFake } = await import('../../modules/fed/test/registryFixture.js');
 const { userWithIdentity } = await import('../../modules/fed/test/registryFixture.js');
@@ -36,7 +37,8 @@ beforeAll(async () => {
 });
 afterAll(async () => { await closeServerIfStarted(server); vi.unstubAllEnvs(); });
 
-const M = resolvers.Mutation as any;
+// The doors with no post-commit delivery: the tests drive the sender themselves (as endUserAccess9637 does).
+const M = { ...(resolvers.Mutation as any), ...createEndUserAccessMutations(async () => {}) };
 const Q = resolvers.Query as any;
 const codeOf = async (p: Promise<unknown>): Promise<string | undefined> =>
   p.then(() => 'NO_ERROR', (e) => (e as { extensions?: { code?: string } }).extensions?.code ?? String(e));
@@ -292,6 +294,20 @@ describe('#9738: the record and the notice', () => {
     expect(sql.match(/\busers\b/g)).toEqual(['users']);
     expect(sql).toContain('ALTER TABLE "users" ADD COLUMN "local_suspended_at" TIMESTAMP(3);');
     expect(sql).not.toMatch(/chk_users_access_epoch/);
+  });
+
+  it('the doors deliver the notice after the commit, and a failed delivery does not undo the act', async () => {
+    const seen: number[] = [];
+    const door = createEndUserAccessMutations(async () => { seen.push(await db.userSuspensionNotice.count()); });
+    await door.suspendUserHere({}, { userRef: w.sue.id, reason: 'x' }, await portalPersonCtx(db, w.admin.id));
+    await vi.waitFor(() => expect(seen).toEqual([1]));
+    const failing = createEndUserAccessMutations(async () => { throw new Error('t9738 delivery'); });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect((await failing.liftUserSuspensionHere({}, { userRef: w.sue.id, reason: 'x' }, await portalPersonCtx(db, w.admin.id))).changed).toBe(true);
+      await vi.waitFor(() => expect(errors).toHaveBeenCalled());
+    } finally { errors.mockRestore(); }
+    expect((await db.user.findUniqueOrThrow({ where: { id: w.sue.id } })).localSuspendedAt).toBeNull();
   });
 
   it('the record never changes', async () => {

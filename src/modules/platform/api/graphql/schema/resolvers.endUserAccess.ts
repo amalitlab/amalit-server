@@ -3,6 +3,7 @@
  * `controller/operations/endUserAccess.ts`; this file holds the doors.
  */
 import { GraphQLError } from 'graphql';
+import type { PrismaClient } from '../../../../../generated/prisma/index.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireFreshPortalPerson } from '../../../../auth/lib/auth/freshPortalSignIn.js';
 import { isPlatformAdmin } from '../../../../auth/lib/auth/platformRole.js';
@@ -10,6 +11,7 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { setUserSuspendedHere } from '../../../../auth/controller/operations/suspendUserHere.js';
+import { processUserAccessEndNotices } from '../../../../auth/jobs/sendUserDeletionNotices.js';
 import { endUserAccess, type AccessEndCounts } from '../../../controller/operations/endUserAccess.js';
 
 const forbidden = () => new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
@@ -29,7 +31,9 @@ function auditReason(reason: string | null | undefined, what = 'end an account\'
  * learns nothing about the account. The administrator role (and that the administrator is not suspended) is judged again
  * under the act's locks.
  */
-async function suspensionDoor(name: string, userRef: string, reason: string, ctx: Context, suspend: boolean) {
+async function suspensionDoor(
+  deliverNotices: (db: PrismaClient) => Promise<unknown>, name: string, userRef: string, reason: string, ctx: Context, suspend: boolean,
+) {
   if (!ctx.userId) throw new GraphQLError(`${name} requires an authenticated user`, { extensions: { code: 'UNAUTHENTICATED' } });
   const actorUserId = await requireFreshPortalPerson(ctx);
   if (!isPlatformAdmin(ctx)) throw forbidden();
@@ -37,15 +41,15 @@ async function suspensionDoor(name: string, userRef: string, reason: string, ctx
   const { id: targetUserId } = await resolveUserRef(ctx.db, userRef);
   const result = await setUserSuspendedHere(ctx.db, { actorUserId, targetUserId, reason: trimmed, suspend });
   // The committed notice goes to the sender now, best effort; the recurring loop resumes anything this misses.
-  if (process.env.NODE_ENV !== 'test') {
-    void import('../../../../auth/jobs/sendUserDeletionNotices.js').then((m) => m.processUserAccessEndNotices(ctx.db)).catch((err) => {
-      console.error('[user-access-end-notice] post-commit send failed:', err);
-    });
-  }
+  void deliverNotices(ctx.db).catch((err) => { console.error('[user-suspension-notice] post-commit send failed:', err); });
   return result;
 }
 
-export const endUserAccessMutations = {
+/**
+ * The door, with its post-commit delivery of the notice injected (amalit-server#9839, BLIND F7). The server's own is
+ * {@link endUserAccessMutations}; a test builds one with a stub sender or none.
+ */
+export const createEndUserAccessMutations = (deliverNotices: (db: PrismaClient) => Promise<unknown>) => ({
   /**
    * The doors, in order: a user (UNAUTHENTICATED for an App key), a person on a fresh portal sign-in
    * (`requireFreshPortalPerson`, as `deleteUser`: no API key, App, session, worker, run or impersonation, a sign-in at most
@@ -59,13 +63,17 @@ export const endUserAccessMutations = {
     if (!isPlatformAdmin(ctx)) throw forbidden();
     const trimmed = auditReason(reason);
     const { id: targetUserId } = await resolveUserRef(ctx.db, userRef);
-    return endUserAccess(ctx.db, { actorUserId, targetUserId, reason: trimmed });
+    return endUserAccess(ctx.db, { actorUserId, targetUserId, reason: trimmed, deliverNotices });
   },
   suspendUserHere: (_: unknown, { userRef, reason }: { userRef: string; reason: string }, ctx: Context) =>
-    suspensionDoor('suspendUserHere', userRef, reason, ctx, true),
+    suspensionDoor(deliverNotices, 'suspendUserHere', userRef, reason, ctx, true),
   liftUserSuspensionHere: (_: unknown, { userRef, reason }: { userRef: string; reason: string }, ctx: Context) =>
-    suspensionDoor('liftUserSuspensionHere', userRef, reason, ctx, false),
-};
+    suspensionDoor(deliverNotices, 'liftUserSuspensionHere', userRef, reason, ctx, false),
+});
+
+/** The server's door: the real pass of the notice sender runs after the commit. */
+export const endUserAccessMutations = createEndUserAccessMutations((db) => processUserAccessEndNotices(db));
+
 
 const MAX_RECORDS = 200;
 

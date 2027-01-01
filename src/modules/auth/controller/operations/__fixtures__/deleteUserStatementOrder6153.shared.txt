@@ -22,6 +22,7 @@ UserInvitation.updateMany {"data":{"deletedAt":"<date>","deletedBy":"<ANA>"},"wh
 OrgMemberInvitation.updateMany {"data":{"deletedAt":"<date>","deletedBy":"<ANA>"},"where":{"acceptedAt":null,"deletedAt":null,"sender":{"organizationId":"<SHARED_ORG>","userId":"<ANA>"}}}
 App.findMany {"select":{"id":true},"where":{"ownerUserId":"<ANA>"}}
 Memory.findMany {"select":{"id":true},"where":{"NOT":{"class":{"in":["personal","private"]},"userId":{"not":"<ANA>"}},"OR":[{"app":{"ownerUserId":"<ANA>"}},{"userId":"<ANA>"},{"ownerUserId":"<ANA>"}]}}
+Memory.findMany {"select":{"id":true},"where":{"NOT":{"class":{"in":["personal","private"]},"userId":{"not":"<ANA>"}},"OR":[{"app":{"ownerUserId":"<ANA>"}},{"userId":"<ANA>"},{"ownerUserId":"<ANA>"}]}}
 AgentImport.deleteMany {"where":{"importedAgent":{"ownerUserId":"<ANA>"}}}
 AppRun.deleteMany {"where":{"ownerUserId":"<ANA>"}}
 App.deleteMany {"where":{"ownerUserId":"<ANA>"}}

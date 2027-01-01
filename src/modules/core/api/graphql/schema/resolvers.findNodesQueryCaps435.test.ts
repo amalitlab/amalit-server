@@ -15,8 +15,8 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../../lib/embedding/index.js';
 import { postgresRetrievalProvider as provider } from '../../../lib/retrieval/postgres.js';
 import { UnindexableQueryError } from '../../../lib/retrieval/tsquery.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { createTestableMcpServer } from '../../../../../composition/memoryOnly/testable.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 const admin = (): Context => ({ db, roles: ['ADMIN'], userId: 'admin-435' } as Context);
 const findNodes = (args: Record<string, unknown>) => (resolvers.Query as any).findNodes(null, { limit: 50, ...args }, admin());
