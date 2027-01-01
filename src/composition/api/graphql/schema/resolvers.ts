@@ -28,6 +28,7 @@ export type { Context };
 import { dateTimeScalar } from '../../../../shared/api/graphql/schema/dateTimeScalar.js';
 import { typeResolvers } from './resolvers.types.js';
 import { coreResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.js';
+import { fedResolvers } from '../../../../modules/fed/api/graphql/schema/resolvers.js';
 import { moduleManifests } from '../../../modules.js';
 import { objectTypeNames, withComposedResolvers } from './composedResolvers.js';
 import { typeDefs } from './typeDefs.js';
@@ -130,6 +131,7 @@ import { channelMutations, channelQueries, channelFieldResolvers } from '../../.
 import { channelMemberMutations, channelMemberQueries, channelMemberFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.channelMembers.js';
 import { registerMutations, registerQueries, registerFieldResolvers, readStateQueries, readStateMutations } from '../../../../modules/team/api/graphql/schema/resolvers.register.js';
 import { appMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.app.js';
+import { endUserAccessMutations, endUserAccessQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.endUserAccess.js';
 import { chatMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.chat.js';
 import { judgeChatReply, runChatTurn } from '../../../../modules/platform/controller/operations/chatTurn.js';
 import { sessionMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.session.js';
@@ -146,6 +148,7 @@ const ownResolvers = {
   // auth's types first: User and Organization in typeResolvers hold auth's fields and add the ones that point to
   // the modules above; Query and Mutation below do the same for the root fields.
   ...auth,
+  AccountLinkOptions: fedResolvers.AccountLinkOptions,
   // core's maps as its endpoint serves them, once (#7871): core's field resolvers; its queries and mutations join the roots below.
   // typeResolvers comes after and holds core's type maps (it spreads coreTypeResolvers) with the fields a module above adds.
   ...coreResolvers,
@@ -196,8 +199,10 @@ const ownResolvers = {
     chatTurnLimitMaximums: async () => CHAT_LIMIT_MAXIMUMS,
     ...auth.Query,
     ...accountLoginQueries,
+    ...endUserAccessQueries,
     ...chatbotAiConfigQueries,
     ...coreResolvers.Query,
+    ...fedResolvers.Query,
     ...runNodeQueries,
     ...compiledPromptQueries,
     ...questionQueries,
@@ -277,6 +282,7 @@ const ownResolvers = {
   Mutation: {
     ...auth.Mutation,
     ...coreResolvers.Mutation,
+    ...fedResolvers.Mutation,
     ...googleDocMutations,
     ...dashboardMutations,
     ...appRunMutations,
@@ -335,6 +341,7 @@ const ownResolvers = {
     ...registerMutations,
     ...readStateMutations,
     ...appMutations,
+    ...endUserAccessMutations,
     ...chatMutations,
     // #1418: the server-owned chat turn and judge (src/modules/platform/controller/operations/chatTurn.ts).
     runChatTurn: (_: unknown, args: { chatId: string; userMessage?: string | null; clientKey: string; aiConfigChoice?: string | null; retrievalQuery?: string | null }, ctx: Context) => runChatTurn(ctx, args),

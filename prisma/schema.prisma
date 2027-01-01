@@ -453,6 +453,10 @@ model User {
   emailCodeVerifiedAt DateTime? @map("email_code_verified_at")
   /// amalit-server#8922 — set while the registry holds this account's identity suspended.
   registrySuspendedAt DateTime? @map("registry_suspended_at")
+  /// amalit-server#9637 (End access, QAQZ = a): goes up by one each time a platform administrator ends this account's access.
+  /// A sign-in token carries the number its account had when it was signed (claim `ae`; none counts as 0) and is refused
+  /// once the account's number is higher. Read from the user row each place that accepts a sign-in token already reads.
+  accessEpoch         Int       @default(0) @map("access_epoch")
 
   registryRefusedLinks          RegistryRefusedLink[]
   registryLinkTargets           RegistryLinkTarget[]
@@ -1507,7 +1511,7 @@ model Node {
   /// work signal the embedding worker drains (FR-006/FR-007). Operational
   /// state only — intentionally NOT versioned on NodeRevision.
   embeddingPendingAt DateTime? @map("embedding_pending_at")
-  /// internal#4: opaque identity of one durable obligation; time only schedules it.
+  /// Opaque identity of one durable obligation; time only schedules it.
   /// Operational, never copied into revisions or approval/authorship state.
   embeddingWorkToken String?   @db.Uuid @map("embedding_work_token")
   /// Set when an embed attempt failed (record, not a work signal). Transient
@@ -1842,10 +1846,12 @@ model Edge {
   /// JSONLogic gating expression evaluated by the shared
   /// edge-condition evaluator at edge-resolution time. NULL means the
   /// edge always fires. Validated against the v1 operator subset and
-  /// the FOUR variable scopes (`memory.*`, `chat.*`, `agent.*`,
-  /// `message.data.*` — `VALID_SCOPE_PREFIXES`; anything else is
+  /// the EIGHT variable scopes (`memory.*`, `chat.*`, `agent.*`,
+  /// `message.data.*`, and (#6332) the chatbot's saved values `app.*`,
+  /// `task.*`, `channel.*`, `user.*`, which read only in a chat's turn and
+  /// are empty elsewhere — `VALID_SCOPE_PREFIXES`; anything else is
   /// UNKNOWN_SCOPE). The time builtins `now()` and `today()` are a
-  /// SEPARATE constant, not a fifth scope: whole references rather than
+  /// SEPARATE constant, not a ninth scope: whole references rather than
   /// prefixes, pre-resolved by the evaluator from the request clock.
   /// Said "five variable scopes" here until #1246, in the same sentence
   /// as the GraphQL SDL and generated into the public Data Model
@@ -5045,7 +5051,7 @@ model Worker {
   /// heldByUserId is — holds because it is enforced rather than remembered. A
   /// CHECK cannot do that job: it would make the FK's own SET NULL violate it.
   heldAt            DateTime? @map("held_at")
-  /// hadron-internal#290 (QAOS = no): who force-released this name, while it stays unheld. Written by `releaseWorker` on the
+  /// Who force-released this name, while it stays unheld (QAOS = no). Written by `releaseWorker` on the
   /// non-holder path only, and only when the releaser does not own the working memory (`callerOwnsWorkerMemory`); cleared
   /// by every claim (so the releaser may take the name once another person has held it) and moved with the hold by
   /// `mergeUsers`. `startSession` refuses the releaser while it is set (WORKER_RELEASED_BY_CALLER). In no GraphQL type and
@@ -7248,7 +7254,7 @@ model AgentWebhook {
 }
 
 /// The record that a trigger was switched off because its entry node's Memory had been transferred away from the trigger's
-/// Organization, and what switching it back on needs (hadron-internal#267). One row per detachment of one Schedule, Webhook or
+/// Organization, and what switching it back on needs. One row per detachment of one Schedule, Webhook or
 /// web-fetch poll; a row is kept after the trigger is attached again.
 ///
 /// Relationships: belongs to the Organization whose trigger it is and is deleted with it. `triggerId` (the poll's `jobId`
@@ -7264,7 +7270,7 @@ model AgentWebhook {
 /// - The row is read by the operator's tooling only (scripts/detach-transferred-triggers.ts). No API field returns it: it
 ///   names an Organization's triggers, which no other tenant may see.
 ///
-/// Background: hadron-internal#267 (hadron-internal#168, amalit-server#8725).
+/// Background: amalit-server#8725.
 model TriggerDetachment {
   id             String    @id
   kind           String
@@ -11046,6 +11052,77 @@ model UserDeletionAudit {
   @@map("user_deletion_audits")
 }
 
+/// The record that a platform administrator ended another account's access without deleting it (amalit-server#9637, "End
+/// access", QAQZ = a): who, whose account, the reason, when, and how many of each kind it ended. Never a key or a token.
+///
+/// Relationships: has at most one UserAccessEndNotice. `actorUserId` and `targetUserId` are plain values, deliberately not
+/// foreign keys, so the record outlives a later deletion of either account. An account can have many rows: a repeated call
+/// is recorded too.
+///
+/// Behaviour:
+/// - Written by `endUserAccess` (src/modules/platform/controller/operations/endUserAccess.ts) in the transaction that ends the
+///   access, so the record and the change commit together or not at all.
+/// - Append-only: a trigger refuses every update and delete (`user_access_end_audits_immutable`, prisma/user-access-end-invariants.sql).
+///   `reason` is trimmed and 1 to 500 characters long, and every count is at least 0 (CHECKs).
+/// - Platform administrators read the rows (`userAccessEndRecords`).
+///
+/// Rule: proposed as hrn:node:hadronmemory.com:specs:cor:aut:020:05 (not yet confirmed). Background: amalit-server#9637.
+model UserAccessEndAudit {
+  id                     String   @id @map("id")
+  actorUserId            String   @map("actor_user_id")
+  targetUserId           String   @map("target_user_id")
+  reason                 String
+  /// The account's access number after this act: sign-in tokens carrying a lower one are refused.
+  accessEpoch            Int      @map("access_epoch")
+  /// The person's API keys revoked here, not counting those of connected clients (`connectedClientKeys`).
+  apiKeys                Int      @map("api_keys")
+  /// The person's API keys that connected (OAuth) clients got, revoked here.
+  connectedClientKeys    Int      @map("connected_client_keys")
+  /// The person's worker session credentials ended here.
+  workerCredentials      Int      @map("worker_credentials")
+  /// The person's host launch permissions ended here (`access-ended`).
+  hostLaunchPermissions  Int      @map("host_launch_permissions")
+  /// The keys of Apps the person owns, revoked here.
+  ownedAppKeys           Int      @map("owned_app_keys")
+  /// The person's sign-ins with a row (`sign_ins`) ended here.
+  signIns                Int      @map("sign_ins")
+  /// Unused sign-in links, codes and client approvals of the person ended here.
+  pendingSignIns         Int      @map("pending_sign_ins")
+  /// Half-finished acts removed here: started add-a-sign-in legs and passkey ceremonies, waiting passkey confirmations, and
+  /// unspent merge approvals naming the person.
+  pendingActs            Int      @map("pending_acts")
+  /// Sessions in which the person acted as someone else (impersonation), ended here.
+  impersonations         Int
+  /// Keys of an organization's Apps this person made, left live and listed in the answer for someone to check.
+  organizationAppKeysListed Int   @map("organization_app_keys_listed")
+  createdAt              DateTime @default(now()) @map("created_at")
+
+  notice UserAccessEndNotice?
+
+  @@index([targetUserId, createdAt])
+  @@index([createdAt])
+  @@map("user_access_end_audits")
+}
+
+/// The pending email that tells a person an administrator ended their access (amalit-server#9637). Written with the
+/// UserAccessEndAudit and sent after the commit by the same sender as UserDeletionNotice, with the same states, lease and
+/// retries. The notice text never carries the reason.
+model UserAccessEndNotice {
+  auditId             String                   @id @map("audit_id")
+  status              UserDeletionNoticeStatus @default(PENDING)
+  recipientCiphertext String?                  @map("recipient_ciphertext")
+  attempts            Int                      @default(0)
+  leaseUntil          DateTime?                @map("lease_until")
+  claimToken          String?                  @map("claim_token")
+  createdAt           DateTime                 @default(now()) @map("created_at")
+  updatedAt           DateTime                 @updatedAt @map("updated_at")
+
+  audit UserAccessEndAudit @relation(fields: [auditId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@map("user_access_end_notices")
+}
+
 /// Delivery state of the notice sent after an administrator erased a user's account: PENDING until sent, then
 /// SENT, FAILED after the retries, or UNAVAILABLE when there is no address or no mail sender. See
 /// UserDeletionNotice.
@@ -11319,7 +11396,7 @@ model AssetPublicLinkAudit {
   @@map("asset_public_link_audits")
 }
 
-/// Completion ledger of the offline App/member holding split (internal#5): one row per applied proof, written in the
+/// Completion ledger of the offline App/member holding split: one row per applied proof, written in the
 /// same transaction as the moves. It holds the exact proof and the original capture-memory mapping, so both stay
 /// available after the rows are relocated, and its unique proof hash makes a second apply of the same proof refuse.
 ///
@@ -11484,8 +11561,8 @@ model IncludeRetentionGeneration {
   @@map("include_retention_generation")
 }
 
-/// The request limits for one class of API calls. The platform sorts rate-limited calls into five classes
-/// (`CREDENTIALS`, `OUTBOUND`, `WRITES`, `FAN_OUT_READS`, `OTHER_READS`), and each class has one row.
+/// The request limits for one class of API calls. The platform sorts rate-limited calls into six classes
+/// (`CREDENTIALS`, `SESSION_CREDENTIALS`, `OUTBOUND`, `WRITES`, `FAN_OUT_READS`, `OTHER_READS`), and each class has one row.
 ///
 /// Relationships: none. `fieldClass` is the primary key. RateLimitBucket and RateLimitPolicyAudit name a class
 /// by the same value.
