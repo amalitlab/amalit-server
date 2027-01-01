@@ -1,5 +1,5 @@
 /**
- * hadron-server#7679 — the count of reads that fell back to a former `X-Hadron-*` header or `hadron_*` cookie name, and the
+ * hadron-server#7679 — the count of reads that fell back to a former `X-Hadron-*` header or former `hadron_` cookie name, and the
  * `former_name.use` line that reports it. The rules (the gate on #7679, conditions 1 to 5): a fall back counts once under exactly its
  * name; the current name, and a request with both, count nothing; a name outside the closed lists is no label; the line carries
  * the name and the count and no value; which name wins and what comes back is unchanged; a failing counter or logger loses the count.
