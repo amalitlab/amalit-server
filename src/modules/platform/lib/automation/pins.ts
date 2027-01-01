@@ -1,6 +1,7 @@
 /** #1719 R5b interim consent artifact. Replace this mechanism with signed
  * compiled automation; never remove the exact-automation execution gate. */
 import { splitNodeUrn } from '../../../../shared/lib/urn.js';
+import { memoryAtStoredAddress } from '../../../core/lib/entityRef/storedMemoryAddress.js';
 import { storedIncludeTags } from '../../../core/lib/includes/writeIncludes.js';
 import { isRoutingName, routingNameOf } from '../runner/selectNextEdge.js';
 import { executionIdentities, configSelection, aiIdentity, mcpIdentity, haIdentity, type ExecutionSelection, type ExecutionIdentities } from './identities.js';
@@ -178,10 +179,17 @@ export async function captureAutomationPin(db: DbClient, appId: string, userId: 
         // Keyed under the scheme a pin keeps, `hrn:` (hadron-server#4534, #7852): an `ama:` and an `hrn:` tag for one partial are
         // one entry, and the key a pin hashes for it is the one every stored pin holds.
         urn = inPinScheme(tag.target);
-        const mem = await db.memory.findUnique({
+        let mem = await db.memory.findUnique({
           where: { urn: parts.memoryUrn },
           select: { id: true, organizationId: true, ownerUserId: true, isEncrypted: true, deletedAt: true },
         });
+        // #9897: an address that no memory holds may be the one a memory had before a rename: it is followed through the alias map (the live address
+        // wins, an ambiguous one names nothing). The include is then judged on the memory it leads to, by the rules below, so an include that exists
+        // is not recorded as absent by the rename; one that is absent keeps its entry, keyed by `urn`, the text as stored. An alias gives no access.
+        if (!mem) {
+          const aliased = await memoryAtStoredAddress(db, parts.memoryUrn);
+          mem = aliased && { id: aliased.id, organizationId: aliased.organizationId, ownerUserId: aliased.ownerUserId, isEncrypted: aliased.isEncrypted, deletedAt: null };
+        }
         // #5077: `isOwnedBy`, so another person's memory (two null organizations) is recorded as absent, never followed.
         if (mem && !mem.deletedAt && !mem.isEncrypted && isOwnedBy(mem, tenant) && await canReadMemory(db, principal, mem.id)) {
           targetMemoryId = mem.id;
