@@ -173,7 +173,10 @@ export const orgMutations = {
       // amalit-server#8926: in registry mode a handle change is a claim of the new name with the old name's receipt, offered only on the
       // server that holds it. The current handle is read under the lock below, so it is read once more BEFORE the transaction to reserve
       // the new name; the transaction checks that nothing moved in between.
-      const before = newHandle ? await ctx.db.user.findUnique({ where: { id: userId }, select: { handle: true, principalId: true } }) : null;
+      // #8959: the name to reserve is judged against the stored handle read here (a holder of a `tmp-` handle who sends it back is not
+      // renaming); it is judged again under the lock below, against the row as locked, and a change in between is RenameRaced.
+      const before = handle !== undefined ? await ctx.db.user.findUnique({ where: { id: userId }, select: { handle: true, principalId: true } }) : null;
+      const newHandle = handle !== undefined ? normalizeHandle(handle, before?.handle) : undefined;
       const beforeHandle = normalizeHandleOrNull(before?.handle ?? null);
       return (async () => {
         const claim: RootClaim = newHandle && before && newHandle !== beforeHandle ? await reserveRenameClaim(newHandle, before.principalId) : { name: newHandle ?? '', reservation: null };
@@ -191,7 +194,7 @@ export const orgMutations = {
           // handle and not on an earlier read: a holder of a `tmp-` handle who sends it back keeps it (cor:urn:010:01), and
           // only the prefix refusal is skipped for it. Every other refusal comes before any write, as before.
           const handleData: { handle?: string } = handle !== undefined ? { handle: normalizeHandle(handle, current.handle) } : {};
-          const newHandle = handleData.handle;
+          const lockedHandle = handleData.handle;
           // Identity addresses require proof of control. Profile edits cannot
           // establish or replace one; an unchanged form field is a no-op.
           if (email !== undefined && (email?.trim().toLowerCase() || null) !== (current.email?.trim().toLowerCase() || null)) {
@@ -203,7 +206,7 @@ export const orgMutations = {
           // (already normalized) that also yields the null oldHandle the
           // propagation uses to skip the entry_node_urn rewrites.
           const oldHandle = normalizeHandleOrNull(current.handle);
-          const renaming = !!newHandle && newHandle !== oldHandle;
+          const renaming = !!lockedHandle && lockedHandle !== oldHandle;
           // A rename that was not reserved (the handle changed between the read and the lock), or one that moved on meanwhile.
           if (inRegistryMode() && ((renaming && !claim.reservation) || (claim.reservation && (oldHandle !== beforeHandle || (current.principal_id ?? null) !== (before?.principalId ?? null))))) {
             throw new RenameRaced();
@@ -217,7 +220,7 @@ export const orgMutations = {
               userId,
               oldHandle,
               oldPrincipalId: current.principal_id,
-              newHandle,
+              newHandle: lockedHandle,
               ...(name !== undefined ? { data: { name } } : {}),
             });
             updated = renamed.user;
@@ -603,6 +606,8 @@ export const orgMutations = {
       // read under the lock below, so it is read once more BEFORE the transaction to reserve the new name; the transaction checks that
       // nothing moved in between. The display-name path above makes no registry call.
       const before = await ctx.db.organization.findUnique({ where: { id: resolvedId }, select: { urn: true, principalId: true } });
+      // #8959: refused here, before any registry call, judged against the stored root; judged again under the lock below.
+      validateOrgRoot(urn, before?.urn);
       return (async () => {
         // No reservation when nothing changes name (an update of the same slug, with other settings): no registry call.
         const claim: RootClaim = before && before.urn !== urn ? await reserveRenameClaim(urn, before.principalId) : { name: urn, reservation: null };
