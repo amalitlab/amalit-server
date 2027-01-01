@@ -76,7 +76,7 @@ export const fedTypeDefs = `#graphql
     suspension does there. It deletes nothing and is reversible. Only a platform admin on a fresh portal sign-in
     (hrn:node:hadronmemory.com:specs:cor:aut:020:03), not an API key or an impersonation. Refused with REGISTRY_NOT_PERMITTED when this
     server has no permission to suspend, REGISTRY_RATE_LIMITED past the registry's hourly limit, REGISTRY_UNAVAILABLE when the registry
-    cannot be reached (nothing changes), NO_IDENTITY for a user with no identity at the registry, BAD_USER_INPUT for yourself, and ISLAND
+    cannot be reached (nothing changes here; the registry may have applied it, and the feed then sets the flag), NO_IDENTITY for a user with no identity at the registry, USER_NOT_FOUND for a user that does not exist (userRef is an id, a handle or an email), BAD_USER_INPUT for yourself, and ISLAND
     on a server with no registry. The user's flag here follows the registry's feed.
     """
     suspendIdentity(userRef: String!): IdentitySuspension!

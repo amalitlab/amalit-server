@@ -92,10 +92,25 @@ describe('suspendIdentityFromHere', () => {
     await db.user.update({ where: { id: who.person }, data: { deletedAt: new Date() } });
     expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'active' });
     const self = await provisionEmailUser(db, 'self@example.test');
-    await unsuspendIdentityFromHere(db, { actorUserId: self.id, targetUserId: self.id });
+    await expect(unsuspendIdentityFromHere(db, { actorUserId: self.id, targetUserId: self.id })).resolves.toMatchObject({ state: expect.any(String) });
+    expect((await actions()).filter((a) => a.actorUserId === self.id)).toHaveLength(1);
   });
 
-  it('a lift by a server without can_suspend is refused with REGISTRY_NOT_PERMITTED only when the registry says so; IDENTITY_UNKNOWN is an internal error with a log line and no id', async () => {
+  it('a lift the registry refuses with NOT_PERMITTED is REGISTRY_NOT_PERMITTED, and the attempt is recorded as failed', async () => {
+    const inner = globalThis.fetch;
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (String(input instanceof Request ? input.url : input).endsWith('/v1/identities/unsuspend')) {
+        return new Response(JSON.stringify({ error: { code: 'NOT_PERMITTED' } }), { status: 403, headers: { 'content-type': 'application/json' } });
+      }
+      return inner(input, init);
+    }) as typeof fetch;
+    try {
+      await expect(unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).rejects.toMatchObject({ extensions: { code: 'REGISTRY_NOT_PERMITTED' } });
+    } finally { globalThis.fetch = inner; }
+    expect(await outcomes()).toEqual(['failed']);
+  });
+
+  it('IDENTITY_UNKNOWN on a lift is an internal error with a log line and no id', async () => {
     const inner = globalThis.fetch;
     globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       if (String(input instanceof Request ? input.url : input).endsWith('/v1/identities/unsuspend')) {

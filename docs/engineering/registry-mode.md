@@ -170,7 +170,7 @@ servers a person uses. The server records the target in `registry_link_targets` 
 ## Suspending an identity
 
 A platform admin of a server the registry permits to suspend (`can_suspend`, D-2026-12-25-005) can suspend a local user's identity across the
-network and lift that suspension again (amalit-server#8935, S10): `suspendIdentity(userRef)` and `unsuspendIdentity(userRef)` (`userRef`: the user's id or handle).
+network and lift that suspension again (amalit-server#8935, S10): `suspendIdentity(userRef)` and `unsuspendIdentity(userRef)` (`userRef`: the user's id, handle or email; an unknown one is `USER_NOT_FOUND`).
 
 - **Who may.** A platform admin (`ADMIN` or `OWNER`) who is a person on a **fresh portal sign-in** (the ten minutes of cor:aut:020:03, as
   `deleteUser` and `issueAccountLink`). An API key, an App key, a session, an impersonation and a worker's credential are refused. The server

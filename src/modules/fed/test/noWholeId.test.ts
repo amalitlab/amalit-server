@@ -70,8 +70,10 @@ it('suspend and unsuspend are the only requests whose body holds a whole identit
   const id = (await db.user.findUniqueOrThrow({ where: { id: person.id } })).identityId!;
   bodies.length = 0;
   ctx.requests.length = 0;
-  await suspendIdentityFromHere(db, { actorUserId: admin.id, targetUserId: person.id });
-  await unsuspendIdentityFromHere(db, { actorUserId: admin.id, targetUserId: person.id });
+  try {
+    await suspendIdentityFromHere(db, { actorUserId: admin.id, targetUserId: person.id });
+    await unsuspendIdentityFromHere(db, { actorUserId: admin.id, targetUserId: person.id });
+  } finally { globalThis.fetch = inner; }
   for (const request of ctx.requests) expect(request, 'a URL').not.toContain(id);
   const withId = bodies.filter((b) => b.includes(id));
   expect(withId).toHaveLength(2);

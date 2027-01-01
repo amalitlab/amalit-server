@@ -8,8 +8,8 @@
  * it. A write of the flag from the answer would go around that order: an `unsuspend` answered `active`, then another server's suspension applied
  * before the clear, would be wiped for good, the cursor having passed it.
  *
- * The request carries the identity id (the one place besides `unsuspend` that may), in a POST body, and nothing else: no reason, no name, no user
- * id. The id is in no log line and no row here: the action row names the actor and the local user, and is written before the call (outcome
+ * The request carries the identity id, in a POST body, and nothing else: no reason, no name, no user id. `suspend` and `unsuspend` are the only requests
+ * that do. The id is in no log line and no row here: the action row names the actor and the local user, and is written before the call (outcome
  * `attempted`, then `applied`, `failed` for a refusal, or `unknown` when the registry could not be reached).
  */
 import { RegistryClientError } from '@amalit/registry-client';
@@ -43,7 +43,7 @@ async function change(db: PrismaClient, input: { actorUserId: string; targetUser
   if (!identityId) throw refusal('NO_IDENTITY', 'This user has no identity at the registry, so there is nothing to suspend.');
   // The attempt is recorded before the call, so a change the registry applied is never unrecorded (a crash, or a lost answer); the outcome follows.
   const row = await db.registryAdminAction.create({ data: { actorUserId: input.actorUserId, action, targetUserId: input.targetUserId, detail: { outcome: 'attempted' } } });
-  const outcome = (value: 'applied' | 'failed' | 'unknown') => db.registryAdminAction.update({ where: { id: row.id }, data: { detail: { outcome: value } } }).catch(() => undefined);
+  const outcome = (value: 'applied' | 'failed' | 'unknown') => db.registryAdminAction.update({ where: { id: row.id }, data: { detail: { outcome: value } } }).catch(() => { log.warn({ event: 'fed.suspend.outcome_not_recorded', action, outcome: value }); });
   let answer: SuspensionAnswer;
   try {
     answer = await callRegistry((c) => (action === 'suspend' ? c.suspend(identityId) : c.unsuspend(identityId)), {
@@ -64,7 +64,7 @@ async function change(db: PrismaClient, input: { actorUserId: string; targetUser
   }
   await outcome('applied');
   // The registry has the change; the flag here follows the feed, in its order. A failed pull is the push's to cover.
-  await pullFeed(db).catch(() => log.warn({ event: 'fed.suspend.pull_failed', action }));
+  await pullFeed(db).catch((error: unknown) => log.warn({ event: 'fed.suspend.pull_failed', action, error: error instanceof Error ? error.name : 'unknown' }));
   return { state: answer.state };
 }
 
