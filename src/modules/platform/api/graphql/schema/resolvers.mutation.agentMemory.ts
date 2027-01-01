@@ -371,23 +371,39 @@ export async function requireAgentMemoryGrant(
 }
 
 /**
- * #10018 (cor:dmo:050:09): may this caller change this item (its retrieval mark, the level `updateAgentMemoryRole` judges
- * when it is sent no role) as that mutation would accept it? The SAME two gates the mutation runs, called here and not
- * copied: the right on the Agent (`requireAgentAccess`, ADMIN) and the attach gate (`requireAgentMemoryGrant`, at `read`).
- * Only a refusal is a false; any other failure propagates, as `passesAgentManageGate` does. A worker session's credential is
- * false: the mutation is not on its surface. The caller's own capability only, never another person's.
+ * #10018: the gate `updateAgentMemoryRole` runs inside its transaction, as one function: the right on the Agent
+ * (`requireAgentAccess`, ADMIN), then the attach gate (`requireAgentMemoryGrant`). The mutation calls it, and so does
+ * {@link mayChangeAgentMemoryItem} (the read field `AgentMemoryItem.viewerMayChange`), so the two cannot drift. `admitAgent`
+ * replaces the first step only for a list that has judged the same Agent already (the same call, read once).
  */
-export async function mayChangeAgentMemoryItem(
-  ctx: ContextBase & { workerCredential?: unknown },
+export async function requireAgentMemoryChange(
+  ctx: ContextBase,
   agent: Parameters<typeof requireAgentMemoryGrant>[1],
   memory: Parameters<typeof requireAgentMemoryGrant>[2],
-  // A list asks this of every item: the right on the Agent and the set of memories the caller holds are read once per request.
+  rawRole: string | null | undefined,
+  ref: string,
+  options: Parameters<typeof requireAgentMemoryGrant>[5] & { admitAgent?: () => Promise<void> } = {},
+): Promise<AgentMemoryRole> {
+  await (options.admitAgent ?? (() => requireAgentAccess(ctx, agent, 'ADMIN')))();
+  return requireAgentMemoryGrant(ctx, agent, memory, rawRole, ref, options);
+}
+
+/**
+ * #10018 (cor:dmo:050:09): may this caller change this item (its retrieval mark, the level `updateAgentMemoryRole` judges
+ * when it is sent no role) as that mutation would accept it? The SAME gate the mutation runs (`requireAgentMemoryChange`: the
+ * right on the Agent, ADMIN, and the attach gate at `read`), called here and not copied.
+ * Only a refusal is a false; any other failure propagates, as `passesAgentManageGate` does. The caller's own capability only,
+ * never another person's.
+ */
+export async function mayChangeAgentMemoryItem(
+  ctx: ContextBase,
+  agent: Parameters<typeof requireAgentMemoryGrant>[1],
+  memory: Parameters<typeof requireAgentMemoryGrant>[2],
+  // A list asks this of every item: what it repeats per item is read once per request (see `viewerMayChangeAgentMemoryItem`).
   shared: { admitAgent?: () => Promise<void>; held?: (memoryId: string) => Promise<boolean>; subscribed?: (memoryId: string) => Promise<boolean> } = {},
 ): Promise<boolean> {
-  if (ctx.workerCredential) return false;
   try {
-    await (shared.admitAgent ?? (() => requireAgentAccess(ctx, agent, 'ADMIN')))();
-    await requireAgentMemoryGrant(ctx, agent, memory, 'read', memory.id, { lock: false, ...(shared.held ? { held: shared.held } : {}), ...(shared.subscribed ? { subscribed: shared.subscribed } : {}) });
+    await requireAgentMemoryChange(ctx, agent, memory, 'read', memory.id, { lock: false, ...shared });
     return true;
   } catch (e) {
     if (e instanceof MemoryNotFoundError) return false;
@@ -395,6 +411,7 @@ export async function mayChangeAgentMemoryItem(
     throw e;
   }
 }
+
 /**
  * `AgentMemoryItem.viewerMayChange` (#10018): {@link mayChangeAgentMemoryItem} for one item of a list. What a list repeats
  * per item is read once per request, keyed by the request's context object (as `memoryReadCache`): the right on each Agent,
@@ -412,9 +429,13 @@ const subscribedOf = tickBatch<string, boolean, ContextBase>(async (ctx, keys) =
   for (const [org, ids] of byOrg) for (const id of await subscribedAgentMemoriesAdmitted(ctx.db, org, ids, 'read')) found.set(`${org}:${id}`, true);
   return found;
 }, false);
+// A request's memos are never rebuilt inside the request: the field is a READ, and no mutation that returns an Agent's memory items
+// (addMemoryToAgent, updateAgentMemoryRole, removeMemoryFromAgent return the Agent) changes the rights it reads between its own gate and its answer
+// on the same context object, except the link it wrote, which the field does not judge. A new door that changes a right and then selects
+// this field on the same context must hand the field a fresh context (`withoutRequestCaches`).
 const changeMemos = new WeakMap<object, { agents: Map<string, Promise<void>>; held?: Promise<Set<string>> }>();
 export function viewerMayChangeAgentMemoryItem(
-  ctx: ContextBase & { workerCredential?: unknown },
+  ctx: ContextBase,
   agent: Parameters<typeof requireAgentMemoryGrant>[1] & { id: string },
   memory: Parameters<typeof requireAgentMemoryGrant>[2],
 ): Promise<boolean> {
@@ -617,8 +638,7 @@ export const agentMemoryMutations = {
               lockedPair.agent.ownerUserId !== agent.ownerUserId) {
             throw new Error('Agent ownership changed; retry the operation');
           }
-          await requireAgentAccess(txCtx, lockedPair.agent, 'ADMIN');
-          grantedRole = await requireAgentMemoryGrant(txCtx, lockedPair.agent, lockedPair.memory, keepRole ? 'read' : role, memoryRef);
+          grantedRole = await requireAgentMemoryChange(txCtx, lockedPair.agent, lockedPair.memory, keepRole ? 'read' : role, memoryRef);
           // After the gate and its concealment, so the refusal says nothing about a memory the caller cannot read.
           if (keepRole && retrieval == null) {
             throw new GraphQLError('Send role, retrieval or both.', { extensions: { code: 'BAD_USER_INPUT' } });

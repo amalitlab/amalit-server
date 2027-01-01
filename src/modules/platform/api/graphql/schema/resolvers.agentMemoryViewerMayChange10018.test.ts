@@ -70,6 +70,11 @@ beforeEach(async () => {
   memories.foreignSubscribed = await mk({ organizationId: orgB, class: 'knowledge', visibility: 'ORGANIZATION' });
   await db.memorySubscription.create({ data: { id: generateId(), memoryId: memories.foreignSubscribed, organizationId: orgA, role: 'READER' } as never });
   memories.foreignHidden = await mk({ organizationId: orgC, class: 'knowledge', visibility: 'ORGANIZATION' });
+  // Listed to the admin (the record gate admits them) and refused by the attach gate: an App-scoped memory an org member may open
+  // but does not hold content-read on (#653), and a class that has no audience to grant (a legacy personal link).
+  const app = await db.app.create({ data: { id: generateId(), organizationId: orgA, name: 'Synthetic', urn: `app${generateId()}` } });
+  memories.appScoped = await mk({ organizationId: orgA, class: 'knowledge', visibility: 'ORGANIZATION', appId: app.id });
+  memories.personal = await mk({ class: 'personal', userId: admin, ownerUserId: admin });
   agents.org = await agentOf('ORGANIZATION');
   agents.public = await agentOf('PUBLIC');
   for (const m of Object.values(memories)) await link(agents.org, m);
@@ -119,7 +124,22 @@ describe('#10018: viewerMayChange is the mutation\'s own answer, row by row', ()
     expect(by('foreignPublic')).toBe(true); // PUBLIC foreign knowledge is a read audience
     expect(by('foreignSubscribed')).toBe(true); // a live subscription counts as read, up to its role
     expect(by('foreignReadable')).toBe(false); // another tenant's, with no subscription: the tenancy refusal
+    expect(by('appScoped')).toBe(false); // listed (the record gate admits it) but not held on content-read: the attach gate refuses it
+    expect(by('personal')).toBe(false); // a class with no audience to grant (UNSUPPORTED_MEMORY_CLASS)
     expect(answers.has(memories.foreignHidden)).toBe(false); // not readable by the caller: the item is not in the answer
+  });
+
+  it('one list over two Agents: the right on each Agent is judged for that Agent (admin of one, reader of the other)', async () => {
+    // The caller administers the first Agent's organization and only reads the second's.
+    const other = (await db.agent.create({ data: { id: generateId(), organizationId: orgB, name: 'Synthetic', urn: `a${generateId()}`, visibility: 'ORGANIZATION' } as never })).id;
+    const foreignOwn = await mk({ organizationId: orgB, class: 'knowledge', visibility: 'ORGANIZATION' });
+    await link(other, foreignOwn);
+    const out = await served.run('{ agents(limit: 50) { items { id memoryItems { memory { id } viewerMayChange } } } }', ctxOf(admin));
+    expect(out.errors, JSON.stringify(out.errors)).toBeUndefined();
+    const byAgent = new Map<string, Map<string, unknown>>(((out.data as Any).agents.items as Any[]).map((a) => [a.id, new Map((a.memoryItems as Any[]).map((i) => [i.memory.id, i.viewerMayChange]))]));
+    expect(byAgent.get(agents.org)?.get(memories.own)).toBe(true);
+    expect(byAgent.get(other)?.get(foreignOwn)).toBe(false);
+    expect(await mutationAccepts(other, foreignOwn, ctxOf(admin))).toBe(false);
   });
 
   it('a caller who can read the item and may not change it gets false, never null or an error', async () => {
@@ -148,6 +168,15 @@ describe('#10018: viewerMayChange is the mutation\'s own answer, row by row', ()
   it('a worker session\'s credential is false: the mutation is not on its surface', async () => {
     const answers = await fieldAnswers(agents.org, ctxOf(admin, { workerCredential: { id: generateId() } }));
     for (const [, answer] of answers) expect(answer).toBe(false);
+  });
+
+  it('a fault that is not a refusal is an error, not a false', async () => {
+    // Only the subscription read the field's own gate makes (a foreign, non-PUBLIC item) fails; the list itself reads as before.
+    const faulty = new Proxy(db, { get: (t, p) => p === 'memory' ? new Proxy(t.memory, { get: (m, k) => k === 'findMany'
+      ? (args: Any) => (args?.select?.subscriptions ? Promise.reject(new Error('database fault')) : (m as Any).findMany(args))
+      : (m as Any)[k]?.bind?.(m) ?? (m as Any)[k] }) : (t as Any)[p] });
+    const out = await served.run('query($id: ID!) { agent(ref: $id) { memoryItems { viewerMayChange } } }', ctxOf(admin, { db: faulty }), { id: agents.org });
+    expect(out.errors).toBeDefined();
   });
 
   it('the schema description names the rule and the mutation it reads', async () => {
