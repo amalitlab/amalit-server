@@ -18,7 +18,7 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Request } from 'express';
 
@@ -36,6 +36,7 @@ const { recordCredentialSwitchOn, resetCredentialSwitchOnMemo } = await import('
 const { WORKER_SIGNATURE_DEFAULTS } = await import('../../modules/platform/lib/workerSignature.js');
 const { serveAgentBootPrompt } = await import('../../modules/platform/test/servedBootPrompt.js');
 const { processUserAccessEndNotices, startUserDeletionNoticeLoop } = await import('../../modules/auth/jobs/sendUserDeletionNotices.js');
+const { createEndUserAccessMutations } = await import('../../modules/platform/api/graphql/schema/resolvers.endUserAccess.js');
 const { resolvers } = await import('../api/graphql/schema/resolvers.js');
 const { openConsent } = await import('../../modules/auth/test/oauthConsentFixture.js');
 const { lockAuthorityAnchors, authorityAnchorDomain } = await import('../../modules/auth/lib/auth/authorityAnchors.js');
@@ -52,7 +53,8 @@ beforeAll(async () => {
 });
 afterAll(async () => { await closeServerIfStarted(server); vi.unstubAllEnvs(); });
 
-const M = resolvers.Mutation as any;
+// The door with no post-commit delivery: these tests drive `processUserAccessEndNotices` themselves, with a stub sender.
+const M = { ...(resolvers.Mutation as any), ...createEndUserAccessMutations(async () => {}) };
 const Q = resolvers.Query as any;
 type Code = string | undefined;
 const codeOf = async (p: Promise<unknown>): Promise<Code> => p.then(() => 'NO_ERROR', (e) => (e as { extensions?: { code?: string } }).extensions?.code ?? String(e));
@@ -449,6 +451,37 @@ describe('#9637 (6): the record and the notice', () => {
     expect(JSON.stringify(accessEndNoticeContent())).not.toContain('compromised');
   });
 
+  it('amalit-server#9839: the committed notice goes to the injected delivery after the commit, once per End access; the act does not wait for it, and a failing delivery (also a synchronous throw) does not fail it', async () => {
+    const seen: number[] = [];
+    const door = createEndUserAccessMutations(async () => { seen.push(await db.userAccessEndNotice.count()); });
+    await door.endUserAccess({}, { userRef: w.sue.id, reason: 'lost laptop' }, await portalPersonCtx(db, w.admin.id));
+    await vi.waitFor(() => expect(seen).toEqual([1])); // the notice was committed when the delivery ran
+
+    // A delivery that never settles (a hung mail provider) does not hold the answer.
+    const hung = createEndUserAccessMutations(() => new Promise<never>(() => {}));
+    const answered = await hung.endUserAccess({}, { userRef: w.sue.id, reason: 'hung' }, await portalPersonCtx(db, w.admin.id));
+    expect(answered.accessEpoch).toBe(2);
+
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const [reason, deliver] of [
+        ['rejects', async () => { throw new Error('mail provider down'); }],
+        ['throws at once', (() => { throw new Error('sender not built'); }) as () => Promise<unknown>],
+      ] as const) {
+        const failing = createEndUserAccessMutations(deliver);
+        const r = await failing.endUserAccess({}, { userRef: w.sue.id, reason }, await portalPersonCtx(db, w.admin.id));
+        expect(r.accessEpoch).toBeGreaterThan(2);
+      }
+      await vi.waitFor(() => expect(quiet).toHaveBeenCalledTimes(2));
+    } finally { quiet.mockRestore(); }
+    expect(await db.userAccessEndNotice.count()).toBe(4);
+  });
+
+  it('amalit-server#9839: the act has no test-environment branch', () => {
+    const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../modules/platform/controller/operations/endUserAccess.ts'), 'utf8');
+    expect(src).not.toMatch(/NODE_ENV/);
+  });
+
   it('the record never changes', async () => {
     const { recordId } = await endAccess(w.sue.id);
     await expect(db.userAccessEndAudit.update({ where: { id: recordId }, data: { reason: 'other' } })).rejects.toThrow(/append-only/);
@@ -553,8 +586,33 @@ describe('#9637: every sign site carries `ae`', () => {
     expect(calls.filter((c) => c.endsWith('MISSING'))).toEqual([]);
   });
 
+  /**
+   * A source with its comments removed, string-aware (amalit-server#9869): a `//` or `/*` inside a '…', "…" or `…` literal is
+   * kept as text, so `'https://…'` or `'/auth/*'` cannot swallow the calls after it. Strings are kept, not removed. A text
+   * scan is a tripwire, not a parser: a regex literal holding a quote or a comment opener is not recognised, and each checked
+   * file therefore also asserts it found at least one read (below), so a strip that eats everything fails instead of passing.
+   */
+  const withoutComments = (text: string): string => {
+    let out = '';
+    for (let i = 0; i < text.length;) {
+      const c = text[i]!, next = text[i + 1];
+      if (c === '/' && next === '/') { while (i < text.length && text[i] !== '\n') i++; continue; }
+      if (c === '/' && next === '*') { const end = text.indexOf('*/', i + 2); i = end < 0 ? text.length : end + 2; out += ' '; continue; }
+      if (c === "'" || c === '"' || c === '`') {
+        let j = i + 1;
+        // A quote or double quote string ends at its quote or at the end of its line; a template literal only at its backtick.
+        while (j < text.length && text[j] !== c && (c === '`' || text[j] !== '\n')) j += text[j] === '\\' ? 2 : 1;
+        out += text.slice(i, j + 1);
+        i = j + 1;
+        continue;
+      }
+      out += c;
+      i++;
+    }
+    return out;
+  };
   /** The number of calls of a function in a source, its own declaration left out. */
-  const callsOf = (text: string, call: RegExp): number => (text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '').replace(/(?:async )?function (?:verify(?:Authenticated)?Jwt|signInTokenEnded)\(/g, '').match(call) ?? []).length;
+  const callsOf = (text: string, call: RegExp): number => (withoutComments(text).replace(/(?:async )?function (?:verify(?:Authenticated)?Jwt|signInTokenEnded)\(/g, '').match(call) ?? []).length;
   it('the counter counts calls and leaves a declaration out (it can fail)', () => {
     const one = 'export async function verifyJwt(t) {}\nconst a = await verifyJwt(x); if (await signInTokenEnded(a)) return;';
     expect(callsOf(one, /\bverifyJwt\(/g)).toBe(1);
@@ -564,6 +622,15 @@ describe('#9637: every sign site carries `ae`', () => {
     expect(callsOf('// verifyJwt(x)\n/* verifyJwt(y) */ const a = 1;', /\bverifyJwt\(/g)).toBe(0);
     const twoReadsOneCheck = 'await verifyJwt(a); await verifyJwt(b); if (await signInTokenEnded(a)) return;';
     expect(callsOf(twoReadsOneCheck, /\bverifyJwt\(/g)).toBeGreaterThan(callsOf(twoReadsOneCheck, /\bsignInTokenEnded\(/g));
+    // amalit-server#9869: a comment opener inside a string is not a comment. `'https://…'` must not eat the rest of its line,
+    // and `'/auth/*'` must not open a block that a later real comment closes, taking the calls between with it.
+    expect(callsOf("const u = 'https://example.test'; await verifyJwt(a);", /\bverifyJwt\(/g)).toBe(1);
+    const glob = "const r = '/auth/*'; await verifyJwt(a);\nif (await signInTokenEnded(a)) return; /* a real comment */";
+    expect(callsOf(glob, /\bverifyJwt\(/g)).toBe(1);
+    expect(callsOf(glob, /\bsignInTokenEnded\(/g)).toBe(1);
+    expect(callsOf('const t = `//${host}`; await verifyJwt(a); const d = "/*"; await verifyJwt(b); // verifyJwt(c)', /\bverifyJwt\(/g)).toBe(2);
+    // An escaped quote does not end its string early, and a comment after the string is still a comment.
+    expect(callsOf("const q = 'it\\'s /* not'; await verifyJwt(a); /* verifyJwt(b) */", /\bverifyJwt\(/g)).toBe(1);
   });
 
   // The verify side. Each file that verifies a person's sign-in token also asks `signInTokenEnded`, so a
@@ -591,7 +658,11 @@ describe('#9637: every sign site carries `ae`', () => {
     // #9839 (2): per call, not per file: a second reader of the token in a file that checks once would pass the line above.
     for (const rel of Object.keys(verifiers).filter((r) => verifiers[r])) {
       const text = readFileSync(join(SRC, rel), 'utf8');
-      expect(callsOf(text, /\b(?:verifyAuthenticatedJwt|verifyJwt)\(/g), `${rel}: reads of the token`).toBeLessThanOrEqual(callsOf(text, /\bsignInTokenEnded\(/g));
+      const reads = callsOf(text, /\b(?:verifyAuthenticatedJwt|verifyJwt)\(/g);
+      // amalit-server#9869: the file was listed because it reads the token, so the counter must find a read: a counter that sees
+      // nothing would otherwise pass `0 <= 0`.
+      expect(reads, `${rel}: reads of the token found by the counter`).toBeGreaterThan(0);
+      expect(reads, `${rel}: reads of the token`).toBeLessThanOrEqual(callsOf(text, /\bsignInTokenEnded\(/g));
     }
     // jwt.ts verifies our own tokens for verifyJwt; Apple's and Google's ID tokens and the webhook's own token are not
     // a person's sign-in.
@@ -633,6 +704,23 @@ describe('#9839 (2): pins the first review of End access left open', () => {
     for (const invalid of ['hrn:user:', 'hrn:node:a:b:c', 'not\u0000a-ref']) {
       await expect(Q.userAccessEndRecords({}, { userRef: invalid }, admin), JSON.stringify(invalid)).rejects.toBeInstanceOf(UrnNotQualifiedError);
     }
+    // amalit-server#9869: and the code a client receives for it, through /graphql and its error mapping (urnNotQualified,
+    // memoryOnlyErrorMappings.ts), as an administrator on a fresh portal sign-in. The valid ref first: it proves the bearer passes
+    // the records' gate, so the refusals below are the ref's, not FORBIDDEN.
+    const adminBearer = await tokenOf(w.admin.id, { roles: ['ADMIN'], login: { at: Date.now() - 60_000, method: 'github' } });
+    const overHttp = async (userRef: string) => {
+      const res = await fetch(`${base}/graphql`, {
+        method: 'POST', headers: { authorization: `Bearer ${adminBearer}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ query: 'query ($r: ID) { userAccessEndRecords(userRef: $r) { reason } }', variables: { r: userRef } }),
+      });
+      return await res.json() as { data?: { userAccessEndRecords?: Array<{ reason: string }> } | null; errors?: Array<{ extensions?: { code?: string } }> };
+    };
+    expect((await overHttp(w.sue.id)).data?.userAccessEndRecords?.map((r) => r.reason).sort()).toEqual(['sue one', 'sue two']);
+    for (const invalid of ['hrn:user:', 'hrn:node:a:b:c', 'not\u0000a-ref']) {
+      const json = await overHttp(invalid);
+      expect(json.data?.userAccessEndRecords, JSON.stringify(invalid)).toBeUndefined();
+      expect(json.errors?.map((e) => e.extensions?.code), JSON.stringify(invalid)).toEqual(['URN_NOT_QUALIFIED']);
+    }
     // A deleted account's id finds only its own records, among the others; an id nobody has finds none.
     await db.user.update({ where: { id: w.olga.id }, data: { deletedAt: new Date() } });
     expect(await reasons(w.olga.id)).toEqual(['olga one']);
@@ -648,16 +736,20 @@ describe('#9839 (2): pins the first review of End access left open', () => {
         ? { findMany: async () => { throw new Error('deletion table unreadable (#9839 pin)'); }, updateMany: async () => ({ count: 0 }) }
         : Reflect.get(target, prop, receiver),
     });
+    // amalit-server#9869: one outer try, opened right after the stub, so a throw anywhere below (the loop's start, the timer
+    // advance, the wait) restores the spy and the stub. RESEND_API_KEY alone is put back: unstubbing every variable here would
+    // also clear the ones the file's beforeEach stubs.
+    const resendBefore = process.env.RESEND_API_KEY;
     vi.stubEnv('RESEND_API_KEY', '');
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] });
     let status = 'PENDING';
     try {
-      startUserDeletionNoticeLoop(broken as unknown as typeof db, { intervalMs: 60_000, initialDelayMs: 10 });
-      await vi.advanceTimersByTimeAsync(20);
-      vi.clearAllTimers();
-    } finally { vi.useRealTimers(); }
-    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] });
+      try {
+        startUserDeletionNoticeLoop(broken as unknown as typeof db, { intervalMs: 60_000, initialDelayMs: 10 });
+        await vi.advanceTimersByTimeAsync(20);
+        vi.clearAllTimers();
+      } finally { vi.useRealTimers(); }
       for (let i = 0; i < 100 && status === 'PENDING'; i++) {
         status = (await db.userAccessEndNotice.findFirstOrThrow()).status;
         if (status === 'PENDING') await new Promise((r) => setTimeout(r, 50));
@@ -666,6 +758,6 @@ describe('#9839 (2): pins the first review of End access left open', () => {
       expect(status).toBe('UNAVAILABLE');
       // The deletion pass failed for the reason the fake gives, and said so.
       expect(logged).toHaveBeenCalledWith('[user-deletion-notice] pass failed:', expect.objectContaining({ message: expect.stringContaining('deletion table unreadable') }));
-    } finally { logged.mockRestore(); vi.unstubAllEnvs(); }
+    } finally { logged.mockRestore(); vi.stubEnv('RESEND_API_KEY', resendBefore); }
   }, 20_000);
 });
