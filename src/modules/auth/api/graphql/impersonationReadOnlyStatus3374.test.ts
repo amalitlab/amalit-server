@@ -7,6 +7,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { signJwt } from '../../auth/jwt.js';
+import { countRateInMemory } from '../../test/rateMemoryCounting.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -30,6 +31,8 @@ async function ask(query: string, bearer: string | undefined = token, operationN
   return { status: response.status, json: await response.json() as any };
 }
 const counts = () => db.$queryRawUnsafe<Array<{ name: string; n: bigint }>>(countSql);
+// A read is counted for its rate class (#9615). A running server counts it in memory, so it writes no row here either.
+countRateInMemory();
 
 beforeAll(async () => {
   server = createHttpServer(await createServerOnCleanDb());

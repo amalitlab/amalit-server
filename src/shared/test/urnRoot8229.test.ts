@@ -1,8 +1,9 @@
 /**
- * hadron-server#8229 (cor:urn:030:01): the organization URN root `hadronmemory.com` is read as `us.amalit.ai`, by one fixed
- * rule, wherever a client hands the server a URN; and the move script's text matcher shares that rule. Each URN kind and
- * the bare forms resolve the old root to the new one, near-misses are never mapped, and the server never writes the old
- * root.
+ * hadron-server#8229, amalit-server#9653 (cor:urn:030:01): a former organization root (`us.amalit.ai`, which released
+ * command-line clients send) is read as the root it stands for (`hadronmemory.com`), by one rule, wherever a client hands
+ * the server a URN; and the move script's text matcher shares that rule. Each URN kind and the bare forms resolve the
+ * former root to the root, near-misses are never mapped, and the server never writes the former root. The roots come
+ * from the map, never spelled here.
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -10,11 +11,11 @@ import {
   parseUrnInput, parseUrnV2, splitEdgeUrn, splitNodeUrn,
 } from '../lib/urn.js';
 import {
-  CURRENT_ORG_ROOT, FORMER_ORG_ROOTS, inCurrentForm, isFormerOrgRoot, mentionsFormerRoot, rewriteFormerRootsInText,
+  FORMER_ORG_ROOTS, inCurrentForm, isFormerOrgRoot, mentionsFormerRoot, rewriteFormerRootsInText,
 } from '../lib/urnScheme.js';
 
 const OLD = [...FORMER_ORG_ROOTS.keys()][0]!;
-const NEW = CURRENT_ORG_ROOT;
+const NEW = FORMER_ORG_ROOTS.get(OLD)!;
 
 describe('#8229 the root rule on input (inCurrentForm)', () => {
   it.each([
@@ -25,7 +26,7 @@ describe('#8229 the root rule on input (inCurrentForm)', () => {
     [`${OLD}:dev`, `${NEW}:dev`],
     [`${OLD}::dev`, `${NEW}::dev`],
     [OLD, NEW],
-    ['HadronMemory.COM:dev', `${NEW}:dev`],
+    [`${OLD.toUpperCase()}:dev`, `${NEW}:dev`],
     [`HRN:NODE:${OLD}:dev:x`, `HRN:NODE:${NEW}:dev:x`],
     [`hrn:node:${OLD}:dev:x#data`, `hrn:node:${NEW}:dev:x#data`],
     [`hrn:org:${OLD}#frag`, `hrn:org:${NEW}#frag`],
@@ -37,7 +38,7 @@ describe('#8229 the root rule on input (inCurrentForm)', () => {
   });
 
   it.each([
-    'hadronmemory.community', 'x.hadronmemory.com', 'hadronmemory.com.x', `hrn:node:org-a:${OLD}`, `hrn:node:org-a:dev:${OLD}`,
+    `${OLD}rline`, `x.${OLD}`, `${OLD}.x`, `api-${OLD}:dev`, `hrn:node:org-a:${OLD}`, `hrn:node:org-a:dev:${OLD}`,
     `a@${OLD}`, `https://${OLD}/app`, `hrn:org:${OLD}x`, `${NEW}:dev`, 'org-a:dev', '',
     // #8290 item 9: `org-a` is not a URN type, so this is no URN under the root.
     `hrn:org-a:${OLD}`, `hrn:org-a:${OLD}:dev`,
@@ -138,7 +139,7 @@ describe('#8229 the move script matcher (rewriteFormerRootsInText)', () => {
   });
 
   it.each([
-    `mail a@${OLD} now`, `mail a@${OLD}:dev`, `hrn:org:hadronmemory.community`, `hrn:org:x.${OLD}`, `hrn:org:${OLD}.x`, `x.${OLD}:dev`,
+    `mail a@${OLD} now`, `mail a@${OLD}:dev`, `hrn:org:${OLD}rline`, `hrn:org:x.${OLD}`, `hrn:org:${OLD}.x`, `x.${OLD}:dev`,
     `${OLD}:other`, `https://${OLD}:443/x`, `a::${OLD}::b`, `hrn:node:org-a:${OLD}`, `hrn:node:org-a:dev:${OLD}`, `${OLD}:dev`,
     `hrn:org-a:${OLD}`, `see hrn:org-a:${OLD}:dev`,
   ])('leaves a near-miss alone: %s', (text) => {

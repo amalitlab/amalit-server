@@ -17,10 +17,12 @@ import { FORMER_ORG_ROOTS, SCHEME_WORDS } from '../../../../shared/lib/urnScheme
 import { authNeeds } from '../../needs.js';
 
 /**
- * The current root of each former root (hadron-server#8229, security F1 on #8274). Before the move has run, a server
- * reads a former-root ref as this root; a principal minted under it by anyone else would then answer refs meant for
- * the moving organization, another tenant's. So only the move itself may mint it (`forRootMove`); every ordinary door
- * (create and rename organization, user handles, the availability probe) refuses it as taken.
+ * The root each former root is read as (hadron-server#8229, security F1 on #8274; amalit-server#9653): `hadronmemory.com`.
+ * Every server reads a former-root ref as this root; on a server without the organization, a principal minted under it
+ * by anyone else would answer refs meant for the platform's organization, another tenant's. So every ordinary door
+ * (create and rename organization, user handles, the availability probe) refuses it as taken (the change manager's
+ * condition on #9653). Only `forRootMove` may mint it, and the move script, its one caller, has no move to make since
+ * #9653. The seeds and the bootstrap never create an organization through these doors.
  */
 const CURRENT_ROOTS_OF_MOVES: ReadonlySet<string> = new Set(FORMER_ORG_ROOTS.values());
 
@@ -62,9 +64,9 @@ export const FIXED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([...SCHEME_
  */
 export function isLocallyReservedRoot(name: string): boolean {
   if (FIXED_ROOT_NAMES.has(name)) return true;
-  // #8229 (cor:urn:030:01): a former organization root is reserved forever, in BOTH modes. The parsers read it as its
-  // current root, so a principal minted under it could never be addressed, and one minted before the move would answer
-  // refs meant for the moving organization; no registry's list can make that safe. The move script releases its holder.
+  // #8229 (cor:urn:030:01): a former organization root is reserved forever, in BOTH modes. The parsers read it as the
+  // root it stands for, so a principal minted under it could never be addressed by its own name; no registry's list can
+  // make that safe.
   if (FORMER_ORG_ROOTS.has(name)) return true;
   if (authNeeds.use('registryMode')() === 'registry') return false;
   return RESERVED_ROOT_NAMES.has(name);

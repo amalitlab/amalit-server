@@ -152,7 +152,7 @@ describe('one answer for both names, gate by gate (#4534)', () => {
   });
 
   it('strict input: the batch write refuses an undeclared field under its former name too', async () => {
-    expect([...STRICT_INPUT_TOOLS]).toEqual(['amalit_update_nodes']);
+    expect([...STRICT_INPUT_TOOLS]).toEqual(['amalit_update_nodes', 'amalit_ask_question']);
     const got = await withClient((c) => answer(c, 'hadron_update_nodes', { nodes: [`hrn:node:${memory.urn}:a`], tags: ['x'], dry_run: true, reason: 'r' }));
     expect(got.isError).toBe(true);
     expect(got.text).toMatch(/dry_run/);
