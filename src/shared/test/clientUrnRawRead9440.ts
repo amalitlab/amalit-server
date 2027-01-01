@@ -18,7 +18,7 @@
  * clean and removing a name from `PARSERS` turns the guard red (Riana's ruling on #9775, F2). There is no allowlist of resolvers or
  * doors; the only entries are `COMPOSED`: a new URN or a prefix the server composes from a stored root and a client's slug, each with its
  * reason. A resolver that reads raw is fixed, not listed.
-
+ *
  * FAILS CLOSED: a `where` object with a computed key or a spread, fed from a client value, is refused with a message
  * asking for a plain `urn`/`legacyUrn` key, because the guard cannot read which column it names.
  *
@@ -28,8 +28,10 @@
  *   - an MCP tool: the first parameter of the handler (last argument) of a `.tool(` / `.registerTool(` call;
  *   - a DOOR HELPER, a function that takes a client's ref from its caller: every parameter of `resolveAppIdentifier`
  *     and of each function in a `lib/entityRef/` file (the doors in `DOOR_HELPERS`).
- *   The taint flows through a variable, a destructuring, a property, a template, `??`/`||`/`?:`, a string method such as
- *   `trim`, `String(...)`, `inCurrentForm`, `stripUrnPrefix`, and an array callback (`map`, `filter`, ...).
+ *   The taint flows through a variable, a destructuring, a property, a template, `??`/`||`/`?:`, an array callback (`map`,
+ *   `filter`, ...), a value pushed or added into a local array or `Set`, and EVERY call or `new` with a client value in its
+ *   receiver or arguments (`trim`, `String(...)`, `new String(...)`, `inCurrentForm`, `stripUrnPrefix`, any helper), unless the
+ *   callee is a parser, a wrapper of one, or a `CLEAN_RESULT` name. No list of pass-through functions is kept: none is needed.
  *
  * BLIND SPOTS (what this guard does not see; a reviewer must):
  *   - a helper that is not a door helper and receives a client's URN as a plain parameter (e.g. `helper(args.urn)` with
@@ -46,6 +48,11 @@
  *     sources (an inline wrapped resolver, `withAuth(async (p, args) => ...)`, is: the second parameter is `args`, `input` or `params`
  *     and the callee is not an array method); a function imported under an alias and a local with a parser's name are matched by name
  *     only; the index of an element access is not checked; only `.ts` files are read;
+ *   - a name is matched by its text, in the whole file: a function imported under an alias (`parseUrnInput as p`) is NOT a parser here,
+ *     so `p(args.urn)` is tainted and the guard fails closed; a local function that is merely NAMED like a parser, a `CLEAN_RESULT` name
+ *     (`count`, `has`, ...) on any object, and a `COMPOSED` name anywhere in its file are clean;
+ *   - a client value put into a local by an index (`us[0] = args.urn`) or by `Map.set`, a `RegExp` or `JSON` round trip, and a
+ *     value kept by a closure that a later call runs;
  *   - a URN column under another name (a column not called `urn`/`legacyUrn`), and a lookup keyed on a PART of a URN
  *     after a parser split it (a handle, a slug);
  *   - a `where` built from a computed key whose value is not a client value, and raw SQL (`$queryRaw`);
@@ -57,8 +64,6 @@
  * Nothing here touches `CURRENT_ORG_ROOT` or `inCurrentForm`'s root logic (epic #9654 is paused).
  */
 import ts from 'typescript';
-
-
 
 /** The readers that take a STORED value only. */
 const READERS = new Set(['normalizeUrnForLookup', 'parseFor', 'legacyMemoryUrnToCanonical']);
@@ -110,15 +115,10 @@ const COMPOSED: ReadonlyArray<{ file: RegExp; names: ReadonlySet<string>; reason
 ];
 /** The `where` keys that hold a URN. */
 const URN_KEYS = new Set(['urn', 'legacyUrn']);
-/** Functions that return their argument's text, mapped or trimmed: the taint flows through. */
-const PASS_THROUGH = new Set(['String', 'inCurrentForm', 'stripUrnPrefix', 'hintInCurrentForm', 'decodeURIComponent']);
-/** String methods that return a piece or a copy of the receiver: the taint flows through. */
-const STRING_METHODS = new Set([
-  'trim', 'trimStart', 'trimEnd', 'toLowerCase', 'toUpperCase', 'normalize', 'slice', 'substring', 'substr', 'replace',
-  'replaceAll', 'split', 'at', 'concat', 'padStart', 'padEnd', 'toString', 'valueOf', 'toLocaleLowerCase', 'toLocaleUpperCase', 'join',
-]);
 /** Array methods whose result holds the receiver's elements as they are. */
 const ARRAY_KEEPS = new Set(['filter', 'slice', 'concat', 'flat', 'reverse', 'sort', 'toSorted', 'toReversed', 'at', 'find', 'findLast']);
+/** Methods that put their arguments into the receiver: a local array or `Set` they are called on holds the client value from then on. */
+const COLLECTORS = new Set(['push', 'unshift', 'add']);
 /** Array methods that call back with the receiver's element (the callback's first parameter is the element). */
 const ARRAY_CALLBACKS = new Set(['map', 'flatMap', 'forEach', 'filter', 'some', 'every', 'find', 'findLast', 'findIndex', 'reduce']);
 /** The doors that take a client's ref from their caller: `<file suffix>` -> function names (`*` is every function). */
@@ -166,7 +166,7 @@ function declaredIn(scope: ts.Node): Map<string, ts.Identifier> {
   };
   if (isFn(scope)) scope.parameters.forEach((p) => add(p.name));
   else if (ts.isBlock(scope) || ts.isSourceFile(scope) || ts.isModuleBlock(scope) || ts.isCaseClause(scope) || ts.isDefaultClause(scope)) {
-    fromStatements(ts.isCaseClause(scope) || ts.isDefaultClause(scope) ? scope.statements : scope.statements);
+    fromStatements(scope.statements);
   } else if (ts.isForStatement(scope) || ts.isForOfStatement(scope) || ts.isForInStatement(scope)) {
     const init = scope.initializer;
     if (init && ts.isVariableDeclarationList(init)) init.declarations.forEach((d) => add(d.name));
@@ -236,7 +236,6 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
 
   const analyseFn = (fn: FnLike): void => {
     const tainted = clientParams(fn, file);
-    if (tainted.size === 0 && !fn.body) return;
     const body = fn.body;
     if (!body || tainted.size === 0) return;
 
@@ -283,15 +282,15 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
           return false;
         });
       }
+      // `new String(args.urn)`, `new Set(args.urns)`: a constructor keeps the text it is given, as a call does.
+      if (ts.isNewExpression(e)) return (e.arguments ?? []).some(isTainted);
       if (ts.isCallExpression(e)) {
         const name = calleeName(e);
         if (name && PARSERS.has(name)) return false;
-        if (name && PASS_THROUGH.has(name) && ts.isIdentifier(e.expression)) return e.arguments.some(isTainted);
         // The receiver is judged once: a long method chain would otherwise be judged twice per link.
         const recv = ts.isPropertyAccessExpression(e.expression) ? e.expression.expression : undefined;
         const recvTainted = recv ? isTainted(recv) : false;
         if (ts.isPropertyAccessExpression(e.expression) && name) {
-          if (STRING_METHODS.has(name) && recvTainted) return true;
           if (ARRAY_KEEPS.has(name) && recvTainted) return true;
           if ((name === 'map' || name === 'flatMap') && recvTainted) {
             const cb = e.arguments[0];
@@ -315,6 +314,17 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
         return e.arguments.some(isTainted) || recvTainted;
       }
       return false;
+    };
+    /** The expressions a function body returns (not those of a function nested in it). */
+    const returnedOf = (block: ts.Block): ts.Expression[] => {
+      const out: ts.Expression[] = [];
+      const v = (n: ts.Node): void => {
+        if (isFn(n) && n !== block.parent) return;
+        if (ts.isReturnStatement(n) && n.expression) out.push(n.expression);
+        ts.forEachChild(n, v);
+      };
+      v(block);
+      return out;
     };
     const returnsTainted = (block: ts.Block): boolean => {
       let r = false;
@@ -340,6 +350,12 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
         if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left)
           && isTainted(n.right)) {
           const d = declOf(n.left);
+          if (d && !tainted.has(d)) { tainted.add(d); changed = true; }
+        }
+        // A client value pushed or added into a local array or `Set`: `const us = []; us.push(args.urn); ... { in: us }`.
+        if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && COLLECTORS.has(n.expression.name.text)
+          && ts.isIdentifier(n.expression.expression) && n.arguments.some(isTainted)) {
+          const d = declOf(n.expression.expression);
           if (d && !tainted.has(d)) { tainted.add(d); changed = true; }
         }
         if ((ts.isForOfStatement(n) || ts.isForInStatement(n)) && isTainted(n.expression)
@@ -440,6 +456,15 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
         // Recurse into nested filters: AND/OR/NOT arrays, relation filters, operators.
         const nest = (x: ts.Expression, depth = 0): void => {
           if (depth > 6) return;
+          // `OR: args.urns.map((u) => ({ urn: u }))`: the filters are what the callback returns.
+          if (ts.isCallExpression(x) && ts.isPropertyAccessExpression(x.expression) && (x.expression.name.text === 'map' || x.expression.name.text === 'flatMap')) {
+            const cb = x.arguments[0];
+            if (cb && (ts.isArrowFunction(cb) || ts.isFunctionExpression(cb))) {
+              if (ts.isBlock(cb.body)) returnedOf(cb.body).forEach((r) => nest(r, depth + 1));
+              else nest(cb.body, depth + 1);
+              return;
+            }
+          }
           if (ts.isArrayLiteralExpression(x)) { x.elements.forEach((el) => nest(el as ts.Expression, depth + 1)); return; }
           if (ts.isIdentifier(x)) {
             const d = declOf(x)?.parent;
@@ -489,7 +514,6 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
     return true;
   });
 }
-
 
 
 /** How many client-fed parameters (sources) `source` has, for a floor on the real tree (a test pins that the guard sees sources). */

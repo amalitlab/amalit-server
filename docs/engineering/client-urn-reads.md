@@ -21,16 +21,30 @@ authorization surface, not style.
 `src/shared/test/clientUrnRawRead9440.test.ts` (the analysis is in `clientUrnRawRead9440.ts` beside it) reads the source
 and fails on a client value read raw: a `where` key `urn`/`legacyUrn`, or a call of one of the three readers. It follows a
 client value inside one function (the second parameter of a GraphQL resolver, the first of an MCP tool handler, the ref of
-a door helper) and stops at a parser: a call with a client value in its receiver or arguments stays client-derived unless the callee is a parser, a wrapper of one (its body is read) or a database call. **It fails closed** on a `where` with a computed key or an unreadable spread fed by
-a client value: write a plain `urn`/`legacyUrn` key.
+a door helper). Every call or `new` with a client value in its receiver or arguments stays client-derived (`trim`,
+`String(...)`, `new String(...)`, any helper) unless the callee is a parser, a wrapper of one (its body is read), a database
+call or a test that answers a fact. A client value pushed or added into a local array or `Set` taints it. **It fails closed**
+on a `where` with a computed key or an unreadable spread fed by a client value: write a plain `urn`/`legacyUrn` key. It does
+not read a parser by anything but its name (below).
 
 - **There is no allowlist, and never an entry for a resolver.** A resolver that reads raw is fixed, not listed.
 - **A new door** that takes a client's ref from its caller and reads it (a helper outside a resolver or a tool handler) is
   added to `DOOR_HELPERS` in `clientUrnRawRead9440.ts`, with its test; otherwise the guard cannot see into it.
-- **Blind spots** (the header of `clientUrnRawRead9440.ts` lists them): a helper that is not a door helper and receives a
-  client's URN as a plain parameter; a URN column under another name; a lookup keyed on a part of a URN after a parser
-  split it; raw SQL; a value stored in a field first. The review checklist
-  (`hrn:node:hadronmemory.com:hadron-server:review`) covers them by hand.
+- **Blind spots** (the header of `clientUrnRawRead9440.ts` lists them, and the test pins the named ones as they are): a
+  helper that is not a door helper and receives a client's URN as a plain parameter; a URN column under another name; a
+  lookup keyed on a part of a URN after a parser split it; raw SQL; a value stored in a field first. The review checklist
+  (`hrn:node:hadronmemory.com:hadron-server:review`) covers them by hand. Also not seen:
+  - **A resolver that is a named `const` or `function`**, referenced from the map, and a tool handler passed by name, are not
+    sources; an inline wrapped resolver (`withAuth(async (p, args) => ...)`) is.
+  - **A name is matched by its text, in the whole file.** A parser imported under an alias (`parseUrnInput as p`) is not a
+    parser to the guard, so `p(args.urn)` is refused: it fails closed, use the parser's own name. A local function that is
+    only named like a parser, a `CLEAN_RESULT` name (`count`, `has`, ...) on any object, and a `COMPOSED` name anywhere in its
+    file read as clean.
+  - **The client's own `where` object** reaches a `where` as a const alias (`const w = args.where`), a destructured name
+    (`const { where } = args`), or a relation filter (`{ memory: args.rel }`), and is not refused: the tree builds NodeWhere
+    predicates that way, and they are not Prisma URN reads. `where: args.where` itself is refused.
+  - **The index of an element access** (`args.urns[i]`) is not read apart from the array; a value put into a local by index
+    (`us[0] = args.urn`) or by `Map.set` is not followed; only `.ts` files are read.
 - **`hintInCurrentForm`** (`src/composition/mcp/runTools.ts`) maps a run-task hint by hand and is not a lookup: the
   hint is ranked as text against stored values after `matchRunTaskMemoryUrn` has read it through `parseUrnInput`. It
   keeps the whitespace around a hint that may also be a plain name (#8290 item 11); the guard does not read it.
