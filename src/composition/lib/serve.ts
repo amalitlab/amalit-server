@@ -18,6 +18,7 @@ import { clearPortFile, portFilePath, writePortFile } from '../../shared/lib/por
 import { closeListenerOutcome } from './listenerClose.js';
 import { errorToken, logFailedShutdownSteps, type EmbeddingStopOutcomes, type StepOutcome } from '../../shared/lib/shutdownSteps.js';
 import { stopProcessMinuteLine } from '../../shared/lib/telemetry/processLine.js';
+import { stopFormerNameLine } from '../../shared/lib/telemetry/formerNameLine.js';
 import { shutdownSpanSink } from '../../shared/lib/telemetry/spans.js';
 import { SERVICE_NAME } from '../../shared/lib/serviceName.js';
 
@@ -70,6 +71,7 @@ export function serve(app: Express, { readiness, port, announce, startup, startu
     readiness.markStopping();
     // #7304: writes the last partial process.minute line, then stops it (#7184).
     stopProcessMinuteLine();
+    stopFormerNameLine();
     // #3021: keep accepting connections for a bounded window so a proxy polling
     // /ready sees 503 stopping before the listener closes. The hard deadline is
     // the window plus the original 10 s, so a long window never eats the drain.

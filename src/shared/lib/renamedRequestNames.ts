@@ -11,16 +11,65 @@
  * Writing: the server sets only the current cookie, and every set or clear also expires the former one with the same
  * flags. A former cookie left beside a new one would answer again as soon as the new one ended (an earlier account, say).
  *
+ * Counting (#7679): a read that falls back to a former name adds one to an in-process tally, kept here beside the rule so one
+ * counter sees every read. It counts the surface and the name, from the closed lists below, and nothing else: never a value, a
+ * user, a session, an address or a path, and a name outside the lists is no label, so a client cannot make one. A read of the
+ * current name counts nothing, and a request that sends both counts as the current name. The tally is flushed as one log line
+ * per name per interval (`telemetry/formerNameLine.ts`), never one per request. A failure in the counter is swallowed.
+ *
  * This file is the only place that spells a former name; `renamedRequestNames4534.test.ts` holds that.
  */
 import type { CookieOptions, Request, Response } from 'express';
 
-export type RenamedHeader = 'session' | 'client-id' | 'memory-keys' | 'operation-key';
+/** The renamed headers, by the part after `x-amalit-` (the closed list the counter labels are taken from). */
+export const RENAMED_HEADERS = ['session', 'client-id', 'memory-keys', 'operation-key'] as const;
+export type RenamedHeader = (typeof RENAMED_HEADERS)[number];
+
+/** The renamed cookies, by their current name (the closed list the counter labels are taken from). */
+export const RENAMED_COOKIES = [
+  'amalit_token', 'amalit_ceremony', 'amalit_pending_signin', 'amalit_act_confirmation', 'amalit_sign_in_account',
+  'amalit_ceremony_browser', 'amalit_ceremony_browser_prev', 'amalit_ceremony_leg', 'amalit_ceremony_next',
+  'amalit_grant_selection_signing', 'amalit_grant_signing', 'amalit_secret_reveal', 'amalit_connect_bind', 'amalit_signing',
+  '_amalit_csrf',
+] as const;
+
+/** Where a former name was read: a request header or a cookie. */
+export type FormerNameSurface = 'header' | 'cookie';
+
+/** The in-process tally: the former name (`x-hadron-session`, `hadron_token`) with its surface, to the reads that fell back to it. */
+const tally = new Map<string, { surface: FormerNameSurface; name: string; count: number }>();
+const KNOWN_FORMER: ReadonlySet<string> = new Set([
+  ...RENAMED_HEADERS.map((h) => `header:x-hadron-${h}`),
+  ...RENAMED_COOKIES.map((c) => `cookie:${c.replace('amalit', 'hadron')}`),
+]);
+
+/** One read fell back to the former `name`. Nothing is added for a name outside the closed lists, and a failure here is lost. */
+function countFormerUse(surface: FormerNameSurface, name: string): void {
+  try {
+    const key = `${surface}:${name}`;
+    if (!KNOWN_FORMER.has(key)) return;
+    const entry = tally.get(key);
+    if (entry) entry.count += 1;
+    else tally.set(key, { surface, name, count: 1 });
+  } catch {
+    // The counter never fails a request.
+  }
+}
+
+/** Take the tally and start it again from zero: one entry per former name that was read since the last take. */
+export function takeFormerNameUse(): Array<{ surface: FormerNameSurface; name: string; count: number }> {
+  const taken = [...tally.values()];
+  tally.clear();
+  return taken;
+}
 
 /** The value of `x-amalit-<name>` when the request carries it, else of `x-hadron-<name>`, else undefined. */
 export function readRenamedHeader(req: Pick<Request, 'headers'>, name: RenamedHeader): string | string[] | undefined {
   const current = req.headers[`x-amalit-${name}`];
-  return current !== undefined ? current : req.headers[`x-hadron-${name}`];
+  if (current !== undefined) return current;
+  const former = req.headers[`x-hadron-${name}`];
+  if (former !== undefined) countFormerUse('header', `x-hadron-${name}`);
+  return former;
 }
 
 /** A cookie's current name: `amalit_token`, or `_amalit_csrf`. */
@@ -43,13 +92,20 @@ function rawCookie(header: string, name: string): string | undefined {
 /** A cookie from the raw `Cookie` header, for a route that must not depend on the global parser. Empty reads as null. */
 export function readRenamedCookie(req: Pick<Request, 'headers'>, cookie: RenamedCookie): string | null {
   const header = req.headers.cookie ?? '';
-  return (rawCookie(header, cookie) ?? rawCookie(header, formerCookie(cookie))) || null;
+  const current = rawCookie(header, cookie);
+  if (current !== undefined) return current || null;
+  const former = rawCookie(header, formerCookie(cookie));
+  if (former !== undefined) countFormerUse('cookie', formerCookie(cookie));
+  return former || null;
 }
 
 /** A cookie from `req.cookies` (cookie-parser), for the routes mounted behind it. */
 export function readRenamedParsedCookie(req: Pick<Request, 'cookies'>, cookie: RenamedCookie): unknown {
   const cookies = (req.cookies ?? {}) as Record<string, unknown>;
-  return cookie in cookies ? cookies[cookie] : cookies[formerCookie(cookie)];
+  if (cookie in cookies) return cookies[cookie];
+  const former = formerCookie(cookie);
+  if (former in cookies) countFormerUse('cookie', former);
+  return cookies[former];
 }
 
 /** Clear one name. The options' lifetime is dropped: Express would otherwise use it in place of the past expiry. */
