@@ -93,8 +93,10 @@ web_poll_cancel withdraw_question withdraw_signing_request`.split(/\s+/).map((n)
 const TIMER_CALLED = `registerHost collectHostOperations reportHostOperation acknowledgeWakes acknowledgeDeliveryBatches
 setHostWorkerTerminals setHostWorkerAvailability reportHostSessionModel recordHostSweepRun`.split(/\s+/);
 const ROWS = [...MUTATIONS.map((n) => rateKey('Mutation', n)), ...TOOLS.map((n) => rateKey('MCP', n))];
-/** The charged WRITES rows: the issue's list and, since #9868, the nine calls made on a timer. */
-const WRITES_ROWS = [...ROWS, ...TIMER_CALLED.map((n) => rateKey('Mutation', n))];
+/** Charged WRITES rows added after the issue's list, one at a time: #9907's stop of a sign-in removal. */
+const ADDED_LATER = ['stopSignInRemoval'];
+/** The charged WRITES rows: the issue's list, since #9868 the nine calls made on a timer, and those added later. */
+const WRITES_ROWS = [...ROWS, ...TIMER_CALLED.map((n) => rateKey('Mutation', n)), ...ADDED_LATER.map((n) => rateKey('Mutation', n))];
 const COUNTED = 'WRITES:count';
 
 let server: Server | undefined;

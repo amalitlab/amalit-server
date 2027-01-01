@@ -137,6 +137,29 @@ export async function sendAccessEndNotice(to: string): Promise<void> {
   await sendAcked({ from: mailSender(), to, ...accessEndNoticeContent() });
 }
 
+/** The provider's name as the notice writes it. */
+const PROVIDER_LABEL: Record<string, string> = { apple: 'Apple', google: 'Google', github: 'GitHub' };
+
+/**
+ * amalit-server#9907: the notice to the person whose sign-in support asked to remove. It names the sign-in, the address it
+ * goes to and the day it takes effect. It carries no link and never the reason recorded for support.
+ */
+export function signInRemovalNoticeContent(provider: string, effectiveAt: Date): { subject: string; html: string } {
+  const brand = brandNameHtml();
+  const label = PROVIDER_LABEL[provider] ?? 'A';
+  const day = effectiveAt.toISOString().slice(0, 10);
+  return {
+    subject: `Your ${label} sign-in will be removed from ${brandName()} on ${day}`,
+    html: `<p>An ${brand} administrator asked to remove your ${label} sign-in from your account, because it may have been lost. ` +
+      `It will be removed on ${day} (UTC) unless you stop it. Your email address stays a way to sign in, and your account and its content are kept.</p>` +
+      `<p>If you still use this sign-in, sign in to ${brand} and stop the removal in your account settings. If you did not expect this, contact ${brand} support.</p>`,
+  };
+}
+
+export async function sendSignInRemovalNotice(to: string, provider: string, effectiveAt: Date): Promise<void> {
+  await sendAcked({ from: mailSender(), to, ...signInRemovalNoticeContent(provider, effectiveAt) });
+}
+
 /**
  * The public contact form (#7110): to the operator's `CONTACT_EMAIL`, from `EMAIL_FROM`, with the provider's
  * acknowledgement required like every other send. Plain text, so nothing the visitor typed is rendered.
