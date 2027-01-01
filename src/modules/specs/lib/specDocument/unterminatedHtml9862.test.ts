@@ -134,6 +134,17 @@ describe('#9862 (2, F5) the outer quote\'s open fence across the item line', () 
     expect(losers(neutraliseBodyEnd(body, quiet))).toEqual([]);
   });
 
+  // LOCAL delta P2 (Andi): the item the fence belongs to is not the nearest marker above the hit; a later marker (a nested item) between the fence and the hit must not stand for it.
+  it.each<[string, string]>([
+    ['a nested item after the fence', '>- i\n>   ```\n>   - b\n>   > q\n> > <!--'],
+    ['an ordered item after the fence', '> - i\n>   ```\n>   1. b\n>   > q\n> > <!--'],
+  ])('a marker between the fence and the hit does not stand for the item: %s', (_name, body) => {
+    expect(losers(body)).toEqual(all);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(body.replace(/<!--$/, '&lt;!--'));
+    expect(referencePass(body, quiet)).toBe(neutraliseBodyEnd(body, quiet));
+    expect(losers(neutraliseBodyEnd(body, quiet))).toEqual([]);
+  });
+
   it('the plain item fence of #9816 is unchanged', () => {
     const body = '> - i\n>   ```\n> <!--';
     expect(neutraliseBodyEnd(body, quiet)).toBe('> - i\n>   ```\n> &lt;!--');
