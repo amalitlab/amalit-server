@@ -215,6 +215,29 @@ describe('#9723 item 8: the shared memory is rechecked under the App row', () =>
   });
 });
 
+describe('#9861: the log made by someone else while the first ask waits for the App row', () => {
+  it('the ask plans again and lands its question in that log: one log, no list written by the ask', async () => {
+    // A log is made and taken out again, so the ask's plan finds none at `questions` and plans to make one; the holder then puts that
+    // very row back (a raw insert, which takes no address key, so it cannot wait on the key the waiting ask already holds).
+    await M.createQuestionLog(null, { memoryRef: orgMem.id, loc: 'questions', defaultDeciders: [ownerA.id] }, as(orgAdmin.id));
+    const made = await db.node.findFirstOrThrow({ where: { memoryId: orgMem.id, loc: 'questions', role: 'question.log' } });
+    await db.node.delete({ where: { id: made.id } });
+    const maker = holder(appRowForUpdate, (tx) => tx.node.create({ data: made as unknown as Prisma.NodeUncheckedCreateInput }));
+    await maker.holding;
+    const ask = askApp();
+    await untilBlocked(WAITS_ON_APP_ROW);
+    maker.release();
+    await maker.done;
+    await ask;
+    const logs = await logsIn(orgMem.id);
+    expect(logs).toHaveLength(1);
+    expect(logs[0].id).toBe(made.id);
+    expect(await db.node.count({ where: { memoryId: orgMem.id, loc: { startsWith: 'questions:' }, deletedAt: null } })).toBe(1); // the question, in that log
+    expect((await audits()).filter((a) => a.op === 'auto')).toHaveLength(0);
+    expect(await listOf()).toEqual([]); // the ask wrote no list of its own
+  });
+});
+
 describe('#9723 items 2, 10 and 12, and the wording of item 1', () => {
   it('the refusal with no decider says why: no owner who can write the memory, and the creator fallback', async () => {
     await db.appMember.deleteMany({ where: { appId: orgApp.id, role: 'owner' } });
