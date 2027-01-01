@@ -31,14 +31,15 @@ const ctxOf = (userId: string, over: Record<string, unknown> = {}): Context => (
 const rejection = async (p: Promise<unknown>): Promise<any> => p.then(() => { throw new Error('expected a rejection'); }, (e: unknown) => e);
 const count = (path: string) => fake.calls().filter((c) => c.path === `/v1/names/${path}`).length;
 
-/** A db whose first `$transaction` runs `inject` first: a second writer that gets in between a rename's read and its lock. */
-function dbWithWriterBeforeLock(inject: () => Promise<unknown>): typeof db {
+/** A db whose `nth` (default first) `$transaction` runs `inject` first: a second writer that gets in between a rename's read and its lock. */
+function dbWithWriterBeforeLock(inject: () => Promise<unknown>, nth = 1): typeof db {
+  let calls = 0;
   let injected = false;
   return new Proxy(db, {
     get(target, prop) {
       if (prop === '$transaction') {
         return async (...args: unknown[]) => {
-          if (!injected) { injected = true; await inject(); }
+          if (++calls === nth && !injected) { injected = true; await inject(); }
           return (target.$transaction as (...a: unknown[]) => unknown)(...args);
         };
       }
@@ -289,12 +290,56 @@ describe('#9563 RenameRaced: the name moved between the read that reserved it an
     expect((await db.organization.findUniqueOrThrow({ where: { id: org.id } })).urn).toBe('other-ron9563');
   });
 
+  // F7 (BLIND, #9451): the check reads `claim.reservation`; `withClaimedRoot` replaces the claim after a `ReservationExpired`. The check
+  // must still judge the retried attempt: the replaced claim is reserved, so a move between the two attempts is a race, not a rename.
+  it('updateMyProfile after a retry: the handle moved between the first attempt and the second is still a race', async () => {
+    const u = await provisionUser('rr9563');
+    const hooks = await import('../../auth/lib/hooks/ownerRoot.js');
+    const real = hooks.runOwnerRootRenamed;
+    let first = true;
+    vi.spyOn(hooks, 'runOwnerRootRenamed').mockImplementation(async (...args: Parameters<typeof real>) => {
+      if (first) { first = false; fake.advance(3601); }
+      return real(...args);
+    });
+    const reserves = count('reserve');
+    const ctx = ctxOf(u.id, { db: dbWithWriterBeforeLock(() => db.user.update({ where: { id: u.id }, data: { handle: 'moved-rr9563' } }), 2) });
+    racedCode(await rejection(M.updateMyProfile({}, { handle: 'rrnew9563' }, ctx)));
+    expect(count('reserve')).toBe(reserves + 2); // the retry happened: the race was judged on the replaced claim
+    expect(await handleOf(u.id)).toBe('moved-rr9563');
+    expect(fake.nameState('rrnew9563')).not.toBe('active');
+    expect(await db.registryClaim.count()).toBe(0);
+  });
+
+  it('updateOrganization after a retry: the slug moved between the first attempt and the second is still a race', async () => {
+    const org = await createOrg('rrorg9563');
+    const hooks = await import('../../auth/lib/hooks/ownerRoot.js');
+    const real = hooks.runOwnerRootRenamed;
+    let first = true;
+    vi.spyOn(hooks, 'runOwnerRootRenamed').mockImplementation(async (...args: Parameters<typeof real>) => {
+      if (first) { first = false; fake.advance(3601); }
+      return real(...args);
+    });
+    const reserves = count('reserve');
+    const ctx = ctxOf(user.id, { db: dbWithWriterBeforeLock(() => db.organization.update({ where: { id: org.id }, data: { urn: 'moved-rrorg9563' } }), 2) });
+    racedCode(await rejection(M.updateOrganization({}, { ref: org.id, urn: 'rrorgnew9563' }, ctx)));
+    expect(count('reserve')).toBe(reserves + 2);
+    expect((await db.organization.findUniqueOrThrow({ where: { id: org.id } })).urn).toBe('moved-rrorg9563');
+    expect(fake.nameState('rrorgnew9563')).not.toBe('active');
+  });
+
   it('on an island none of this applies: the same move is not a refusal', async () => {
     enterIsland();
     const u = await provisionUser('ri9563');
     const ctx = ctxOf(u.id, { db: dbWithWriterBeforeLock(() => db.user.update({ where: { id: u.id }, data: { handle: 'moved-ri9563' } })) });
     await expect(M.updateMyProfile({}, { handle: 'rinew9563' }, ctx)).resolves.toBeTruthy();
     expect(await handleOf(u.id)).toBe('rinew9563');
+  });
+});
+
+describe('#9563 RenameServer.state is the SDL enum (F10)', () => {
+  it('answers the enum names for every state the directory can hold', () => {
+    const state = (resolvers as unknown as Record<string, { state: (h: { state: string }) => string }>).RenameServer!.state;
+    expect(['joined', 'suspended', 'revoked', 'unknown'].map((s) => state({ state: s }))).toEqual(['JOINED', 'SUSPENDED', 'REVOKED', 'UNKNOWN']);
   });
 });
 

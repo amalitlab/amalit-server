@@ -17,12 +17,14 @@ import { FORMER_ORG_ROOTS, SCHEME_WORDS } from '../../../../shared/lib/urnScheme
 import { authNeeds } from '../../needs.js';
 
 /**
- * The current root of each former root (hadron-server#8229, security F1 on #8274). Before the move has run, a server
- * reads a former-root ref as this root; a principal minted under it by anyone else would then answer refs meant for
- * the moving organization, another tenant's. So only the move itself may mint it (`forRootMove`); every ordinary door
- * (create and rename organization, user handles, the availability probe) refuses it as taken.
+ * The root each former root is read as (hadron-server#8229, security F1 on #8274; amalit-server#9653): `hadronmemory.com`.
+ * Every server reads a former-root ref as this root; on a server without the organization, a principal minted under it
+ * by anyone else would answer refs meant for the platform's organization, another tenant's. So every ordinary door
+ * (create and rename organization, user handles, the availability probe) refuses it as taken (the change manager's
+ * condition on #9653). Only `forRootMove` may mint it, and the move script, its one caller, has no move to make since
+ * #9653. The seeds and the bootstrap never create an organization through these doors.
  */
-const CURRENT_ROOTS_OF_MOVES: ReadonlySet<string> = new Set(FORMER_ORG_ROOTS.values());
+const READ_AS_ROOTS: ReadonlySet<string> = new Set(FORMER_ORG_ROOTS.values());
 
 /** Root names reserved for the platform — cannot be minted by a user or org. */
 export const RESERVED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([
@@ -62,9 +64,9 @@ export const FIXED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([...SCHEME_
  */
 export function isLocallyReservedRoot(name: string): boolean {
   if (FIXED_ROOT_NAMES.has(name)) return true;
-  // #8229 (cor:urn:030:01): a former organization root is reserved forever, in BOTH modes. The parsers read it as its
-  // current root, so a principal minted under it could never be addressed, and one minted before the move would answer
-  // refs meant for the moving organization; no registry's list can make that safe. The move script releases its holder.
+  // #8229 (cor:urn:030:01): a former organization root is reserved forever, in BOTH modes. The parsers read it as the
+  // root it stands for, so a principal minted under it could never be addressed by its own name; no registry's list can
+  // make that safe.
   if (FORMER_ORG_ROOTS.has(name)) return true;
   if (authNeeds.use('registryMode')() === 'registry') return false;
   return RESERVED_ROOT_NAMES.has(name);
@@ -224,7 +226,7 @@ export async function checkRootAvailable(db: PrincipalDb, name: string): Promise
   // and the mint must agree, or an availability check would green-light a mint
   // that then refuses.
   if (!isValidStoredRootName(lower)) return 'invalid';
-  if (isLocallyReservedRoot(lower) || CURRENT_ROOTS_OF_MOVES.has(lower)) return 'taken';
+  if (isLocallyReservedRoot(lower) || READ_AS_ROOTS.has(lower)) return 'taken';
   // #8946: the probe is a CLAIM probe (every generated handle, the bootstrap token and the sign-ups pass through it), so
   // a `tmp-` root answers 'taken', the same word as a reserved name. The mint judges the same name the same way.
   if (isTmpRoot(lower)) return 'taken';
@@ -256,7 +258,7 @@ async function mintUnder(
   if (!isValidStoredRootName(name)) throw new RootNameInvalidError(name);
   if (isLocallyReservedRoot(name)) throw new RootNameTakenError(name);
   // #8229: the current root of a former root is minted by the move script alone (`rootMove`), which no other door may.
-  if (CURRENT_ROOTS_OF_MOVES.has(name) && policy !== 'rootMove') throw new RootNameTakenError(name);
+  if (READ_AS_ROOTS.has(name) && policy !== 'rootMove') throw new RootNameTakenError(name);
   // #8946: a claim of a `tmp-` root is refused with the same typed error as a reserved word, on the lower-cased name, so
   // the probe and the mint agree. A name the entity already holds (`held`) is only being recorded and passes.
   if ((policy === 'claim' || policy === 'rootMove') && isTmpRoot(name)) throw new RootNameTakenError(name);
@@ -332,6 +334,20 @@ export async function mintTemporaryPrincipal(
  * with no reason never goes back. Column `principals.release_reason`, CHECK `chk_principals_release_reason`.
  */
 export type ReleaseReason = 'rename' | 'deletion' | 'displacement';
+
+/**
+ * Puts a `released` principal back to `active` (amalit-server#8927, S3b): the one place a released principal comes back, for the account
+ * that held it, when a rename the registry never took is undone. It must be released by a rename (`releaseReason` 'rename': a deletion or merge never comes back) and carry `name`; the release reason goes in the same
+ * statement (`chk_principals_release_reason`). Throws when no such row exists, so the transaction fails whole.
+ */
+export async function restoreReleasedPrincipal(db: PrincipalDb, principalId: string, name: string): Promise<{ id: string }> {
+  const { count } = await db.principal.updateMany({
+    where: { id: principalId, status: 'released', releaseReason: 'rename', name },
+    data: { status: 'active', releasedAt: null, releaseReason: null },
+  });
+  if (count !== 1) throw new Error('restoreReleasedPrincipal: the principal is not a released one of this name');
+  return { id: principalId };
+}
 
 /**
  * Tombstone a principal — mark it `released` and detach it from its owner. The

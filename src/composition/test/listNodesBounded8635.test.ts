@@ -63,8 +63,26 @@ async function measured(srv: Srv, args: Record<string, unknown>) {
   return { text, ops: scope.dbOps, rows: scope.dbRows };
 }
 
+/**
+ * #9613: the tool is charged before it runs. The exact path's statements and rows vary with what the counters already hold
+ * (a running server counts in memory, with none), and this file measures the listing's own reads, so the admission is stubbed.
+ * #9782: in EVERY describe that measures, not only the first: the admission reads the caller's rows of the current rate window (one row
+ * once an earlier call made it, none in a new window), so a measurement that includes it changes by one row when the window rolls over
+ * between two identical calls, which is what failed 'another tenant' under CPU load ("expected 29 to be 30").
+ */
+function stubAdmission() {
+  const real = db.$transaction.bind(db) as (...a: unknown[]) => unknown;
+  vi.spyOn(db, '$transaction').mockImplementation(((...args: unknown[]) => {
+    if (typeof args[0] === 'function' && String(args[0]).includes('admitRateInTx')) return Promise.resolve({ admitted: true, retryAfterSeconds: 0, fieldClass: 'FAN_OUT_READS' });
+    return real(...args);
+  }) as never);
+}
+
 describe('#8635 slice B: the rows a listing reads follow its window, not the subtree under it', () => {
-  beforeEach(async () => { await cleanDb(db); });
+  beforeEach(async () => {
+    await cleanDb(db);
+    stubAdmission();
+  });
 
   /**
    * `top` with four children, each the head of a chain reaching exactly `depth` levels below `top` (the window, the same in
@@ -143,7 +161,26 @@ describe('#8635 slice B: the rows a listing reads follow its window, not the sub
 });
 
 describe('#8635 slice B: the same answer as before, literally', () => {
-  beforeEach(async () => { await cleanDb(db); });
+  beforeEach(async () => { await cleanDb(db); stubAdmission(); });
+
+  // #9782: a measurement of a listing's own reads must not include the admission's. The admission reads the caller's rows of the current
+  // rate window (one row once an earlier call made it, none in a new window), so two identical calls measured on either side of a window
+  // rollover differed by one row ("expected 29 to be 30") under CPU load. With the admission stubbed it never reads or writes a bucket, so
+  // no rollover can reach the count. The bucket table staying empty is what proves the stub took hold (a stub that stopped matching the
+  // admission would leave buckets here and fail this loudly, instead of the flake coming back unseen).
+  it('a measured listing never touches the admission\'s rate buckets, so a window rollover cannot change its rows (#9782)', async () => {
+    const { user, org, srv } = await reader('roll9782.example');
+    await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
+    const own = await db.memory.create({ data: { urn: 'roll9782.example:kb', name: 'kb', class: 'knowledge', organizationId: org.id } });
+    await seed(own.id, ['top', 'top:a', 'top:a:b']);
+    const args = { memoryUrn: `ama:mem:${own.urn}`, parentRel: 'top', depth: 1 };
+    await measured(srv, args);
+    const before = await measured(srv, args);
+    const after = await measured(srv, args);
+    expect(await db.rateLimitBucket.count()).toBe(0);
+    expect(after.text).toBe(before.text);
+    expect(after.rows).toBe(before.rows);
+  });
 
   async function plain() {
     const { user, org, srv } = await reader('same8635.example');

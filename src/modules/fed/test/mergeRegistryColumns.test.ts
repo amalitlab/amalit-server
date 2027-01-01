@@ -4,7 +4,9 @@
  * `fed`'s fillers.
  */
 import { createHash } from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildSchema } from 'graphql';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { waitForRowLockWaiter } from '../../../shared/test/rowLockWaiter.js';
@@ -16,6 +18,7 @@ import { transportRateIdentity } from '../../auth/lib/rateLimit/identity.js';
 import { beginUserMergeConsent } from '../../auth/lib/userMergeConsent.js';
 import { authNeeds } from '../../auth/needs.js';
 import { fillFedSlots } from '../fill.js';
+import { erasePersonRegistryRows } from '../lib/erasePersonRegistryRows.js';
 import { joinRegistry } from './joinRegistry.js';
 import {
   account, CLEARED, HERE, linkTarget, openClaim, pendingLink, refusedLink, registryStateOf, type AccountState,
@@ -23,6 +26,8 @@ import {
 
 const REFUSED = { extensions: { code: 'MERGE_SOURCE_LINKED' } };
 
+// #9733: the last test's registry rows would stay in this worker's database for the next file (a server started there refuses to boot).
+afterAll(async () => { await cleanDb(db); });
 beforeEach(async () => {
   await cleanDb(db);
   await joinRegistry();
@@ -121,6 +126,32 @@ describe('#8923 a merge and the registry columns', () => {
     }
   }
 
+  // #9595 (6): the code is returned for more than a link, and the message says so.
+  it.each([
+    ['holds a receipt from another server', { identity: 1, holder: 'us' }],
+    ['has an id and no receipt', { identity: 1 }],
+  ] as const)('MERGE_SOURCE_LINKED says what else it means when the source %s', async (_what, state) => {
+    const p = await pair(state);
+    const error = await p.execute().then(() => null, (e: Error) => e);
+    expect(error?.message).toMatch(/connected to another server/);
+    expect(error?.message).toMatch(/was asked to connect/);
+    expect(error?.message).toMatch(/receipt/);
+    expect(error?.message).toMatch(/settings/);
+    expect((error as { extensions?: { code?: string } }).extensions?.code).toBe('MERGE_SOURCE_LINKED');
+  });
+
+  it('the SDL describes every case in which MERGE_SOURCE_LINKED is returned', () => {
+    // #9666: the built schema's description of the field, not a slice of the source text; the sentence that names the code is read whole.
+    const description = buildSchema(typeDefs).getMutationType()!.getFields().mergeUsers!.description!.replace(/\s+/g, ' ');
+    const sentence = description.split(/(?<=\.) /).find((s) => s.includes('MERGE_SOURCE_LINKED'));
+    expect(sentence).toBeDefined();
+    expect(sentence).toMatch(/connected to another server/);
+    expect(sentence).toMatch(/ever asked to connect/);
+    expect(sentence).toMatch(/holds no receipt for the account/);
+    expect(sentence).toMatch(/one from another server/);
+    expect(sentence).toMatch(/registry settings are gone/);
+  });
+
   it('a `registry_refused_links` row alone does not refuse the merge', async () => {
     const p = await pair({ identity: 1, holder: HERE });
     await refusedLink(p.s.id);
@@ -165,16 +196,38 @@ describe('#8923 a merge and the registry columns', () => {
     await outcome;
   });
 
-  it("without `fed`'s answer, a source with an identity id is refused (the slot's default)", async () => {
+  it("without `fed`'s answer, a merge of a source with an identity id is refused and nothing changes (the slot's default)", async () => {
     const p = await pair({ identity: 1, holder: HERE });
+    const before = await registryStateOf(p.s);
     const restore = authNeeds.clearForTests();
     try {
-      // Only this slot is left empty: the others are put back before the merge runs.
-      const answer = authNeeds.use('registrySourceUnlinked');
-      expect(await answer(db as never, p.s.id, p.s.identityId!)).toBe(false);
+      // Only `registrySourceUnlinked` is left empty: the erasure slot the merge also uses is filled again.
+      authNeeds.provide('erasePersonRegistryRows', 'fed', erasePersonRegistryRows);
+      await expect(p.execute()).rejects.toMatchObject(REFUSED);
     } finally {
       restore();
     }
+    await p.nothingChanged(before);
+  });
+
+  // #9595 (7): a server that has not joined a registry has no receipt held here, so a source with an identity id (a leftover)
+  // is shown as linked in the preview, as the merge refuses it.
+  it('the preview of a server that has not joined shows a source with an identity id as linked', async () => {
+    const p = await pair({ identity: 1, holder: HERE });
+    vi.unstubAllEnvs();
+    for (const name of ['REGISTRY_URL', 'REGISTRY_SERVER_ID', 'REGISTRY_SERVER_KEYRING']) vi.stubEnv(name, '');
+    expect(await p.blockers()).toEqual(['MERGE_SOURCE_LINKED']);
+  });
+
+  // #9595 (7): the address is kept by the target as written; an address that differs only in case is another address.
+  it("a target whose address differs from the source's only in case keeps its own address and its stamp", async () => {
+    const at = new Date('2026-01-02T03:04:05.000Z');
+    const p = await pair({});
+    await db.user.update({ where: { id: p.s.id }, data: { email: 'case9595@example.test' } });
+    await db.user.update({ where: { id: p.t.id }, data: { email: 'Case9595@example.test', emailCodeVerifiedAt: at } });
+    await p.execute();
+    expect(await db.user.findUniqueOrThrow({ where: { id: p.t.id } })).toMatchObject({ email: 'Case9595@example.test', emailCodeVerifiedAt: at });
+    expect((await db.user.findUniqueOrThrow({ where: { id: p.s.id } })).email).toBeNull();
   });
 
   it('a server that lost its settings treats every receipt as held elsewhere', async () => {

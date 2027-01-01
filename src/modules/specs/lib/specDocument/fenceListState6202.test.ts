@@ -327,10 +327,16 @@ describe('#6204 hash line between list and fence', () => {
   // held the second guard to the test below, where the closer now fits it; #7779 gave the guard its own bodies back. Without the guard each is escaped.
   it.each([
     '- z\n  ```\n  c\n  ```\n- a\n##\n  ~~~',
-    '- a\n> q\n#x\n  ~~~',
     '- z\n  ```\n  c\n  ```\n- a\n> q\n#x\n  ~~~',
   ])('leaves %j byte for byte', body => {
     expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+  // #9524: a quote ends the item, so the fence after the `#x` line is a top-level one: it is closed (never escaped), and every reader keeps the anchor.
+  it('closes, never escapes, the fence after a quote and a `#x` line', () => {
+    const body = '- a\n> q\n#x\n  ~~~';
+    expect(losers(body)).toEqual(all);
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n~~~`);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
   // #7767: the break ends the item, so the fence after the `#x` paragraph is a top-level one and gets its closer (it left the anchor lost in all three readers before).
   it('closes the top-level fence after a thematic break and a hash line', () => {
@@ -907,6 +913,7 @@ describe('#6600: Jorge\'s BLIND delta at f093476c', () => {
 // Xabat's ruling at #8210 (https://github.com/amalitlab/amalit-server/issues/6600#issuecomment-8020297689): option B. These 19 synthetic bodies
 // from E001's LOCAL delta at a99c4fdc (issuecomment-8018643571) lose a reader that main keeps, each in one of four named rule classes, and are
 // carried to #8211. Each is pinned with the readers it loses here, so a fix shows as a change, and a new loss outside these is a new finding.
+// A row marked "fixed by #9530" (here and in E001's 31 below) no longer loses marked: the closer's rule reads marked's open `~~~`.
 describe('#6600 known synthetic loss (Xabat ruling B; carried to #8211)', () => {
   it.each([
     ["closed-fence walk-past", "</textarea>\n~~~\n~~~\n````\n[b]:\n<y>\n```", ["marked"]],
@@ -919,13 +926,13 @@ describe('#6600 known synthetic loss (Xabat ruling B; carried to #8211)', () => 
     ["item-10 empty item", "</textarea>\n- \t```\n[b]:\n> |\n-  **\n* * *\n [b]:\n*  \n   ```", ["marked"]],
     ["closed-fence walk-past", "</textarea>\n> <y>\nx\n0) </div>\n> \n*\n  ```\n-- \n<?x\n   ```\n```\n<y>", ["marked"]],
     ["dash exclusion", "</textarea>\n1. ~~~\n*\n--\n-  \t--\n-  \n  ```\n```\n[b]:", ["marked"]],
-    ["item-10 empty item", "</textarea>\n*  \t**\n0) \n*  \n  ~~~\n</y>\n```\n ~~~\n--\n* =", ["marked"]],
-    ["item-10 empty item", "</textarea>\n1.\t\n- \t\n  ```\n</div>\n\ta\n-\t--\n```\n[a]: /u", ["marked"]],
+    ["item-10 empty item", "</textarea>\n*  \t**\n0) \n*  \n  ~~~\n</y>\n```\n ~~~\n--\n* =", []], // fixed by #9789
+    ["item-10 empty item", "</textarea>\n1.\t\n- \t\n  ```\n</div>\n\ta\n-\t--\n```\n[a]: /u", []], // fixed by #9789
     ["item-10 empty item", "==\n</pre>\n+ \n\ta\n*  \n   ```", ["commonmark", "markdownIt"]],
     ["closed-fence walk-past", "</textarea>\n ~~~\n ~~~\n> <y>\n*  \t**\n>\n````\n[b]:\n<y>\n1.\t~~~\n```\n=", ["marked"]],
     ["setext", "</textarea>\n- _\t__\n*  \t-  \n</div>\n</pre>\n~~~\n<br> x\n\n<?x\n- \n  ~~~\n[a]: /u", ["marked"]],
-    ["setext", "- _\t__\n*  \t-  \n</div>\n</pre>\n~~~\n<br> x\n\n<?x\n- \n  ~~~\n[a]: /u", ["marked"]],
-    ["setext", "</textarea> x\n- _\t__\n*  \t-  \n</div>\n</pre>\n~~~\n<br> x\n\n<?x\n- \n  ~~~\n[a]: /u", ["marked"]],
+    ["setext, fixed by #9530", "- _\t__\n*  \t-  \n</div>\n</pre>\n~~~\n<br> x\n\n<?x\n- \n  ~~~\n[a]: /u", []],
+    ["setext, fixed by #9530", "</textarea> x\n- _\t__\n*  \t-  \n</div>\n</pre>\n~~~\n<br> x\n\n<?x\n- \n  ~~~\n[a]: /u", []],
     ["dash exclusion", "</textarea>\n-  -\t--\n- \n-  \n   ```\n0) <y>\n  |\n</textarea>\n#\n`\n```\nx", ["marked"]],
     ["item-10 empty item", "</textarea>\n-- \n> -\t--\n- \ta\n   - \n    -  \n  [b]:\n*  \n   ```", ["marked"]],
   ] as const)('%s: %j', (_class, body, lost) => {
@@ -940,25 +947,37 @@ describe('#6600: a tab break under the end tag, a blank line after, where main l
 });
 
 // E001's 31 minimised bodies at a99c4fdc (issuecomment-8018643571, set 1), accounted for at Xabat's word (team chat #203108; the table is at
-// issuecomment-8021908265): the 15 not pinned elsewhere, each with the readers it loses after the pass (none loses one that main keeps).
+// issuecomment-8021908265): the 15 not pinned elsewhere, each with the readers it loses after the pass (none loses one that main keeps, but the two marked "exposed by #9596").
 describe('#6600: the rest of E001\'s 31 minimised bodies at a99c4fdc', () => {
   it.each([
     ["kept", "</textarea>\n*  \n  ~~~\n</div>\n~~~", []],
     ["fixed", "<\n1.  \n-\n  ```\n[b]:", []],
     ["kept", "</textarea>\n* \t\n  ```\n\n[b]:\n```", []],
-    ["kept", "=\n</pre>\n* \t\n  ~~~", []],
+    // #9596: a `=` at the start of a body is text, so `</pre>` is no HTML block (it was, under the old reading, and the pass closed the fence as a side effect). The body now gets what its
+    // text twin (`x` for `=`) gets on main: nothing appended, commonmark and markdown-it lose the anchor. The empty-item fence family (#9512) owns it.
+    ["exposed by #9596", "=\n</pre>\n* \t\n  ~~~", ["commonmark", "markdownIt"]],
     ["kept", "- --\n[b]:\n  ~~~\n[b]:", []],
     ["kept", "* **\n[b]:\n  ```\n[b]:", []],
-    ["kept", "=\n</pre>\n*  \n  ```", []],
+    ["exposed by #9596", "=\n</pre>\n*  \n  ```", ["commonmark", "markdownIt"]],
     ["fixed", "<\n|\n-  \n  ~~~\n[b]:", []],
     ["fixed", "<\n- \t\n  ```\n[b]:", []],
     ["kept", "-\t--\n    ~~~\n[b]:\n ```\n[b]:", []],
     ["kept", "</textarea>\n1.  \n   ```\n<div\n```\n>", []],
     ["kept", "</textarea>\n*  \n  ```\n<y>\n```\n\n```", []],
-    ["lost as on main", "</textarea>\n- \t\n\t```\n  ```\n\n-\n ```", ["marked"]],
+    ["fixed by #9530", "</textarea>\n- \t\n\t```\n  ```\n\n-\n ```", []],
     ["kept", "[b]:\n</pre>\n*  \n  ~~~", []],
     ["kept", "</textarea>\n*  \n  ```\n<div\n>\n```", []],
   ] as const)('%s: %j', (_status, body, lost) => {
     expect(losers(neutraliseBodyEnd(body, () => undefined))).toEqual(lost);
+  });
+});
+
+// #9596: two of E001's bodies begin with a `=`, which is text there, so the pass gives them what it gives their text twin.
+describe('#9596: E001 bodies that begin with a `=`', () => {
+  // The output, and the readers that lose it, are those of the same body with a text line (`x`) for the `=`.
+  it.each(["=\n</pre>\n* \t\n  ~~~", "=\n</pre>\n*  \n  ```"])('%j is read as its text twin is', (body) => {
+    const twin = body.replace(/^=/, 'x');
+    expect(neutraliseBodyEnd(body, () => undefined)).toBe(neutraliseBodyEnd(twin, () => undefined).replace(/^x/, '='));
+    expect(losers(neutraliseBodyEnd(twin, () => undefined))).toEqual(['commonmark', 'markdownIt']);
   });
 });

@@ -21,6 +21,7 @@ import { toNodeHandler } from '@modelcontextprotocol/node';
 import { db } from '../../shared/integrations/db/client.js';
 import { isBillingOnlyPrincipal } from '../../modules/auth/lib/auth/billingRole.js';
 import { getServerOrigin } from '../../modules/auth/auth/oauth.js';
+import { respondAccountSuspended } from '../../modules/auth/lib/registry/credentialSuspension.js';
 import { oauthSurfaceRefusal, oauthSurfaceRefusalMessage, resolveCredentialContextWithStatus, type AuthContext } from '../../modules/auth/middleware/auth.js';
 import { INTERNAL_ERROR_CODE } from '../../shared/lib/internalFault.js';
 import { currentRequestId } from '../../shared/lib/requestContext.js';
@@ -165,6 +166,7 @@ export async function authenticateSessionlessCredential(
     }
     noteMcpCaller(auth);
   } catch (error) {
+    if (respondAccountSuspended(res, error)) return null; // amalit-server#9623
     mcpLog('error', 'mcp_sessionless_auth_failed', sessionlessFaultFields(error, { kind: sessionlessFaultKind(error) }));
     res.status(503).json({ error: 'Authentication temporarily unavailable' });
     return null;

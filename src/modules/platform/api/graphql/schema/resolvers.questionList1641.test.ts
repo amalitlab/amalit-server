@@ -208,7 +208,7 @@ describe('#4428 acceptances 2-4: assignee filters', () => {
     const asAdminsView = await Q.questions(null, { appRef: app.id, assigneeRef: admin.id }, as(reader.id));
     expect(idSet(asAdminsView)).toEqual([f.other.row.id]);
     const stranger = await Q.questions(null, { appRef: app.id, assigneeRef: admin.id }, as(outsider.id));
-    expect(stranger).toEqual({ items: [], total: 0 });
+    expect(stranger).toEqual({ items: [], total: 0, assignedToOthers: 0 });
   });
 });
 
@@ -224,8 +224,8 @@ describe('#4428 acceptance 5: the App scope', () => {
   });
 
   it('an unknown App is the empty page; both scopes or none is BAD_USER_INPUT', async () => {
-    expect(await Q.questions(null, { appRef: generateId() }, as(reader.id))).toEqual({ items: [], total: 0 });
-    expect(await Q.questions(null, { appRef: 'hrn:app:nowhere.example:none' }, as(reader.id))).toEqual({ items: [], total: 0 });
+    expect(await Q.questions(null, { appRef: generateId() }, as(reader.id))).toEqual({ items: [], total: 0, assignedToOthers: 0 });
+    expect(await Q.questions(null, { appRef: 'hrn:app:nowhere.example:none' }, as(reader.id))).toEqual({ items: [], total: 0, assignedToOthers: 0 });
     expect(await codeOf(Q.questions(null, { appRef: app.id, logRef: logA.row.id }, as(reader.id)))).toBe('BAD_USER_INPUT');
     expect(await codeOf(Q.questions(null, {}, as(reader.id)))).toBe('BAD_USER_INPUT');
   });

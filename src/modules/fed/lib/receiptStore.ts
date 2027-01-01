@@ -29,6 +29,18 @@ export function readReceipt(db: Db, principalId: string): Promise<RegistryReceip
   return db.registryReceipt.findUnique({ where: { principalId } });
 }
 
+/**
+ * Removes a principal's receipt. A receipt this server held names an account; when the account goes, its name must be kept first
+ * (`registry_gone_names`, #8938). Every path that removes a receipt, as of amalit-server#9757:
+ * - `erasePersonRegistryRows` (account deletion, and a merge's source): records the name, then calls this.
+ * - `reportRoot` on a rename, for the previous principal: the name is renamed away (a `released` tombstone, reason `rename`), not
+ *   gone, so nothing is recorded (pinned: "a handle rename records nothing", goneNames.test.ts).
+ * - The `principals` ON DELETE CASCADE: never fires, since no code deletes a `principals` row (they are tombstoned); only the test
+ *   cleanup does.
+ * - `scripts/db/keep-organizations` (`'none'`): a copied database only, where `registry_gone_names` is emptied too.
+ * `storeReceipt` replaces a receipt in place and removes none. A new caller that removes a held receipt for a deleted account goes
+ * through `erasePersonRegistryRows`, not here.
+ */
 export async function deleteReceipt(db: Db, principalId: string): Promise<void> {
   await db.registryReceipt.deleteMany({ where: { principalId } });
 }

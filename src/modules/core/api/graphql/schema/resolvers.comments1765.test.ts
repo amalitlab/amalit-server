@@ -9,7 +9,7 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import { isCiphertext, parseDataKey } from '../../../../../shared/lib/crypto.js';
 import { encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';

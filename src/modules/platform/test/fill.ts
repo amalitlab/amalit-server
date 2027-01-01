@@ -56,6 +56,8 @@ export function fillPlatformForTests(): void {
   authNeeds.provide('releasePersonHoldsAndSessions', 'platform', async (tx, userId) => (await erasure()).releasePersonHoldsAndSessions(tx, userId));
   authNeeds.provide('erasePersonConnections', 'platform', async (tx, userId) => (await erasure()).erasePersonConnections(tx, userId));
   authNeeds.provide('erasePersonMemberships', 'platform', async (tx, userId) => (await erasure()).erasePersonMemberships(tx, userId));
+  // #6332: the chatbot values about the person. Loaded on the call, like the rest.
+  authNeeds.provide('erasePersonChatbotValues', 'platform', async (tx, userId) => (await import('../lib/chatbotValues/store.js')).eraseChatbotValuesAboutPerson(tx, userId));
   authNeeds.provide('deleteOwnerSecrets', 'platform', async (tx, ownerType, ownerId) => (await erasure()).deleteOwnerSecrets(tx, ownerType, ownerId));
 
   authNeeds.provide('endPersonGrants', 'platform', async (tx, userId) => (await erasure()).endPersonGrants(tx, userId));
@@ -143,6 +145,7 @@ export function fillPlatformForTests(): void {
 
   coreNeeds.provide('memoryEncryptedOnPromotion', 'platform', async (tx, promotion) => (await chatEncryption()).chatsEncryptedOnPromotion(tx, promotion));
   coreNeeds.provide('memoryNodeEncrypted', 'platform', async (tx, node) => (await chatEncryption()).chatOfNodeEncrypted(tx, node));
+  coreNeeds.provide('memoryRowsEncrypted', 'platform', async (tx, rows) => (await import('../lib/chatbotValues/store.js')).sealChatbotValuesOfMemory(tx, rows));
   coreNeeds.provide('memoryEncryptionHeldBack', 'platform', (report) => {
     if (encryptionHeldBack === null) {
       throw new Error(
@@ -154,7 +157,7 @@ export function fillPlatformForTests(): void {
   });
   coreNeeds.provide('beforeMemoryVisibilityChange', 'platform', async (db, change) => (await agentLinks()).agentLinksBeforeVisibilityChange(db, change));
   coreNeeds.provide('memoryVisibilityChanged', 'platform', async (tx, change) => (await agentLinks()).agentLinksOnVisibilityChanged(tx, change));
-  coreNeeds.provide('afterMemorySoftDeleted', 'platform', async (tx, { memoryId }) => { await (await agentMemoryLinks()).removeAgentLinksOfMemory(tx, memoryId); });
+  coreNeeds.provide('afterMemorySoftDeleted', 'platform', async (tx, deletion) => (await import('../lib/memorySoftDeleted.js')).platformAfterMemorySoftDeleted(tx, deletion));
   coreNeeds.provide('channelsOfMemory', 'platform', () => platformChannelsOfMemory);
 
   // `core`'s answer slot `memoryInheritance`, `platform`'s record under the composition's name. The record imports only

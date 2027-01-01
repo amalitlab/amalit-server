@@ -7,6 +7,9 @@ import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import * as archive from '../lib/tombstoneArchive.js';
+import { countRateInMemory } from '../../auth/test/rateMemoryCounting.js';
+
+countRateInMemory(); // #9614: the write's rate charge takes no transaction, as on a running server
 
 const text = (r: { content: Array<{ text: string }> }) => r.content.map((c) => c.text).join('\n');
 beforeEach(async () => { await cleanDb(db); });

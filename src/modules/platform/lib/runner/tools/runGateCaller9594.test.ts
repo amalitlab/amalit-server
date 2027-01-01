@@ -2,8 +2,14 @@
  * amalit-server#9594 (security F1 of #9539): every door of a run that asks the shared memory gate hands it one caller, the one
  * `runGateAuth` builds from the run principal: search (`filterReadableMemoryIds`), `amalit_read_node` (`canReadMemory` through
  * `runReadsNode`), `amalit_update_node` (`canReadMemory` through `loadFlowNode`) and `amalit_store_file` (`canWriteToMemory`).
- * The gates are spied on, never replaced: each door runs for real and the caller it passed is compared with the four fields of
- * the run written out here, so a change of one field in the builder, or a door that builds its own, fails.
+ * The gates are spied on, never replaced: each door runs for real. The caller a door hands its gate is the first call after
+ * `runGateAuth` built it, compared with the four fields of the run written out here, so a change of one field in the builder, or
+ * a door that builds its own, fails. The number of gate calls per door is pinned too: the calls after the first are core's (search's set, the store's write path), asked
+ * under the full principal inside the write or the search it runs (not the run door), and a door that starts asking one more time
+ * fails the count and must be read here. Limits: `amalit_read_node` builds its caller inside `runAuthoring`, where no spy sees it,
+ * so its caller is compared by value only, never shown to come from `runGateAuth`. Two runs: one for a person, one for nobody
+ * (the run row's `userId` is null, its principal carries none: `userId` stays `undefined`, never the App's user or a member's); the second run's write doors are refused, and still ask
+ * the gate with the run's caller.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -44,12 +50,15 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('#9594 one caller for every run door', () => {
-  it('search, read, update and store hand the gate the same four fields of the run, built by runGateAuth', async () => {
-    const run = await db.appRun.create({ data: { id: generateId(), organizationId: orgId, appId, agentId, userId, triggerKind: 'MANUAL',
+  it.each([
+    ['a run for a person', true, { search: 2, update: 1, store: 3, read: 1 }],
+    ['a run for nobody: the write doors are refused', false, { search: 1, update: 1, store: 1, read: 1 }],
+  ] as const)('%s: search, read, update and store hand the gate the same four fields of the run, built by runGateAuth', async (_label, withUser, counts) => {
+    const run = await db.appRun.create({ data: { id: generateId(), organizationId: orgId, appId, agentId, userId: withUser ? userId : null, triggerKind: 'MANUAL',
       entryNodeUrn: 'hrn:node:caller9594.example:flow:entry', status: 'RUNNING' } });
     const c: RunToolContext = { db, run, principal: runContext(db, run), log: vi.fn() };
     // Written out from the run, not from the builder: a builder that changes, drops or adds one field fails the comparison.
-    const expected = { workerCredential: null, clientId: `${RUN_CLIENT_PREFIX}${run.id}`, userId, appId, organizationId: orgId };
+    const expected = { workerCredential: null, clientId: `${RUN_CLIENT_PREFIX}${run.id}`, userId: withUser ? userId : undefined, appId, organizationId: orgId };
 
     const search = vi.spyOn(accessControl, 'filterReadableMemoryIds');
     const read = vi.spyOn(accessControl, 'canReadMemory');
@@ -60,21 +69,24 @@ describe('#9594 one caller for every run door', () => {
 
     /**
      * Runs one door and returns the caller it handed its gate, as plain values (a call's arguments include the database client,
-     * which no assertion may print), and whether `runGateAuth` built that very object from the run's principal. The door's own call
-     * is the first after it built its caller: core asks the same gate on its own way there (search's GraphQL set, under the full
-     * principal), which is not the run door. `amalit_read_node` builds inside `runAuthoring`, where no spy sees it, and asks first.
+     * which no assertion may print), whether `runGateAuth` built that very object from the run's principal, and how many times it
+     * asked the gate after it built its caller. The door's own call is the first of those: core asks the same gate again, under the
+     * full principal, inside the search or the write it runs, which is not the run door (so those later calls are counted, not read).
+     * `amalit_read_node` builds inside `runAuthoring`, where no spy sees it, and asks first: all its calls count. A door that must
+     * be refused (`refused`) still asks its gate first.
      */
-    async function callerOf(gate: typeof read | typeof search | typeof write, door: () => Promise<unknown>, afterBuilder = true) {
+    async function callerOf(gate: typeof read | typeof search | typeof write, door: () => Promise<unknown>, afterBuilder = true, refused = false) {
       for (const spy of [search, read, write, built]) spy.mockClear();
-      await door();
+      if (refused) await expect(door()).rejects.toThrow(); else await door();
       const since = afterBuilder ? (built.mock.invocationCallOrder[0] ?? Infinity) : 0;
       const at = gate.mock.invocationCallOrder.findIndex(order => order > since);
+      const calls = gate.mock.invocationCallOrder.filter(order => order > since).length;
       expect(at, 'the door built its caller and asked its gate').toBeGreaterThanOrEqual(0);
       const caller = gate.mock.calls[at][1] as unknown as Record<string, unknown>;
       // Search hands the builder a cache-free copy of the principal (`withoutRequestCaches`), so the run is matched by its client id.
       const fromBuilder = built.mock.calls.some(([principal], i) => principal.clientId === c.principal.clientId && built.mock.results[i].value === caller);
       const keys = Object.keys(caller).sort();
-      return { keys, caller: Object.fromEntries(keys.map(k => [k, typeof caller[k] === 'object' && caller[k] !== null ? '[object]' : caller[k]])), fromBuilder };
+      return { keys, calls, caller: Object.fromEntries(keys.map(k => [k, typeof caller[k] === 'object' && caller[k] !== null ? '[object]' : caller[k]])), fromBuilder };
     }
 
     const doors = {
@@ -82,8 +94,8 @@ describe('#9594 one caller for every run door', () => {
         const { hits } = await amalitFindNodes.execute(c, { query: 'cellar', limit: 20 }) as { hits: { urn: string }[] };
         expect(hits.map(h => h.urn)).toContain(node); // the gate was asked and admitted, not skipped on an empty set
       }),
-      update: await callerOf(read, () => amalitUpdateNode.execute(c, { urn: node, content: 'cellar body, updated' })),
-      store: await callerOf(write, () => amalitStoreFile.execute(c, { urn: emitNodeUrnV2(memoryUrn, 'stored'), filename: 'f.txt', content: 'x' })),
+      update: await callerOf(read, () => amalitUpdateNode.execute(c, { urn: node, content: 'cellar body, updated' }), true, !withUser),
+      store: await callerOf(write, () => amalitStoreFile.execute(c, { urn: emitNodeUrnV2(memoryUrn, 'stored'), filename: 'f.txt', content: 'x' }), true, !withUser),
       read: await callerOf(read, () => amalitReadNode.execute(c, { urn: node }), false),
     };
     for (const [name, { keys, caller }] of Object.entries(doors)) {
@@ -91,8 +103,9 @@ describe('#9594 one caller for every run door', () => {
       expect(caller, name).toEqual(expected);
     }
     for (const name of ['search', 'update', 'store'] as const) expect(doors[name].fromBuilder, name).toBe(true);
-    // The doors really ran: the update and the store both wrote.
-    expect(await db.node.findUnique({ where: { loc_memoryId: { loc: 'cellar', memoryId } }, select: { content: true } })).toEqual({ content: 'cellar body, updated' });
-    expect(await db.node.count({ where: { memoryId, loc: 'stored', nodeType: 'reference' } })).toBe(1);
+    for (const name of ['search', 'update', 'store', 'read'] as const) expect(doors[name].calls, `${name}: gate calls after its caller was built`).toBe(counts[name]);
+    // A person's run: the doors really ran, the update and the store both wrote. Nobody's run: both were refused and wrote nothing.
+    expect(await db.node.findUnique({ where: { loc_memoryId: { loc: 'cellar', memoryId } }, select: { content: true } })).toEqual({ content: withUser ? 'cellar body, updated' : 'cellar body' });
+    expect(await db.node.count({ where: { memoryId, loc: 'stored', nodeType: 'reference' } })).toBe(withUser ? 1 : 0);
   });
 });

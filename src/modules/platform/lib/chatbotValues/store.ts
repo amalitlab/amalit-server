@@ -4,11 +4,18 @@
  * the merge (A5) join this file. No other production file names the table or its Prisma delegate
  * (`chatbotValueOnlyDoor6332.test.ts`).
  */
+import { randomUUID } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { log } from '../../../../shared/lib/log/index.js';
-import { chatbotValueReadFilter, type ChatbotValueReader } from './access.js';
-import { appendLogEntries, LogValueMalformed, parseLogValue } from './logValue.js';
+import { encryptString, type EncryptionKey } from '../../../../shared/lib/crypto.js';
+import { isAuthenticatedDataEnvelope } from '../../../core/lib/nodeCrypto.js';
+import type { ValueWord, ValueWordRef, ValueWordsView } from '../../../core/lib/valueWords.js';
+import {
+  chatbotValueReadFilter, type ChatbotValuePlace, type ChatbotValueReader, type ChatbotValueReadTurn, type ChatbotValueTurn,
+} from './access.js';
+import { activeItemKey, CHATBOT_VALUE_LIMITS, newItemKey, type ValueStore } from './fields.js';
+import { appendLogEntries, emptyLog, lastLogEntry, LogValueMalformed, parseLogValue } from './logValue.js';
 
 type Reader = Prisma.TransactionClient | PrismaClient;
 
@@ -27,6 +34,7 @@ export const CHATBOT_VALUE_READ_SELECT = {
   shared: true,
   value: true,
   isEncrypted: true,
+  logNextSeq: true,
   updatedAt: true,
 } as const satisfies Prisma.ChatbotValueSelect;
 
@@ -50,6 +58,339 @@ export async function readChatbotValues(
   });
 }
 
+const WORD_PLACE: Record<ValueWord, { scope: 'APP' | 'TASK' | 'CHANNEL'; aboutPerson: boolean }> = {
+  app: { scope: 'APP', aboutPerson: false },
+  task: { scope: 'TASK', aboutPerson: false },
+  channel: { scope: 'CHANNEL', aboutPerson: false },
+  user: { scope: 'APP', aboutPerson: true },
+  'task.user': { scope: 'TASK', aboutPerson: true },
+  'channel.user': { scope: 'CHANNEL', aboutPerson: true },
+};
+
+/**
+ * #6332 A3: what a turn's template or conditions name, read through the turn's own access (`access.ts`, the Agent in its
+ * turn) and nothing else: the App's values, the task's, this chat's, and the turn's person's own, a value that person has
+ * not shared only when they are alone in the chat. The view by word, for `core`'s four words (`valueWords.ts`):
+ *  - a single value reads as itself;
+ *  - a log as `{ last, entries }`: `last` is the newest entry's value (`{{user.weight.last}}`), `entries` every entry with
+ *    its `seq` and `at`, oldest first;
+ *  - a list as its items, `[{ key, value }]` by key (Proposed: the spec names how a list is shown to the model, not how a
+ *    template reads it).
+ * A value kept with an encrypted memory whose key is not open is left out, as is a log whose stored form is broken (logged
+ * by its field name, never its value).
+ */
+export async function readTurnValueWords(
+  db: Reader,
+  turn: ChatbotValueReadTurn,
+  refs: readonly ValueWordRef[],
+  sealingFor: (memoryId: string) => ChatbotValueSealing | 'locked',
+): Promise<ValueWordsView> {
+  const view: ValueWordsView = {};
+  const wanted = refs.filter(ref => !WORD_PLACE[ref.word].aboutPerson || turn.personId);
+  if (wanted.length === 0) return view;
+  const rows = await readChatbotValues(db, { kind: 'turn', turn }, {
+    OR: wanted.map(ref => ({
+      scope: WORD_PLACE[ref.word].scope,
+      key: ref.key,
+      userId: WORD_PLACE[ref.word].aboutPerson ? turn.personId : null,
+    })),
+  });
+  const lists = new Map<string, Array<{ key: string; value: unknown }>>();
+  for (const row of rows) {
+    // The access filter answers no one else's value; a row about anyone but the turn's person is never placed.
+    if (row.userId !== null && row.userId !== turn.personId) continue;
+    const word = (row.userId === null ? { APP: 'app', TASK: 'task', CHANNEL: 'channel' } : { APP: 'user', TASK: 'task.user', CHANNEL: 'channel.user' })[row.scope] as ValueWord;
+    let value: unknown = row.value;
+    if (row.isEncrypted) {
+      const sealing = row.memoryId ? sealingFor(row.memoryId) : 'locked';
+      if (sealing === 'locked') continue;
+      try {
+        value = sealing.open(row.value);
+      } catch {
+        // A sealed value that does not open under the memory's key (a corrupt or foreign envelope) is left out like a
+        // locked one, so one bad row never fails the prompt. Named by its field only, never its value or row.
+        log.error({ event: 'chatbot_value_unopenable', word, key: row.key }, 'a sealed chatbot value does not open; the turn reads it as absent');
+        continue;
+      }
+    }
+    if (row.shape === 'LOG') {
+      try {
+        const parsed = parseLogValue(value, row.logNextSeq ?? 1);
+        value = { last: lastLogEntry(parsed)?.value ?? null, entries: parsed.entries };
+      } catch (e) {
+        if (!(e instanceof LogValueMalformed)) throw e;
+        log.error({ event: 'chatbot_value_log_malformed', word, key: row.key, reason: e.reason }, 'a stored chatbot log is malformed; the turn reads it as absent');
+        continue;
+      }
+    }
+    const [top, person] = word.split('.') as ['app' | 'task' | 'channel' | 'user', 'user' | undefined];
+    // Null-prototype bags: a stored key `__proto__` is a key like any other, never the bag's prototype.
+    const bag = (view[top] ??= Object.create(null) as Record<string, unknown>);
+    const into = person ? ((bag.user ??= Object.create(null)) as Record<string, unknown>) : bag;
+    if (row.shape === 'LIST_ITEM') {
+      const name = `${word}\u0000${row.key}`;
+      let items = lists.get(name);
+      if (!items) lists.set(name, items = []);
+      items.push({ key: row.itemKey!, value });
+      into[row.key] = items;
+    } else {
+      into[row.key] = value;
+    }
+  }
+  // A list reads by item key in code-unit order whatever order the rows came in (the query's order follows the database's
+  // collation, which can differ: `Tram` before `fado` here, after it in en_US). A log needs no sort: `parseLogValue`
+  // refuses entries that are not strictly ascending by `seq`, and such a log is read as absent above.
+  for (const items of lists.values()) items.sort((a, b) => byItemKey(a.key, b.key));
+  return view;
+}
+
+/**
+ * The one order of a list's item keys, for the template's read and the keys the model is shown alike: by UTF-16 code unit
+ * (`"10"` before `"2"`, `"Tram"` before `"fado"`), never the database's collation, so both agree on every cluster.
+ */
+export function byItemKey(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** How a value kept with an encrypted memory is sealed and opened (the node-style envelope under the memory's key). */
+export interface ChatbotValueSealing {
+  seal(value: unknown): Prisma.InputJsonValue;
+  open(stored: unknown): unknown;
+}
+
+/**
+ * The sealing of `memoryId`'s values, under the memory row `FOR SHARE` (so `encryptMemory` cannot flip the flag between
+ * this read and the commit): null when the memory is not encrypted, `'locked'` when it is and its key is not open.
+ * A memory that is gone answers `'locked'`, so nothing is saved for it.
+ */
+export async function chatbotValueSealingOf(
+  tx: Prisma.TransactionClient,
+  memoryId: string,
+  sealingFor: (memoryId: string) => ChatbotValueSealing | 'locked',
+): Promise<ChatbotValueSealing | 'locked' | null> {
+  const rows = await tx.$queryRaw<Array<{ is_encrypted: boolean }>>`
+    SELECT is_encrypted FROM memories WHERE id = ${memoryId} AND deleted_at IS NULL FOR SHARE`;
+  if (rows.length === 0) return 'locked';
+  return rows[0].is_encrypted ? sealingFor(memoryId) : null;
+}
+
+/** One value a turn saves, at a place `access.ts` derived (`chatbotValueTurnPlace`). */
+export interface ChatbotValueTurnWrite {
+  place: ChatbotValuePlace;
+  key: string;
+  store: ValueStore;
+  /** A list's item: a key from the shown list, `'new'`, or null for the chat's active item (`channel.active_<key>`). */
+  item: string | null;
+  value: unknown;
+  /** The chat the turn runs in: its Channel, and the memory its own values are kept with (null: the App's shared memory). */
+  chat: { channelId: string; keptMemoryId: string | null };
+  writer: { agentId: string | null; workerId: string | null; userId: string | null };
+}
+
+export type ChatbotValueTurnWriteResult =
+  | { saved: true }
+  | { refused: 'SHAPE_OR_SETTING_CONFLICT' | 'OVER_LIMIT' | 'INVENTED_ITEM_KEY' | 'MEMORY_LOCKED' };
+
+const SHAPE_OF: Record<ValueStore, 'SINGLE' | 'LOG' | 'LIST_ITEM'> = { single: 'SINGLE', log: 'LOG', list: 'LIST_ITEM' };
+
+/** The name a value has in its place, every person and item of it: the unit of "one shape and one setting per name". */
+function nameWhere(place: ChatbotValuePlace, key: string): Prisma.ChatbotValueWhereInput {
+  return {
+    appId: place.appId, scope: place.scope, taskId: place.taskId, channelId: place.channelId, memoryId: place.memoryId, key,
+    userId: place.userId === null ? null : { not: null },
+  };
+}
+
+function exactWhere(place: ChatbotValuePlace, key: string, itemKey: string | null): Prisma.ChatbotValueWhereInput {
+  return {
+    appId: place.appId, scope: place.scope, taskId: place.taskId, channelId: place.channelId, memoryId: place.memoryId,
+    userId: place.userId, key, itemKey,
+  };
+}
+
+/** The lock that serializes every write of one name in one place: the shape check, a list's count, a log's append. */
+function lockNameOf(place: ChatbotValuePlace, key: string): string {
+  return ['chatbot-value', place.appId, place.scope, place.taskId, place.channelId, place.memoryId, place.userId === null ? '-' : 'u', key]
+    .map(p => p ?? '')
+    .join('|');
+}
+
+async function lockName(tx: Prisma.TransactionClient, place: ChatbotValuePlace, key: string): Promise<void> {
+  const name = lockNameOf(place, key);
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${name}, 0))`;
+}
+
+/**
+ * The note of the item a list is talking about, kept with the chat (item 7): `channel.active_<key>` for a channel list, as
+ * the spec names it. A person's list keeps it as that person's own note, with the list's share setting, so one person's turn
+ * never moves another's (BLIND F7 on #9482); an App or task list keeps it under `active-app_<key>` or `active-task_<key>`,
+ * which no field key can spell (`isValueKey` reserves `active-`), so `app.items` and `channel.items` never share one.
+ * Null when the note's key would break the key rules: then the item must be named.
+ */
+function activeNoteOf(write: Pick<ChatbotValueTurnWrite, 'place' | 'key' | 'chat'>): { place: ChatbotValuePlace; key: string } | null {
+  const { place } = write;
+  const key = activeItemKey(place.scope === 'CHANNEL' ? write.key : `${place.scope === 'APP' ? 'app' : 'task'}_${write.key}`);
+  if (!key) return null;
+  return {
+    key: place.scope === 'CHANNEL' ? key : key.replace(/^active_/, 'active-'),
+    place: {
+      appId: place.appId, scope: 'CHANNEL', taskId: null, channelId: write.chat.channelId, memoryId: write.chat.keptMemoryId,
+      userId: place.userId, shared: place.userId === null ? null : place.shared,
+    },
+  };
+}
+
+/** The locks one write takes, for the caller that takes every lock of a turn first, in one order. */
+export function chatbotValueLockNames(write: Pick<ChatbotValueTurnWrite, 'place' | 'key' | 'chat' | 'store'>): string[] {
+  const names = [lockNameOf(write.place, write.key)];
+  const note = write.store === 'list' ? activeNoteOf(write) : null;
+  if (note) names.push(lockNameOf(note.place, note.key));
+  return names;
+}
+
+/**
+ * Take every lock of a turn's writes at once, sorted, before any write: two turns saving `app.a` then `app.b` and `app.b`
+ * then `app.a` would otherwise each hold one and wait for the other (BLIND F3 on #9482). A write's own lock is then one it
+ * already holds, and the memory row it takes `FOR SHARE` is still the last lock.
+ */
+export async function lockChatbotValueNames(tx: Prisma.TransactionClient, names: Iterable<string>): Promise<void> {
+  for (const name of [...new Set(names)].sort()) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${name}, 0))`;
+  }
+}
+
+/**
+ * Save one value of a turn, in the caller's transaction (the assistant message's, so the value and the message commit
+ * together). A single value is replaced, a list item replaced or added, a log appended (`logValue.ts`). Answers why it was
+ * not saved instead of throwing: a turn never fails over a value (item 6). `sealingFor` opens the memory's key.
+ */
+export async function saveChatbotValueInTurn(
+  tx: Prisma.TransactionClient,
+  write: ChatbotValueTurnWrite,
+  sealingFor: (memoryId: string) => ChatbotValueSealing | 'locked',
+): Promise<ChatbotValueTurnWriteResult> {
+  const { place, key } = write;
+  const shape = SHAPE_OF[write.store];
+  await lockName(tx, place, key);
+  // The memory row is the last lock taken, so a racing `encryptMemory` either commits first (and this sees the flag) or
+  // waits for this commit (and A4's pass seals what it finds).
+  const sealing = place.memoryId === null ? null : await chatbotValueSealingOf(tx, place.memoryId, sealingFor);
+  if (sealing === 'locked') return { refused: 'MEMORY_LOCKED' };
+  const stored = (v: unknown): Prisma.InputJsonValue => (sealing ? sealing.seal(v) : v as Prisma.InputJsonValue);
+  const plain = (row: { value: unknown; isEncrypted: boolean }): unknown => (row.isEncrypted && sealing ? sealing.open(row.value) : row.value);
+
+  // One shape and one setting per name (item 7, Proposed): the first stays, a different declaration saves nothing.
+  const clash = await tx.chatbotValue.findFirst({
+    where: { AND: [nameWhere(place, key), { OR: [{ shape: { not: shape } }, ...(place.shared === null ? [] : [{ shared: { not: place.shared } }])] }] },
+    select: { id: true },
+  });
+  if (clash) return { refused: 'SHAPE_OR_SETTING_CONFLICT' };
+
+  const columns = {
+    shared: place.shared,
+    isEncrypted: sealing !== null,
+    writtenByKind: 'AGENT' as const,
+    writtenByAgentId: write.writer.agentId,
+    writtenByWorkerId: write.writer.workerId,
+    sourceChannelId: write.chat.channelId,
+    updatedBy: write.writer.userId,
+  };
+  const create = (itemKey: string | null, value: Prisma.InputJsonValue, logNextSeq: number | null) => tx.chatbotValue.create({
+    data: {
+      appId: place.appId, scope: place.scope, taskId: place.taskId, channelId: place.channelId, memoryId: place.memoryId,
+      userId: place.userId, key, itemKey, shape, value, logNextSeq, ...columns, createdBy: write.writer.userId,
+    },
+    select: { id: true },
+  });
+
+  if (shape === 'SINGLE') {
+    const row = await tx.chatbotValue.findFirst({ where: exactWhere(place, key, null), select: { id: true } });
+    if (row) await tx.chatbotValue.update({ where: { id: row.id }, data: { value: stored(write.value), ...columns } });
+    else await create(null, stored(write.value), null);
+    return { saved: true };
+  }
+
+  if (shape === 'LOG') {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM chatbot_values
+       WHERE app_id = ${place.appId} AND scope = ${place.scope}::"ChatbotValueScope" AND task_id IS NOT DISTINCT FROM ${place.taskId}
+         AND channel_id IS NOT DISTINCT FROM ${place.channelId} AND memory_id IS NOT DISTINCT FROM ${place.memoryId}
+         AND user_id IS NOT DISTINCT FROM ${place.userId} AND key = ${key} AND item_key IS NULL
+       FOR UPDATE`;
+    const at = new Date().toISOString();
+    const row = rows[0] ? await tx.chatbotValue.findUniqueOrThrow({ where: { id: rows[0].id }, select: { value: true, isEncrypted: true, logNextSeq: true } }) : null;
+    const current = row ? { log: parseLogValue(plain(row), row.logNextSeq ?? 1), logNextSeq: row.logNextSeq ?? 1 } : emptyLog();
+    if (current.log.entries.length >= CHATBOT_VALUE_LIMITS.logEntries) return { refused: 'OVER_LIMIT' };
+    const next = appendLogEntries(current.log, current.logNextSeq, [{ at, value: write.value }]);
+    if (row) {
+      await tx.chatbotValue.update({ where: { id: rows[0].id }, data: { value: stored(next.value), logNextSeq: next.logNextSeq, ...columns } });
+    } else {
+      await create(null, stored(next.value), next.logNextSeq);
+    }
+    return { saved: true };
+  }
+
+  // A list item. The model answers a key it was shown or "new", never one it made up; no item means the active one.
+  const note = activeNoteOf(write);
+  if (note) await lockName(tx, note.place, note.key);
+  const activeKey = note?.key ?? null;
+  const activePlace = note?.place ?? place;
+  let itemKey = write.item;
+  if (itemKey === null) {
+    const active = activeKey ? await tx.chatbotValue.findFirst({ where: exactWhere(activePlace, activeKey, null), select: { value: true, isEncrypted: true } }) : null;
+    const named = active ? plain(active) : null;
+    if (typeof named !== 'string') return { refused: 'INVENTED_ITEM_KEY' };
+    itemKey = named;
+  }
+  if (itemKey === 'new') {
+    const items = await tx.chatbotValue.findMany({ where: { ...exactWhere(place, key, null), itemKey: { not: null } }, select: { itemKey: true } });
+    if (items.length >= CHATBOT_VALUE_LIMITS.listItems) return { refused: 'OVER_LIMIT' };
+    itemKey = newItemKey(write.value, sealing !== null, new Set(items.map(i => i.itemKey!)), () => randomUUID().replace(/-/g, '').slice(0, 12));
+    await create(itemKey, stored(write.value), null);
+  } else {
+    const row = await tx.chatbotValue.findFirst({ where: exactWhere(place, key, itemKey), select: { id: true } });
+    if (!row) return { refused: 'INVENTED_ITEM_KEY' };
+    await tx.chatbotValue.update({ where: { id: row.id }, data: { value: stored(write.value), ...columns } });
+  }
+  // The item being talked about is held in the chat. It is the platform's own note, not a field: it is not counted or reported.
+  if (activeKey) {
+    const active = await tx.chatbotValue.findFirst({ where: exactWhere(activePlace, activeKey, null), select: { id: true, shape: true } });
+    if (!active) {
+      await tx.chatbotValue.create({
+        data: { ...activePlace, key: activeKey, itemKey: null, shape: 'SINGLE', value: stored(itemKey), logNextSeq: null, ...columns, shared: activePlace.shared, createdBy: write.writer.userId },
+        select: { id: true },
+      });
+    } else if (active.shape === 'SINGLE') {
+      await tx.chatbotValue.update({ where: { id: active.id }, data: { value: stored(itemKey), ...columns, shared: activePlace.shared } });
+    }
+  }
+  return { saved: true };
+}
+
+/**
+ * The item keys of the lists a turn may name, per field name: what the model is shown (item 7). Read through the turn's
+ * own access, so an item the turn may not read is never shown.
+ */
+export async function chatbotValueListKeys(
+  db: Reader,
+  turn: ChatbotValueTurn,
+  lists: ReadonlyArray<{ name: string; place: ChatbotValuePlace; key: string }>,
+): Promise<Map<string, string[]>> {
+  const keys = new Map<string, string[]>();
+  if (lists.length === 0) return keys;
+  const access = await chatbotValueReadFilter({ kind: 'turn', turn });
+  for (const list of lists) {
+    const rows = await db.chatbotValue.findMany({
+      where: { AND: [access, { ...exactWhere(list.place, list.key, null), itemKey: { not: null } }] },
+      select: { itemKey: true },
+      orderBy: { itemKey: 'asc' },
+      take: CHATBOT_VALUE_LIMITS.listItems,
+    });
+    keys.set(list.name, rows.map(r => r.itemKey!).sort(byItemKey));
+  }
+  return keys;
+}
+
 /**
  * #6332 A1, for the Agent purge's report (#6616): how many values a purge removes with `memoryId`. A value kept with that
  * memory goes with it; a value narrowed to a removed channel (`removedChannels`) goes with the channel, counted here
@@ -64,6 +405,16 @@ export function countChatbotValuesRemovedWith(
     { memoryId: removal.memoryId },
     { channel: removal.removedChannels, OR: [{ memoryId: null }, { memoryId: { notIn: removal.purgedMemoryIds } }] },
   ] } });
+}
+
+/**
+ * #6332 A2, `auth`'s slot `erasePersonChatbotValues` (slot ruling, amalit-server#6332 issue comment 8195079814): every value
+ * about the erased person, in every App, shared or not. A hard delete in the deletion's own transaction, so a rerun after a
+ * serialization failure finds nothing more to delete. A count only: no key, value or row id leaves this file.
+ */
+export async function eraseChatbotValuesAboutPerson(tx: Prisma.TransactionClient, userId: string): Promise<{ removed: number }> {
+  const { count } = await tx.chatbotValue.deleteMany({ where: { userId } });
+  return { removed: count };
 }
 
 /**
@@ -229,4 +580,167 @@ export async function mergeChatbotValuesOfUsers(
   // the account merge's transaction: a later step of that merge that aborts it (or a 40001 the merge retries) can still leave
   // a line for a merge that did not commit, so it reports what was settled in an attempt, not what committed.
   if (settled > 0) log.info({ event: 'merge.chatbot_values_shape_settled', deleted: settled }, 'chatbot values settled by shape on an account merge');
+}
+
+/**
+ * #6332 A4 (item 12, acceptance 14; D-2026-12-13-009 "outright, never soft"): a chat is deleted, so its own `channel.`
+ * values go for good, in the delete's transaction. What it saved for the App, a task or a person has no channel id (the
+ * place rules of `chatbot-values-invariants.sql`) and stays. A soft delete fires no foreign key, so this is the delete; the
+ * cascade on `channel_id` is a backstop for a hard delete only. Answers a count, never a row.
+ */
+export async function deleteChatbotValuesOfChat(tx: Prisma.TransactionClient, channelId: string): Promise<{ removed: number }> {
+  const { count } = await tx.chatbotValue.deleteMany({ where: { channelId } });
+  return { removed: count };
+}
+
+/**
+ * #6332 A4 (acceptance 14): a memory is deleted with its Channels (`channelsOfMemory.softDeleteAll`), so the values kept
+ * with it go, whoever they are about, and so do the values of every chat of it: the Channels the same delete tombstones
+ * and any tombstoned before (BLIND F3 on #9777). A value of the App kept nowhere else stays. A row kept with another memory
+ * in a chat moved here goes too (security P3 2 on #9777). A memory merge moves a chat's values with it (A5, QAOG:
+ * `moveChatbotValuesOfChat`), so such a row is left only by a door that moves a chat without them (the offline App-member
+ * split, #6332 plan amendment 2). Answers a count only.
+ */
+export async function deleteChatbotValuesOfMemory(tx: Prisma.TransactionClient, memoryId: string): Promise<{ removed: number }> {
+  const { count } = await tx.chatbotValue.deleteMany({ where: { OR: [{ memoryId }, { channel: { memoryId } }] } });
+  return { removed: count };
+}
+
+/**
+ * #6332 A5 (item 13; QAOG, Holger 2026-12-29: a chat's values move with it): a memory merge moves a chat to another
+ * memory (`channelsOfMemory.rehome`), so the chat's values kept with the memory it leaves move with it, `channel.` and
+ * `channel.user.` alike, in the transaction that moves the chat. A merge takes neither an App-class nor an encrypted
+ * memory, so these rows are plaintext and none needs a key. A row of the chat kept with a third memory is that memory's
+ * and stays as it is. Rows are locked `FOR UPDATE` in id order first.
+ *
+ * A row already kept with the destination at the same place can only be a forged pair (the chat was not in that memory
+ * when the turn kept it there). Moving onto it would break the place index with the place in the error, on every retry.
+ * The store's own rule settles the pair instead (D-2026-12-13-001: the later write wins; a tie keeps the row already kept
+ * with the destination). The line logged names the two memories and the count only. Answers the count moved.
+ */
+export async function moveChatbotValuesOfChat(
+  tx: Prisma.TransactionClient,
+  { channelId, fromMemoryId, toMemoryId }: { channelId: string; fromMemoryId: string; toMemoryId: string },
+): Promise<{ moved: number }> {
+  if (fromMemoryId === toMemoryId) return { moved: 0 };
+  const locked = await tx.$queryRaw<Array<{ id: string; memory_id: string; place: string; updated_at: Date }>>`
+    SELECT v.id, v.memory_id, v.updated_at,
+      json_build_array(v.app_id, v.scope, v.task_id, v.channel_id, v.user_id, v.key, v.item_key)::text AS place
+    FROM chatbot_values v
+    WHERE v.channel_id = ${channelId} AND v.memory_id IN (${fromMemoryId}, ${toMemoryId})
+    ORDER BY v.id FOR UPDATE OF v`;
+  const keptAt = new Map(locked.filter((r) => r.memory_id === toMemoryId).map((r) => [r.place, r]));
+  const gone = new Set<string>();
+  for (const row of locked) {
+    const twin = row.memory_id === fromMemoryId ? keptAt.get(row.place) : undefined;
+    if (!twin) continue;
+    gone.add(row.updated_at > twin.updated_at ? twin.id : row.id);
+  }
+  if (gone.size > 0) {
+    await tx.chatbotValue.deleteMany({ where: { id: { in: [...gone] } } });
+    log.warn({ event: 'chatbot_values.move_twins_settled', fromMemoryId, toMemoryId, settled: gone.size }, 'chatbot values of one place in both memories of a moved chat settled by the later write');
+  }
+  const moving = locked.filter((r) => r.memory_id === fromMemoryId && !gone.has(r.id)).map((r) => r.id);
+  if (moving.length === 0) return { moved: 0 };
+  // Raw, so `updated_at` is not restamped: a move is not a write, and the later-write rule compares real write times.
+  const moved = await tx.$executeRaw`UPDATE chatbot_values SET memory_id = ${toMemoryId} WHERE id = ANY(${moving}::text[])`;
+  return { moved };
+}
+
+/** #6332 A4 (acceptance 14): an App is deleted, so every value of it goes, in `deleteApp`'s transaction. A count only. */
+export async function deleteChatbotValuesOfApp(tx: Prisma.TransactionClient, appId: string): Promise<{ removed: number }> {
+  const { count } = await tx.chatbotValue.deleteMany({ where: { appId } });
+  return { removed: count };
+}
+
+/**
+ * #6332 A4 (item 12, acceptance 14; cor:aut:020:03): an account deletion is about to hard-delete the person's Apps
+ * (`appIds`) and memories (`memoryIds`, the same set the erasure's memory pass removes, the Apps' memories included). Their
+ * values go first and explicitly, whoever they are about: the rows of those Apps, the rows kept with those memories and the
+ * rows of the chats in them. The values about the person elsewhere go by {@link eraseChatbotValuesAboutPerson}. With the
+ * rows deleted here no cascade is left to fire. A count only.
+ */
+export async function eraseChatbotValuesWithAccount(
+  tx: Prisma.TransactionClient,
+  { appIds, memoryIds }: { appIds: readonly string[]; memoryIds: readonly string[] },
+): Promise<{ removed: number }> {
+  if (appIds.length === 0 && memoryIds.length === 0) return { removed: 0 };
+  const memories = [...memoryIds];
+  const { count } = await tx.chatbotValue.deleteMany({ where: { OR: [
+    ...(appIds.length > 0 ? [{ appId: { in: [...appIds] } }] : []),
+    ...(memories.length > 0 ? [{ memoryId: { in: memories } }, { channel: { memoryId: { in: memories } } }] : []),
+  ] } });
+  return { removed: count };
+}
+
+/**
+ * A value sealed under a memory's key: always the node-style envelope (`{ __enc }`, which `jsonSealing.open` opens), a JSON
+ * null, a string and a plaintext that only looks like an envelope included (BLIND F4 on #9777). The node sealing leaves a
+ * null as it is, so a row marked sealed would hold no envelope and every later pass would hold it back.
+ */
+export function sealChatbotValue(value: unknown, key: EncryptionKey): Prisma.InputJsonValue {
+  return { __enc: encryptString(JSON.stringify(value ?? null), key) };
+}
+
+/**
+ * #6332 A4, `core`'s slot member `memoryRowsEncrypted` (acceptance 24; the slot decision of issue comments 8188195945 and
+ * 8188217037): a memory is being encrypted, or promoted as an encrypted one, so every value kept with it is sealed under
+ * `key`. Asked once by each door, after the flag flipped and under the memory row `FOR SHARE` (the promotion: `FOR
+ * UPDATE`), so a turn that read the flag unset has committed before it and is sealed here, and a turn after it seals its
+ * own write (`chatbotValueSealingOf`). The rows are locked `FOR UPDATE` in id order before they are judged.
+ *
+ * Which rows (BLIND F1 on #9777): those kept with the memory (`memory_id`), whose key it is (`chk_chatbot_value_encrypted`).
+ * A chat's row with no memory is one a turn wrote while the memory was App-class (a scratch memory: `keptMemoryId` is null
+ * there, chatTurnValues.ts); the memory is no longer App-class once it is encrypted, so the row becomes kept with it, as a
+ * turn would now keep it, and is sealed. A row of one of its chats kept with another memory (a chat moved without its
+ * values; a merge moves them, A5) is that memory's to seal, under its key, and is left as it is here.
+ *
+ * A plaintext row is sealed. A row already marked sealed is left as it is when its envelope authenticates under `key`;
+ * one that does not is held back, since sealing it again would hide a value nobody can open. Answers how many rows were
+ * held back, so `core` answers its existing `ENCRYPTION_INCOMPLETE`: never a key, a value or a row id. The count and the
+ * memory id are logged here for the operator (BLIND F5), nothing else.
+ *
+ * A row of one of its chats kept with another memory goes with this memory's delete (`deleteChatbotValuesOfMemory`
+ * follows the chat), though it is left unsealed here.
+ */
+export async function sealChatbotValuesOfMemory(
+  tx: Prisma.TransactionClient,
+  { memoryId, key }: { memoryId: string; key: EncryptionKey },
+): Promise<number> {
+  const locked = await tx.$queryRaw<Array<{ id: string; value: Prisma.JsonValue; is_encrypted: boolean; memory_id: string | null; place: string; updated_at: Date }>>`
+    SELECT v.id, v.value, v.is_encrypted, v.memory_id, v.updated_at,
+      json_build_array(v.app_id, v.scope, v.task_id, v.channel_id, v.user_id, v.key, v.item_key)::text AS place
+    FROM chatbot_values v
+    WHERE v.memory_id = ${memoryId}
+       OR (v.memory_id IS NULL AND v.channel_id IN (SELECT c.id FROM channels c WHERE c.memory_id = ${memoryId}))
+    ORDER BY v.id FOR UPDATE OF v`;
+  // A row to adopt whose place is already kept with the memory cannot arise (only the promotion takes a memory out of the
+  // App class, and it seals in the same transaction), but adopting it would break the place index with the place in the
+  // error, on every retry. The store's own rule settles the pair instead (D-2026-12-13-001: the later write wins; a tie keeps
+  // the row already kept with the memory). Security P3 1 on #9777.
+  const keptAt = new Map(locked.filter((r) => r.memory_id !== null).map((r) => [r.place, r]));
+  const gone = new Set<string>();
+  for (const row of locked) {
+    const twin = row.memory_id === null ? keptAt.get(row.place) : undefined;
+    if (!twin) continue;
+    gone.add(row.updated_at > twin.updated_at ? twin.id : row.id);
+  }
+  if (gone.size > 0) {
+    await tx.chatbotValue.deleteMany({ where: { id: { in: [...gone] } } });
+    log.warn({ event: 'chatbot_values.seal_twins_settled', memoryId, settled: gone.size }, 'chatbot values of one place with and without the memory settled by the later write');
+  }
+  const rows = locked.filter((r) => !gone.has(r.id));
+  let heldBack = 0;
+  for (const row of rows) {
+    if (row.is_encrypted) {
+      if (!isAuthenticatedDataEnvelope(row.value, key)) heldBack += 1;
+      continue;
+    }
+    // Raw, so `updated_at` is not restamped: sealing is not a write, and the account merge's later-write rule compares
+    // real write times.
+    await tx.$executeRaw`UPDATE chatbot_values SET value = ${JSON.stringify(sealChatbotValue(row.value, key))}::jsonb,
+      is_encrypted = true, memory_id = ${memoryId} WHERE id = ${row.id}`;
+  }
+  if (heldBack > 0) log.warn({ event: 'chatbot_values.seal_held_back', memoryId, heldBack }, 'chatbot values marked sealed do not open under the memory key');
+  return heldBack;
 }

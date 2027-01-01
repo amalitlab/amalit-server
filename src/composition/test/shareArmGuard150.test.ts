@@ -19,13 +19,20 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
-import { refusedShareArm } from '../../modules/core/lib/auth/granteeShareAccess.js';
+import { actsAsThemselves, refusedShareArm } from '../../modules/core/lib/auth/granteeShareAccess.js';
+import { canWriteToMemory, EXPLICIT_REF } from '../../modules/core/mcp/access-control.js';
+import { createTestableMcpServer } from '../mcp/server.js';
+import { emitNodeUrnV2 } from '../../shared/lib/urnEmit.js';
+import * as objectStore from '../../modules/core/integrations/objectstore/index.js';
+import { amalitStoreFile } from '../../modules/platform/lib/runner/tools/storeTools.js';
+import type { RunToolContext } from '../../modules/platform/lib/runner/tools/types.js';
+import type { AppRun } from '../../generated/prisma/index.js';
 import { granteeShareAccessFor, userPrincipalOnly } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import type { Context } from '../api/graphql/schema/resolvers.js';
 
@@ -192,6 +199,20 @@ const userKey = (userId: string, extra: Partial<AuthContext> = {}): AuthContext 
   ({ userId, clientId: `email:${userId}@example.test`, apiKeyId: generateId(), roles: [], workerCredential: null, ...extra });
 const ctxOf = (auth: AuthContext): Context => ({ db, ...auth } as unknown as Context);
 
+/** One memory of `owner` in `orgId`, shared to `grantee` with a `writer` share, on a clean database. */
+async function seedShare(): Promise<void> {
+  await cleanDb(db);
+  orgId = (await db.organization.create({ data: { id: generateId(), name: 'org', urn: 'org150.example' } })).id;
+  [owner, grantee] = await Promise.all(['owner150', 'grantee150'].map(async (handle) => (await db.user.create({ data: { handle } })).id));
+  for (const userId of [owner, grantee]) await db.orgMember.create({ data: { organizationId: orgId, userId, role: 'READER' } });
+  shared = await db.memory.create({
+    data: { id: generateId(), urn: 'org150.example:shared', name: 'shared', class: 'personal', userId: owner, organizationId: orgId },
+    select: { id: true, organizationId: true, class: true, userMemoryOfAgentId: true },
+  });
+  await db.memoryShare.create({ data: { memoryId: shared.id, granteeId: grantee, grantorId: owner, role: 'writer' } });
+}
+
+
 /**
  * One row per branch of `refusedShareArm`, keyed by the branch's source text (whitespace removed), each a caller the
  * branch alone refuses. The third member lifts what the branch reads and nothing else: the caller left must not be refused,
@@ -269,17 +290,7 @@ describe('hadron-internal#150 G2: every branch of refusedShareArm has a refused-
 });
 
 describe('hadron-internal#150 G3: the wrapper refuses each refused shape and admits the grantee', { timeout: CASE_TIMEOUT }, () => {
-  beforeEach(async () => {
-    await cleanDb(db);
-    orgId = (await db.organization.create({ data: { id: generateId(), name: 'org', urn: 'org150.example' } })).id;
-    [owner, grantee] = await Promise.all(['owner150', 'grantee150'].map(async (handle) => (await db.user.create({ data: { handle } })).id));
-    for (const userId of [owner, grantee]) await db.orgMember.create({ data: { organizationId: orgId, userId, role: 'READER' } });
-    shared = await db.memory.create({
-      data: { id: generateId(), urn: 'org150.example:shared', name: 'shared', class: 'personal', userId: owner, organizationId: orgId },
-      select: { id: true, organizationId: true, class: true, userMemoryOfAgentId: true },
-    });
-    await db.memoryShare.create({ data: { memoryId: shared.id, granteeId: grantee, grantorId: owner, role: 'writer' } });
-  });
+  beforeEach(seedShare);
 
   const everyShape: Array<[string, string, Row[1], Row[2]]> = [
     ...Object.entries(rows).map(([branch, [what, make, lift]]) => [what, branch, make, lift] as [string, string, Row[1], Row[2]]),
@@ -312,5 +323,88 @@ describe('hadron-internal#150 G3: the wrapper refuses each refused shape and adm
   it('a context with no user, and a user with no share, hold none', async () => {
     expect(await granteeShareAccessFor({ db, roles: [] } as unknown as Context, shared)).toBe(false);
     expect(await granteeShareAccessFor(ctxOf(userKey(owner)), shared)).toBe(false);
+  });
+});
+
+/**
+ * #9641 (SECURITY P3 of #9639): `actsAsThemselves` asks two things of a caller, that the share arm does not refuse it (the G2/G3 rows
+ * above pin every refusing branch) and that it holds a credential of a person: `signInCredential`, `apiKeyId` or a `portalHumanUserId`
+ * equal to its user. Every row above fails a caller on the first half; none fails one on the second. A caller with a plain `userId`
+ * and no credential, not a run and bound to nothing, is refused only by the credential half, so dropping that half leaves the file
+ * green. The rows here are that caller on a memory its user holds a `writer` share of: the write gate and the MCP and run write doors
+ * that ask it refuse it and write nothing, and each credential alone, with nothing else, admits (so the refusal is for the missing
+ * credential and for nothing else).
+ */
+describe('#9641 the credential half of actsAsThemselves: a plain user id with no credential is refused the share arm\'s write doors', { timeout: CASE_TIMEOUT }, () => {
+  const bare = (): AuthContext => ({ userId: grantee, clientId: `email:${grantee}@example.test`, roles: [], workerCredential: null });
+  const credentials: ReadonlyArray<[what: string, extra: Partial<AuthContext>]> = [
+    ['a sign-in credential', { signInCredential: true }],
+    ['an API key', { apiKeyId: 'key-9641' }],
+    ['the portal\'s own human principal', { portalHumanUserId: 'self' }],
+  ];
+  const withCredential = (extra: Partial<AuthContext>): AuthContext => ({ ...bare(), ...extra, ...(extra.portalHumanUserId === 'self' ? { portalHumanUserId: grantee } : {}) });
+  let sharedUrn: string;
+
+  beforeEach(async () => {
+    await seedShare();
+    sharedUrn = 'org150.example:shared';
+    await db.node.create({ data: { id: generateId(), memoryId: shared.id, loc: 'probe', name: 'probe', content: 'sentinel9641' } });
+  });
+
+  it('the caller is no run and bound to nothing, so only the credential half can refuse it (the row fails for the missing credential alone)', () => {
+    expect(refusedShareArm(bare())).toBe(false);
+    expect(actsAsThemselves(bare())).toBe(false);
+    // A credential that names someone else is no credential of this user.
+    expect(actsAsThemselves({ ...bare(), portalHumanUserId: owner })).toBe(false);
+    for (const [, extra] of credentials) expect(actsAsThemselves(withCredential(extra))).toBe(true);
+  });
+
+  it('canWriteToMemory refuses it, named or not, and admits each credential alone (control)', async () => {
+    expect(await canWriteToMemory(db, bare(), shared.id, EXPLICIT_REF)).toBe(false);
+    expect(await canWriteToMemory(db, bare(), shared.id)).toBe(false);
+    expect(await canWriteToMemory(db, { ...bare(), portalHumanUserId: owner }, shared.id, EXPLICIT_REF)).toBe(false);
+    for (const [what, extra] of credentials) expect(await canWriteToMemory(db, withCredential(extra), shared.id, EXPLICIT_REF), what).toBe(true);
+  });
+
+  // #9665 (SECURITY P3 of #9657): the third term. A credential flag on a caller with no user id is no person acting as
+  // themselves: the type predicate promises a user id, and the gates behind it read `auth.userId` as a string. No other row
+  // holds a credentialed caller with no user id, so dropping `!!auth.userId` left the file green.
+  it('a credential flag with no user id is refused by actsAsThemselves and by canWriteToMemory (the userId term)', async () => {
+    const { userId: _bare, ...noUser } = bare();
+    for (const [what, extra] of credentials.filter(([, e]) => e.portalHumanUserId === undefined)) {
+      const caller: AuthContext = { ...noUser, ...extra } as AuthContext;
+      expect(refusedShareArm(caller), what).toBe(false);
+      expect(actsAsThemselves(caller), what).toBe(false);
+      expect(await canWriteToMemory(db, caller, shared.id, EXPLICIT_REF), what).toBe(false);
+      expect(await canWriteToMemory(db, caller, shared.id), what).toBe(false);
+    }
+    // The portal's principal compares its human to the user id: with neither set, undefined must not equal undefined.
+    const portal = { ...noUser } as AuthContext;
+    expect(actsAsThemselves(portal)).toBe(false);
+  });
+
+  it('amalit_update_node over MCP refuses it and writes nothing; a sign-in credential alone writes (control)', async () => {
+    const urn = `hrn:node:${sharedUrn}:probe`;
+    const refused = await createTestableMcpServer(bare()).callTool('amalit_update_node', { urn, content: 'rewritten9641' });
+    expect(refused).toMatchObject({ isError: true });
+    expect(await db.node.findFirstOrThrow({ where: { memoryId: shared.id, loc: 'probe' }, select: { content: true } })).toEqual({ content: 'sentinel9641' });
+    const created = await createTestableMcpServer(bare()).callTool('amalit_create_node', { urn: `hrn:node:${sharedUrn}:by-bare`, name: 'by bare' });
+    expect(created).toMatchObject({ isError: true });
+    expect(await db.node.count({ where: { memoryId: shared.id, loc: 'by-bare' } })).toBe(0);
+    // The control: the same call as a sign-in credential, and nothing else changed, is written.
+    const admitted = await createTestableMcpServer(withCredential({ signInCredential: true })).callTool('amalit_update_node', { urn, content: 'rewritten9641' });
+    expect(admitted).not.toMatchObject({ isError: true });
+    expect(await db.node.findFirstOrThrow({ where: { memoryId: shared.id, loc: 'probe' }, select: { content: true } })).toEqual({ content: 'rewritten9641' });
+  });
+
+  it('amalit_store_file, which asks the same gate with a caller built from its principal, refuses it: nothing is stored', async () => {
+    const put = vi.spyOn(objectStore, 'putObject').mockResolvedValue(undefined as never);
+    // The tool's caller is its principal's identity fields (`runGateAuth`); this principal is a person's, no run, no credential field.
+    const run = { id: generateId(), organizationId: orgId, ownerUserId: null } as unknown as AppRun;
+    const ctx = { db, run, principal: { db, ...bare() }, log: vi.fn() } as unknown as RunToolContext;
+    await expect(amalitStoreFile.execute(ctx, { urn: emitNodeUrnV2(sharedUrn, 'by-bare'), filename: 'f.txt', content: 'x' })).rejects.toThrow(/Memory not writable/);
+    expect(put).not.toHaveBeenCalled();
+    expect(await db.node.count({ where: { memoryId: shared.id, loc: 'by-bare' } })).toBe(0);
+    expect(await db.asset.count({ where: { memoryId: shared.id } })).toBe(0);
   });
 });

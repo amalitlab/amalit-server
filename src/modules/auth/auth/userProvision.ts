@@ -54,11 +54,27 @@ export class MagicLinkSpentError extends Error {
 }
 
 /**
+ * #9666: the email-verified stamp matched no row: the account's address changed between the sign-in's read and its stamp. The
+ * transaction rolls back (the use of the link with it), and `provisionEmailUser` starts over once: the new read finds whoever holds
+ * the address now (or nobody, and creates the account).
+ */
+export class EmailStampRaceError extends Error {
+  constructor(userId: string) {
+    super(`the email-verified stamp matched no row for user ${userId}: the address changed during the sign-in`);
+    this.name = 'EmailStampRaceError';
+  }
+}
+
+/**
  * #8923 (D-2026-12-25-003): the one writer of the stamp. The person completed a sign-in email this server mailed to this
  * address; no provider or App sign-in comes here.
  */
 async function stampEmailCodeVerified(tx: Prisma.TransactionClient, userId: string, email: string) {
-  await tx.$executeRaw`UPDATE users SET email_code_verified_at = (now() AT TIME ZONE 'UTC') WHERE id = ${userId} AND email = ${email}`;
+  const stamped = await tx.$executeRaw`UPDATE users SET email_code_verified_at = (now() AT TIME ZONE 'UTC') WHERE id = ${userId} AND email = ${email}`;
+  // #9595: the `email =` condition ties the stamp to the address the person proved. A row that no longer matches (the address
+  // changed after it was read) is not stamped, and that must not pass as a sign-in that was: the error rolls the whole transaction
+  // back, the use of the link included, and the person may try again with the same link inside its lifetime.
+  if (stamped !== 1) throw new EmailStampRaceError(userId);
 }
 
 /**
@@ -71,7 +87,8 @@ async function stampEmailCodeVerified(tx: Prisma.TransactionClient, userId: stri
  * `spend` records the use of the sign-in link. A path that creates no user records it before anything else; the create path
  * records it INSIDE the creating transaction, so a failed claim (`REGISTRY_UNAVAILABLE`, or anything else) rolls the use back and the
  * person may try again with the same link inside its lifetime. A `spend` that answers false throws `MagicLinkSpentError`, so one link
- * creates at most one user. One retry on a lost email-unique race (#442), one on a handle collision.
+ * creates at most one user. One retry on a lost email-unique race (#442), one on a handle collision, one on an address that changed
+ * before the stamp (#9666, `EmailStampRaceError`); a second of any of them, and every other error, is thrown.
  */
 export async function provisionEmailUser(
   db: PrismaClient,
@@ -80,6 +97,7 @@ export async function provisionEmailUser(
 ) {
   let retriedHandle = false;
   let retriedEmail = false;
+  let retriedStamp = false;
   for (;;) {
     try {
       const existing = await db.user.findUnique({ where: { email } });
@@ -109,6 +127,10 @@ export async function provisionEmailUser(
       }
       if (!retriedHandle && (err instanceof RootNameTakenError || isUniqueViolationOn(err, HANDLE_TARGETS))) {
         retriedHandle = true;
+        continue;
+      }
+      if (!retriedStamp && err instanceof EmailStampRaceError) {
+        retriedStamp = true;
         continue;
       }
       throw err;

@@ -69,6 +69,10 @@ export const authTypeResolvers = {
       ctx: AuthRequest,
     ) => ((await canSeeOrgMemberRole(ctx, m)) ? m.role : null),
   },
+  // amalit-server#9563 (F10): the directory's state words are lowercase in `RootHolder`; the SDL enum is uppercase like every other enum.
+  RenameServer: {
+    state: (h: { state: string }) => h.state.toUpperCase(),
+  },
   User: {
     organizationMemberships: async (u: { id: string }, _: unknown, ctx: AuthRequest) => {
       // #7504: one decision for the list and its flag (`organizationMembershipsWithheld`, below).

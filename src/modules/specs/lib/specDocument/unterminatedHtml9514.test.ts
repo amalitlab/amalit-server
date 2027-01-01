@@ -9,9 +9,14 @@
  * them is read the same way. Every body also keeps all its characters (the pass only escapes a character or appends lines: it never cuts one).
  * The bodies whose output a second pass changes are counted too, with a ceiling: each of them is one where #9514's step did not act, and its
  * output is the one main gives (#9512's: main closes a fence an item's end already closed, so its closer opens a fence and the anchor is lost;
- * on a second pass #9514's step closes that fence). In the full run (60,000 a seed) that is 51 bodies, every one with main's output; an output
+ * on a second pass #9514's step closes that fence). In the full run (60,000 a seed) that is 53 bodies (51 before #9515), every one with main's output; an output
  * of #9514's step is left as it is by a second pass ({@link closePastItemFence}). The output is never parsed again, and #9512's fix lowers that
  * count. Each seed runs in about a second; the timeout is headroom for a loaded runner.
+ *
+ * #9512 (cor:spc:030:02 (b)) adds two ceilings to the same run: bodies that keep the anchor in all three readers as written and lose it after the
+ * pass (the gate's bar; the residue is #9529's marked-only shape and an escape after a stray `</textarea>`, not an appended closer for a fence an
+ * item already ended), and bodies that keep it as written and still come back changed (unneeded changes; the spec accepts some escapes, so this
+ * is a ceiling, not zero). Both are read the same way as the counts above: a rise is a regression.
  */
 import * as commonmark from 'commonmark';
 import MarkdownIt from 'markdown-it';
@@ -82,29 +87,40 @@ function keepsEveryCharacter(body: string, out: string): boolean {
     else if (ESCAPED[c] !== undefined && out.startsWith(ESCAPED[c], at)) at += ESCAPED[c].length;
     else return false;
   }
-  return at === out.length || out[at] === '\n' || body.endsWith('\n');
+  // #9530 appends its closer with the body's own line ending, so a CRLF body is followed by CR LF.
+  return at === out.length || out[at] === '\n' || out.startsWith('\r\n', at) || body.endsWith('\n');
 }
 
 const BODIES = 2000;
 describe('#9514 the bounded corpus run', () => {
-  it.each<[number, number, number, number]>([
-    // [seed, ceilings: bodies that lose the anchor after the pass, of them in the item-fence family, outputs a second pass changes]
-    [9101, 157, 67, 2],
-    [424242, 134, 50, 0],
-    [7777, 135, 58, 0],
-    [31337, 152, 60, 0],
-    [88, 144, 63, 1],
-  ])('seed %i', (seed, lost, familyLost, secondPass) => {
+  it.each<[number, number, number, number, number, number]>([
+    // [seed, ceilings: bodies that lose the anchor after the pass, of them in the item-fence family, outputs a second pass changes,
+    //  #9512: bodies kept as written and lost after the pass, bodies kept as written and changed]
+    // #9515 (an escaped opener is a plain line to topFenceOpenPastItems) lowered the counts and moved one second-pass change to seed 31337: a body
+    // that loses the anchor on main and there, with main's output, which a second pass now closes (two in the full run: 51 became 53).
+    // #9512 (its item reading drops a closer for a fence an item's end already closed) lowered every count and took the second-pass changes to 0.
+    [9101, 84, 43, 0, 0, 10],
+    [424242, 79, 31, 0, 0, 7],
+    [7777, 71, 35, 0, 0, 9],
+    [31337, 92, 39, 0, 2, 17],
+    [88, 76, 37, 0, 0, 15],
+  ])('seed %i', (seed, lost, familyLost, secondPass, keptThenLost, keptThenChanged) => {
     const next = generator(seed);
     let lostAfter = 0;
     let family = 0;
     const cut: string[] = [];
     let unstable = 0;
+    let keptLost = 0;
+    let keptChanged = 0;
     for (let i = 0; i < BODIES; i += 1) {
       const body = next();
       const out = neutraliseBodyEnd(body, () => {});
       if (!keepsEveryCharacter(body, out)) cut.push(body);
       if (neutraliseBodyEnd(out, () => {}) !== out) unstable += 1;
+      if (out !== body && !loses(body)) {
+        keptChanged += 1;
+        if (loses(out)) keptLost += 1;
+      }
       if (!loses(out)) continue;
       lostAfter += 1;
       if (itemFence(body)) family += 1;
@@ -113,5 +129,7 @@ describe('#9514 the bounded corpus run', () => {
     expect(lostAfter).toBeLessThanOrEqual(lost);
     expect(family).toBeLessThanOrEqual(familyLost);
     expect(unstable).toBeLessThanOrEqual(secondPass);
+    expect(keptLost).toBeLessThanOrEqual(keptThenLost);
+    expect(keptChanged).toBeLessThanOrEqual(keptThenChanged);
   }, 120000);
 });

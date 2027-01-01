@@ -1,6 +1,13 @@
 /**
- * hadron-server#8229 (cor:urn:030:01): move the organization URN root `hadronmemory.com` to `us.amalit.ai`, by pattern.
- * The plan and the apply behind `scripts/rename/move-org-root.ts`; the CLI only parses arguments and prints.
+ * hadron-server#8229 (cor:urn:030:01): move the organization URN root, by pattern. The plan and the apply behind
+ * `scripts/rename/move-org-root.ts`; the CLI only parses arguments and prints.
+ *
+ * **It has no move to make, and refuses to run (amalit-server#9653).** It was written to move `hadronmemory.com` to
+ * `us.amalit.ai`; Holger replaced that with a rename with aliases (2026-12-30, amalit-server#9654), and until that rename
+ * the root stays `hadronmemory.com` (QASW answer B). Its direction never comes from the parser's read rule
+ * (`FORMER_ORG_ROOTS`): that map now reads `us.amalit.ai` as `hadronmemory.com`, and a move built from it would quietly
+ * run the other way. The code is kept for #9654 to reuse or remove; the matcher below still follows the read rule, so
+ * whoever gives this script a move again gives it its own matcher too.
  *
  * Holger's rulings (register rows, relayed by Petra): full replacement of stored URNs, free text and pointer columns
  * included (QXU); no alias rows and no per-row history (#201912, #201921); signed nodes are rewritten too, so their
@@ -44,8 +51,21 @@ import { mintPrincipal, releasePrincipal } from '../../src/modules/auth/lib/prin
 
 export type Db = PrismaClient;
 
-/** The one move this script makes: each former root to its current root. */
-export const MOVES: ReadonlyArray<{ from: string; to: string }> = [...FORMER_ORG_ROOTS].map(([from, to]) => ({ from, to }));
+/** The moves this script makes: none since amalit-server#9653 (see the head of this file). Never built from `FORMER_ORG_ROOTS`. */
+export const MOVES: ReadonlyArray<{ from: string; to: string }> = [];
+
+/** amalit-server#9653: the script was asked to plan or apply a move, and it has none. */
+export class NoMoveError extends Error {}
+
+/** Refuses with {@link NoMoveError} while {@link MOVES} is empty: the plan, the apply and the CLI all ask it first. */
+export function refuseWithoutMove(): void {
+  if (MOVES.length === 0) {
+    throw new NoMoveError(
+      'move-org-root has no move to make (amalit-server#9653): the root stays hadronmemory.com until the rename with aliases '
+        + 'of amalit-server#9654. Nothing was read or written.',
+    );
+  }
+}
 
 /** Stored URN columns rewritten whole by `inCurrentForm`: identity first, then pointers. */
 const URN_COLUMNS: ReadonlyArray<{ table: string; column: string; identity: boolean }> = [
@@ -275,6 +295,7 @@ const REWRITTEN_COLUMNS = new Set([
  * only the dry run's report needs: the apply leaves it out, so its plan stays as cheap as the write set.
  */
 export async function planMove(db: Db, { pageSize = MAX_BIND, residue = false }: { pageSize?: number; residue?: boolean } = {}): Promise<Plan> {
+  refuseWithoutMove();
   const plan: Plan = {
     phase: 'resume', moves: [], columns: [], nodes: [], edges: [], skippedEncrypted: [], signed: [], pins: [], gitSynced: [],
     preRenameScheme: [], residueColumns: [], collisions: [], lossyJson: [],
@@ -534,9 +555,26 @@ export const SIGNED_NOTE = 'A signature on a rewritten node reads EARLIER and it
  * list (table, id, memory, loc) with its note, as the dry run prints it (amalit-server#9535 N3). The list goes to the
  * operator only: on production it names real memories and locs.
  */
-export function applyReport(mode: ApplyMode, done: ApplyResult) {
+export function applyReport(mode: ApplyMode, done: ApplyResult): ApplyReport {
   const { plan, ...written } = done;
   return { mode, applied: countsOf(plan), ...written, lossyJson: plan.lossyJson, lossyJsonNote: LOSSY_JSON_NOTE, note: SIGNED_NOTE };
+}
+
+/** What `--apply` and `--resume` print (#9610: named, so a change to it is a change to this type). */
+export interface ApplyReport extends Omit<ApplyResult, 'plan'> {
+  mode: ApplyMode;
+  applied: ReturnType<typeof countsOf>;
+  lossyJson: Plan['lossyJson'];
+  lossyJsonNote: string;
+  note: string;
+}
+
+/**
+ * The exit code of a finished `--apply` or `--resume`: 4 when nodes or edges were skipped (written meanwhile), else 0.
+ * The `lossyJson` rows never change it: they are left out by design and listed for the hand step (#9535 N3, #9610).
+ */
+export function applyExitCode(done: Pick<ApplyResult, 'nodesSkipped' | 'edgesSkipped'>): 0 | 4 {
+  return done.nodesSkipped + done.edgesSkipped > 0 ? 4 : 0;
 }
 
 /**
@@ -552,6 +590,7 @@ export async function applyMove(
   expected: ExpectedPlan,
   { mode, actor = 'move-org-root', pageSize = MAX_BIND, interrupt }: { mode: ApplyMode; actor?: string; pageSize?: number; interrupt?: (step: string) => void | Promise<void> },
 ): Promise<ApplyResult> {
+  refuseWithoutMove();
   const plan = await planMove(db, { pageSize });
   if (mode === 'apply' && plan.phase !== 'move') throw new ModeMismatchError('no organization holds a former root: the move has run; take a fresh dry run and --resume');
   if (mode === 'resume' && plan.phase !== 'resume') throw new ModeMismatchError('an organization still holds a former root: the move has not run; --apply');

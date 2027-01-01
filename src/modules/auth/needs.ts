@@ -74,6 +74,7 @@
  * | `releasePersonHoldsAndSessions` | `platform` | Clears the worker names the person held and deletes the person's sessions. |
  * | `erasePersonConnections` | `platform` | Deletes the person's mailbox, calendar and drive connections and the grants on them. Returns the teardown at the tools. |
  * | `erasePersonMemberships` | `platform` | Deletes the person's memory shares and memberships, App memberships, subscriptions, dashboard, config templates and pending setups; other people's Channel member `added_by`, `removed_by` and `paused_by` naming the person take the marker `erased` (hrn:node:hadronmemory.com:specs:cor:dmo:090:00). |
+ * | `erasePersonChatbotValues` | `platform` | Deletes every chatbot value about the person, in every App, shared or not (amalit-server#6332; the slot ruling, issue comment 8195079814). Answers only how many rows went. |
  * | `deleteOwnerSecrets` | `platform` | Deletes the owner's own secrets (a person's, or an organization's). |
  * | `erasePersonRegistryRows` | `fed` | Removes the account's registry rows, while the principal id is still on the row. A merge asks it too, for its source. |
  * | `detachOwnerFromLedger` | `billing` | Removes the owner link from the owner's credit ledger entries, which are kept. Asked after the owner's row is soft-deleted (the ledger's trigger admits it only then). |
@@ -131,6 +132,7 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds } from '../../shared/lib/needs.js';
 import type { OwnerRef } from './lib/owner.js';
+import type { RootHolder } from './lib/registry/renameRefusals.js';
 import type { AuthRequest } from './lib/auth/authRequest.js';
 
 /** What a filler leaves to be done once the deletion has committed: started by the caller through `runAfterCommit` (`lib/runAfterCommit.ts`), never awaited, never failing the deletion: a callback that throws or rejects is logged and the next still runs. */
@@ -160,7 +162,16 @@ export type WorkerSessionCredentialNotLiveReason =
 
 /** What the module above answers about a presented worker session credential. `reason` never reaches the caller. */
 export type WorkerSessionCredentialAnswer =
-  | { live: true; credential: { id: string; sessionId: string; workerId: string; appId: string; organizationId: string | null; holderUserId: string } }
+  | {
+    live: true;
+    credential: {
+      id: string; sessionId: string; workerId: string; appId: string; organizationId: string | null; holderUserId: string;
+      /** amalit-server#9623: the holder's `users.registry_suspended_at`, as the liveness check read it; the token step judges it. */
+      holderRegistrySuspendedAt: Date | null;
+      /** amalit-server#9738: the holder's `users.local_suspended_at` (Suspend on this server), read with the same row. */
+      holderLocalSuspendedAt: Date | null;
+    };
+  }
   | { live: false; reason: WorkerSessionCredentialNotLiveReason };
 
 /** A name reserved at the registry, as `reserveRoot` answered it. The token is a bearer secret: it is never logged. */
@@ -169,7 +180,7 @@ export interface RootReservation {
   readonly token: string;
 }
 
-export type { RootHolder } from './lib/registry/renameRefusals.js';
+export type { RootHolder };
 
 export interface AuthNeeds {
   // Asking the registry: see the head of this file.
@@ -178,19 +189,26 @@ export interface AuthNeeds {
    * Removes what `fed` stores for the account (receipt with its hops, open claims, link targets, refused and pending
    * links), in the caller's transaction. `principalId` and `identityId` are the account's as they were before the
    * caller clears them. Answers what was there before the removal: the servers the account asked links to, and whether
-   * it had a stored receipt (the release reason `deletion` needs one, #8927).
+   * it had a stored receipt (the release reason `deletion` needs one, #8927): the receipt the erasure read and removed, so a
+   * report that finished while it ran counts (#9757).
    */
   erasePersonRegistryRows: (
     tx: Prisma.TransactionClient, userId: string, principalId: string | null, identityId: string | null,
   ) => Promise<{ linkedServers: string[]; hadReceipt: boolean }>;
-  /** Receipt held here, no link targets, no pending links. Runs in the caller's transaction; writes nothing. */
-  registrySourceUnlinked: (tx: Prisma.TransactionClient, userId: string, identityId: string) => Promise<boolean>;
+  /**
+   * Receipt held here, no link targets, no pending links. Writes nothing. The merge passes its transaction (and its own client as `fresh`,
+   * for the second read); the preview passes the request's client. Fails closed: a second read that cannot be had in time answers false.
+   */
+  registrySourceUnlinked: (
+    client: Prisma.TransactionClient | PrismaClient, userId: string, identityId: string, fresh?: PrismaClient,
+  ) => Promise<boolean>;
   /**
    * With `renameOfPrincipalId` (amalit-server#8926): a rename of that principal's name. Before any registry call the filler reads
    * the principal's stored receipt and refuses `RenameNotOnHolder` (the receipt names another server) or `RenameClaimOpen` (no
-   * receipt yet, or a claim of it is open).
+   * receipt yet, or a claim of it is open). `replacesClaimId` (amalit-server#8927): the open claim row this reservation replaces (a rename
+   * claimed again past the commit window); that row does not count as an open claim.
    */
-  reserveRoot: (name: string, opts?: { renameOfPrincipalId?: string }) => Promise<RootReservation | null>;
+  reserveRoot: (name: string, opts?: { renameOfPrincipalId?: string; replacesClaimId?: string }) => Promise<RootReservation | null>;
   confirmRootInTx: (
     tx: Prisma.TransactionClient,
     reservation: RootReservation | null,
@@ -202,7 +220,7 @@ export interface AuthNeeds {
    * Which server holds this principal's receipt, when it is not this one (amalit-server#8926): its id, address and state at the
    * registry. `null` on an island, when this server is the holder, and when the principal has no receipt.
    */
-  rootHolderServer: (db: PrismaClient, principalId: string) => Promise<import('./lib/registry/renameRefusals.js').RootHolder | null>;
+  rootHolderServer: (db: PrismaClient, principalId: string) => Promise<RootHolder | null>;
   registryFeedSilent: (db: PrismaClient | Prisma.TransactionClient) => Promise<boolean>;
   accountLinkedServers: (db: PrismaClient, userId: string) => Promise<string[]>;
   registryRowsWithoutSettings: (db: PrismaClient) => Promise<boolean>;
@@ -236,6 +254,8 @@ export interface AuthNeeds {
   releasePersonHoldsAndSessions: (tx: Prisma.TransactionClient, userId: string) => Promise<void>;
   erasePersonConnections: (tx: Prisma.TransactionClient, userId: string) => Promise<AfterCommit>;
   erasePersonMemberships: (tx: Prisma.TransactionClient, userId: string) => Promise<void>;
+  /** amalit-server#6332: a count only, never a key, a value or a row id. Asked while `userId` still names the person, before the user row is scrubbed. */
+  erasePersonChatbotValues: (tx: Prisma.TransactionClient, userId: string) => Promise<{ removed: number }>;
   deleteOwnerSecrets: (tx: Prisma.TransactionClient, ownerType: 'user' | 'org', ownerId: string) => Promise<void>;
   detachOwnerFromLedger: (tx: Prisma.TransactionClient, owner: OwnerRef) => Promise<void>;
   endPersonGrants: (tx: Prisma.TransactionClient, userId: string) => Promise<void>;
@@ -287,6 +307,7 @@ export const authNeeds = defineNeeds<AuthNeeds>('auth', {
   releasePersonHoldsAndSessions: { required: true },
   erasePersonConnections: { required: true },
   erasePersonMemberships: { required: true },
+  erasePersonChatbotValues: { required: true },
   deleteOwnerSecrets: { required: true },
   detachOwnerFromLedger: { required: true },
   endPersonGrants: { required: true },

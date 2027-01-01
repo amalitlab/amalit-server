@@ -150,7 +150,7 @@ function unknownOwnerType(_ownerType: never): never {
 import { withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
 import { loadLiveApp, appMember, appManager, requireAppMember, appAnchors } from '../../../lib/secrets/access.js';
 
-/** The WRITES rate identity every App secret write admits under, shared with withdrawSecretChangeRequest (#4717 item 5). */
+/** The rate identity every App secret write admits under (WRITES), shared with withdrawSecretChangeRequest (#4717 item 5) and issueSecretReadClient (CREDENTIALS, count-only, #9611): the same derivation as the rate class entrances' (#9673, blind F6). */
 export function appRateIdentity(ctx: Context) {
   return ctx.limiterIdentity ?? transportRateIdentity(ctx as never);
 }
@@ -623,7 +623,8 @@ async function holderAgentIdToAnchor(ctx: Context, secretId: string, appId: stri
  * issuer rule again. A client with an auto-delete mark needs a window or a read budget.
  */
 async function issueSecretReadClient(ctx: Context, input: IssueReadClientInput) {
-  await admitOperationRate(ctx, ctx.db, 'WRITES', appRateIdentity(ctx));
+  // Newly CREDENTIALS (#9611): counted only, never refused for being over the limit, whatever the class's mode on this server.
+  await admitOperationRate(ctx, ctx.db, 'CREDENTIALS', appRateIdentity(ctx), 1, true);
   // The refusals that depend only on the INPUT come first, before the secret is looked up: judged after it, a stranger could tell an
   // existing secret from a missing one by which refusal came back (existence oracle, Rook's partial §10 at f610b2e5).
   // #4434: an AGENT holder is read through the role agent's live workers (cor:sec:060:02). A REVEAL client has no App holder (an App
@@ -705,6 +706,14 @@ async function issueSecretReadClient(ctx: Context, input: IssueReadClientInput) 
   }
 }
 
+/**
+ * The OTHER_READS charge of `secret` and `secrets`, once the caller is known to see the owner. An App's secret is charged as
+ * before. A person's or an organization's is counted the same way but count-only (#9615, log-only): it never refuses.
+ */
+async function chargeSecretRead(ctx: Context, ownerType: SecretOwnerType): Promise<void> {
+  await admitOperationRate(ctx, ctx.db, 'OTHER_READS', appRateIdentity(ctx), 1, ownerType !== 'app');
+}
+
 export const secretQueries = {
   mySecretReadClients: async (_: unknown, args: { limit?: number | null; offset?: number | null }, ctx: Context) => {
     // Callers that can never be a person get the empty answer before they reach the limiter, as before #3998 B.
@@ -731,7 +740,7 @@ export const secretQueries = {
     const secret = await findSecretByRef(ctx, ref);
     if (!secret) return null;
     if (!(await canSeeSecretOwner(ctx, secret.ownerType as SecretOwnerType, secret.ownerId))) return null;
-    if (secret.ownerType === 'app') await admitOperationRate(ctx, ctx.db, 'OTHER_READS', appRateIdentity(ctx));
+    await chargeSecretRead(ctx, secret.ownerType as SecretOwnerType);
     return secret;
   },
 
@@ -768,7 +777,7 @@ export const secretQueries = {
       throw e;
     }
     if (!(await canSeeSecretOwner(ctx, ownerType, ownerId))) return { items: [], total: 0 };
-    if (ownerType === 'app') await admitOperationRate(ctx, ctx.db, 'OTHER_READS', appRateIdentity(ctx));
+    await chargeSecretRead(ctx, ownerType);
 
     const where = { ownerType, ownerId };
     const take = clampListTake(args.limit);

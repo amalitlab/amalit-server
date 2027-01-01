@@ -2,8 +2,13 @@
  * amalit-server#8929 (S9, item 6) — what a suspension does to a sign-in. The real app over HTTP, the registry's fake behind it, and the
  * suspension arriving the way it does in service: through `applyChanges` (the path the push and the pull both end in).
  *
- * A suspended account is refused only a NEW sign-in, and only after the sign-in has been proven (a link entered, a provider's callback);
- * asking for a link answers every address alike; sessions that exist keep working; nothing is deleted; and no sign-in makes a registry call.
+ * A suspended account is refused a NEW sign-in only after the sign-in has been proven (a link entered, a provider's callback); asking for
+ * a link answers every address alike; nothing is deleted; and no sign-in makes a registry call. Since amalit-server#9623 (QAQS = a) a
+ * session that exists is refused too while the suspension lasts, and works again after the lift (pinned in full by
+ * `suspensionStopsCredentials9623.test.ts`).
+ *
+ * amalit-server#9738 (Suspend on this server): the blocks that judge a suspended account run once per mark, `registry` (the
+ * feed's change) and `local` (`users.local_suspended_at`, set directly here; the act has its own tests in suspendUserHere9738).
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
@@ -38,6 +43,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await closeServerIfStarted(server); vi.unstubAllEnvs(); });
 beforeEach(async () => {
+  mark = 'registry';
   ctx = await joinFake();
   sendMock.mockReset();
   sendMock.mockResolvedValue({ data: { id: 'sent' }, error: null });
@@ -50,7 +56,15 @@ beforeEach(async () => {
 });
 afterEach(() => { leaveFake(); });
 
-const suspend = (id = ID) => applyChanges(db, [{ seq: 1, id, change: 'suspended' }]);
+type Mark = 'registry' | 'local';
+const MARKS: Mark[] = ['registry', 'local'];
+let mark: Mark = 'registry';
+const setLocal = async (identityId: string, at: Date | null) => {
+  const { count } = await db.user.updateMany({ where: { identityId }, data: { localSuspendedAt: at } });
+  expect(count).toBe(1);
+};
+const suspend = (id = ID) => (mark === 'local' ? setLocal(id, new Date()) : applyChanges(db, [{ seq: 1, id, change: 'suspended' }]));
+const lift = (id = ID) => (mark === 'local' ? setLocal(id, null) : applyChanges(db, [{ seq: 2, id, change: 'lifted' }]));
 
 async function emailToken(opts: { email: string; bound: boolean }): Promise<string> {
   const token = `evtok-${generateId()}`;
@@ -80,7 +94,8 @@ async function githubSignIn(githubId: number): Promise<Response> {
   return fetch(`${base}/auth/github/callback?code=c&state=${state}`, { redirect: 'manual' });
 }
 
-describe('on a server set to block', () => {
+describe.each(MARKS)('on a server set to block (%s mark)', (m) => {
+  beforeEach(() => { mark = m; });
   it('a flagged id cannot start a new sign-in: by a magic link (portal and Option-C) and by GitHub', async () => {
     await userWithIdentity(ID, 'sue');
     await db.user.update({ where: { identityId: ID }, data: { email: EMAIL, githubId: 8929001 } });
@@ -109,7 +124,7 @@ describe('on a server set to block', () => {
 
     await suspend();
     expect((await verifyLink(await emailToken({ email: EMAIL, bound: true }))).status).toBe(403);
-    await applyChanges(db, [{ seq: 2, id: ID, change: 'lifted' }]);
+    await lift();
     expect((await verifyLink(await emailToken({ email: EMAIL, bound: true }))).status).toBe(302);
   });
 
@@ -123,12 +138,15 @@ describe('on a server set to block', () => {
     expect(res.headers.getSetCookie().some((c) => c.startsWith('amalit_token=') && !c.startsWith('amalit_token=;'))).toBe(false);
   });
 
-  it('an existing session keeps working', async () => {
+  it('an existing session is refused while suspended (amalit-server#9623, QAQS = a), and is not ended: it works again after the lift', async () => {
     const user = await userWithIdentity(ID, 'sue');
     const jwt = await signJwt({ sub: user.id, roles: user.roles, login: { method: 'email' } as never });
     await suspend();
     const me = await fetch(`${base}/auth/me`, { headers: { authorization: `Bearer ${jwt}` } });
-    expect(me.status).toBe(200);
+    expect(me.status).toBe(403);
+    expect(await me.json()).toEqual({ error: 'This account is suspended.', code: 'ACCOUNT_SUSPENDED' });
+    await lift();
+    expect((await fetch(`${base}/auth/me`, { headers: { authorization: `Bearer ${jwt}` } })).status).toBe(200);
   });
 
   it('nothing is deleted when an id is suspended: the user\'s rows are unchanged but for the flag', async () => {
@@ -136,8 +154,8 @@ describe('on a server set to block', () => {
     const before = await db.user.findUniqueOrThrow({ where: { id: user.id } });
     await suspend();
     const after = await db.user.findUniqueOrThrow({ where: { id: user.id } });
-    expect({ ...after, registrySuspendedAt: null, updatedAt: before.updatedAt }).toEqual({ ...before, updatedAt: before.updatedAt });
-    expect(after.registrySuspendedAt).not.toBeNull();
+    expect({ ...after, registrySuspendedAt: null, localSuspendedAt: null, updatedAt: before.updatedAt }).toEqual({ ...before, updatedAt: before.updatedAt });
+    expect(mark === 'local' ? after.localSuspendedAt : after.registrySuspendedAt).not.toBeNull();
     expect(after.deletedAt).toBeNull();
   });
 });
@@ -183,7 +201,8 @@ describe('the registry is down or silent', () => {
   });
 });
 
-describe('asking for a link', () => {
+describe.each(MARKS)('asking for a link (%s mark)', (m) => {
+  beforeEach(() => { mark = m; });
   it('answers a suspended account exactly as any other: status and body (POST /auth/email and POST /oauth/authorize/email)', async () => {
     await userWithIdentity(ID, 'sue');
     await db.user.update({ where: { identityId: ID }, data: { email: EMAIL } });

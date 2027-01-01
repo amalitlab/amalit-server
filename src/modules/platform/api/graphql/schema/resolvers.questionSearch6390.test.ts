@@ -105,7 +105,7 @@ describe('#6390 acceptance 1: a term matches code or title, across every page', 
     const past = await list({ search: 'codec', offset: 3 });
     expect(past.items).toEqual([]);
     expect(past.total).toBe(3);
-    expect(await list({ search: 'no such words' })).toEqual({ items: [], total: 0 });
+    expect(await list({ search: 'no such words' })).toEqual({ items: [], total: 0, assignedToOthers: 0 });
   });
 
   it('a proper part of a code matches: not only the whole code', async () => {
@@ -224,7 +224,7 @@ describe('#6390 acceptance 5: search never widens access, and the cap counts bef
     const hidden = await ask('Ship the codec too?', {}, logB.row.id, admin.id);
     expect(idSet(await list({ search: 'codec' }, admin.id))).toEqual([visible, hidden].sort());
     expect(idSet(await list({ search: 'codec' }))).toEqual([visible]);
-    expect(await Q.questions(null, { logRef: logB.row.id, search: 'codec' }, as(reader.id))).toEqual({ items: [], total: 0 });
+    expect(await Q.questions(null, { logRef: logB.row.id, search: 'codec' }, as(reader.id))).toEqual({ items: [], total: 0, assignedToOthers: 0 });
   });
 
   it('a scope over the cap still refuses QUESTION_LOG_TOO_LARGE_FOR_FILTER when the search would match one question', async () => {

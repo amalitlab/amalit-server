@@ -41,12 +41,11 @@ import {
 import { mintProviderNonce, nonceExpectation, refuseUnboundNonce } from '../auth/providerNonce.js';
 import { failLoginCallback, type LoginFailureReason } from '../auth/login-error.template.js';
 import { AccountSuspended, assertMayStartSignIn } from '../lib/registry/signInGate.js';
-import { googleReauthenticatedSince } from '../auth/google.js';
 import { isSignInProviderConfigured } from '../auth/signInProviders.js';
 import { isServerLocalPath } from '../auth/server-local-path.js';
 import { RegistryUnavailable } from '../lib/registry/registryUnavailable.js';
 import { GithubAccountDeletedError, resolveGithubUser } from '../auth/userProvision.js';
-import { completeCeremonyLeg } from './freshSignInRoutes.js';
+import { GOOGLE_UNLINKED_TEXT, completeCeremonyLeg } from './freshSignInRoutes.js';
 import { completeConnectCallback } from './signInLinkRoutes.js';
 
 /** Answers the friendly failure page (403) and returns true when the account is suspended and this server blocks; false otherwise. */
@@ -264,6 +263,7 @@ export function mountProviderSignInRoutes(app: Express): void {
       const jwt = await signJwt({
         login,
         sub: user.id,
+        ae: user.accessEpoch,
         githubUsername: user.githubUsername ?? undefined,
         roles: user.roles,
         githubId: ghUser.id,
@@ -417,19 +417,20 @@ export function mountProviderSignInRoutes(app: Express): void {
       const identity = await verifyGoogleIdToken(idToken, nonceExpected);
       phase = 'internal_error';
 
-      // #1631 PR1b: a passkey ceremony's sign-in leg. Google was asked to re-authenticate (max_age=0, R154), so an
-      // auth_time older than this leg refuses. Lookup by the Google id only: no email link, no creation.
+      // #1631 PR1b: a passkey ceremony's sign-in leg. #9920 (QATQ = A, cor:aut:040:09): Google cannot be asked to re-authenticate, so
+      // the leg sent the account chooser and the person's pick counts as fresh, as for GitHub and Apple; what stays is this leg's own
+      // state and nonce (checked above), its browser binding (at Confirm), single use and the 10 minutes. Lookup by the Google id
+      // only: no email link, no creation. A Google id no live account holds gets the page that says so (`unlinkedText`), the same
+      // for every such id, so the page tells the chooser nothing about any other account.
       if (pending.ceremonyNonceHash) {
         // amalit-server#9061: the same browser binding may belong to a connection; its callback is never a fresh sign-in.
         if (await completeConnectCallback(req, res, {
           provider: 'google', ceremonyNonceHash: pending.ceremonyNonceHash, subject: identity.sub, label: identity.email,
         })) return;
-        const reauthenticated = googleReauthenticatedSince(identity.authTime, pending.startedAt);
         await completeCeremonyLeg(req, res, {
           provider: 'google', ceremonyNonceHash: pending.ceremonyNonceHash,
-          lookup: async () => reauthenticated
-            ? db.user.findFirst({ where: { googleId: identity.sub, deletedAt: null }, select: { id: true } })
-            : null,
+          lookup: () => db.user.findFirst({ where: { googleId: identity.sub, deletedAt: null }, select: { id: true } }),
+          unlinkedText: GOOGLE_UNLINKED_TEXT,
         });
         return;
       }
@@ -448,6 +449,7 @@ export function mountProviderSignInRoutes(app: Express): void {
       const jwt = await signJwt({
         login,
         sub: user.id,
+        ae: user.accessEpoch,
         roles: user.roles,
         ...(user.email ? { email: user.email } : {}),
       });
@@ -622,6 +624,7 @@ export function mountProviderSignInRoutes(app: Express): void {
       const jwt = await signJwt({
         login,
         sub: user.id,
+        ae: user.accessEpoch,
         roles: user.roles,
         ...(user.email ? { email: user.email } : {}),
       });

@@ -3,7 +3,7 @@
  * The URN is `ama:user:<handle>`; a handle-less user has no URN.
  */
 import { describe, it, expect } from 'vitest';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers } from '../../../../../composition/memoryOnly/resolvers.js';
 
 const userUrn = resolvers.User.urn as (u: { handle?: string | null }) => string | null;
 

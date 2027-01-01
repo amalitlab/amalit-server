@@ -5,7 +5,10 @@
  * next — or null, which terminates the run COMPLETED (D-2026-05-09-007:
  * "no firing edge" is the normal end of a flow, not an error).
  *
- * Routing grammar (D7 + D-MN-4): ONLY edges named `next` or
+ * Routing (#721 slice 3, the dual read): an edge participates when its `type` is `next` (see `routesNext`) OR it follows the
+ * D7 + D-MN-4 grammar below. Slice 4 drops the grammar half.
+ *
+ * Routing grammar (D7 + D-MN-4): edges named `next` or
  * `next.<index>[.<name>]` participate. Everything else — `documents`,
  * `depends-on`, abstract-of — is invisible to routing, so graph authors
  * can annotate flow nodes freely without the walker wandering into a
@@ -26,7 +29,7 @@ import {
   evaluateEdgeCondition,
   type MemoryLayerHandle,
 } from '../../../core/lib/edge-conditions/index.js';
-import { isRoutingEdgeName } from '../../../core/lib/edgeType.js';
+import { isRoutingEdgeName, ROUTING_EDGE_TYPE } from '../../../core/lib/edgeType.js';
 import { buildPrismaMemoryLayer } from '../../../core/lib/edge-conditions/prisma-memory-layer.js';
 import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 
@@ -73,7 +76,20 @@ export function routingNameOf(edge: { name: string | null; loc: string }, source
   return rest.split(':')[0] ?? '';
 }
 
-/** Numeric `<index>` from `next.<index>[...]`; missing/non-numeric sorts last. */
+/**
+ * #721 slice 3, the DUAL READ (one release): an edge routes when its `type` is `next` (what the slice-2 backfill and the write-time
+ * shim set) OR its routing name matches the grammar (an edge the backfill did not reach: a parked edge promoted later, a write
+ * from before the shim). The order below is unchanged (priority, name index, loc), so no edge changes place. Rollback: slice 2's
+ * runner; the data is not touched. Slice 4 drops the name half.
+ */
+function routesNext(e: { type: string; routingName: string }): boolean {
+  return e.type === ROUTING_EDGE_TYPE || isRoutingName(e.routingName);
+}
+
+/**
+ * Numeric `<index>` from `next.<index>[...]`; missing/non-numeric sorts last. The name is read whatever the edge's type: a
+ * `type = next` edge named `foo.2` sorts as index 2 (slice 4 orders by priority, then loc, and drops this).
+ */
 function routingIndexOf(name: string): number {
   const second = name.split('.')[1];
   return second != null && /^\d+$/.test(second) ? Number(second) : Number.POSITIVE_INFINITY;
@@ -104,6 +120,7 @@ export async function selectNextEdge(
     select: {
       id: true,
       name: true,
+      type: true,
       loc: true,
       priority: true,
       condition: true,
@@ -121,7 +138,7 @@ export async function selectNextEdge(
     .map((e) => ({ ...e, routingName: routingNameOf(e, sourceNode.loc) }))
     .filter(
       (e) =>
-        isRoutingName(e.routingName) &&
+        routesNext(e) &&
         e.target != null &&
         !e.target.deletedAt &&
         !e.target.memory.deletedAt,

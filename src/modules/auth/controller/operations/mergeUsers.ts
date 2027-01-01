@@ -18,6 +18,16 @@ import { lockDashboardLayouts } from '../../../../shared/lib/dashboardLayoutLock
 
 // Non-conflicting ownership, attribution, credential, and history links. An optional third element names a
 // lineage column: rows that carry one stay put (see the #1897 note in mergeUsers).
+/**
+ * `MERGE_SOURCE_LINKED` (#8923, #9595): the source account cannot be shown to have never been connected to another server. It is
+ * returned when the account is connected to one or was ever asked to connect to one, and also when this server cannot tell: it holds
+ * no receipt for the account (or one from another server), or its registry settings are gone. The code and the moment it is returned
+ * are the same in every case.
+ */
+export const MERGE_SOURCE_LINKED_MESSAGE =
+  'The source account cannot be merged into another account: it is connected to another server, or was asked to connect to one, '
+  + 'or this server cannot confirm that it never was (no receipt held here for it, or the registry settings are gone).';
+
 export const DIRECT_USER_REFERENCES: ReadonlyArray<readonly [string, string] | readonly [string, string, string]> = [
   ['memories', 'user_id'],
   ['sessions', 'user_id'],
@@ -585,15 +595,15 @@ async function runMergeTxn(
     }
     // #8923 (cor:api:010:02; QAMJ, QAMK): an account that was ever connected to another server is never merged away.
     // Judged under the account locks, before the consent is consumed, so a refusal spends no approval.
-    if (source.identityId && !(await authNeeds.use('registrySourceUnlinked')(tx, sourceUserId, source.identityId))) {
-      throw new GraphQLError('The source account is connected to another server, so it cannot be merged into another account.',
+    if (source.identityId && !(await authNeeds.use('registrySourceUnlinked')(tx, sourceUserId, source.identityId, db))) {
+      throw new GraphQLError(MERGE_SOURCE_LINKED_MESSAGE,
         { extensions: { code: 'MERGE_SOURCE_LINKED' } });
     }
     // amalit-server#8929 (cor:api:010:02, Decided): a suspended account is not merged, on a server whose policy is `block`. Judged on the two rows held
     // FOR UPDATE above, so a suspension that arrives between the approval and now refuses the merge; before the consent is consumed, so a
     // refusal spends no approval (it rolls the whole transaction back in any case).
     if (mergeBlockedBySuspension(source, target)) {
-      throw new GraphQLError('An account the registry suspended cannot be merged.', { extensions: { code: 'MERGE_ACCOUNT_SUSPENDED' } });
+      throw new GraphQLError('A suspended account cannot be merged.', { extensions: { code: 'MERGE_ACCOUNT_SUSPENDED' } });
     }
     await assertSourceActorRowsFresh(tx, db, sourceUserId, targetUserId);
     await assertOwnerLimitSnapshotFresh(tx, db, [{ userId: sourceUserId }]);
@@ -608,14 +618,14 @@ async function runMergeTxn(
     const plan = planUserMerge(source, target);
     const actor = actorUserId === sourceUserId ? targetUserId : (actorUserId ?? null);
 
+    // #8923: the source's registry rows go and nothing of them moves to the target. Before its principal is released.
+    await authNeeds.use('erasePersonRegistryRows')(tx, sourceUserId, source.principalId, source.identityId);
+
     // Release source-held unique values before assigning any of them to the
     // target. The source remains present as a tombstone after the transaction.
     // handle is NOT NULL (spec 047), so instead of nulling it we give the
     // tombstone a fresh random handle — that RELEASES the original value (so the
     // target can adopt it below) while satisfying the constraint.
-    // #8923: the source's registry rows go and nothing of them moves to the target. Before its principal is released.
-    await authNeeds.use('erasePersonRegistryRows')(tx, sourceUserId, source.principalId, source.identityId);
-
     await tx.user.update({
       where: { id: sourceUserId },
       data: {
@@ -627,6 +637,7 @@ async function runMergeTxn(
         email: null,
         identityId: null,
         registrySuspendedAt: null,
+        localSuspendedAt: null,
         emailCodeVerifiedAt: null,
         externalAppId: null,
         externalId: null,

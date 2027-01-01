@@ -88,8 +88,83 @@ export function accountDeletionNoticeContent(): { subject: string; html: string 
   };
 }
 
+/**
+ * amalit-server#8927 (S3b): the person is told that a name could not be registered. `replaced`: the account's handle (or the organization's
+ * URN) is now `newName`, its earlier one could not be registered. `reverted`: a rename was undone, the name is back to `oldName`. Pure, so
+ * its escaping is pinned without a mail provider: both names are tenant input.
+ */
+export interface RootNoticeContent {
+  kind: 'replaced' | 'reverted';
+  /** `handle` for a person's, `organization` for an organization's URN. */
+  of: 'handle' | 'organization';
+  oldName: string;
+  newName: string;
+  /** The organization's display name, for an organization's notice. */
+  organizationName?: string;
+}
+
+export function rootNoticeEmail(n: RootNoticeContent): { subject: string; html: string } {
+  const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const what = n.of === 'handle' ? 'Your handle' : `The URN of ${esc(n.organizationName ?? 'your organization')}`;
+  const body = n.kind === 'replaced'
+    ? `${what} on ${brandNameHtml()} is now <strong>${esc(n.newName)}</strong>. Your earlier ${n.of === 'handle' ? 'handle' : 'URN'} could not be registered.`
+    : `${what} on ${brandNameHtml()} is back to <strong>${esc(n.oldName)}</strong>. Your new ${n.of === 'handle' ? 'handle' : 'URN'} could not be registered.`;
+  return { subject: `Your ${brandName()} ${n.of === 'handle' ? 'handle' : 'organization URN'} changed`, html: `<p>${body}</p>` };
+}
+
+export async function sendRootNotice(to: string, n: RootNoticeContent): Promise<void> {
+  await sendAcked({ from: mailSender(), to, ...rootNoticeEmail(n) });
+}
+
 export async function sendAccountDeletionNotice(to: string): Promise<void> {
   await sendAcked({ from: mailSender(), to, ...accountDeletionNoticeContent() });
+}
+
+/**
+ * amalit-server#9637 (End access): the notice to a person whose access an administrator ended. It never carries the reason
+ * recorded in the audit. Throws when the provider refuses, so the caller can count a try.
+ */
+export function accessEndNoticeContent(): { subject: string; html: string } {
+  const brand = brandNameHtml();
+  return {
+    subject: `Your ${brandName()} sign-ins and keys were ended`,
+    html: `<p>An ${brand} administrator signed you out everywhere and revoked your API keys. Your account and its content are kept.</p>` +
+      `<p>You can sign in again and create new keys. If you did not expect this, contact ${brand} support.</p>`,
+  };
+}
+
+/**
+ * amalit-server#9738: the notices of a suspension on this server and of its lift. Neither carries the reason, as End
+ * access's does not.
+ */
+export function suspensionNoticeContent(act: 'suspend' | 'lift'): { subject: string; html: string } {
+  const brand = brandNameHtml();
+  if (act === 'suspend') {
+    return {
+      subject: `Your ${brandName()} account is suspended`,
+      html: `<p>An ${brand} administrator suspended your account. Until it is lifted you cannot sign in, and your sessions and keys are refused. Your account and its content are kept.</p>` +
+        `<p>If you did not expect this, contact ${brand} support.</p>`,
+    };
+  }
+  return {
+    subject: `Your ${brandName()} account is no longer suspended`,
+    html: `<p>An ${brand} administrator lifted the suspension of your account. You can sign in again, and your sessions and keys work as before.</p>`,
+  };
+}
+
+/** The notice of a record of `act` (End access, a suspension or a lift). */
+/**
+ * The text for a record's act. An act this version does not know, or none, throws: the try fails and is retried, and a
+ * person is never told something other than what happened (#9738, BLIND F4).
+ */
+export function accessNoticeContentFor(act: string | undefined): { subject: string; html: string } {
+  if (act === 'suspend' || act === 'lift') return suspensionNoticeContent(act);
+  if (act === 'end-access') return accessEndNoticeContent();
+  throw new Error(`no notice text for the access act ${JSON.stringify(act)}`);
+}
+
+export async function sendAccessEndNotice(to: string, act?: string): Promise<void> {
+  await sendAcked({ from: mailSender(), to, ...accessNoticeContentFor(act) });
 }
 
 /**

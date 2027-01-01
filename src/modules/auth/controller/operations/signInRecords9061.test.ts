@@ -9,7 +9,7 @@ import { deleteUserAccount } from './deleteUser.js';
 
 const via = async (userId: string) =>
   (await db.providerSignInRecord.findMany({ where: { userId }, orderBy: { provider: 'asc' } })).map((r) => [r.provider, r.addedVia]);
-const google = (sub: string, email: string | null) => ({ sub, email, emailVerified: !!email, name: null, picture: null, authTime: null });
+const google = (sub: string, email: string | null) => ({ sub, email, emailVerified: !!email, name: null, picture: null });
 const apple = (sub: string, email: string | null) => ({ sub, email, emailVerified: !!email, isPrivateEmail: false });
 
 beforeEach(async () => { await cleanDb(db); });

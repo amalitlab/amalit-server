@@ -1,9 +1,11 @@
 /**
- * #3514 — processChatResponse commits the assistant message and counter, then judges the extraction, then (only if
- * that passes) advances the stage. When the authoring gate refuses the extraction the call errors, and nothing used
- * to tell the caller that the message and counter had already committed. The refusal now carries a typed, additive
- * `extensions.partialTurn` report. Chip's five wire cases are the oracle (issue #3514); the gate's own semantics
- * (codes, untouched target, no revision) are pinned unchanged.
+ * #3514 — processChatResponse commits the assistant message and counter, then advances the stage. Chip's five wire
+ * cases (issue #3514) were about the authoring gate refusing the extraction's write into a governed `data` node.
+ *
+ * amalit-server#6332 A2: extraction no longer writes a node (acceptance 1). Its values commit with the assistant message,
+ * in the chatbot's value store, so a governed `data` node is never the target and the gate never refuses a turn: the
+ * cases that were refusals are now successes that leave the node, its stamp and its revisions untouched. The routing
+ * leg's report (#4036) is unchanged and pinned in its own file.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -12,9 +14,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
-import { reportPartialTurn } from '../../../lib/chatPartialTurn.js';
-import { AuthoringAttestationError } from '../../../../core/lib/authoringAttestation.js';
-import { GraphQLError } from 'graphql';
 
 let alice: { id: string };
 let agent: { id: string };
@@ -32,7 +31,7 @@ beforeEach(async () => {
   agent = await resolvers.Mutation.createAgent({}, { orgRef: org.id, name: 'intake-agent', visibility: 'ORGANIZATION' }, { db, roles: ['ADMIN'], userId: admin.id });
   const systemMemoryId = (agent as unknown as { systemMemoryId: string }).systemMemoryId;
   const nodes: Array<{ loc: string; data?: unknown; content?: string }> = [
-    { loc: 'config', data: { agentExtractionSpec: [{ field: 'memory.region' }] } },
+    { loc: 'config', data: { agentExtractionSpec: [{ field: 'channel.region' }] } },
     { loc: 'conversations' },
     { loc: 'conversations:intake', data: { stageOrder: ['scope', 'wrap'], isSetup: false } },
     { loc: 'conversations:intake:scope', data: { promptRef: 'prompts:intake:scope' } },
@@ -80,70 +79,63 @@ async function governed(chatId: string, opts: { runnable?: boolean } = {}) {
 }
 
 const refusal = (p: Promise<unknown>) => p.then(() => null, (e) => e as { extensions?: Record<string, any>; message: string });
-const PARTIAL = (code: string) => ({
-  persisted: ['ASSISTANT_MESSAGE', 'MESSAGE_COUNTER'],
-  refused: [{ component: 'EXTRACTION', code }],
-  notRun: ['STAGE_PROGRESSION'],
-});
+const regionValue = async () => (await db.chatbotValue.findFirst({ where: { key: 'region' }, select: { value: true } }))?.value;
 
-describe('#3514 — the refused extraction reports what the turn did and did not do', () => {
+describe('#3514 / #6332 A2 — a governed data node is never the extraction\'s target', () => {
   async function seeded() {
     const chat = await startChat();
-    await respond(chat.chatId, { message: 'first', data: { region: 'EU' }, onTrack: true });
+    await respond(chat.chatId, { message: 'first', data: { 'channel.region': 'EU' }, onTrack: true });
+    const { memoryId } = await state(chat.chatId);
+    // The node as the old path left it, and as an author may keep it.
+    await db.node.create({ data: { id: generateId(), memoryId, loc: 'data', name: 'data', nodeType: 'info', data: { region: 'EU' } } });
     return chat.chatId;
   }
 
-  it('case 2: a changed extraction with no claim keeps its code and now names the persisted, refused and not-run parts', async () => {
+  const SUCCESS_KEYS = ['chatEnded', 'conversationCompleted', 'conversationHandoff', 'detourReturned', 'displayMessage', 'newStageName', 'offTrackReason', 'onTrack', 'routingSkipped', 'stageTransitioned', 'unsavedValues'];
+
+  it('case 2: a changed value with a required author task: success, the stage advances, the node is untouched', async () => {
     const chatId = await seeded();
     await governed(chatId);
     const before = await state(chatId);
-    const e = await refusal(respond(chatId, { message: 'second', data: { region: 'US' }, next_stage: 'wrap', onTrack: true }));
-    expect(e).not.toBeNull();
-    expect(e?.extensions).toMatchObject({ code: 'AUTHORING_ATTESTATION_MISSING', role: 'guide', partialTurn: PARTIAL('AUTHORING_ATTESTATION_MISSING') });
+    const ok = await respond(chatId, { message: 'second', data: { 'channel.region': 'US' }, next_stage: 'wrap', onTrack: true });
+    expect(Object.keys(ok).sort()).toEqual(SUCCESS_KEYS);
+    expect(ok).toMatchObject({ stageTransitioned: true, newStageName: 'wrap', unsavedValues: [] });
     const after = await state(chatId);
-    expect(after.assistants).toBe(before.assistants + 1);
-    expect(after.count).toBe(Number(before.count) + 1);
-    expect(after.stage).toBe(before.stage);
+    expect([after.assistants, after.count]).toEqual([before.assistants + 1, Number(before.count) + 1]);
     expect(after.data).toEqual(before.data);
     expect(after.revisions).toBe(before.revisions);
+    expect(await regionValue()).toBe('US');
   });
 
-  it('case 3: a required task that is not runnable is AUTHOR_TASK_BROKEN with the same report; gate semantics unchanged', async () => {
+  it('case 3: a required task that is not runnable no longer matters to a turn', async () => {
     const chatId = await seeded();
     await governed(chatId, { runnable: false });
     const before = await state(chatId);
-    const e = await refusal(respond(chatId, { message: 'second', data: { region: 'US' }, next_stage: 'wrap', onTrack: true }));
-    expect(e).not.toBeNull();
-    expect(e?.extensions).toMatchObject({ code: 'AUTHOR_TASK_BROKEN', partialTurn: PARTIAL('AUTHOR_TASK_BROKEN') });
-    const after = await state(chatId);
-    expect([after.assistants, after.count, after.stage]).toEqual([before.assistants + 1, Number(before.count) + 1, before.stage]);
-    expect(after.data).toEqual(before.data);
-    expect(after.revisions).toBe(before.revisions);
-  });
-
-  const SUCCESS_KEYS = ['chatEnded', 'conversationCompleted', 'conversationHandoff', 'detourReturned', 'displayMessage', 'newStageName', 'offTrackReason', 'onTrack', 'routingSkipped', 'stageTransitioned'];
-
-  it('case 1: no role requirement, the extraction changes data: success, additive routing fields, no report', async () => {
-    const chatId = await seeded();
-    const ok = await respond(chatId, { message: 'x', data: { region: 'US' }, next_stage: 'wrap', onTrack: true });
-    expect(Object.keys(ok).sort()).toEqual(SUCCESS_KEYS);
-    expect(ok).toMatchObject({ stageTransitioned: true, newStageName: 'wrap' });
-    expect((await state(chatId)).data).toMatchObject({ region: 'US' });
-  });
-
-  it('case 4: a governed target but the extraction equals what is stored: success, nothing written', async () => {
-    const chatId = await seeded();
-    await governed(chatId);
-    const before = await state(chatId);
-    const ok = await respond(chatId, { message: 'x', data: { region: 'EU' }, next_stage: 'wrap', onTrack: true });
-    expect(Object.keys(ok).sort()).toEqual(SUCCESS_KEYS);
+    const ok = await respond(chatId, { message: 'second', data: { 'channel.region': 'US' }, next_stage: 'wrap', onTrack: true });
     expect(ok).toMatchObject({ stageTransitioned: true });
     const after = await state(chatId);
     expect(after.data).toEqual(before.data);
     expect(after.revisions).toBe(before.revisions);
   });
 
-  it('case 5: a governed target and a message-only turn: success, stage advances', async () => {
+  it('case 1: no role requirement: success, additive routing fields, no report, the node untouched', async () => {
+    const chatId = await seeded();
+    const ok = await respond(chatId, { message: 'x', data: { 'channel.region': 'US' }, next_stage: 'wrap', onTrack: true });
+    expect(Object.keys(ok).sort()).toEqual(SUCCESS_KEYS);
+    expect(ok).toMatchObject({ stageTransitioned: true, newStageName: 'wrap' });
+    expect((await state(chatId)).data).toEqual({ region: 'EU' });
+  });
+
+  it('case 4: a governed node and the value already stored: success', async () => {
+    const chatId = await seeded();
+    await governed(chatId);
+    const before = await state(chatId);
+    const ok = await respond(chatId, { message: 'x', data: { 'channel.region': 'EU' }, next_stage: 'wrap', onTrack: true });
+    expect(ok).toMatchObject({ stageTransitioned: true });
+    expect((await state(chatId)).revisions).toBe(before.revisions);
+  });
+
+  it('case 5: a governed node and a message-only turn: success, stage advances', async () => {
     const chatId = await seeded();
     await governed(chatId);
     const ok = await respond(chatId, { message: 'x', next_stage: 'wrap', onTrack: true });
@@ -151,62 +143,18 @@ describe('#3514 — the refused extraction reports what the turn did and did not
     expect(ok).toMatchObject({ stageTransitioned: true });
   });
 
-  it('the report adds no disclosure: only the fixed component names and the existing refusal code, no ids, task or revision', async () => {
-    const chatId = await seeded();
-    await governed(chatId);
-    const e = await refusal(respond(chatId, { message: 'second', data: { region: 'US' }, onTrack: true }));
-    const partial = e?.extensions?.partialTurn;
-    expect(Object.keys(partial).sort()).toEqual(['notRun', 'persisted', 'refused']);
-    const task = await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'author-task', memoryId: (await state(chatId)).memoryId } } });
-    expect(JSON.stringify(partial)).not.toContain(task.id);
-    expect(Object.keys(partial.refused[0]).sort()).toEqual(['code', 'component']);
-    // #1329 rides beside the report, not in it: this caller reads the task, so the refusal says which one.
-    expect(Object.keys(e!.extensions!).sort()).toEqual(['code', 'load', 'partialTurn', 'role', 'task', 'taskAccess', 'taskId', 'taskRevision']);
-    expect(e?.extensions).toMatchObject({ taskAccess: 'READABLE', taskId: task.id });
-  });
-
-  it('#1329: a task the caller cannot read stays concealed on a refusal that carries the report', async () => {
-    const chatId = await seeded();
-    await governed(chatId);
-    const { memoryId } = await state(chatId);
-    const other = await db.organization.create({ data: { id: generateId(), name: 'other-3514', urn: 'other-3514' } });
-    const foreign = await db.memory.create({ data: { id: generateId(), organizationId: other.id, urn: 'other-3514:hidden', name: 'hidden', class: 'knowledge' } });
-    const hidden = await db.node.create({ data: { id: generateId(), memoryId: foreign.id, loc: 'task', name: 'Hidden', isRunnable: true } });
-    await db.nodeRoleRule.updateMany({ where: { config: { memoryId } }, data: { authorTaskId: hidden.id } });
-    const e = await refusal(respond(chatId, { message: 'second', data: { region: 'US' }, onTrack: true }));
-    expect(e?.extensions).toEqual({
-      code: 'AUTHOR_TASK_BROKEN', role: 'guide', taskAccess: 'UNAVAILABLE', task: null, taskId: null, taskRevision: null, load: null,
-      partialTurn: PARTIAL('AUTHOR_TASK_BROKEN'),
-    });
-    expect(JSON.stringify(e)).not.toContain(hidden.id);
-  });
-
-  it('an error that is not an extraction refusal carries no report', async () => {
-    const e = await refusal(respond(`no-such-chat-${generateId()}`, { message: 'x', data: { region: 'US' } }));
+  it('an error before the turn carries no report', async () => {
+    const e = await refusal(respond(`no-such-chat-${generateId()}`, { message: 'x', data: { 'channel.region': 'US' } }));
     expect(e).not.toBeNull();
     expect(e?.extensions?.partialTurn).toBeUndefined();
   });
 
-  it('reportPartialTurn labels only the authoring gate\'s typed refusal; any other error passes through as the same object', () => {
-    const labelled = (() => { try { reportPartialTurn(new AuthoringAttestationError('AUTHORING_ATTESTATION_MISSING', 'guide')); } catch (e) { return e as GraphQLError; } })();
-    const gate = new AuthoringAttestationError('AUTHORING_ATTESTATION_MISSING', 'guide');
-    expect(labelled?.extensions).toEqual({ ...gate.extensions, partialTurn: PARTIAL('AUTHORING_ATTESTATION_MISSING') });
-    expect(labelled?.extensions).toMatchObject({ code: 'AUTHORING_ATTESTATION_MISSING', role: 'guide' });
-    // The rewrap keeps the message and the original error (stack, class) for logging and Sentry consumers.
-    expect(labelled?.message).toBe(new AuthoringAttestationError('AUTHORING_ATTESTATION_MISSING', 'guide').message);
-    expect(labelled?.originalError).toBeInstanceOf(AuthoringAttestationError);
-    for (const other of [new Error('lock timeout'), new GraphQLError('other', { extensions: { code: 'BAD_USER_INPUT' } })]) {
-      let caught: unknown;
-      try { reportPartialTurn(other); } catch (e) { caught = e; }
-      expect(caught).toBe(other);
-      expect((caught as GraphQLError).extensions?.partialTurn).toBeUndefined();
-    }
-  });
-
-  it('the SDL says the report exists and that repeating the call may append another assistant message', () => {
+  it('the SDL says the values commit with the message, and that repeating the call may append another assistant message', () => {
     const doc = typeDefs.slice(typeDefs.indexOf('Process the LLM'), typeDefs.indexOf('processChatResponse(chatId'));
     expect(doc).toContain('partialTurn');
+    expect(doc).toContain('unsavedValues');
     expect(doc).toMatch(/may append another assistant message/);
     expect(doc).toMatch(/not atomic/i);
+    expect(doc).not.toContain('AUTHORING_ATTESTATION_MISSING');
   });
 });

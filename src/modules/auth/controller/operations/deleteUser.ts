@@ -159,8 +159,8 @@ async function assertUserGrantSnapshotFresh(
  *    tokens; their ConnectionGrants cascade), grantor-side ConnectionGrants,
  *    PrincipalGrants, MemoryShares (granted and received), MemoryMembers,
  *    AppMembers, AgentSubscriptions, DashboardWidgets, DashboardWidgetPresets,
- *    user-owned MemoryConfigTemplates (with their rules), PendingSetup, and
- *    user-scoped Secrets are deleted.
+ *    user-owned MemoryConfigTemplates (with their rules), PendingSetup, the
+ *    chatbot values about the person (#6332), and user-scoped Secrets are deleted.
  * 4. **Scrubs + soft-deletes the User row:** identity/PII fields nulled, the
  *    handle replaced with a fresh non-identifying `deleted-<12 hex>` value (so
  *    the old handle frees up under the case-insensitive unique index), the
@@ -352,6 +352,11 @@ async function runDeletionTxn(
       // Shares and memberships of memories that survive, App memberships, subscriptions, the dashboard, config
       // templates and pending setups (`platform` and `core`), then the person's own secrets.
       await authNeeds.use('erasePersonMemberships')(tx, targetUserId);
+      // amalit-server#6332 (slot ruling, issue comment 8195079814): every chatbot value about the person, in every App
+      // (`platform`). Here, beside the person's other links to Apps that survive, and before the user row is scrubbed
+      // (step 4), while `userId` still names the person. The values in the person's own Apps and memories went with
+      // them in step 2. A hard delete, so a rerun of the transaction deletes nothing twice; the count is not logged.
+      await authNeeds.use('erasePersonChatbotValues')(tx, targetUserId);
       await authNeeds.use('deleteOwnerSecrets')(tx, 'user', targetUserId);
       limitChanges.push(...(await deleteOwnerLimits(tx, { userId: targetUserId }, 'owner-deleted')));
 
@@ -404,6 +409,7 @@ async function runDeletionTxn(
           policy: Prisma.DbNull,
           identityId: null,
           registrySuspendedAt: null,
+          localSuspendedAt: null,
           emailCodeVerifiedAt: null,
           // releasePrincipal tombstones the pool row but leaves detaching to
           // the caller — clear the FK so the scrubbed user no longer points
@@ -445,6 +451,14 @@ async function runDeletionTxn(
       await tx.passkeyRegistrationNotice.updateMany({
         where: { userId: targetUserId, sentAt: null, failedAt: null },
         data: { failedAt: now, cancelTokenEnc: null, leaseUntil: null, claimToken: null },
+      });
+      // amalit-server#9839 (cor:aut:020:05): an access-ended notice that still waits is not sent once the person is erased, and the
+      // address in it goes: the notices whose audit names the person are settled FAILED with the encrypted address, the lease and the
+      // claim cleared. The audit row stays (it outlives the account). A merge does not run this transaction and leaves a waiting notice alone.
+      // A send already in flight is the one exception: it cannot be recalled, so it is delivered and its own acknowledgement ends the row SENT (no address is left).
+      await tx.userAccessEndNotice.updateMany({
+        where: { status: 'PENDING', audit: { targetUserId } },
+        data: { status: 'FAILED', recipientCiphertext: null, leaseUntil: null, claimToken: null },
       });
 
       return { afterConnections, afterOrganizations, limitChanges, afterOwnedData };

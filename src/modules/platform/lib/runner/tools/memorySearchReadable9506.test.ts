@@ -14,7 +14,7 @@ import { mintAppRun } from '../../../jobs/appRuns.js';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { amalitFindNodes } from './memorySearchTools.js';
-import { amalitReadNode } from './nodeTools.js';
+import { amalitReadNode, amalitUpdateNode } from './nodeTools.js';
 import { amalitStoreFile } from './storeTools.js';
 import { runReadsNode } from '../runAuthoring.js';
 import { getAccessibleMemoryIds } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -125,18 +125,35 @@ describe('#9506 search and open agree for a canonical holding, whichever door as
     for (const m of [otherApp, theirs]) for (const named of [false, true]) expect(await doors(await runFor(true), m, named), `${m.urn} named=${named}`).toEqual({ found: false, opened: false, gate: false });
   });
 
-  it.each(['reader', 'writer'] as const)('a %s share of another member\'s memory to the run\'s person: neither found nor opened by the run', async (role) => {
+  it.each(['reader', 'writer'] as const)('a %s share of another member\'s memory to the run\'s person: neither found, opened nor written by the run', async (role) => {
     const grantor = (await db.user.create({ data: { id: generateId(), githubId: 95063, githubUsername: 'search9506-c', handle: 'search9506-c', roles: ['READER'] } })).id;
     await db.orgMember.create({ data: { organizationId: orgId, userId: grantor, role: 'READER' } });
     const bare = await memory('shared-bare', { class: 'personal', visibility: null, userId: grantor });
     const held = await memory('shared-holding', { class: 'personal', visibility: null, userId: grantor, appId, appMemberHolding: true, userMemoryOfAgentId: agentId });
     await db.agentSubscription.create({ data: { userId: grantor, agentId, activatedAt: new Date() } });
+    // The object store is a spy (a mock of its module would raise the boundary count): a refused write never reaches it.
+    const put = vi.spyOn(objectStore, 'putObject').mockResolvedValue(undefined as never);
     for (const m of [bare, held]) {
       await db.memoryShare.create({ data: { memoryId: m.id, granteeId: userId, grantorId: grantor, role } });
       // The control: the share is live, so the person signed in reads the memory through it; only the run is refused (its
       // caller acts as no person: no sign-in credential, no API key).
-      expect(await canReadMemory(db, { workerCredential: null, userId, signInCredential: true }, m.id), m.urn).toBe(true);
+      const signedIn = { workerCredential: null, userId, signInCredential: true } as const;
+      expect(await canReadMemory(db, signedIn, m.id), m.urn).toBe(true);
+      // The share arm's own refusal of a run (`refusedShareArm`), observed on the readable set GraphQL starts from: the run's second
+      // filter in search, and `actsAsThemselves`' credential half, would each hide the share if only `isRunPrincipal` were dropped from
+      // it. The signed-in person's set holds the memory (a control that the exclusion below is not an empty set).
+      expect(await getAccessibleMemoryIds({ ...signedIn, db }), `${m.urn}: the signed-in grantee's set`).toContain(m.id);
+      const c = await runFor(true);
+      expect(await getAccessibleMemoryIds(c.principal), `${m.urn}: the run's set`).not.toContain(m.id);
       for (const named of [false, true]) expect(await doors(await runFor(true), m, named), `${m.urn} named=${named}`).toEqual({ found: false, opened: false, gate: false });
+      // The write doors, for either role: the run's update and store of the shared memory are refused, and nothing is written.
+      const loc = m.urn.split(':')[1];
+      await expect(amalitUpdateNode.execute(c, { urn: emitNodeUrnV2(m.urn, loc), content: 'rewritten by the run' }), `${m.urn} update`).rejects.toThrow(/Flow memory not readable/);
+      await expect(amalitStoreFile.execute(c, { urn: emitNodeUrnV2(m.urn, 'by-the-run'), filename: 'f.txt', content: 'x' }), `${m.urn} store`).rejects.toThrow(/Memory not writable/);
+      expect(await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc, memoryId: m.id } }, select: { content: true } }), `${m.urn} body`).toEqual({ content: 'cellar body' });
+      expect(await db.node.count({ where: { memoryId: m.id, loc: 'by-the-run' } }), `${m.urn} stored node`).toBe(0);
+      expect(await db.asset.count({ where: { memoryId: m.id } }), `${m.urn} assets`).toBe(0);
+      expect(put, `${m.urn} object store`).not.toHaveBeenCalled();
     }
   });
 
@@ -145,21 +162,15 @@ describe('#9506 search and open agree for a canonical holding, whichever door as
     const foreign = await memory('foreign-subscribed', { organizationId: otherOrg, urn: 'search9506-b.example:foreign-subscribed' });
     const own = await memory('own-control', {});
     const nodeOf = (m: { urn: string }) => emitNodeUrnV2(m.urn, m.urn.split(':')[1]);
-    try {
-      await db.memorySubscription.create({ data: { memoryId: foreign.id, organizationId: orgId, activated: true, role: 'READER' } });
-      const c = await runFor(true);
-      // Not vacuous: the subscription really puts the foreign memory in the set search starts from; only the fence keeps it out.
-      expect(await getAccessibleMemoryIds(c.principal)).toContain(foreign.id);
-      const hits = (await amalitFindNodes.execute(c, { query: queryText, limit: 20 }) as { hits: Hit[] }).hits.map(h => h.urn);
-      expect(hits).not.toContain(nodeOf(foreign));
-      // the control: the same search does find its own tenant
-      expect(hits).toContain(nodeOf(own));
-    } finally {
-      await db.memorySubscription.deleteMany({ where: { memoryId: foreign.id } });
-      await db.node.deleteMany({ where: { memoryId: { in: [foreign.id, own.id] } } });
-      await db.memory.deleteMany({ where: { id: { in: [foreign.id, own.id] } } });
-      await db.organization.delete({ where: { id: otherOrg } });
-    }
+    // No manual cleanup: `beforeEach` runs `cleanDb`, which removes these rows (and the second organization) before the next row.
+    await db.memorySubscription.create({ data: { memoryId: foreign.id, organizationId: orgId, activated: true, role: 'READER' } });
+    const c = await runFor(true);
+    // Not vacuous: the subscription really puts the foreign memory in the set search starts from; only the fence keeps it out.
+    expect(await getAccessibleMemoryIds(c.principal)).toContain(foreign.id);
+    const hits = (await amalitFindNodes.execute(c, { query: queryText, limit: 20 }) as { hits: Hit[] }).hits.map(h => h.urn);
+    expect(hits).not.toContain(nodeOf(foreign));
+    // the control: the same search does find its own tenant
+    expect(hits).toContain(nodeOf(own));
   });
 
   it('a named PUBLIC knowledge memory stays searchable for a run for nobody, and opens', async () => {

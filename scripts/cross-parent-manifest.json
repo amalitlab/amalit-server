@@ -1,6 +1,13 @@
 {
   "nonEntityTypes": {
+    "AccessEndCounts": "value",
+    "OrganizationAppKeyToCheck": "value",
+    "UserAccessEndResult": "envelope",
+    "UserSuspensionResult": "envelope",
+    "UserAccessEndRecord": "value",
     "MergeFieldOutcome": "value",
+    "LinkServer": "value",
+    "LinkServersPage": "envelope",
     "RenameServer": "value",
     "MergeEntitlementOutcome": "value",
     "MergePreviewBlocker": "value",
@@ -22,6 +29,7 @@
     "FindNodesResult": "envelope",
     "SearchScopeInfo": "value",
     "ChatTurnRetrieval": "value",
+    "UnsavedChatValue": "value",
     "GraphNodesPage": "envelope",
     "GraphEdgesPage": "envelope",
     "MemoriesPage": "envelope",
@@ -1447,6 +1455,11 @@
       "target": "CommentActorRef"
     },
     "QuestionIdentityMerge.to": {
+      "class": "open",
+      "evidence": "private follow-up (hadron-internal#30); details withheld",
+      "target": "CommentActorRef"
+    },
+    "AppQuestionDeciders.deciders": {
       "class": "open",
       "evidence": "private follow-up (hadron-internal#30); details withheld",
       "target": "CommentActorRef"

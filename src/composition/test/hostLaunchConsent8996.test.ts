@@ -23,6 +23,7 @@ import { signJwt } from '../../modules/auth/auth/jwt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { joinHostForKey } from '../../modules/team/test/agentTeamHost.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { endUserAccess } from '../../modules/platform/controller/operations/endUserAccess.js';
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
 
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -142,7 +143,8 @@ const opStatus = async (opId: string) => (await db.hostOperation.findUniqueOrThr
 describe('the invariants files', () => {
   it('ship verbatim in the migration, and post-push includes the new one', () => {
     const read = (path: string) => readFileSync(new URL(`../../../prisma/${path}`, import.meta.url), 'utf8');
-    const migration = read('migrations/20261227120000_host_launch_consent/migration.sql');
+    // #9637 widened the reasons (`access-ended`): the file now ships verbatim in that migration.
+    const migration = read('migrations/20261231090000_user_access_end/migration.sql');
     expect(migration).toContain(read('host-launch-consent-invariants.sql'));
     // #8997: the credential's invariants file ships whole in its newest migration since S6 (workerSessionCredential1880.test.ts).
     expect(read('migrations/20261228130000_worker_session_credential_reissue/migration.sql')).toContain(read('worker-session-credential-invariants.sql'));
@@ -263,6 +265,58 @@ describe('redemption with no personal token on the host', () => {
     expect(codeOf(r)).toBe('LAUNCH_REFUSED');
     expect(await opStatus(opId)).toBe('failed');
     await expectGrantRevoked(opId, grant);
+  });
+});
+
+describe('amalit-server#9637: End access ends the holder\'s host launch permissions', () => {
+  async function endHolderAccess() {
+    const admin = (await db.user.create({ data: { handle: `adm-${generateId().slice(-8).toLowerCase()}`, roles: ['ADMIN'] } })).id;
+    return endUserAccess(db, { actorUserId: admin, targetUserId: holder, reason: 'lost laptop', deliverNotices: async () => {} });
+  }
+  async function otherHolder() {
+    const bea = (await db.user.create({ data: { handle: `bea-${generateId().slice(-8).toLowerCase()}`, roles: ['READER'] } })).id;
+    await db.appMember.create({ data: { appId: app.id, userId: bea, role: 'member' } });
+    const key = (await mintUserApiKey(db, { userId: bea, label: 'bea', createdBy: bea, issuedVia: 'portal' })).rawKey;
+    return { bea, key };
+  }
+
+  it('every live permission ends (access-ended), counted; another person\'s for the same host stays; the worker session stays open', async () => {
+    const consentId = (await give(holderKey)).json.data.giveHostLaunchConsent.id as string;
+    const { grant } = await collectedStart();
+    const started = (await redeem(grant)).json.data.redeemLaunchGrant;
+    const other = await otherHolder();
+    const beaConsent = (await give(other.key)).json.data.giveHostLaunchConsent.id as string;
+
+    const result = await endHolderAccess();
+    expect(result.ended.hostLaunchPermissions).toBe(1);
+    expect(result.ended.workerCredentials).toBe(1);
+    expect(await db.hostLaunchConsent.findUniqueOrThrow({ where: { id: consentId } })).toMatchObject({ withdrawnReason: 'access-ended' });
+    expect((await db.hostLaunchConsent.findUniqueOrThrow({ where: { id: beaConsent } })).withdrawnAt).toBeNull();
+    expect((await db.session.findUniqueOrThrow({ where: { id: started.id } })).endedAt).toBeNull();
+    expect(await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId: started.id } })).toMatchObject({ revokedReason: 'lineage-withdrawn' });
+    expect((await gql(started.credential, STATUS)).json.data.authenticationStatus).toBe('REFUSED');
+  });
+
+  it('a launch grant issued before cannot be redeemed after; after a new sign-in and a new permission, a new one can', async () => {
+    await give(holderKey);
+    const before = await collectedStart();
+    await endHolderAccess();
+    expect((await redeem(before.grant)).json.errors[0].extensions.reason).toBe('NO_HOST_PERMISSION');
+    expect(await opStatus(before.opId)).toBe('failed');
+    // The old key is revoked: it gives no new permission.
+    expect((await give(holderKey)).json.data?.giveHostLaunchConsent ?? null).toBeNull();
+    // A new key stands for the new sign-in: a new permission, and a new start is redeemed.
+    const fresh = (await mintUserApiKey(db, { userId: holder, label: 'new', createdBy: holder, issuedVia: 'portal' })).rawKey;
+    expect((await give(fresh)).json.data.giveHostLaunchConsent.withdrawnAt).toBeNull();
+    const after = await collectedStart(ada);
+    expect((await redeem(after.grant)).json.data.redeemLaunchGrant.workerId).toBe(ada);
+  });
+
+  it('the database takes access-ended as a reason, and still refuses a reason outside the set', async () => {
+    const consentId = (await give(holderKey)).json.data.giveHostLaunchConsent.id as string;
+    await expect(db.$executeRaw`UPDATE host_launch_consents SET withdrawn_at = now(), withdrawn_reason = 'whatever' WHERE id = ${consentId}`)
+      .rejects.toThrow(/chk_host_launch_consent_shape/);
+    await db.$executeRaw`UPDATE host_launch_consents SET withdrawn_at = now(), withdrawn_reason = 'access-ended' WHERE id = ${consentId}`;
   });
 });
 

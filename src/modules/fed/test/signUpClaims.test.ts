@@ -27,6 +27,8 @@ beforeAll(async () => {
   await db.$executeRawUnsafe('ALTER TABLE users ALTER COLUMN handle DROP DEFAULT');
 });
 afterAll(async () => {
+  // #9733: the last test's registry rows would stay in this worker's database for the next file (a server started there refuses to boot).
+  await cleanDb(db);
   if (handleDefault) await db.$executeRawUnsafe(`ALTER TABLE users ALTER COLUMN handle SET DEFAULT ${handleDefault}`);
 });
 
@@ -49,7 +51,7 @@ afterEach(() => {
 });
 
 const nameCalls = () => fake.calls().filter((c) => c.path.startsWith('/v1/names/')).map((c) => c.path.replace('/v1/names/', ''));
-const google = (sub: string) => ({ sub, email: `${sub}@example.test`, emailVerified: true, name: 'Gina Google', picture: null, authTime: null });
+const google = (sub: string) => ({ sub, email: `${sub}@example.test`, emailVerified: true, name: 'Gina Google', picture: null });
 const apple = (sub: string) => ({ sub, email: `${sub}@example.test`, emailVerified: true, isPrivateEmail: false, authTime: null }) as never;
 const gh = (id: number, login: string) => ({ id, login, name: 'Gus', avatar_url: 'https://example.test/a.png' });
 

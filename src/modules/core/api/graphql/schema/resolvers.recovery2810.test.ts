@@ -23,7 +23,7 @@ import { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 import { getAccessibleMemoryIds } from './resolvers.helpers.js';
 
 /** #5280: an edge ref that is not id-shaped is read as a URN, so seeded edges carry 32-hex ids, as generateId's do. */

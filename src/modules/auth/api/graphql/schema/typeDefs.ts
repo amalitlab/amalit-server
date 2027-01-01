@@ -126,14 +126,24 @@ export const authTypeDefs = `#graphql
 
   """
   The server that holds a name's registry receipt when it is not this one (amalit-server#8926): the only server that may rename the
-  name. \`state\` is the server's state in the directory this server last stored; \`unknown\` when it does not list it, and
-  \`revoked\` means the name cannot be renamed until it has been re-homed.
+  name. \`state\` is the server's state in the directory this server last stored; \`UNKNOWN\` when it does not list it, and
+  \`REVOKED\` means the name cannot be renamed until it has been re-homed. The refusal \`RENAME_ON_HOME_SERVER\` carries the same server
+  as \`extensions.homeServer\`, \`homeServerUrl\` and \`homeServerState\`; that \`homeServerState\` is lowercase on purpose (\`joined\`,
+  \`suspended\`, \`revoked\`, \`unknown\`), a deployed wire value that is not remapped to this enum's words.
   """
   type RenameServer {
     id: String!
     "The server's address in the stored directory; null when the directory does not list it."
     url: String
-    state: String!
+    state: RenameServerState!
+  }
+
+  "A server's state in the registry directory (amalit-server#9563). \`UNKNOWN\`: the stored directory does not list it."
+  enum RenameServerState {
+    JOINED
+    SUSPENDED
+    REVOKED
+    UNKNOWN
   }
 
   type User {
@@ -641,7 +651,7 @@ export const authTypeDefs = `#graphql
   }
 
   "Server-owned request cost class (#1793); not a client branching contract."
-  enum RateLimitFieldClass { CREDENTIALS OUTBOUND WRITES FAN_OUT_READS OTHER_READS }
+  enum RateLimitFieldClass { CREDENTIALS SESSION_CREDENTIALS OUTBOUND WRITES FAN_OUT_READS OTHER_READS }
 
   "Per-class deployment rollout. LOG_ONLY counts without limiter refusal."
   enum RateLimitEnforcementMode { LOG_ONLY ENFORCING }
@@ -907,8 +917,12 @@ export const authTypeDefs = `#graphql
     alarm, whose sealed chain cannot follow a merge yet. Acknowledge
     the alarms, then merge. A source account with an unrevoked passkey refuses
     MERGE_SOURCE_HAS_PASSKEYS; revoke those passkeys before merging. A source
-    account with a registry identity that is connected to another server, or
-    was ever asked to connect to one, refuses MERGE_SOURCE_LINKED.
+    account with a registry identity refuses MERGE_SOURCE_LINKED when it is
+    connected to another server or was ever asked to connect to one, and also
+    when this server cannot confirm that it never was: the server holds no
+    receipt for the account, or holds one from another server, or its registry
+    settings are gone. The code and the moment it is returned are the same in
+    every case.
 
     The chatbot's saved values about the merged account move to the
     survivor (hrn:node:hadronmemory.com:specs:cor:cht:010:02, #9545). The
@@ -936,7 +950,7 @@ export const authTypeDefs = `#graphql
     GDPR erasure posture). A caller with no user (an App key) is refused
     UNAUTHENTICATED.
 
-    Who may call it (hadron-internal#29, hrn:node:hadronmemory.com:specs:cor:aut:020:03): on the self path and the
+    Who may call it (hrn:node:hadronmemory.com:specs:cor:aut:020:03): on the self path and the
     admin-names-another path alike, only a person on a fresh portal sign-in: the portal's sign-in JWT on /graphql, whose
     sign-in (an identity provider or an email link) is no more than ten minutes old by the server clock
     (hrn:node:hadronmemory.com:specs:cor:aut:040:09's window). Every other caller is refused FRESH_SIGN_IN_REQUIRED and
@@ -973,13 +987,23 @@ export const authTypeDefs = `#graphql
     value) and soft-deleted; a deleted account can no longer authenticate.
 
     Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
-    are both on, the deletion is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
+    are both on, a person who has a passkey is refused PASSKEY_CONFIRMATION_REQUIRED
     with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
-    they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
-    refused PASSKEY_REGISTRATION_REQUIRED and nothing is staged. A worker session, an App key, a run or an impersonated
-    session never reaches this confirmation here: FRESH_SIGN_IN_REQUIRED refuses it first (an impersonated session is
-    refused IMPERSONATION_READ_ONLY before this door runs, as every mutation of one is). More than five open requests of one person
-    are refused ACT_CONFIRMATION_LIMIT.
+    they complete that page with their own passkey, and nothing else changes. A person whose only passkeys are still in a
+    first passkey's cooling-off window is refused PASSKEY_COOLING_OFF (extensions.windowEndsAt) and nothing is staged.
+    A person with no live passkey (none registered, or every one revoked) who deletes their OWN account is deleted in the
+    call, on the fresh sign-in alone, with nothing staged (amalit-server#9719, hrn:node:hadronmemory.com:specs:cor:aut:020:03);
+    if a passkey is registered before the deletion takes effect, they are asked for it as above. If, before they can be
+    asked for it, that passkey is revoked again or the passkey switches are turned off, the call is refused
+    PASSKEY_STATE_CHANGED, with nothing deleted or staged; it is retryable: send the same call again, and it is judged
+    afresh (with the switches off, it deletes) (amalit-server#9748). An administrator with no live passkey who names another
+    account is refused PASSKEY_REGISTRATION_REQUIRED and nothing is staged. If the passkey switches are turned off while a
+    call that names another account is being judged, that call is refused PASSKEY_STATE_CHANGED too, with nothing deleted,
+    staged or audited; it is retryable: sent again, it is judged afresh (with the switches off, it deletes)
+    (amalit-server#9833). A worker session, an App key, a run or an
+    impersonated session never reaches this confirmation here: FRESH_SIGN_IN_REQUIRED refuses it first (an impersonated
+    session is refused IMPERSONATION_READ_ONLY before this door runs, as every mutation of one is). More than five open
+    requests of one person are refused ACT_CONFIRMATION_LIMIT.
     The sole-owner block is judged again when the page completes.
     """
     deleteUser(userRef: ID, reason: String): Boolean!

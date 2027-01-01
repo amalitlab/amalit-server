@@ -1,5 +1,6 @@
 import { authTypeDefs } from '../../../../modules/auth/api/graphql/schema/typeDefs.js';
 import { coreTypeDefs } from '../../../../modules/core/api/graphql/schema/typeDefs.js';
+import { fedTypeDefs } from '../../../../modules/fed/api/graphql/schema/typeDefs.js';
 import { baseTypeDefs, PAGE_ARGS_TEXT } from '../../../../shared/api/graphql/schema/typeDefs.js';
 import { METRICS_DEFAULT_WINDOW_DAYS, METRICS_GROUP_CAP, METRICS_IDS_CAP, METRICS_MAX_WINDOW_DAYS } from '../../../../modules/team/lib/agentTasks/teamMetricsCaps.js';
 /**
@@ -2130,13 +2131,25 @@ const restTypeDefs = `#graphql
     evidence: QuestionEvidence!
     "The node's current revision: the expectedRevision of the next change."
     revSeq: Int!
+    "The node behind the question, under its memory's read gate: null for the asker of a private question (#9642), who reads the question only."
     node: Node
+    "#9642 (hrn:node:hadronmemory.com:specs:cor:dmo:140:05): asked privately of one member of the App, in their personal memory there. Only the member and the asker read it; a worker's new holder does not read what the worker asked before."
+    private: Boolean!
   }
 
   type QuestionPage {
     items: [Question!]!
     "Matching questions before paging."
     total: Int!
+    "#9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:09): with awaitingMe, how many open questions the caller decides are assigned to someone else. They are left out of items; assignedToOthers: true lists them. 0 otherwise."
+    assignedToOthers: Int!
+  }
+
+  "#9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:01) — the App's one list of default question deciders: a setting of the App, not of a log."
+  type AppQuestionDeciders {
+    appId: ID!
+    deciderIds: [ID!]!
+    deciders: [CommentActorRef!]!
   }
 
   type QuestionPurge {
@@ -2162,9 +2175,10 @@ const restTypeDefs = `#graphql
     prefix: String!
     "How many codes have been issued (withdrawn and purged ones included)."
     lastCode: Int!
+    "The ids of defaultDeciders."
     defaultDeciderIds: [ID!]!
     eligibleDeciderIds: [ID!]!
-    "Who decides a question asked without naming deciders."
+    "Who decides a question asked without naming deciders: the App's list (#9576, appQuestionDeciders) when it has one, else this log's own. A log of private questions (#9642) shows its member alone (#9739, hrn:node:hadronmemory.com:specs:cor:dmo:140:05). Only what the log shows: the answer check is unchanged, so an authorizing question is still decided only by someone on the App's list."
     defaultDeciders: [CommentActorRef!]!
     "Who else a question may name as a decider. A question's deciders are narrowed from these, never widened."
     eligibleDeciders: [CommentActorRef!]!
@@ -2232,7 +2246,7 @@ const restTypeDefs = `#graphql
     grant: JSON
     "Narrows the log\'s default deciders; never widens past its eligible set."
     deciders: [ID!]
-    "Who the question is routed to: a user id or an hrn:user: URN (anything else is URN_NOT_QUALIFIED); must be one of its deciders (QUESTION_ASSIGNEE_NOT_DECIDER, which names no user)."
+    "Who the question is routed to: a user id or an hrn:user: URN (anything else is URN_NOT_QUALIFIED). #9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:05): a person who is a member of the App and can write the log's memory may be named whether or not the log's lists name them; they become the assignee and one of the deciders, beside the App's default deciders. Refused with no question made: QUESTION_ASSIGNEE_NOT_MEMBER (not a person who is a member of the App: a worker, an Agent, an App key or a person outside it; its message, 'A question can be addressed only to a member of the App who can write the question log\'s memory.', is the same for everyone, a caller who manages the App included, and also answers a member who cannot write when the caller does not manage the App), QUESTION_ASSIGNEE_CANNOT_WRITE (named only to a caller who manages the App; any other log writer gets QUESTION_ASSIGNEE_NOT_MEMBER for it, so a user id cannot be probed for membership), and QUESTION_AUTHORIZING_NOT_ADDRESSABLE (authorizes: true, for a member who is not a default decider). None names the user."
     assignee: ID
     neededBy: DateTime
     "Needs neededBy."
@@ -2248,6 +2262,8 @@ const restTypeDefs = `#graphql
     noRecommendation: QuestionNoRecommendationInput
     "#4431 — the agent task this question blocks, by id or handle (a bare handle is in the App of the log\'s memory). Only a worker may name one, and only its own open task (pending or started) in the App the log\'s memory belongs to; anything else is QUESTION_INVALID at /taskRef, with one message whatever the reason. An answer then records question.answered on the task and wakes its current assignee; a take-back records question.answer-retracted and wakes nobody (hrn:node:hadronmemory.com:specs:cor:agt:050:11)."
     taskRef: ID
+    "#9642 (hrn:node:hadronmemory.com:specs:cor:dmo:140:05): ask the one member named as assignee privately. logRef is the App's shared log, and whoever may ask there may ask privately. The question goes into the log at questions in the member's personal memory in the App (made when missing); the member is its only decider; the asker reads that one question and its answer through the question operations, and nothing else in the memory. Only that member and the asker read it. When a worker asks, the asker is that worker and the person it works for at that moment. If the worker later gets a new holder, the new holder can't read it. A person who asks is their own asker. Refused, with nothing made: QUESTION_PRIVATE_ASKER_REFUSED (an App key, a run, an Agent session or a session of another App), QUESTION_FORBIDDEN (the asker, or the person its worker works for, is not a member of the App, or cannot ask in the shared log), QUESTION_INVALID (no assignee, deciders named, a taskRef, or a logRef that is itself a log of private questions, which takes no other ask), QUESTION_ASSIGNEE_NOT_MEMBER, QUESTION_AUTHORIZING_NOT_ADDRESSABLE, QUESTION_LOG_ENCRYPTED (the member's personal memory is encrypted) and QUESTION_PRIVATE_UNAVAILABLE."
+    private: Boolean
   }
 
   "#4426 — a change to the question. An omitted field is unchanged; for background, whyNow, assignee, neededBy and defaultAction an explicit null clears it. Answers never change here."
@@ -4285,8 +4301,12 @@ const restTypeDefs = `#graphql
   into an App: 'Iris', the backend-engineer agent cast into the eng-team App.
   The Agent carries the reusable persona dressing; the Worker is the local
   named identity that does attributable work. Names are unique per App,
-  case-insensitively, forever (retirement and uninstall never free them —
-  cor:agt:020:02); rows survive the agent's uninstall. A Worker is addressable
+  case-insensitively, among the App's live Workers (#8884): a retired Worker's
+  name, and a name given up in a rename, are free for another Worker. Renaming
+  re-mints the slug and the URN, and the old URN resolves to nothing (no alias);
+  a retired Worker keeps its slug and URN. Rows survive the agent's uninstall,
+  and a reinstall revives them: one whose name a live Worker took meanwhile
+  comes back nameless (hrn:node:hadronmemory.com:specs:cor:agt:020:02). A Worker is addressable
   by its id or by the computed \`urn\` below (#991).
   """
   type Worker {
@@ -4606,7 +4626,7 @@ const restTypeDefs = `#graphql
     createdAt: DateTime!
     "Who cast this worker. WORKING-STATE field (#1149): null for a caller who may see only the worker's profile."
     createdBy: String
-    "Retirement instant — a retired worker stops authoring and takes no new sessions; the name stays reserved."
+    "Retirement instant — a retired worker stops authoring and takes no new sessions; its name is free for another Worker (#8884), and its slug and URN stay with it."
     retiredAt: DateTime
     "Who retired this worker. WORKING-STATE field (#1149), masked like createdBy."
     retiredBy: String
@@ -4751,7 +4771,7 @@ const restTypeDefs = `#graphql
   type CastWorkerPreview {
     teamPlacement: WorkerTeamPlacement!
     reportsToWorkerId: ID
-    "The name the cast would take — the caller's, checked free against the App's FULL roster (retired names stay taken). Required since #1050; a nameless preview refuses exactly where the cast would."
+    "The name the cast would take — the caller's, checked free among the App's live Workers (a retired Worker's name is free again, #8884). Required since #1050; a nameless preview refuses exactly where the cast would."
     name: String!
     "The casting's role: the agent's personaRole (it cannot be overridden)."
     role: String
@@ -7513,6 +7533,15 @@ const restTypeDefs = `#graphql
   }
 
   type Query {
+    """
+    amalit-server#9637: the records of End access (endUserAccess) and, since #9738, of suspensions on this server and
+    their lifts (suspendUserHere, liftUserSuspensionHere), newest first, at most first (default 50, at most 200) after
+    skip; act says which. userRef narrows them to one account (a deleted account by its id). Platform administrators
+    only, as a person, by their sign-in or their API key (reading needs no fresh sign-in); a worker session, a run,
+    an App or an impersonated session is FORBIDDEN, and so is anyone else. A record never holds a key or a token:
+    only who, whose account, the reason, when, and how many of each kind ended.
+    """
+    userAccessEndRecords(userRef: ID, first: Int, skip: Int): [UserAccessEndRecord!]!
     "#6103: platform maximums for the seven configurable Agent and App chat limits."
     chatTurnLimitMaximums: JSON!
     "#6688 (Proposed) — the App's stored account logins, paged by cursor (first: default 20, 0 counts only, over 200 served as 200; after: the previous page's nextCursor). Whoever manages the App, as for removeAccountLogin: a participant who may not manage it gets HOST_ASSIGNMENT_NOT_PERMITTED, a stranger APP_NOT_FOUND, an App key is refused. A manager of a full App reads it to name a login to remove."
@@ -8426,6 +8455,8 @@ const restTypeDefs = `#graphql
       assigneeRef: ID
       "#4428 — true: no effective assignee. With assigneeRef, either match is kept; false alone: has one."
       unassigned: Boolean
+      "#9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:09) — with awaitingMe: true, list the open questions the caller decides that are assigned to someone else, instead of the ones left in their list (QuestionPage.assignedToOthers counts them)."
+      assignedToOthers: Boolean
       "#4428 — the caller asked it (same worker with a person behind it, same user, or same bare App key)."
       askedByMe: Boolean
       "#5280 — asked by this worker (id or URN; a retired worker still matches). A worker that does not exist and one the caller may not read both match no question."
@@ -8442,6 +8473,8 @@ const restTypeDefs = `#graphql
     ): QuestionPage!
     "#4428 — the question logs in the memories of this App the caller can read, or in this memory. Give exactly one of appRef and memoryRef; an unknown or unreadable one is an empty list. At most 200 logs: more refuses with QUESTION_LOG_TOO_LARGE_FOR_FILTER, never truncates."
     questionLogs(appRef: ID, memoryRef: ID): [QuestionLog!]!
+    "#9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:01) — the App's one list of default question deciders. null: an unknown or unreadable App, or one whose managers have not chosen a list yet (each log then keeps its own)."
+    appQuestionDeciders(appRef: ID!): AppQuestionDeciders
     """
     #9341 (#2213 S5) - \`questionLogs\` as a page with the real total (hrn:node:hadronmemory.com:specs:cor:api:120:04): the same scope rules (exactly one of
     appRef and memoryRef; an unknown or unreadable one is an empty page) and the same logs in the same order, without the cap of 200:
@@ -9286,8 +9319,10 @@ const restTypeDefs = `#graphql
     channels(filter: ChannelFilter, orgRef: ID, limit: Int, offset: Int): ChannelsPage!
 
     """
-    #8888 (#6382 C4): your own member row in a Channel, or null when you are not a member. A Worker session answers
-    with its Worker's row. A Channel you cannot read answers as a missing one.
+    #8888 (#6382 C4): your own member row in a Channel. Null only for a Channel you can read and are not a member of.
+    A Channel that does not exist and one you cannot read both fail with CHANNEL_NOT_FOUND, identically, so the answer
+    never tells which it was. A readable Channel whose encrypted host memory is closed fails with SESSION_EXPIRED.
+    A Worker session answers with its Worker's row.
     """
     myChannelMembership(channelRef: ID!): ChannelMember
 
@@ -10226,6 +10261,91 @@ const restTypeDefs = `#graphql
     linkedAt: DateTime!
     "False when the pair was already linked: this is the existing link, and nothing was written."
     created: Boolean!
+  }
+
+  """amalit-server#9637: how many of each kind one End access ended."""
+  type AccessEndCounts {
+    "The person's API keys revoked, not counting those of connected clients."
+    apiKeys: Int!
+    "The API keys connected (OAuth) clients got for the person, revoked."
+    connectedClientKeys: Int!
+    "The person's worker session credentials ended (the sessions stay open)."
+    workerCredentials: Int!
+    "The person's host launch permissions ended (reason access-ended)."
+    hostLaunchPermissions: Int!
+    "The keys of Apps the person owns, revoked."
+    ownedAppKeys: Int!
+    "The person's sign-ins with a sign-in record, ended."
+    signIns: Int!
+    "Unused sign-in links, codes and client approvals removed or spent."
+    pendingSignIns: Int!
+    "Half-finished acts removed: started add-a-sign-in legs and passkey registrations, waiting passkey confirmations, unspent merge approvals naming the person."
+    pendingActs: Int!
+    "Sessions in which the person acted as someone else, ended."
+    impersonations: Int!
+  }
+
+  """amalit-server#9637: a key of an organization's App that the person made. End access leaves it live; it is listed for someone to check. Never the key itself."""
+  type OrganizationAppKeyToCheck {
+    keyId: ID!
+    "The last four characters of the key."
+    keyPreview: String!
+    label: String
+    appId: ID!
+    organizationId: ID!
+    createdAt: DateTime!
+  }
+
+  """amalit-server#9637: the answer of endUserAccess."""
+  type UserAccessEndResult {
+    "The id of the record written (userAccessEndRecords)."
+    recordId: ID!
+    userId: ID!
+    "The account's access number now; a sign-in token signed before carries a lower one and is refused."
+    accessEpoch: Int!
+    ended: AccessEndCounts!
+    organizationAppKeysToCheck: [OrganizationAppKeyToCheck!]!
+  }
+
+  """amalit-server#9738: the answer of suspendUserHere and liftUserSuspensionHere."""
+  type UserSuspensionResult {
+    "The id of the record written (userAccessEndRecords)."
+    recordId: ID!
+    userId: ID!
+    "When the suspension began; null after a lift."
+    suspendedAt: DateTime
+    "False when the account already was as asked: nothing changed, and the call is recorded."
+    changed: Boolean!
+  }
+
+  """
+  amalit-server#9839: where the notice to the person of an End access stands. PENDING: not sent yet (it is retried); SENT; FAILED:
+  given up, or settled without sending; UNAVAILABLE: the person had no address. A record with no notice row reads UNAVAILABLE.
+  """
+  enum AccessEndNoticeStatus {
+    PENDING
+    SENT
+    FAILED
+    UNAVAILABLE
+  }
+
+  """amalit-server#9637: the never-changed record of one End access (since #9738, also of a suspension or a lift). Never a key or a token."""
+  type UserAccessEndRecord {
+    id: ID!
+    "amalit-server#9738: the act: end-access, suspend or lift. A suspension or a lift ends nothing: its counts are 0."
+    act: String!
+    "The platform administrator who acted."
+    actorUserId: ID!
+    "Whose account it was."
+    userId: ID!
+    reason: String!
+    accessEpoch: Int!
+    ended: AccessEndCounts!
+    "How many keys of an organization's Apps the person had made, left live and listed."
+    organizationAppKeysListed: Int!
+    "Whether the notice to the person was sent (AccessEndNoticeStatus)."
+    noticeStatus: AccessEndNoticeStatus!
+    createdAt: DateTime!
   }
 
   type Mutation {
@@ -11231,15 +11351,32 @@ const restTypeDefs = `#graphql
     system memory (QUESTION_LOG_SYSTEM_MEMORY), an anonymous one (QUESTION_LOG_ANONYMOUS_MEMORY), at a loc occupied by a live or deleted node at or beneath it (QUESTION_LOG_EXISTS), or inside a question's subtree. Deciders are user ids, each able
     to write the memory (QUESTION_DECIDER_NOT_ELIGIBLE; hrn:node:hadronmemory.com:specs:cor:dmo:130:09).
     """
-    createQuestionLog(memoryRef: ID!, loc: String!, name: String, prefix: String, defaultDeciders: [ID!]!, eligibleDeciders: [ID!]): QuestionLog!
+    createQuestionLog(memoryRef: ID!, loc: String!, name: String, prefix: String, "#9576: left out, the App's default deciders (setAppQuestionDeciders); refused when the App has none." defaultDeciders: [ID!], eligibleDeciders: [ID!]): QuestionLog!
     "#1641 — replace a log's default (and, when given, other eligible) deciders, as an audited revision of the log. Existing questions keep theirs. Needs management rights on the memory, or the owner role in its App."
     setQuestionLogDeciders(logRef: ID!, defaultDeciders: [ID!]!, eligibleDeciders: [ID!], expectedRevision: Int!, reason: String!): QuestionLog!
+    """
+    #9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:01) — replace the App's ONE list of default question deciders: 1 to 20 live people, each once, as a recorded change
+    (who, before, after, why). Whoever manages the App, acting as a person: never under impersonation (QUESTION_IMPERSONATION_REFUSED) and never a worker or agent session, an App key or a run. Questions already asked keep their deciders.
+    Refusals: QUESTION_FORBIDDEN (also for an unknown App, and for a worker or agent session, an App key or a run, even one acting for a manager), QUESTION_INVALID, QUESTION_DECIDER_NOT_ELIGIBLE.
+    """
+    setAppQuestionDeciders(appRef: ID!, deciders: [ID!]!, reason: String!): AppQuestionDeciders!
+    """
+    #9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:01) — rename a question log as a revision of the log. Its loc, codes and
+    questions stay, so an old link and an old code still open the same question. Whoever may change a log's deciders; never under impersonation.
+    """
+    renameQuestionLog(logRef: ID!, name: String!, expectedRevision: Int!, reason: String!): QuestionLog!
     """
     #1641 — ask a question in a log: the server issues the next code using the log prefix (QA, QB, … with default Q) and renders the
     content. Any writer of the log's memory, agents included, outside impersonation. Refusals: QUESTION_INVALID (with JSON
     pointers), QUESTION_RECOMMENDATION_MISSING, QUESTION_TIER_TOO_LOW, QUESTION_ASSIGNEE_NOT_DECIDER, QUESTION_DECIDER_NOT_ELIGIBLE.
+    #9675 (hrn:node:hadronmemory.com:specs:cor:dmo:140:01) — give exactly one of logRef and appRef. With appRef the question goes to the log at "questions" in the App's
+    shared memory, and the log named Questions is made there with the first question, in the same transaction, when the App has no log: the App's list of default
+    deciders is set at the same time if it has none (a person's App: its owner; an organization's App: its owner-role members, at most 20, earliest first, else its
+    creator while a live member), until a manager sets another list; the asker cannot change them here. A refusal leaves nothing behind. The refusals are: QUESTION_NO_DECIDERS, QUESTION_APP_NO_SHARED_MEMORY, QUESTION_LOG_AMBIGUOUS
+    (the App has other logs and none at "questions"; the error lists them), QUESTION_LOG_EXISTS (something else at "questions"), QUESTION_LOG_ENCRYPTED, QUESTION_LOG_MIRRORED
+    and QUESTION_LOG_NOT_FOUND for an App the caller cannot see.
     """
-    askQuestion(logRef: ID!, input: AskQuestionInput!): Question!
+    askQuestion(logRef: ID, appRef: ID, input: AskQuestionInput!): Question!
     """
     #1641 — amend a writable question. Memory write access is always required; before any answer, any writer; after one, a decider only. Priority is a
     decider's to change; lowering the tier is a decider's, before an answer, never when it authorizes.
@@ -12480,19 +12617,19 @@ const restTypeDefs = `#graphql
     """
     Process the LLM's tool response (extract data, transition stage, save assistant message)
 
-    NOT atomic: the assistant message and message counter commit first, the extracted data is then judged and
-    written in a separate transaction, and the stage advances last. When the authoring gate refuses the extraction
-    (AUTHORING_ATTESTATION_MISSING, AUTHOR_TASK_BROKEN or its other typed reasons) the call errors with that same
-    code and role, and the error's extensions.partialTurn says what the turn did: persisted = [ASSISTANT_MESSAGE,
-    MESSAGE_COUNTER], refused = [{ component: EXTRACTION, code }], notRun = [STAGE_PROGRESSION]. The target data
-    node is untouched. The report names no id, task or revision. Do NOT treat this as a retry-safe call: repeating
-    it may append another assistant message. Success shapes are unchanged.
+    NOT atomic: the assistant message, the message counter and the extracted values commit first, in one
+    transaction, and the stage advances after. amalit-server#6332 (hrn:node:hadronmemory.com:specs:cor:cht:010:02):
+    the values go to the chatbot's value store at the place each field's words name, never to a node; a value that
+    cannot be saved never fails the turn and is listed in unsavedValues (its field and reason, never the value).
+    When routing is refused after that commit, extensions.partialTurn says what was persisted. Do NOT treat this as
+    a retry-safe call: repeating it may append another assistant message.
 
     #7051: an organization App's key is admitted exactly as on sendChatMessage: shared chats of its own
     App only, for a person it may act for, CHAT_NOT_FOUND for any other chat. The assistant message carries data.sentByApp
-    { appId, forUserId }. In a turn taken with the key, extracted values about the person are not saved (declared
-    memory-wide fields are), because no one is signed in to file them under; a chatbot that must remember the person's
-    answers between turns needs the person signed in. The key still cannot create, edit or delete a node in the App's
+    { appId, forUserId }. A turn taken with the key is the turn of the person it was admitted for (amalit-server#6332):
+    a value about that person is saved for them, a value that is not shared is saved for
+    nobody else (NOT_OWN_WORDS), and the turn's prompt reads what that person's own turn reads. The mark is the one this turn
+    was admitted with, never one read from a stored message. The key still cannot create, edit or delete a node in the App's
     shared space.
 """
     processChatResponse(chatId: String!, toolResponse: JSON!): ChatResponseResult!
@@ -12744,7 +12881,7 @@ const restTypeDefs = `#graphql
     in a private memory only its owner may join (CHANNEL_MEMBER_PRIVATE_MEMORY); then only someone who may write the host
     memory joins, and one who can only read it is refused (CHANNEL_MEMBER_WRITE_REQUIRED). A Worker never joins by itself
     (CHANNEL_MEMBER_WORKER_CANNOT_JOIN).
-    When a merge, a transfer or a delete of the host memory holds it longer than a few seconds, the call is refused with
+    When another change holds what this call needs for more than a few seconds, the call is refused with
     CHANNEL_MEMBER_BUSY (extensions.retryable true); nothing was written, and calling again is safe.
     Joining again is a no-op that returns the row. After leaving, or after a removal by anyone, joining restores the row and
     keeps the read mark; a removal is no sanction, because blocking a person is not built. Whether a person who returns keeps
@@ -12754,7 +12891,7 @@ const restTypeDefs = `#graphql
     """
     joinChannel(channelRef: ID!): ChannelMember!
 
-    "#8888: leave a Channel. NOT_CHANNEL_MEMBER when you are not a member. The row keeps your read mark."
+    "#8888: leave a Channel. NOT_CHANNEL_MEMBER when you are not a member. The row keeps your read mark. When another change holds what this call needs for more than a few seconds, the call is refused with CHANNEL_MEMBER_BUSY (extensions.retryable true); nothing was written, and calling again is safe."
     leaveChannel(channelRef: ID!): Boolean!
 
     """
@@ -12763,8 +12900,8 @@ const restTypeDefs = `#graphql
     only read it. In a private memory only Workers, or the owner, may be added (CHANNEL_MEMBER_PRIVATE_MEMORY).
     Adding a member whose row was removed restores it. As with joinChannel, if the membership changes while it is being
     restored, the call is refused with the retryable CHANNEL_MEMBER_RESTORE_RACE, and sending it again is safe.
-    A person erased while the call waited answers USER_NOT_FOUND and no row is written. When a merge, a transfer or a delete of the
-    host memory holds it longer than a few seconds, the call is refused with CHANNEL_MEMBER_BUSY (extensions.retryable true);
+    A person erased while the call waited answers USER_NOT_FOUND and no row is written. When another change holds what this
+    call needs for more than a few seconds, the call is refused with CHANNEL_MEMBER_BUSY (extensions.retryable true);
     nothing was written, and calling again is safe.
     """
     addChannelMember(channelRef: ID!, userRef: ID, workerRef: ID, notify: ChannelNotify, canPost: Boolean): ChannelMember!
@@ -12774,11 +12911,11 @@ const restTypeDefs = `#graphql
     memory may; a person who cannot write it cannot set their own \`canPost\` to true. #9212: \`active\` false pauses
     the member. A pause someone else made is ended (\`active\` true) only by another person who may write the host
     memory, never by the member (CHANNEL_MEMBER_PAUSED, and nothing in the call is written); a member who paused
-    themself may end that pause. Leaving and joining again keeps a pause.
+    themself may end that pause. Leaving and joining again keeps a pause. When another change holds what this call needs for more than a few seconds, the call is refused with CHANNEL_MEMBER_BUSY (extensions.retryable true); nothing was written, and calling again is safe.
     """
     updateChannelMember(memberId: ID!, notify: ChannelNotify, canPost: Boolean, active: Boolean): ChannelMember!
 
-    "#8888: remove a member row: your own, or anyone's if you can write the host memory. The row keeps its read mark."
+    "#8888: remove a member row: your own, or anyone's if you can write the host memory. The row keeps its read mark. When another change holds what this call needs for more than a few seconds, the call is refused with CHANNEL_MEMBER_BUSY (extensions.retryable true); nothing was written, and calling again is safe."
     removeChannelMember(memberId: ID!): Boolean!
 
     """
@@ -13169,8 +13306,8 @@ const restTypeDefs = `#graphql
 
     The name (cor:agt:020:02) is REQUIRED since #1050 — one attempt, and
     WORKER_NAME_TAKEN is the answer. There is no register to fall back to: a
-    name stays bound to its worker within the App, so it is chosen and never
-    derived, and a nameless cast refuses WORKER_NAME_REQUIRED rather than minting
+    name is the worker's identity within the App while it is live, so it is
+    chosen and never derived, and a nameless cast refuses WORKER_NAME_REQUIRED rather than minting
     an identifier nobody picked. The database's unique constraints ARE the
     arbiter. Names are unique per App among live workers, case-insensitively
     (two Apps may each have an Iris). #8884 (#6382 W10): a retired worker's
@@ -13232,11 +13369,11 @@ const restTypeDefs = `#graphql
 ): Worker!
 
     """
-    #974 — retire a Worker (cor:agt:020:02): end the casting while reserving
-    its name FOREVER. A retired worker stops authoring team chat at once (the
+    #974 — retire a Worker (hrn:node:hadronmemory.com:specs:cor:agt:020:02): end the casting. Its name is free
+    again for another Worker (#8884); the row, its slug and its URN survive. A
+    retired worker stops authoring team chat at once (the
     worker-App pin checks retirement at post time), takes no new work records,
-    and refuses new session bindings; the row and its name reservation
-    survive. Idempotent — retiring an already-retired worker returns it
+    and refuses new session bindings. Idempotent — retiring an already-retired worker returns it
     unchanged; an instructed no-op records its claim only. Same instruction/grant authorization as castWorker. workerRef is the worker's id
     or its URN (#991). Retiring clears the worker's own reportsTo (#1726);
     workers that report to it keep theirs and read reportsToRetired.
@@ -13272,8 +13409,8 @@ const restTypeDefs = `#graphql
     unreachable chat never blocks the release.
 
     Releasing does NOT retire the worker, free the name for a different
-    casting, or touch its history — the name stays permanently allocated to
-    this casting, and the handoff sequence and worklog travel with the worker
+    casting, or touch its history — the name stays with this casting while it
+    is live, and the handoff sequence and worklog travel with the worker
     to whoever holds it next. Idempotent: releasing an unheld worker returns
     it unchanged.
 
@@ -13297,7 +13434,7 @@ const restTypeDefs = `#graphql
     made. That is a live hazard in this codebase, so a safety precondition does
     not lean on it.
     A person who force-releases a name and does not own its working memory is refused it by startSession
-    (WORKER_RELEASED_BY_CALLER, hadron-internal#290) until another person has held it.
+    (WORKER_RELEASED_BY_CALLER) until another person has held it.
     """
     releaseWorker(
       workerRef: ID!
@@ -13552,7 +13689,7 @@ const restTypeDefs = `#graphql
     no second write to compensate for.
 
     What that machinery protected is unchanged, and was never the register's
-    doing: a name stays bound to its Worker per App (hrn:node:hadronmemory.com:specs:cor:agt:020:02,
+    doing: a name is held by its live Worker per App (hrn:node:hadronmemory.com:specs:cor:agt:020:02,
     enforced by unique constraints irrespective of any role), so deleting a role can no
     more free a taken name than it could before. Superseding a role is now
     create-the-successor then delete-the-old; the names were never the thing
@@ -13991,7 +14128,7 @@ const restTypeDefs = `#graphql
     confirmation is on. More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
 
-    A person-only act (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, hadron-internal#127): where passkey confirmation is
+    A person-only act (hrn:node:hadronmemory.com:specs:cor:dmo:050:12): where passkey confirmation is
     off, a worker session or a run is refused FORBIDDEN and nothing is minted; where it is on, the refusal above answers them.
     """
     createUserApiKey(label: String): UserApiKeyCreateResult!
@@ -14003,11 +14140,62 @@ const restTypeDefs = `#graphql
     Returns the named UserApiKey with its revokedAt. Idempotent for
     already-revoked keys. NOT_FOUND for both unknown and foreign keys;
     UNAUTHENTICATED for AppKey-resolved callers. Only the key's own user, as
-    themselves (a person-only act, hrn:node:hadronmemory.com:specs:cor:dmo:050:12,
-    hadron-internal#127): FORBIDDEN from a worker session or a run, judged before
+    themselves (a person-only act, hrn:node:hadronmemory.com:specs:cor:dmo:050:12):
+    FORBIDDEN from a worker session or a run, judged before
     the key is looked up, so nothing is revoked.
     """
     revokeUserApiKey(id: ID!): UserApiKey!
+
+    """
+    amalit-server#9637 (End access; next to account deletion,
+    hrn:node:hadronmemory.com:specs:cor:aut:020:03): a platform administrator ends every sign-in and key the person
+    has now, for good, and keeps the account. The person can sign in again and make new keys; nothing made before
+    can give their access back. Ended, each from the next request on (an open MCP connection too): sign-in tokens,
+    sign-ins, unused sign-in links, codes and client approvals; the person's API keys, also those of connected
+    (OAuth) clients (revoked, not deleted); their worker session credentials (the worker sessions stay open); their
+    host launch permissions (reason access-ended); half-finished acts (a started add-a-sign-in or passkey
+    registration, a waiting passkey confirmation, an unspent merge approval naming them); sessions in which they act
+    as someone else; and the keys of Apps they own (revoked). Left: the account and its content, passkeys and linked
+    sign-ins, other people's access, and the keys of an organization's Apps, of which those this person made are
+    listed in organizationAppKeysToCheck for someone to check. NOT stopped: the person's scheduled runs and webhooks;
+    check them separately. A server version from before this change does not check sign-in tokens, so during a
+    deploy or after a rollback it accepts an ended token until it expires (API keys stay revoked).
+
+    The caller is a person on a fresh portal sign-in (ten minutes, as for deleteUser): an API key, a worker session,
+    a run, an App key, an impersonated session or an older sign-in is refused (FRESH_SIGN_IN_REQUIRED, UNAUTHENTICATED
+    or IMPERSONATION_READ_ONLY) before userRef is read; a caller who is not a platform administrator is FORBIDDEN, the
+    same answer whether or not the account exists. reason is trimmed and 1 to 500 characters (BAD_USER_INPUT).
+    USER_NOT_FOUND for no live account. The change, the record (userAccessEndRecords) and a notice to the person
+    (without the reason) commit together or not at all. A repeated call ends whatever there is then and is recorded
+    again. The last administrator may be ended: they can sign in again.
+    """
+    endUserAccess(userRef: ID!, reason: String!): UserAccessEndResult!
+
+    """
+    amalit-server#9738 (Suspend on this server): a platform administrator suspends an account here until a lift. While
+    it holds, everything the person does on this server is refused with ACCOUNT_SUSPENDED: their sign-in tokens and
+    pages, API keys (an OAuth client's too), worker session credentials, the keys of Apps they own, impersonating
+    someone else, and every new sign-in. It holds on a server with no registry too. Nothing is ended or revoked, and
+    passkeys and linked sign-ins stay: after the lift the same credentials work again. A suspension by the registry is
+    separate: lifting one does not lift the other. Not stopped: the person's scheduled runs and webhooks still start,
+    and a run's reads go on, but a write a run makes as the person is refused (ACCOUNT_SUSPENDED). A server
+    version from before this change does not read the mark, so during a deploy or after a rollback it lets the
+    person in.
+
+    The caller is judged as for endUserAccess (a person on a fresh portal sign-in, then a platform administrator;
+    FORBIDDEN the same whether or not the account exists), and reason is trimmed and 1 to 500 characters. The last
+    live administrator of this server cannot be suspended (LAST_PLATFORM_ADMIN). The change, the record
+    (userAccessEndRecords, act suspend) and a notice to the person (without the reason) commit together or not at
+    all. Suspending a suspended account changes nothing and is recorded, with no notice (noticeStatus UNAVAILABLE).
+    """
+    suspendUserHere(userRef: ID!, reason: String!): UserSuspensionResult!
+
+    """
+    amalit-server#9738: lifts a suspension made by suspendUserHere. The same caller, reason and record (act lift) as
+    suspendUserHere, and a notice to the person. A suspension by the registry is not lifted. Lifting an account that
+    is not suspended here changes nothing and is recorded, with no notice.
+    """
+    liftUserSuspensionHere(userRef: ID!, reason: String!): UserSuspensionResult!
 
     """
     #2298: hide (or unhide) one of the caller's own REVOKED API keys in the default
@@ -14210,6 +14398,53 @@ const restTypeDefs = `#graphql
     routingSkipped: Boolean!
     onTrack: Boolean!
     offTrackReason: String
+    "The values this turn returned that were not saved, each with its field name and the reason; never the value. The reply still went back, and nothing was saved anywhere else (hrn:node:hadronmemory.com:specs:cor:cht:010:02, amalit-server#6332). Empty when every value was saved. The assistant message records the same list."
+    unsavedValues: [UnsavedChatValue!]!
+  }
+
+  "A value a chat turn returned and did not save: the field it was returned under and why. It never holds the value."
+  type UnsavedChatValue {
+    "The field name as the stage declares it (or as the model returned it, for a name no stage declares)."
+    field: String!
+    reason: UnsavedChatValueReason!
+  }
+
+  "Why a value a chat turn returned was not saved. amalit-server#6332"
+  enum UnsavedChatValueReason {
+    "The field name has no known word (app., task., channel., user., task.user., channel.user.), for example memory. or an address."
+    UNKNOWN_WORD
+    "The key breaks the key rules: a dot in it, a character outside letters, digits, '_' and '-', more than 64 characters, or 'user'."
+    BAD_KEY
+    "No field of the stage has this name."
+    NOT_DECLARED
+    "The chat has more than one person and the answer did not name whom the value is about."
+    PERSON_NOT_NAMED
+    "A list item key the chat did not show, or no item named and none being talked about."
+    INVENTED_ITEM_KEY
+    "The name is already saved here with another shape or share setting; the first stays."
+    SHAPE_OR_SETTING_CONFLICT
+    "Over a limit: the value's size, a list's items, a log's entries, or the values one turn saves."
+    OVER_LIMIT
+    "A task value in a chat with no task."
+    NO_TASK
+    "An app value in a chat outside the App's shared memory: read there, never saved there."
+    APP_OUTSIDE_SHARED_MEMORY
+    "A task value in a chat outside the App's shared memory."
+    TASK_OUTSIDE_SHARED_MEMORY
+    "About someone who is not a member of the chat."
+    NOT_IN_CHAT
+    "A value that is not shared, about someone other than the person whose words the turn holds."
+    NOT_OWN_WORDS
+    "About a person, in a turn with no person (a visitor)."
+    NO_PERSON
+    "The chat has no App or no channel to save for."
+    NO_PLACE
+    "No longer given: a turn an App key takes saves for the person it was admitted for (amalit-server#6332)."
+    KEY_TURN_PERSONAL @deprecated(reason: "No longer given (amalit-server#6332): a key turn saves the admitted person's own values.")
+    "The chat's memory is encrypted and its key is not open."
+    MEMORY_LOCKED
+    "The store could not keep it: a stored log that fails its shape check, or the database refused the row. The turn went on."
+    NOT_STORED
   }
 
   "One revision in an Agent's list. #4488"
@@ -18058,4 +18293,4 @@ const restTypeDefs = `#graphql
  * module's part. The uncut text stands before the parts because it holds the definitions of Query and Mutation that
  * the parts extend.
  */
-export const typeDefs = [baseTypeDefs, restTypeDefs, authTypeDefs, coreTypeDefs].join('\n');
+export const typeDefs = [baseTypeDefs, restTypeDefs, authTypeDefs, coreTypeDefs, fedTypeDefs].join('\n');

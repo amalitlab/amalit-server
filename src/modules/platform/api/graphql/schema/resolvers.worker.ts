@@ -1130,7 +1130,7 @@ export const workerMutations = {
    * the register entirely); multiple castings of one agent per App are legal
    * (Iris and Henry, both `backend-engineer`). The agent must be installed in
    * the App AT CAST TIME; the Worker row survives a later uninstall
-   * (cor:agt:020:02 — the name binds forever).
+   * (cor:agt:020:02; a retired Worker's name is free again, #8884).
    *
    * Resolution (App gate, agent by ref or personaRole) is shared with
    * `castWorkerPreview` via `resolveCastTarget` (#964), so preview and cast
@@ -1346,15 +1346,15 @@ export const workerMutations = {
     } else {
       // #1050: there is no register to allocate from, so a nameless cast has
       // no name source and refuses rather than inventing one. A worker's name
-      // is its identity and permanent per App (cor:agt:020:02) — a
-      // server-derived name would be a permanent identifier nobody chose.
+      // is its identity per App while it is live (cor:agt:020:02), and its URN
+      // follows it — a server-derived name would be an identifier nobody chose.
       //
       // This is the path the register used to serve, and dropping it costs
       // nothing measurable: across both orgs every cast was effectively an
       // explicit name already (the ordered pool allocated nothing a --name
       // would not have, #1050 evidence).
       throw new GraphQLError(
-        'Pass a name for the worker — a name stays bound to its worker within the App (cor:agt:020:02), so it is chosen, never derived.',
+        'Pass a name for the worker — a name is the identity of its worker within the App while that worker is live (cor:agt:020:02), so it is chosen, never derived.',
         { extensions: { code: 'WORKER_NAME_REQUIRED', ...(workerRole ? { role: workerRole } : {}) } },
       );
     }
@@ -1366,10 +1366,10 @@ export const workerMutations = {
   },
 
   /**
-   * retireWorker — end the casting while reserving its name FOREVER
-   * (cor:agt:020:02): a retired worker stops authoring (team chat's
-   * worker-App pin checks retirement at post time) and refuses new session
-   * bindings; the row — and its name reservation — survive. Idempotent: the
+   * retireWorker — end the casting (cor:agt:020:02): a retired worker stops
+   * authoring (team chat's worker-App pin checks retirement at post time) and
+   * refuses new session bindings; the row, its slug and its URN survive, and its
+   * name is free again for another Worker (#8884). Idempotent: the
    * claim is guarded on `retiredAt: null`, so retiring twice (or racing
    * another retirer) returns the already-retired row unchanged.
    */
@@ -1558,8 +1558,8 @@ export const workerMutations = {
    * - **The holder**, releasing their own name. No notice owed; they are the
    *   only party losing anything.
    * - **An App/org admin**, force-releasing somebody else's. This exists for
-   *   the case the holding model otherwise strands — a person leaves and their
-   *   names are held forever — and it is the ONE path by which a name changes
+   *   the case the holding model otherwise strands — a person leaves and
+   *   their names have nobody to release them — and it is the ONE path by which a name changes
    *   hands without its holder acting.
    *
    * That second path posts to the team chat, naming who released what and from
@@ -1570,8 +1570,8 @@ export const workerMutations = {
    * from recovering a departed colleague's names.
    *
    * Releasing does NOT retire the worker, free the name for a different
-   * casting, or touch its history: the name stays permanently allocated to
-   * this casting (cor:agt:020:02), and the handoff sequence and worklog travel
+   * casting, or touch its history: the name stays with this casting while
+   * it is live (cor:agt:020:02), and the handoff sequence and worklog travel
    * with the worker to whoever holds it next (Holger, 2026-08-19). Release is
    * about WHO holds it, never about what it is.
    */
@@ -2378,7 +2378,7 @@ export const workerQueries = {
 
   /**
    * castWorkerPreview — #964: the dry-run for the one IRREVERSIBLE act in the
-   * team feature (a cast name is never freed, cor:agt:020:02). A QUERY, not a
+   * team feature (a cast name is taken until its Worker is retired or renamed, #8884, cor:agt:020:02). A QUERY, not a
    * dryRun flag: a Boolean argument cannot switch a GraphQL return type, and
    * "single implementation" is a server-code property — the resolution half
    * (`resolveCastTarget`: App gate, agent by ref or personaRole, typed
@@ -2428,7 +2428,7 @@ export const workerQueries = {
         // the preview's whole contract is to answer "what would the cast do",
         // so a nameless preview must fail exactly where the cast would.
         throw new GraphQLError(
-          'Pass a name for the worker — a name stays bound to its worker within the App (cor:agt:020:02), so it is chosen, never derived.',
+          'Pass a name for the worker — a name is the identity of its worker within the App while that worker is live (cor:agt:020:02), so it is chosen, never derived.',
           { extensions: { code: 'WORKER_NAME_REQUIRED', ...(workerRole ? { role: workerRole } : {}) } },
         );
       }

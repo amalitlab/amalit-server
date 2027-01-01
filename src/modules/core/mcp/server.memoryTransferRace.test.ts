@@ -3,7 +3,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { backendPid, waitForLockWaitersBlockedBy } from '../../../shared/test/lockWait.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
+import { createTestableMcpServer } from '../../../composition/memoryOnly/testable.js';
 
 let user: { id: string };
 let memory: { id: string; urn: string };

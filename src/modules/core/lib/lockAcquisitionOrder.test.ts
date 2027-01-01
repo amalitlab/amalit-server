@@ -31,7 +31,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { acquireLockSet, compareLockKeys, type LockKey } from './nodeSubtreeLock.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../composition/memoryOnly/resolvers.js';
 
 let org: { id: string; urn: string };
 let admin: { id: string };

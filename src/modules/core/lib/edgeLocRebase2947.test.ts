@@ -9,8 +9,12 @@ import { generateId } from '../../../shared/lib/id.js';
 import { resolveEdgeRef } from './entityRef/edgeRef.js';
 import { EdgeNotFoundError } from '../../../shared/lib/entityRef/errors.js';
 import { safeEdgeUrnV2 } from '../../../shared/lib/urnEmit.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../composition/memoryOnly/resolvers.js';
 
+// Reached, so it stays (#9787): `moveNode` calls core's `nodesMoved` slot right after its commit, the test setup (`composition/test/fillAboveCore.ts`, through
+// `tools/gh/test/fill.ts`) fills that slot with `nodesMovedFiller`, and the filler calls `mirrorNodeMoveToGit` (shown by making this mock throw:
+// all 18 tests fail with the throw, from fill.ts, under every `move` below). The memories here have no git source, so the real call would
+// only read them and return; the mock keeps this file from depending on the GitHub mirror.
 vi.mock('../../../tools/gh/integrations/github/mirrorNodeMove.js', () => ({ mirrorNodeMoveToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let mover: { id: string };

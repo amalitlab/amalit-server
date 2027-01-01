@@ -2,7 +2,7 @@
  * amalit-server#8928 (S12 pin, no behaviour change): `ama` is refused at the doors, by `@amalit/urn-lib-js` and behind it the
  * pool, in both modes, and in registry mode before any registry call. Lives in `composition`: it runs the GraphQL resolvers.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeRegistry } from '@amalit/registry-client/fake';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -16,6 +16,8 @@ import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 const realFetch = globalThis.fetch;
 let fake: FakeRegistry;
 
+// #9733: the last test's registry rows would stay in this worker's database for the next file (a server started there refuses to boot).
+afterAll(async () => { await cleanDb(db); });
 beforeEach(async () => {
   await cleanDb(db);
   fake = new FakeRegistry();

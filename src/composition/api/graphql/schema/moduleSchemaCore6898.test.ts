@@ -70,7 +70,7 @@ function fieldLines(type: GraphQLNamedType): Map<string, string> {
  * User) and the four those name in turn, without which their fields would not stand (Organization.members is
  * [OrgMember!]!, and so on). Written out: a type that joined or left shows here.
  */
-const AUTH_TYPES_SERVED = ['OrgMember', 'Organization', 'OrganizationMembersPage', 'RenameServer', 'Role', 'SharedOrganization', 'SharedOrganizationsPage', 'User', 'UserOrganizationMembership'];
+const AUTH_TYPES_SERVED = ['OrgMember', 'Organization', 'OrganizationMembersPage', 'RenameServer', 'RenameServerState', 'Role', 'SharedOrganization', 'SharedOrganizationsPage', 'User', 'UserOrganizationMembership'];
 
 /**
  * The fields the whole schema has on core's endpoint's types and the endpoint has not: each is answered by a module
@@ -92,7 +92,7 @@ describe("core's manifest", () => {
     expect(graphql.version).toBe('v1');
     expect(graphql.typeDefs).toBe(coreTypeDefs);
     expect(moduleGraphqlPath(moduleManifests.core)).toBe(CORE_PATH);
-    expect(moduleGraphqlPaths(modules)).toEqual(['/auth/v1/graphql', CORE_PATH]);
+    expect(moduleGraphqlPaths(modules)).toEqual(['/auth/v1/graphql', CORE_PATH, '/fed/v1/graphql']);
   });
 
   it("its resolver map holds core's type resolvers as core exports them, Node's guarded map included", () => {

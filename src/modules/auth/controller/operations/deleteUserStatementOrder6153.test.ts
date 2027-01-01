@@ -9,6 +9,12 @@
  *
  * To record again ON PURPOSE (the deletion's order of locks and writes is being changed, which is a change of
  * behaviour): `AMALIT_RECORD_DELETION_ORDER=1 pnpm vitest run <this file>`, and say why in the pull request.
+ *
+ * Recorded again on purpose once, for amalit-server#6332 A2 (slot ruling, issue comment 8195079814): the one new operation
+ * is `erasePersonChatbotValues`'s delete, right after `erasePersonMemberships`; every other line kept its place.
+ *
+ * Recorded again on purpose a second time, for amalit-server#9839 item 1 (cor:aut:020:05, QASE answer a): the one new operation is
+ * `UserAccessEndNotice.updateMany`, right after the passkey-registration notice's; every other line kept its place.
  */
 import { readRenamedEnv } from '../../../../shared/lib/renamedEnv.js';
 import { beforeEach, describe, expect, it } from 'vitest';

@@ -41,6 +41,11 @@ import { pushMemoryToGit } from './pushMemoryToGit.js';
 import { disableMirrorWriteCapture } from '../../../../shared/test/disableMirrorWriteCapture.js';
 disableMirrorWriteCapture(); // #5469: these suites seed their own obligation rows
 
+// #9669: every case (and beforeEach) does real git work (init/push in three temp dirs) plus cleanDb and two inserts.
+// Measured at main fc1c42b30a: the case that timed out took 245 ms, the slowest 455 ms, the rest 171-455 ms; a loaded CI
+// shard still missed the 5000 ms default. 30 s is about 60x the slowest measured case; no assertion depends on the budget.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
 const IDENT = { GIT_AUTHOR_NAME: 'fixture', GIT_AUTHOR_EMAIL: 'fixture@example.test', GIT_COMMITTER_NAME: 'fixture', GIT_COMMITTER_EMAIL: 'fixture@example.test' };
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...IDENT }, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 let memoryId: string;

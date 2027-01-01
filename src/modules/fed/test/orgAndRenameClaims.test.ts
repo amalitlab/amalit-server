@@ -3,7 +3,7 @@
  * the new name with the old name's receipt. Lives in `fed` (the highest module the tests need): the resolvers of `auth` run with the
  * registry's fake.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeRegistry } from '@amalit/registry-client/fake';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -23,6 +23,8 @@ const ctxOf = (userId: string): Context => ({ workerCredential: null, db, userId
 const M = resolvers.Mutation as Record<string, (...a: unknown[]) => Promise<any>>;
 const nameCalls = () => fake.calls().filter((c) => c.path.startsWith('/v1/names/')).map((c) => c.path.replace('/v1/names/', ''));
 
+// #9733: the last test's registry rows would stay in this worker's database for the next file (a server started there refuses to boot).
+afterAll(async () => { await cleanDb(db); });
 beforeEach(async () => {
   await cleanDb(db);
   fake = new FakeRegistry();

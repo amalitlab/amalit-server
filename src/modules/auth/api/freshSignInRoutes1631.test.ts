@@ -30,7 +30,7 @@ let base: string;
 /** The GitHub identity the stubbed API returns for the next callback. */
 /** Locally generated IdP signing keys, served as each provider's JWKS by the fetch stub. */
 const idp = {} as Record<'google' | 'apple', { key: CryptoKey; jwk: JWK }>;
-/** The ID-token claims the stubbed provider returns for the next callback (`auth_time: undefined` omits it). */
+/** The ID-token claims the stubbed provider returns for the next callback. */
 let claims: Record<'google' | 'apple', Record<string, unknown>> = { google: {}, apple: {} };
 let applePem = '';
 const nowS = () => Math.floor(Date.now() / 1000);
@@ -299,6 +299,15 @@ describe('GitHub leg: an unknown identity links and creates nothing (Ruth red pi
     expect((await callback(s.state)).status).toBe(403);
     expect(await db.freshSignIn.count()).toBe(0);
   });
+
+  it('amalit-server#9738: a person suspended on this server is refused and nothing is recorded; after the lift the leg records', async () => {
+    const sue = await db.user.create({ data: { handle: 'fsi-susp', githubId: 4242, roles: [], localSuspendedAt: new Date() } });
+    expect((await callback((await startGithub()).state)).status).toBe(403);
+    expect(await db.freshSignIn.count()).toBe(0);
+    await db.user.update({ where: { id: sue.id }, data: { localSuspendedAt: null } });
+    expect((await callback((await startGithub()).state)).status).toBe(303);
+    expect(await db.freshSignIn.count({ where: { userId: sue.id } })).toBe(1);
+  });
 });
 
 /** Start a Google or Apple leg, then have the provider send the finishing browser to our callback. */
@@ -340,7 +349,7 @@ describe('#2204 OIDC nonce on the ceremony legs', () => {
   });
 
   it.each([
-    ['google', () => ({ sub: 'g-gina', auth_time: nowS() })],
+    ['google', () => ({ sub: 'g-gina' })],
     ['apple', () => ({ sub: 'a-ari' })],
   ] as const)('%s: a token with a missing, empty, non-string or other nonce records nothing', async (provider, base_) => {
     await db.user.create({ data: { handle: 'fsi-n1', googleId: 'g-gina', appleId: 'a-ari', roles: [] } });
@@ -356,7 +365,7 @@ describe('#2204 OIDC nonce on the ceremony legs', () => {
   it('another login\'s valid nonce is refused (a token replayed from a different attempt)', async () => {
     await db.user.create({ data: { handle: 'fsi-n2', googleId: 'g-gina', roles: [] } });
     const other = await realFetch(`${base}/passkeys/sign-in/google/start`, { method: 'POST', redirect: 'manual', headers: { origin: ORIGIN } });
-    claims.google = { sub: 'g-gina', auth_time: nowS(), nonce: new URL(other.headers.get('location')!).searchParams.get('nonce')! };
+    claims.google = { sub: 'g-gina', nonce: new URL(other.headers.get('location')!).searchParams.get('nonce')! };
     expect((await idpLeg('google')).cb.status).toBe(500);
     expect(await db.freshSignIn.count()).toBe(0);
   });
@@ -368,7 +377,7 @@ describe('#2204 OIDC nonce on the ceremony legs', () => {
     await db.$executeRaw`ALTER TABLE pending_login_states DROP CONSTRAINT chk_pending_login_provider_nonce`;
     try {
       await db.pendingLoginState.create({ data: { state, provider: 'google', redirect: '/', ceremonyNonceHash: h('x'), providerNonceHash: null, expiresAt: new Date(Date.now() + 60_000) } });
-      claims.google = { sub: 'g-gina', auth_time: nowS() };
+      claims.google = { sub: 'g-gina' };
       const exchanged = vi.fn();
       const wrapped = globalThis.fetch;
       vi.stubGlobal('fetch', async (i: string | URL | Request, init?: RequestInit) => {
@@ -461,32 +470,23 @@ describe('#2204 OIDC nonce on the ordinary login legs', () => {
   });
 });
 
-describe('Google leg (R154: re-authentication requested and verified)', () => {
-  it('asks Google for max_age=0, and a fresh auth_time for a known Google id records a google row the browser confirms', async () => {
+describe('Google leg (#9920, QATQ = A: the account chooser, and the person\'s pick counts as fresh; the full matrix is googleConfirmLeg9920.test.ts)', () => {
+  it('asks Google for the account chooser and no max_age, and a known Google id records a google row the browser confirms', async () => {
     const u = await db.user.create({ data: { handle: 'fsi-gina', googleId: 'g-gina', roles: [] } });
-    claims.google = { sub: 'g-gina', auth_time: nowS() };
+    claims.google = { sub: 'g-gina' };
     const { authorize, cb, cookie } = await idpLeg('google');
-    expect(authorize.searchParams.get('max_age')).toBe('0');
+    expect(authorize.searchParams.get('prompt')).toBe('select_account');
+    expect(authorize.searchParams.has('max_age')).toBe(false);
     expect(cb.status).toBe(303);
     expect(cb.headers.get('set-cookie')).not.toMatch(/amalit_token/);
     expect((await confirm(legOf(cb), cookie)).status).toBe(200);
     expect(await db.freshSignIn.findFirstOrThrow({ where: { userId: u.id } })).toMatchObject({ method: 'google' });
   });
 
-  it.each([
-    ['older than the leg (a silent Google session)', () => nowS() - 3600],
-    ['missing', () => undefined],
-  ])('refuses an auth_time %s and records nothing', async (_c, authTime) => {
-    await db.user.create({ data: { handle: 'fsi-gina', googleId: 'g-gina', roles: [] } });
-    claims.google = { sub: 'g-gina', auth_time: authTime() };
-    expect((await idpLeg('google')).cb.status).toBe(403);
-    expect(await db.freshSignIn.count()).toBe(0);
-  });
-
   it('an unknown Google id whose verified email matches a user links nothing, creates nothing, records nothing (Ruth red pin 2)', async () => {
     const u = await db.user.create({ data: { handle: 'fsi-hal', email: 'hal@example.test', roles: [] } });
     const before = await db.user.count();
-    claims.google = { sub: 'g-new', email: 'hal@example.test', email_verified: true, auth_time: nowS() };
+    claims.google = { sub: 'g-new', email: 'hal@example.test', email_verified: true };
     expect((await idpLeg('google')).cb.status).toBe(403);
     expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).googleId).toBeNull();
     expect(await db.user.count()).toBe(before);
@@ -567,6 +567,18 @@ describe('email leg', () => {
     expect(row.method).toBe('email');
     expect(row.signedInAt).not.toBeNull();
     expect(row.confirmedAt).not.toBeNull();
+  });
+
+  it('amalit-server#9738: sends nothing to a person suspended on this server, with the same answer; after the lift it sends', async () => {
+    const sue = await db.user.create({ data: { handle: 'fsi-susp-e', email: 'susp@example.test', roles: [], localSuspendedAt: new Date() } });
+    const r = await startEmail('susp@example.test');
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ ok: true });
+    expect(sent).toEqual([]);
+    expect(await db.freshSignIn.count()).toBe(0);
+    await db.user.update({ where: { id: sue.id }, data: { localSuspendedAt: null } });
+    await startEmail('susp@example.test');
+    expect(sent).toHaveLength(1);
   });
 
   it('sends nothing to a deleted user\'s address', async () => {

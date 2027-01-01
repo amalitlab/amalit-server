@@ -24,7 +24,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 import { getAccessibleMemoryIds } from './resolvers.helpers.js';
 import { granteeShareAccess } from '../../../lib/auth/granteeShareAccess.js';
 
