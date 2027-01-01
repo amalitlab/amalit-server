@@ -12,7 +12,7 @@
  * concealed, a variable-coercion failure is the constant `inputRefusal` answer), so `errors[0].extensions.code` is what a client gets.
  * Not applied here, because they belong to a request or an operator's limits: the frame's wrappers (`withRootFieldClassCharge`,
  * `withRootFieldOrdinals`), the plugins (admission, telemetry), the parse and selection limits (`maxTokens`, `maxRecursiveSelections`),
- * and the HTTP status of a variable-coercion error (`executeOperation` has no HTTP). The context a test passes is what the resolvers read.
+ * and the HTTP status of a variable-coercion error (`status400ForVariableCoercionErrors: false` in production; `executeOperation` has no HTTP). The context a test passes is what the resolvers read.
  *
  *   const served = await startServedSchema();
  *   afterAll(() => served.stop());

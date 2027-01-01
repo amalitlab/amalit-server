@@ -24,8 +24,10 @@ import { fileURLToPath } from 'node:url';
  *   the identity id (rule 1). It creates and removes no row and changes no column the unlinked check reads (`registrySourceUnlinked`
  *   counts a pending link whether or not it is flagged), so the merge refusal sees the same rows before and after it, and there is nothing
  *   for the account row's lock to order (rule 2). Pinned below: this file writes `registryPendingLink` only by `updateMany` of `flaggedAt`.
+ * - `acceptLinkStart.ts` (#8932): inserts a pending link keyed by the receipt's identity id (rule 1), and before it adds or removes one
+ *   locks `FOR UPDATE`, in the same transaction, the account of this server that holds that id, if any (rule 2).
  */
-export const ALLOWED_WRITERS: readonly string[] = ['src/modules/fed/lib/applyChange.ts', 'src/modules/fed/lib/issueLink.ts'];
+export const ALLOWED_WRITERS: readonly string[] = ['src/modules/fed/lib/applyChange.ts', 'src/modules/fed/lib/issueLink.ts', 'src/modules/fed/lib/acceptLinkStart.ts'];
 
 const RULE = 'the rule in the header of src/modules/fed/lib/registrySourceUnlinked.ts: a writer carries the account\'s identity id and serializes with the account row';
 const WRITE_CALL = /\b(?:registryLinkTarget|registryPendingLink)\s*\??\.\s*(?:create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert)\b/;
