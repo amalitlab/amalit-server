@@ -64,7 +64,7 @@ afterEach(() => { vi.restoreAllMocks(); view = db; });
 const phases = [['ordinary', false], ['controlled boundary', true]] as const;
 async function startWindow(boundary: boolean) {
   view = boundary ? (await atRateBoundary(db, DEFAULTS.WRITES.windowSeconds)).db : db;
-  // HOLD (#9823): the window is waited into here.
+  await withinOneRateWindow(view, 'WRITES');
 }
 const pause = (boundary: boolean) => (boundary ? new Promise(r => setTimeout(r, RATE_BOUNDARY_CROSS_MS)) : undefined);
 
