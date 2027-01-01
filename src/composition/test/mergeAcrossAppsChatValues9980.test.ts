@@ -19,6 +19,8 @@ import { generateId } from '../../shared/lib/id.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
+import { lockPathForCreateUnder } from '../../modules/core/lib/nodeSubtreeLock.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../shared/test/lockWait.js';
 
 const M = resolvers.Mutation as Record<string, (...a: unknown[]) => Promise<any>>;
 const as = (id: string): Context => ({ workerCredential: null, db, userId: id, roles: [], clientId: `github:${id}` }) as Context;
@@ -190,5 +192,34 @@ describe('#9980 a merge across Apps is refused while a moving chat holds saved v
     const moved = await db.channel.findMany({ where: { memoryId: tgt.id }, select: { id: true } });
     expect(moved.map((c) => c.id).filter((id) => id !== quiet)).toEqual([]);
     expect(await db.chatbotValue.count({ where: { channel: { memoryId: tgt.id } } })).toBe(0);
+  });
+
+  it('condition 5: a turn saving a value while the merge reaches its chat: the merge waits on the turn\'s lock, then refuses', async () => {
+    const chat = await channelIn(src.id, 'chats:c1');
+    const { chatRootNodeId } = await db.channel.findUniqueOrThrow({ where: { id: chat }, select: { chatRootNodeId: true } });
+    // The turn as `withChatRootLock` takes it: the chat's `<loc>:messages` path lock, then the value, committed on release.
+    let release!: () => void;
+    const released = new Promise<void>((r) => { release = r; });
+    let turnPid!: (pid: number) => void;
+    const pid = new Promise<number>((r) => { turnPid = r; });
+    let saved: string | null = null;
+    const turn = db.$transaction(async (tx) => {
+      await lockPathForCreateUnder(tx, src.id, 'chats:c1:messages', { ownsChannelRoot: chatRootNodeId });
+      saved = (await tx.chatbotValue.create({ data: {
+        appId: appA, scope: 'CHANNEL', channelId: chat, memoryId: src.id, key: 'allergy', value: { v: 1 }, writtenByKind: 'AGENT',
+      }, select: { id: true } })).id;
+      turnPid(await backendPid(tx));
+      await released;
+    }, { timeout: 30_000, maxWait: 10_000 });
+    const holder = await pid;
+    // The merge's first look sees no committed value, so it reaches the chat's move and waits there behind the turn.
+    const merged = refusal(merge(true));
+    await waitForLockWaitersBlockedBy(db, holder, 1, 15_000);
+    release();
+    await turn;
+    const out = await merged;
+    expect(out.code).toBe(CODE);
+    expect((await db.channel.findUniqueOrThrow({ where: { id: chat } })).memoryId).toBe(src.id);
+    expect((await db.chatbotValue.findUniqueOrThrow({ where: { id: saved! } })).memoryId).toBe(src.id);
   });
 });

@@ -647,6 +647,19 @@ export async function moveChatbotValuesOfChat(
   return { moved };
 }
 
+/**
+ * #9980: lock a chat's values kept with `memoryId` `FOR UPDATE`, in id order (the order `moveChatbotValuesOfChat` locks
+ * them in), and answer how many there are. `rehome` asks it before a move across Apps, which such a row refuses. A count.
+ */
+export async function lockChatValuesKeptWith(
+  tx: Prisma.TransactionClient,
+  { channelId, memoryId }: { channelId: string; memoryId: string },
+): Promise<number> {
+  const locked = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT v.id FROM chatbot_values v WHERE v.channel_id = ${channelId} AND v.memory_id = ${memoryId} ORDER BY v.id FOR UPDATE OF v`;
+  return locked.length;
+}
+
 /** #6332 A4 (acceptance 14): an App is deleted, so every value of it goes, in `deleteApp`'s transaction. A count only. */
 export async function deleteChatbotValuesOfApp(tx: Prisma.TransactionClient, appId: string): Promise<{ removed: number }> {
   const { count } = await tx.chatbotValue.deleteMany({ where: { appId } });
