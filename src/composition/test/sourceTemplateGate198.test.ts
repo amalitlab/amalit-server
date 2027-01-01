@@ -6,12 +6,12 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { formatGraphQLError } from '../formatError.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { typeDefs } from '../api/graphql/schema/typeDefs.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { formatGraphQLError } from '../../modules/core/api/graphql/formatError.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 async function gql(ctx: Partial<Context>, query: string, variables: Record<string, unknown> = {}) {

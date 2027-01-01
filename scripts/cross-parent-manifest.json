@@ -1861,7 +1861,7 @@
       "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryConfig.ts::sourceTemplate",
       "gate": "sourceTemplateOf",
       "target": "NodeRoleRuleSourceTemplate",
-      "note": "hadron-internal#198: the parent's audience is the memory's managers, which is wider than the template's (a template of another owner, or of one the caller no longer manages, is not theirs to read). sourceTemplateOf answers as memoryConfigTemplate does: the id, name and deleted flag go to a caller who manages the template's owner (canManageOwner), null to everyone else; pinned by resolvers.sourceTemplateGate198.test.ts, with a mutant per field."
+      "note": "hadron-internal#198: the parent's audience is the memory's managers, which is wider than the template's (a template of another owner, or of one the caller no longer manages, is not theirs to read). sourceTemplateOf answers as memoryConfigTemplate does: the id, name and deleted flag go to a caller who manages the template's owner (canManageOwner), null to everyone else; pinned by src/composition/test/sourceTemplateGate198.test.ts, with a mutant per field."
     },
     "MemoryConfigBulkApplyEntry.error": {
       "class": "parent-implies-child",

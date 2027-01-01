@@ -2163,7 +2163,7 @@ export const coreTypeDefs = `#graphql
     enabled: Boolean!
     "Set by applying a required template (#1334). A locked rule refuses every ordinary edit and delete (RULE_LOCKED); unlockNodeRoleRule is the deliberate step."
     locked: Boolean!
-    "The template this rule was copied from, if any (provenance only; no live link). Null unless the caller may manage the template's owner, as memoryConfigTemplate would show it (cor:acl:110:02, hadron-internal#198)."
+    "The template this rule was copied from, if any (provenance only; no live link). Null unless the caller may manage the template's owner, as memoryConfigTemplate would show it."
     sourceTemplateId: ID
     "The template, answered as memoryConfigTemplate answers it: null unless the caller may manage the template's owner, or when it is not there."
     sourceTemplate: NodeRoleRuleSourceTemplate
