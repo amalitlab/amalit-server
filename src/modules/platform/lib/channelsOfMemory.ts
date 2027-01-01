@@ -92,13 +92,13 @@ async function rehome(
   const [from] = await tx.$queryRaw<Array<{ memory_id: string }>>`SELECT memory_id FROM channels WHERE id = ${channelId} FOR UPDATE`;
   if (!from) throw new Error(`rehome: Channel ${channelId} is gone; nothing was moved`);
   // Loaded when asked, like the store in `softDeleteAll` (coldImportGraph8004.test.ts).
-  const { moveChatbotValuesOfChat, lockChatValuesKeptWith } = await import('./chatbotValues/store.js');
+  const { moveChatbotValuesOfChat, lockChatValuesKeptWith, countChatsHoldingValues } = await import('./chatbotValues/store.js');
   // The merge holds both memory rows FOR SHARE, so neither App can change under this read.
   const apps = new Map((await tx.memory.findMany({ where: { id: { in: [from.memory_id, toMemoryId] } }, select: { id: true, appId: true } }))
     .map((m) => [m.id, m.appId]));
   if (from.memory_id !== toMemoryId && mergeCrossesApps(apps.get(from.memory_id) ?? null, apps.get(toMemoryId) ?? null)) {
     if ((await lockChatValuesKeptWith(tx, { channelId, memoryId: from.memory_id })) > 0) {
-      throw mergeChatValuesOfOtherAppError(await chatsHoldingValues(tx, from.memory_id));
+      throw mergeChatValuesOfOtherAppError(await countChatsHoldingValues(tx, from.memory_id));
     }
   }
   await tx.channel.update({ where: { id: channelId }, data: { memoryId: toMemoryId, updatedBy: actor } });
@@ -111,7 +111,9 @@ async function rehome(
  * counted. A count only (acceptance 2: no value, name, chat id or App).
  */
 async function chatsHoldingValues(db: Reader, memoryId: string): Promise<number> {
-  return db.channel.count({ where: { memoryId, deletedAt: null, chatbotValues: { some: { memoryId } } } });
+  // Loaded when asked, like the store in `softDeleteAll`; the store is the only door to the table (#6332 A1).
+  const { countChatsHoldingValues } = await import('./chatbotValues/store.js');
+  return countChatsHoldingValues(db, memoryId);
 }
 
 /**

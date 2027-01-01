@@ -660,6 +660,15 @@ export async function lockChatValuesKeptWith(
   return locked.length;
 }
 
+/**
+ * #9980 (`channelsOfMemory.chatsHoldingValues`): how many live Channels of `memoryId` hold a value of their own kept with
+ * it, the rows a merge's `rehome` would move. A row of one of its chats kept with a third memory is that memory's and is not
+ * counted. A count only (acceptance 2: no value, name, chat id or App).
+ */
+export async function countChatsHoldingValues(db: Prisma.TransactionClient | PrismaClient, memoryId: string): Promise<number> {
+  return db.channel.count({ where: { memoryId, deletedAt: null, chatbotValues: { some: { memoryId } } } });
+}
+
 /** #6332 A4 (acceptance 14): an App is deleted, so every value of it goes, in `deleteApp`'s transaction. A count only. */
 export async function deleteChatbotValuesOfApp(tx: Prisma.TransactionClient, appId: string): Promise<{ removed: number }> {
   const { count } = await tx.chatbotValue.deleteMany({ where: { appId } });
