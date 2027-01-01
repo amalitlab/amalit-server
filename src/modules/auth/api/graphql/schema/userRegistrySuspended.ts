@@ -19,7 +19,8 @@ const pending = new WeakMap<object, Batch>();
 /**
  * amalit-server#10020 (2): the column of a row the parent selected without it. Every such ask of one request context is collected until
  * the current turn of the event loop ends (GraphQL has then asked for the field of every item of the list) and answered by ONE read of
- * `users`, not one per user. An id with no row answers `null` (not suspended). A failed read fails every ask of that batch with its error.
+ * `users`, not one per user. An id with no row answers `null` (not suspended). A failed read, or one that throws before it starts (#10054),
+ * fails every ask of that batch with its error. A batch belongs to one request context (keyed by the context object): another request's asks never join it.
  */
 function readStamp(ctx: Ctx, userId: string): Promise<Date | null> {
   return new Promise((resolve, reject) => {
@@ -30,13 +31,20 @@ function readStamp(ctx: Ctx, userId: string): Promise<Date | null> {
       setImmediate(() => {
         pending.delete(ctx);
         const ids = [...fresh.waiting.keys()];
-        ctx.db.user.findMany({ where: { id: { in: ids } }, select: { id: true, registrySuspendedAt: true } }).then(
-          (rows) => {
-            const stampOf = new Map(rows.map((r) => [r.id, r.registrySuspendedAt]));
-            for (const [id, answers] of fresh.waiting) for (const answer of answers) answer(stampOf.get(id) ?? null);
-          },
-          (error: unknown) => { for (const fail of fresh.failed) fail(error); },
-        );
+        const failAll = (error: unknown) => { for (const fail of fresh.failed) fail(error); };
+        // #10054 (BLIND F1 on #10025): a read that throws before it returns a promise fails the batch too. Left to escape, the throw would
+        // be uncaught here (no caller is on this stack) and every ask of the batch would stay pending.
+        try {
+          ctx.db.user.findMany({ where: { id: { in: ids } }, select: { id: true, registrySuspendedAt: true } }).then(
+            (rows) => {
+              const stampOf = new Map(rows.map((r) => [r.id, r.registrySuspendedAt]));
+              for (const [id, answers] of fresh.waiting) for (const answer of answers) answer(stampOf.get(id) ?? null);
+            },
+            failAll,
+          );
+        } catch (error) {
+          failAll(error);
+        }
       });
     }
     batch.waiting.set(userId, [...(batch.waiting.get(userId) ?? []), resolve]);
