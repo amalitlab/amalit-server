@@ -34,13 +34,11 @@ describe('#8229 a former root is never minted again', () => {
     await expect(mintPrincipal(untouchedPool, { kind: 'user', name: ROOT })).rejects.toBeInstanceOf(RootNameTakenError);
   });
 
-  it('only the move mints the root (forRootMove), and never the former one', async () => {
-    const created: string[] = [];
-    const pool = { principal: { create: async ({ data }: { data: { name: string } }) => { created.push(data.name); return { id: 'p1' }; } } } as never;
-    await expect(mintPrincipal(pool, { kind: 'org', name: ROOT, forRootMove: true })).resolves.toEqual({ id: 'p1' });
-    expect(created).toEqual([ROOT]);
-    await expect(mintPrincipal(untouchedPool, { kind: 'org', name: OLD, forRootMove: true })).rejects.toBeInstanceOf(RootNameTakenError);
-    await expect(mintPrincipal(untouchedPool, { kind: 'user', name: OLD, forRootMove: true })).rejects.toBeInstanceOf(RootNameTakenError);
+  // amalit-server#9938: the move script is gone, and its mint mode with it. The option it passed, handed in by a caller
+  // the type no longer describes, mints nothing.
+  it('no option mints the root: the move mode is gone', async () => {
+    const opts = { kind: 'org' as const, name: ROOT, forRootMove: true };
+    await expect(mintPrincipal(untouchedPool, opts)).rejects.toBeInstanceOf(RootNameTakenError);
   });
 });
 
