@@ -599,6 +599,22 @@ describe('RegisterViewChannel name, loc and activity follow the viewer\'s host-m
       channel: { id: secret.id, kind: expect.any(String), deleted: false, hostMemoryUrn: null, hostMemoryId: null, ...hidden },
     });
     expect(byId(rows, open.id).channel).toMatchObject({ id: open.id, name: 'team', loc: 'chats:team', lastSeq: 0 });
+    // Nothing else of the hidden row carries what the channel hides: not the entry, not the attendee's cursor.
+    expect(JSON.stringify(byId(rows, secret.id))).not.toMatch(/secret|seq\W+7/);
+  });
+
+  it('the attendee\'s cursor on a hidden Channel is withheld with its watermark', async () => {
+    await db.channelMember.updateMany({ where: { channelId: secret.id, workerId: worker.id }, data: { lastSeenSeq: 7 } });
+    const asAdmin = await Q.attendeeRegister({}, { workerRef: worker.id }, ctx(admin.id)) as GqlRow[];
+    expect(byId(asAdmin, secret.id).lastSeenSeq).toBe(7);
+    const asOutsider = await Q.attendeeRegister({}, { workerRef: worker.id }, ctx(outsider.id)) as GqlRow[];
+    expect(byId(asOutsider, secret.id).lastSeenSeq).toBeNull();
+  });
+
+  it('a deleted Channel the viewer cannot read keeps its kind and deleted flag and shows no name', async () => {
+    await db.channel.update({ where: { id: secret.id }, data: { deletedAt: new Date() } });
+    const rows = await Q.attendeeRegister({}, { workerRef: worker.id }, ctx(outsider.id)) as GqlRow[];
+    expect(byId(rows, secret.id)).toMatchObject({ disclosure: 'CHANNEL_DELETED', channel: { id: secret.id, kind: (await db.channel.findUniqueOrThrow({ where: { id: secret.id } })).kind, deleted: true, ...hidden } });
   });
 
   it('AppRun.register: the same, for a run\'s snapshot', async () => {

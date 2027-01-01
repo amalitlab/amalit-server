@@ -628,12 +628,14 @@ export function toGqlRegisterRows(view: RegisterView) {
     channel: r.viewerCanRead
       ? r.channel
       : { ...r.channel, name: null, loc: null, lastSeq: null, lastMessageAt: null },
-    lastSeenSeq: r.readState?.lastSeenSeq ?? null,
+    // The attendee's cursor on a Channel the viewer cannot read is its watermark for a caught-up attendee, so it is withheld with it.
+    lastSeenSeq: r.viewerCanRead ? r.readState?.lastSeenSeq ?? null : null,
     canRead: r.canRead,
     canPost: r.canPost === 'UNKNOWN' ? null : r.canPost,
     disclosure: r.disclosure,
     attendeeUrn: r.attendeeUrn,
-    // Not in the schema: only the order below reads it.
+    // Not in the schema: only the order below reads it. '' sorts a hidden row before every readable one, and its id orders the hidden rows among
+    // themselves; do not "fix" it to the real loc, which would let the order tell the viewer what the row hides.
     sortLoc: r.viewerCanRead ? r.channel.loc : '',
   }));
   // The order is the loc's, for the rows whose loc is shown; a hidden loc must not order its row, or the order tells the viewer what it hides.
