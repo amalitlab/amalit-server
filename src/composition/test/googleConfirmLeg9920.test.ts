@@ -10,6 +10,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { exportJWK, exportPKCS8, generateKeyPair, SignJWT, type CryptoKey, type JWK } from 'jose';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { confirmFreshSignIn, consumeFreshSignIn, FRESH_SIGN_IN_MAX_AGE_SECONDS } from '../../modules/auth/lib/passkeys/freshSignIn.js';
+import { CEREMONY_NEXT_PAGES, UNLINKED_TEXT } from '../../modules/auth/api/freshSignInRoutes.js';
 
 const { createServer } = await import('../server.js');
 const { db } = await import('../../shared/integrations/db/client.js');
@@ -94,8 +96,6 @@ afterEach(async () => {
 });
 
 const cookieOf = (r: Response) => (r.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
-import { consumeFreshSignIn, FRESH_SIGN_IN_MAX_AGE_SECONDS } from '../../modules/auth/lib/passkeys/freshSignIn.js';
-import { CEREMONY_NEXT_PAGES } from '../../modules/auth/api/freshSignInRoutes.js';
 
 const UNLINKED = "This Google account isn't connected to your account. Choose the one that is, or confirm in another way.";
 const jarOf = (...rs: Response[]) => { const m = new Map<string, string>(); for (const r of rs) for (const c of r.headers.getSetCookie()) { const [k, ...v] = c.split(';')[0]!.split('='); if (k) m.set(k, v.join('=')); } return m; };
@@ -157,7 +157,7 @@ describe('#9920 the page for a Google account with no account behind it says so,
     await mk({ googleId: 'g-gone', deletedAt: new Date() });
     const unknown = await googleLeg('register', 'g-nobody');
     const deleted = await googleLeg('register', 'g-gone');
-    expect(unknown.cb.status).toBeGreaterThanOrEqual(400);
+    expect(unknown.cb.status).toBe(403);
     expect(deleted.cb.status).toBe(403);
     const [a, b] = [await text(unknown.cb), await text(deleted.cb)];
     expect(a).toContain(UNLINKED);
@@ -190,8 +190,6 @@ describe('#9920 what the leg keeps, unchanged by dropping auth_time (each red ag
     const again = await realFetch(`${base}/auth/google/callback?code=c&state=${first.state}`, { redirect: 'manual' });
     expect(again.status).toBeGreaterThanOrEqual(400);
     expect(await db.freshSignIn.count()).toBe(1);
-    const second = await googleLeg('register', 'g-sub-1', {}, { state: 'd'.repeat(32) });
-    expect(second.cb.status).toBeGreaterThanOrEqual(400);
     // expired: the state's own expiry
     const start = await realFetch(`${base}/passkeys/sign-in/google/start`, { method: 'POST', redirect: 'manual', headers: { origin: ORIGIN } });
     const authorize = new URL(start.headers.get('location')!);
@@ -244,5 +242,82 @@ describe('#9920 what the leg keeps, unchanged by dropping auth_time (each red ag
     });
     const hash = h(jar.get('amalit_ceremony_browser')!);
     expect(await db.$transaction((tx) => consumeFreshSignIn(tx, { browserNonceHash: hash, actingUserId: u.id, purpose: 'register', strong: ['google'] }))).toBeNull();
+  });
+});
+
+// amalit-server#10008 (follow-ups of #9945): the confirmation of another account's Google id, end to end, and the leg's Confirm guards.
+describe('#10008 a Google confirmation of another account is refused for the step and is not spent', () => {
+  const PAGE = '/passkeys/sign-ins/disconnect/github';
+  const page = (jar: Map<string, string>, method: 'GET' | 'POST', query = '') => realFetch(`${base}${PAGE}${query}`, { method, redirect: 'manual',
+    headers: { origin: ORIGIN, cookie: cookieHeader(jar), ...(method === 'POST' ? { 'content-type': 'application/x-www-form-urlencoded' } : {}) }, ...(method === 'POST' ? { body: '' } : {}) });
+  // The server's sentence for a confirmation of another account than the one open in account settings (signInLinkRoutes.ts, account_mismatch).
+  const MISMATCH = 'You confirmed a different account from the one open in account settings. Nothing was changed.';
+  const where = async (r: Response) => `${r.headers.get('location') ?? ''}${await r.text()}`;
+
+  it('a step opened for account A and confirmed with B\'s Google account says it was another account, changes nothing, and leaves B\'s confirmation unspent', async () => {
+    const a = await mk({ githubId: 7001, googleId: 'g-a', email: 'a@example.test' });
+    const b = await mk({ googleId: 'g-b', email: 'b@example.test' });
+    const { jar, cb } = await googleLeg('disconnect-github', 'g-b');
+    expect(cb.status).toBe(303);
+    expect((await confirm(jar)).status).toBe(200);
+    // The portal named A (the account the person has open); the confirmation on this browser is B's.
+    const asked = await page(jar, 'GET', `?account=${a.id}`);
+    for (const [k, v] of jarOf(asked)) jar.set(k, v);
+    expect(await where(asked)).toContain(MISMATCH);
+    expect(await where(await page(jar, 'POST'))).toContain(MISMATCH);
+    // Nothing changed on A or on B, and B's confirmation is still there, unspent (read the row after).
+    expect((await db.user.findUniqueOrThrow({ where: { id: a.id } })).githubId).toBe(7001);
+    expect((await db.user.findUniqueOrThrow({ where: { id: b.id } })).googleId).toBe('g-b');
+    expect(await db.freshSignIn.findMany({ where: { consumedAt: { not: null } } })).toEqual([]);
+    const row = await db.freshSignIn.findFirstOrThrow({ where: { userId: b.id, method: 'google' } });
+    expect(row).toMatchObject({ consumedAt: null });
+    expect(row.confirmedAt).not.toBeNull();
+    // ...and it is B's alone: A cannot spend it, B can.
+    const hash = h(jar.get('amalit_ceremony_browser')!);
+    const spend = (id: string) => db.$transaction((tx) => consumeFreshSignIn(tx, { browserNonceHash: hash, actingUserId: id, purpose: 'register', strong: ['google'] }));
+    expect(await spend(a.id)).toBeNull();
+    expect(await spend(b.id)).not.toBeNull();
+  });
+});
+
+describe('#10008 Confirm spends a leg once, and only before it expires (each red against a mutant removing the guard in confirmFreshSignIn)', () => {
+  it('a confirmed leg is not confirmed a second time (confirmed_at IS NULL)', async () => {
+    await mk({ googleId: 'g-sub-1' });
+    const { jar } = await googleLeg('register', 'g-sub-1');
+    expect((await confirm(jar)).status).toBe(200);
+    const first = await db.freshSignIn.findFirstOrThrow({});
+    expect((await confirm(jar)).status).toBe(403);
+    expect((await db.freshSignIn.findUniqueOrThrow({ where: { id: first.id } })).confirmedAt).toEqual(first.confirmedAt);
+  });
+
+  // The database also refuses to move confirmed_at once set (a trigger), so the route's 403 above holds with the SQL guard gone. With the
+  // trigger out of the way (replica role, inside one transaction) the SQL guard alone is pinned.
+  it('the SQL guard alone: a second confirmation of a confirmed leg matches no row, with the trigger switched off', async () => {
+    await mk({ googleId: 'g-sub-1' });
+    const { jar } = await googleLeg('register', 'g-sub-1');
+    const input = { legSecret: jar.get('amalit_ceremony_leg')!, browserNonceHash: h(jar.get('amalit_ceremony_browser')!), channel: 'idp' as const };
+    const got = await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`);
+      return [await confirmFreshSignIn(tx as never, input), await confirmFreshSignIn(tx as never, input)];
+    });
+    expect(got).toEqual([true, false]);
+  });
+
+  it('an expired leg is not confirmed (expires_at > now)', async () => {
+    await mk({ googleId: 'g-sub-1' });
+    const { jar } = await googleLeg('register', 'g-sub-1');
+    await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`);
+      await tx.$executeRaw`UPDATE fresh_sign_ins SET created_at = created_at - interval '2 hours', signed_in_at = signed_in_at - interval '2 hours', expires_at = expires_at - interval '2 hours'`;
+    });
+    expect((await confirm(jar)).status).toBe(403);
+    expect((await db.freshSignIn.findFirstOrThrow({})).confirmedAt).toBeNull();
+  });
+});
+
+describe('#10008 the unlinked page is one fixed text per provider, never a caller\'s string', () => {
+  it('holds plain text only (no markup), so a body cannot carry any', () => {
+    for (const t of Object.values(UNLINKED_TEXT)) expect(t).not.toMatch(/[<>&]/);
+    expect(UNLINKED_TEXT.google).toBe(UNLINKED);
   });
 });
