@@ -1,7 +1,7 @@
 /**
- * amalit-server#9898: `organizationRenamePreview`, a read-only preview of an organization rename (gate items (1)-(5), (7)).
+ * amalit-server#9898: `organizationRenamePreview`, a read-only preview of an organization rename (gate items (1)-(7)).
  * The preview and the rename choose their rows with one plan builder; these tests run the preview, then the rename, and
- * compare. The pins of item 6 (automation pins) wait for #9897's slice C.
+ * compare. The counts of item 6 (stored fields and pins) wait for #9897's slice C: until then they answer "not counted".
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
@@ -11,7 +11,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { RATE_CLASS_TABLE, rateKey } from '../../../../../composition/rateClassTable.js';
-import { previewOrganizationRename, RENAME_PREVIEW_NOTICE, type OrganizationRenamePreview } from '../../../lib/org/organizationRenamePreview.js';
+import { OLD_ADDRESS_NOT_COUNTED, previewOrganizationRename, RENAME_PREVIEW_NOTICE, type OrganizationRenamePreview } from '../../../lib/org/organizationRenamePreview.js';
 
 const ORG = 'rp9898.example';
 const NEW = 'rp9898-new.example';
@@ -84,7 +84,6 @@ describe('#9898 (2) the preview counts what the rename then changes', () => {
     expect(seen.blockers).toEqual([]);
     expect(seen.notice).toBe(RENAME_PREVIEW_NOTICE);
     expect(seen.privateMemoriesLeftUnderHandle).toBe(1);
-    expect(seen.storedAddresses.find((s) => s.table === 'app_runs' && s.field === 'entry_node_urn')?.count).toBe(2);
 
     const before = await everything();
     await rename(NEW);
@@ -108,6 +107,20 @@ describe('#9898 (2) the preview counts what the rename then changes', () => {
   it('the same name: no rename of any address, no blocker', async () => {
     const seen = await preview(ORG);
     expect(seen).toMatchObject({ blockers: [], memories: 0, agents: 0, apps: 0, aliasesWritten: 0 });
+  });
+});
+
+describe('#9898 (6) what still holds the old address: not counted until #9897 slice C, never 0', () => {
+  it('with stored addresses planted under the old root, the preview answers not counted (null and a reason), not 0', async () => {
+    // The fixture's two runs hold an address under the old root: there is something to count.
+    expect(await db.appRun.count({ where: { OR: [{ entryNodeUrn: { startsWith: `ama:node:${ORG}:` } }, { entryNodeUrn: { startsWith: `${ORG}:` } }] } })).toBe(2);
+    for (const urn of [NEW, ORG, 'bad:name']) {
+      const seen = await preview(urn);
+      expect(seen).toMatchObject({ storedAddresses: null, pinsChanged: null, oldAddressNotCountedReason: OLD_ADDRESS_NOT_COUNTED });
+      expect(seen.storedAddresses).not.toEqual([]);
+      expect(seen.pinsChanged).not.toBe(0);
+    }
+    expect(OLD_ADDRESS_NOT_COUNTED).toBe('NOT_YET_COUNTED');
   });
 });
 
