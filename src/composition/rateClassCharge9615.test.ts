@@ -112,9 +112,8 @@ describe('#9615 the table (acceptances 1 and 2)', () => {
     const waiting = [...RATE_CLASS_TABLE].filter(([k, r]) => r.status === 'not-charged-yet' && k.startsWith('Query.'));
     expect(waiting.map(([k]) => k).sort()).toEqual(TIMER_CALLED.map((n) => rateKey('Query', n)).sort());
     for (const [k, r] of waiting) expect(r, k).toEqual({ status: 'not-charged-yet', fieldClass: 'OTHER_READS' });
-    const others = [...RATE_CLASS_TABLE].filter(([, r]) => r.status === 'not-charged-yet');
-    // The rest are #9614's nine timer-called writes.
-    expect(others.filter(([, r]) => r.fieldClass !== 'OTHER_READS').map(([, r]) => r.fieldClass)).toEqual(Array(9).fill('WRITES'));
+    // #9868 charged the nine timer-called writes, so no row of another class is left waiting.
+    expect([...RATE_CLASS_TABLE].filter(([, r]) => r.status === 'not-charged-yet')).toHaveLength(TIMER_CALLED.length);
   });
 
   it('every GraphQL field of the list is in the composed resolver map and is wrapped by the charge', () => {

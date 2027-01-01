@@ -243,6 +243,23 @@ describe('issueLink: the writer rule of #9595', () => {
   });
 });
 
+/**
+ * Polls until a backend of this database waits on a lock another backend holds (`pg_stat_activity` says `Lock` and `pg_blocking_pids` names a holder), so a test
+ * that must release the holder only after the second backend is blocked does not guess how long that takes (#9858, a fixed 400 ms wait under load). Bounded:
+ * it fails with a message, it never waits for ever.
+ */
+async function waitUntilBlockedOnLock(timeoutMs = 15_000): Promise<void> {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    const [row] = await db.$queryRaw<Array<{ waiting: bigint }>>`
+      SELECT count(*) AS waiting FROM pg_stat_activity
+       WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND cardinality(pg_blocking_pids(pid)) > 0`;
+    if (Number(row!.waiting) > 0) return;
+    if (Date.now() > until) throw new Error(`no backend of this database was waiting on a lock after ${timeoutMs} ms: issueLink never blocked on the account row`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
 describe('issueLink: judged after the account lock', () => {
   it('sees a suspension that commits while it waits for the lock', async () => {
     const id = await person();
@@ -258,10 +275,10 @@ describe('issueLink: judged after the account lock', () => {
     });
     await locked;
     const issued = issueLink(db, { userId: id, targetServer: 'b', proof: 'email' }).then(() => 'issued', (e: { extensions?: { code?: string } }) => e.extensions?.code);
-    await new Promise((r) => setTimeout(r, 400));
+    await waitUntilBlockedOnLock();
     letGo();
     await other;
     expect(await issued).toBe('ACCOUNT_SUSPENDED');
     expect(await db.registryLinkTarget.count()).toBe(0);
-  });
+  }, 30_000);
 });

@@ -2522,12 +2522,81 @@ function firstUnterminatedInItemReading(text: string, meter?: LookupMeter): numb
   }
 }
 
+/**
+ * #9816 (cor:spc:030:02 (b)) — {@link firstUnterminatedInItemReading} for an item inside a block quote: `> - i\n>   ```\n> <!--`. The walk places an item's
+ * continuation-line fence only where no quote is anywhere on the line (#7593), so a `<!--` at the quote's column 0 after such a fence reads as code to it, while
+ * every reader ends the item and its fence there and opens a comment nothing ends. Each run of quote lines is read with ONE level of quote markers taken off (the
+ * quote is its own container, whose content is parsed as a document), by the item reading and, one level deeper, by this function again, so a quote inside a quote
+ * keeps its levels apart (a fence of the outer quote holds the inner one's lines as code). An opener found is mapped back to its place in the text. A run that stands
+ * inside a fence or an HTML block above it is code to the readers and is left alone, as is any run whose inner reading finds nothing, so a body that lost nothing
+ * stays as it is. Only a `<` opener, as in the item reading.
+ *
+ * NOT claimed (LOCAL P3, Anita): a quote run is the consecutive lines that start with `>`; a lazy continuation line (no marker) ends the run here
+ * while the readers continue the quote, so an item fence whose `<!--` follows such a line is not read by this function.
+ *
+ * The cost is bounded: the first run with an accepted opener answers (every later run's positions are larger, and the loop takes the smallest), at most
+ * {@link MAX_QUOTE_PROBES} runs are refused by the walk above them before the next one is read as not refused (each probe reads the text above its run), and the nesting is read to
+ * {@link MAX_QUOTE_DEPTH} levels.
+ */
+function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter | undefined, depth = 0): number[] {
+  if (depth >= MAX_QUOTE_DEPTH || !/^ {0,3}>/m.test(text)) return [];
+  const lines = text.split('\n');
+  let pos = 0;
+  let refused = 0;
+  for (let k = 0; k < lines.length; ) {
+    if (!QUOTE_LINE.test(lines[k]!)) { pos += lines[k]!.length + 1; k += 1; continue; }
+    const runStart = pos;
+    const inner: string[] = [];
+    const starts: Array<[number, number]> = []; // per line: where its inner text starts in the inner body, and in the text
+    let innerLen = 0;
+    while (k < lines.length && QUOTE_LINE.test(lines[k]!)) {
+      const line = lines[k]!;
+      const prefix = QUOTE_PREFIX.exec(line)![0];
+      starts.push([innerLen, pos + prefix.length]);
+      inner.push(line.slice(prefix.length));
+      innerLen += line.length - prefix.length + 1;
+      pos += line.length + 1;
+      k += 1;
+    }
+    const body = inner.join('\n');
+    const hits = [
+      ...(MAY_HAVE_ITEM_FENCE(body) ? firstUnterminatedInItemReading(body, meter) : []),
+      ...firstUnterminatedInQuotedItemReading(body, meter, depth + 1),
+    ];
+    if (hits.length === 0) continue;
+    if (runStart > 0) {
+      const above = text.slice(0, runStart - 1);
+      if (hidesAt(above, 'commonmark', meter) || hidesAt(above, 'marked', meter)) {
+        refused += 1;
+        // Fail closed, as {@link MAX_RESTARTS} does: past the cap the run is read as not refused, so a real opener below many fenced examples is escaped (an example that
+        // is escaped too shows `&lt;` in its code, which is harmless) and never left to lose the anchor (LOCAL delta P2, BLIND F4).
+        if (refused < MAX_QUOTE_PROBES) continue;
+      }
+    }
+    return hits.map((hit) => {
+      let e = starts.length - 1;
+      while (starts[e]![0] > hit) e -= 1;
+      return starts[e]![1] + (hit - starts[e]![0]);
+    });
+  }
+  return [];
+}
+/** #9816 — a line of a block quote (up to three spaces, then `>`), and its marker: one `>` with the one space after it. */
+const QUOTE_LINE = /^ {0,3}>/;
+const QUOTE_PREFIX = /^ {0,3}> ?/;
+/** #9816 — how many runs the walk above may refuse, and how many levels of quote are read, before {@link firstUnterminatedInQuotedItemReading} stops looking. */
+const MAX_QUOTE_PROBES = 8;
+const MAX_QUOTE_DEPTH = 6;
+/** #9816 — {@link fenceHides} with the pin's meter: whether `model`'s walk finds markup written after `text` and a blank line hidden. */
+const hidesAt = (text: string, model: ReaderModel, meter?: LookupMeter): boolean => firstUnterminated(`${text}\n\n<!--`, 0, model, meter) !== text.length + 2;
+
 function escapeLoop(text: string, meter?: LookupMeter): string {
   let cur = text;
   for (let k = 0; ; k += 1) {
     const ats = [
       firstUnterminated(cur, 0, 'commonmark', meter), firstUnterminated(cur, 0, 'marked', meter),
       ...(MAY_HAVE_ITEM_FENCE(cur) ? firstUnterminatedInItemReading(cur, meter) : []),
+      ...firstUnterminatedInQuotedItemReading(cur, meter),
     ].filter((x) => x !== -1);
     const at = ats.length === 0 ? -1 : Math.min(...ats);
     if (at === -1) return cur;
@@ -3355,10 +3424,12 @@ function fenceStandsOutsideItem(lines: string[], k: number): boolean {
     itemLinesScanned += 1;
     const l = lines[j]!;
     if (HTML_BLOCK_START_LINE.test(l)) return false;
+    // A lone type-7 tag right after a thematic break starts an HTML block (a rule is no paragraph text for it to interrupt): #7716, pinned in fenceAfterListColumn0_9523.test.ts.
     if (isType7Line(l.replace(/^ {1,3}/, '')) && !(j > 0 && (PLAIN_TEXT_LINE.test(lines[j - 1]!) || LIST_MARKER_LINE.test(lines[j - 1]!)) && !SOLID_BREAK_LINE.test(lines[j - 1]!) && !SPACED_BREAK_LINE.test(lines[j - 1]!))) return false;
   }
   // #9523: a fence at column 0 or 1 is no item's (an item's content starts at column 2 or later): it stands outside when a list item stands above it.
   if (/^ {0,1}\S/.test(lines[k]!)) {
+    // No stop at a blank line: a blank line does not end the list above, and stopping there loses the anchor (#9843).
     for (let j = k - 1; j >= Math.max(0, k - ITEM_SCAN_LINES); j -= 1) if (LIST_MARKER_LINE.test(lines[j]!)) return true;
     return false;
   }

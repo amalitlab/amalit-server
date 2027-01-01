@@ -93,6 +93,8 @@ web_poll_cancel withdraw_question withdraw_signing_request`.split(/\s+/).map((n)
 const TIMER_CALLED = `registerHost collectHostOperations reportHostOperation acknowledgeWakes acknowledgeDeliveryBatches
 setHostWorkerTerminals setHostWorkerAvailability reportHostSessionModel recordHostSweepRun`.split(/\s+/);
 const ROWS = [...MUTATIONS.map((n) => rateKey('Mutation', n)), ...TOOLS.map((n) => rateKey('MCP', n))];
+/** The charged WRITES rows: the issue's list and, since #9868, the nine calls made on a timer. */
+const WRITES_ROWS = [...ROWS, ...TIMER_CALLED.map((n) => rateKey('Mutation', n))];
 const COUNTED = 'WRITES:count';
 
 let server: Server | undefined;
@@ -143,11 +145,11 @@ describe('#9614 the table (acceptance 1)', () => {
     expect(ROWS).toHaveLength(419);
     for (const k of ROWS) expect(RATE_CLASS_TABLE.get(k), k).toEqual({ status: 'charged', fieldClass: 'WRITES', countOnly: true });
     const charged = [...RATE_CLASS_TABLE].filter(([, r]) => r.status === 'charged' && r.fieldClass === 'WRITES').map(([k]) => k);
-    expect(charged.sort()).toEqual([...ROWS].sort());
+    expect(charged.sort()).toEqual([...WRITES_ROWS].sort());
   });
 
-  it('the calls made on a timer are not charged yet', () => {
-    for (const n of TIMER_CALLED) expect(RATE_CLASS_TABLE.get(rateKey('Mutation', n)), n).toEqual({ status: 'not-charged-yet', fieldClass: 'WRITES' });
+  it('the calls made on a timer are charged, count-only, as the rest of the class (#9868)', () => {
+    for (const n of TIMER_CALLED) expect(RATE_CLASS_TABLE.get(rateKey('Mutation', n)), n).toEqual({ status: 'charged', fieldClass: 'WRITES', countOnly: true });
   });
 
   it('the three team writes of #9605 keep their own check, so none is charged twice (acceptance 2)', () => {
