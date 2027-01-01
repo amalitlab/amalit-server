@@ -119,10 +119,6 @@ const BLOCKS: readonly Block[] = [
     'list_comments', 'list_memories', 'list_question_logs', 'list_questions', 'list_scopes', 'preview_automation',
     'server_info', 'set_active_app', 'set_active_memory', 'set_active_org', 'set_active_scope', 'whoami',
   ]],
-  // #8935: platform-admin only and on a fresh sign-in; the registry's own limit (60 an hour per server) is the control, so nothing here charges yet.
-  ['not-charged-yet', 'WRITES', 'Mutation', [
-    'suspendIdentity', 'unsuspendIdentity',
-  ]],
   // #9615: called on a timer by the host commands. Held until the cost of counting them is measured.
   ['not-charged-yet', 'OTHER_READS', 'Query', [
     'agentTasksPage', 'deliveryBatches', 'dueWakes', 'hostDesiredState', 'hostOperations', 'hostRegistrations', 'hostSetup',
@@ -242,9 +238,9 @@ const BLOCKS: readonly Block[] = [
     'setReviewSchedule', 'setSaturationAlarmWakeRoles', 'setTeamPause', 'setTeamStopSignal', 'setUserApiKeyHidden',
     'setWorkerAvailability', 'setWorkerBootPrompt', 'setWorkerLeaveAlone', 'setWorkerLifecycle',
     'setWorkerOpenTaskLimit', 'setWorkerReportsTo', 'setWorkerWakeSettings', 'softDeleteAsset', 'startAgentSession',
-    'startAgentTask', 'startChat', 'startSession', 'stopImpersonation', 'subscribeWorker', 'takeSessionCheckpoint',
+    'startAgentTask', 'startChat', 'startSession', 'stopImpersonation', 'subscribeWorker', 'suspendIdentity', 'takeSessionCheckpoint',
     'transferMemoryOwnership', 'triggerAppRun', 'unassignHostWorker', 'uninstallAgentFromApp', 'uninstallApp',
-    'unlinkGithubApp', 'unlockNodeRoleRule', 'unsubscribeWorker', 'updateAgent', 'updateAgentMemoryRole',
+    'unlinkGithubApp', 'unlockNodeRoleRule', 'unsubscribeWorker', 'unsuspendIdentity', 'updateAgent', 'updateAgentMemoryRole',
     'updateAgentSchedule', 'updateAgentTask', 'updateAgentTeamHost', 'updateAgentTickerTemplate',
     'updateAiServiceConfig', 'updateApp', 'updateChannel', 'updateChannelMember', 'updateChatTitle',
     'updateDashboardWidgetPreset', 'updateEdge', 'updateHomeAssistantInstance', 'updateMcpServer', 'updateMemory',
