@@ -72,15 +72,48 @@ const appRowForUpdate = (tx: Prisma.TransactionClient) => tx.$queryRaw`SELECT 1 
 const appRowForShare = (tx: Prisma.TransactionClient) => tx.$queryRaw`SELECT 1 FROM apps WHERE id = ${orgApp.id} FOR SHARE`;
 const decidersKey = (tx: Prisma.TransactionClient) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`app-question-deciders:${orgApp.id}`}, 0))`;
 
-/** Resolves once a backend whose current statement matches `like` waits for a lock; fails after 15 s. */
-async function untilBlocked(like: string): Promise<void> {
+// This App's deciders key as pg_locks shows it: an advisory lock's classid and objid are the two halves of the 64-bit key.
+const KEY_TAG = () => ({ key: `app-question-deciders:${orgApp.id}` });
+const THIS_DB = 'a.datname = current_database()';
+
+/**
+ * Resolves once a backend of THIS database whose current statement matches `like` waits for a lock; fails after 15 s. The server's
+ * `pg_stat_activity` lists every database and the same statements wait in all of them (#10033: 71k tests in parallel workers), so the
+ * database is part of the match. `holdsKey`: the waiter also holds this App's deciders key (the first ask, which takes the key before
+ * the App row), so a wait of another session on the App row, or of the ask before it took the key, does not count.
+ */
+async function untilBlocked(like: string, holdsKey = false): Promise<void> {
+  const { key } = KEY_TAG();
   for (let i = 0; i < 600; i++) {
-    const rows = await db.$queryRaw<unknown[]>`SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid WHERE NOT l.granted AND a.query LIKE ${like}`;
+    const rows = await db.$queryRaw<unknown[]>`
+      SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+       WHERE NOT l.granted AND a.datname = current_database() AND a.query LIKE ${like}
+         AND (${!holdsKey} OR EXISTS (
+           SELECT 1 FROM pg_locks k, (SELECT hashtextextended(${key}, 0) AS h) x
+            WHERE k.pid = l.pid AND k.locktype = 'advisory' AND k.granted AND k.objsubid = 1
+              AND k.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+              AND k.classid = ((x.h >> 32) & 4294967295)::oid AND k.objid = (x.h & 4294967295)::oid))`;
     if (rows.length > 0) return;
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
-  throw new Error(`no backend ever waited for a lock in a statement like ${like}`);
+  throw new Error(`no backend ever waited for a lock in a statement like ${like}${holdsKey ? ' while holding the deciders key' : ''}`);
 }
+
+/** Resolves once a backend of THIS database waits for THIS App's deciders key (by its lock tag, not by its statement); fails after 15 s. */
+async function untilWaitsOnKey(): Promise<void> {
+  const { key } = KEY_TAG();
+  for (let i = 0; i < 600; i++) {
+    const rows = await db.$queryRaw<unknown[]>`
+      SELECT 1 FROM pg_locks l, (SELECT hashtextextended(${key}, 0) AS h) x
+       WHERE NOT l.granted AND l.locktype = 'advisory' AND l.objsubid = 1
+         AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+         AND l.classid = ((x.h >> 32) & 4294967295)::oid AND l.objid = (x.h & 4294967295)::oid`;
+    if (rows.length > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error('no backend ever waited for the deciders key of the App');
+}
+
 /** Resolves once any backend of any database waits for a lock in a statement like `like` (the test's own plant of a foreign wait). */
 async function untilBlockedAnywhere(like: string): Promise<void> {
   for (let i = 0; i < 600; i++) {
@@ -98,9 +131,9 @@ async function setWaitsForFirstAsk(): Promise<void> {
   const pause = holder(appRowForUpdate);
   await pause.holding;
   const ask = askApp();
-  await untilBlocked(WAITS_ON_APP_ROW); // the ask holds the key and waits on the App row
+  await untilBlocked(WAITS_ON_APP_ROW, true); // the ask holds the key and waits on the App row
   const set = M.setAppQuestionDeciders(null, { appRef: orgApp.id, deciders: [ownerB.id], reason: 'chosen' }, as(orgAdmin.id));
-  await untilBlocked(WAITS_ON_KEY);
+  await untilWaitsOnKey(); // the set waits on the key the ask holds
   pause.release();
   await pause.done;
   await Promise.all([ask, set]);
@@ -145,7 +178,7 @@ describe('#9723 items 3 and 7: the App-wide deciders lock, each side, on the sam
     const manager = holder(async (tx) => { await decidersKey(tx); await appRowForUpdate(tx); }, (tx) => tx.app.update({ where: { id: orgApp.id }, data: { questionDefaultDeciders: [ownerB.id] } }));
     await manager.holding;
     const ask = askApp();
-    await untilBlocked(WAITS_ON_KEY);
+    await untilWaitsOnKey();
     manager.release();
     await manager.done;
     await ask;
