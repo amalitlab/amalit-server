@@ -77,8 +77,8 @@ const LOOPS: Record<string, { file: string; constant: string; job: string }> = {
   startTaskMatcherLoop: { file: 'src/modules/proj/jobs/taskMatcher.ts', constant: 'TASK_MATCHER_JOB', job: 'task-matcher' },
 };
 
-/** Started, but not jobs with a pass (#7100, Scope 2): bus listeners react to messages; the minute line is #7098's. */
-const NOT_LOOPS = ['startEmbeddingBusListener', 'startGitMirrorSubscriber', 'startAppRunBusListener', 'startProcessMinuteLine'];
+/** Started, but not jobs with a pass (#7100, Scope 2): bus listeners react to messages; the minute line is #7098's, the former-name line #7679's. */
+const NOT_LOOPS = ['startEmbeddingBusListener', 'startGitMirrorSubscriber', 'startAppRunBusListener', 'startProcessMinuteLine', 'startFormerNameLine'];
 
 /** The files the composition starts jobs from: the server and each module's job registry. */
 function startingFiles(): string[] {
