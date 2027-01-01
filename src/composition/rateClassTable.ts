@@ -110,7 +110,7 @@ const BLOCKS: readonly Block[] = [
     'session', 'teamChatMessages',
   ]],
   ['charged', 'OTHER_READS', 'Query', [
-    'accountLinkOptions', 'accountLogins', 'action', 'actionTickets', 'agent', 'agentAssets', 'agentModelGroups', 'agentModelGroupsPage',
+    'accountDeletionScope', 'accountLinkOptions', 'accountLogins', 'action', 'actionTickets', 'agent', 'agentAssets', 'agentModelGroups', 'agentModelGroupsPage',
     'agentProcessList', 'agentProcessListPage', 'agentRevisions', 'agentSchedules', 'agentSubscriptions',
     'agentSubscriptionsPage', 'agentTask', 'agentTaskExternalIdChanges', 'agentTaskLint', 'agentTaskStallSchedule',
     'agentTasks', 'agentTeamEvents', 'agentTeamEventsPage', 'agentTeamHost', 'agentTeamHosts', 'agentTeamHostsPage',

@@ -6,7 +6,7 @@ import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js
 import { assertOwnerLimitSnapshotFresh, deleteOwnerLimits, logOwnerLimitChanges, type OwnerLimitChange } from '../../lib/ownerLimits/changes.js';
 import { releasePrincipal } from '../../lib/principal/mintPrincipal.js';
 import { softDeleteOrganizationCore } from './softDeleteOrganization.js';
-import { authNeeds, type AfterCommit } from '../../needs.js';
+import { authNeeds, type AfterCommit, type LinkedServer } from '../../needs.js';
 import { runAfterCommit } from '../../lib/runAfterCommit.js';
 import { assertIssuerInvitationSnapshotFresh, revokeOrgInvitationsByIssuer } from '../../lib/auth/revokeOrgInvitations.js';
 import { AuthoritySnapshotStale, lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
@@ -195,12 +195,16 @@ export async function deleteUserAccount(
   // re-reads the membership scope, takes its locks again and re-judges under them (a target the winner already erased
   // refuses "User not found", never erases twice). It is nested inside the serialization retry, so
   // isSerializationFailure is not widened for any other caller (#4318).
+  // amalit-server#8936: the servers this account asked links to, with their addresses, read BEFORE the transaction (the erase below
+  // removes the rows and answers only ids). Only an administrator's deletion mails it; a self-deletion shows it on the page.
+  const registry = reason !== undefined && authNeeds.use('registryMode')() === 'registry';
+  const linkedBefore = registry ? await authNeeds.use('accountLinkedServers')(db, targetUserId) : [];
   const { afterConnections, afterOrganizations, afterOwnedData, limitChanges } = await retryOnSerializationFailure(() => retryOnDeadlock(async () => {
     const membershipScope = (await db.orgMember.findMany({
       where: { userId: targetUserId, deletedAt: null },
       select: { organizationId: true },
     })).map((m) => m.organizationId).sort();
-    return runDeletionTxn(db, targetUserId, actorUserId, membershipScope, reason === undefined ? null : { auditId, reason }, confirm);
+    return runDeletionTxn(db, targetUserId, actorUserId, membershipScope, reason === undefined ? null : { auditId, reason, registry, linkedBefore }, confirm);
   }));
   // AFTER the commit, what the fillers left to be done outside the database (external I/O must not ride a retried
   // SERIALIZABLE body). Each is fire-and-forget: the DB effect is already durable, a dead tool or object store must
@@ -235,7 +239,7 @@ async function runDeletionTxn(
   targetUserId: string,
   actorUserId: string,
   membershipScope: string[],
-  audit: { auditId: string; reason: string } | null,
+  audit: { auditId: string; reason: string; registry: boolean; linkedBefore: LinkedServer[] } | null,
   confirm?: (tx: Prisma.TransactionClient) => Promise<void>,
 ): Promise<{
   /** The teardown of the person's tool connections at the tools (`erasePersonConnections`), started post-commit. */
@@ -380,11 +384,19 @@ async function runDeletionTxn(
 
       // ── 4. Scrub + soft-delete the User row ─────────────────────────
       // #8923: the account's registry rows (`fed`), while its principal id and identity id are still on the row.
-      await authNeeds.use('erasePersonRegistryRows')(tx, targetUserId, locked[0].principal_id, locked[0].identity_id);
+      const erased = await authNeeds.use('erasePersonRegistryRows')(tx, targetUserId, locked[0].principal_id, locked[0].identity_id);
+      // #8936: the servers the erase removed, kept encrypted in the pending notice (an administrator's deletion) until it is sent. Only
+      // the entries whose id the erase returned: a link issued since the read before the transaction is named by its id alone.
+      if (audit?.registry && erased.linkedServers.length > 0) {
+        const known = new Map(audit.linkedBefore.map((s) => [s.id, s.url]));
+        const servers: LinkedServer[] = erased.linkedServers.map((id) => ({ id, url: known.get(id) ?? null }));
+        await tx.userDeletionNotice.update({ where: { auditId: audit.auditId }, data: { linkedServersCiphertext: encryptToken(JSON.stringify(servers)) } });
+      }
       // Release the #692 pool principal (tombstone — the root name stays
       // reserved so a dead account's handle can't be re-minted by a stranger;
-      // same shape updateMyProfile applies on a handle change).
-      if (locked[0].principal_id) await releasePrincipal(tx, locked[0].principal_id);
+      // same shape updateMyProfile applies on a handle change). #8936 (QAIL, QAIV): the reason `deletion` only for an account that had
+      // a stored receipt (`erased.hadReceipt`): the registry frees the name of an open claim, and a stranger may take it.
+      if (locked[0].principal_id) await releasePrincipal(tx, locked[0].principal_id, erased.hadReceipt ? { reason: 'deletion' } : {});
       // The row is KEPT (not hard-deleted) so retained billing/audit rows
       // (UsageEvents, NodeRevision approvals, audit actor columns) keep a
       // valid FK target — but every identifying field is erased. The fresh

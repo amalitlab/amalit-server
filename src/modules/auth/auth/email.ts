@@ -6,6 +6,8 @@ import type { Request, Response, NextFunction } from 'express';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { brandName, brandNameHtml } from '../../../shared/lib/brandName.js';
+import type { LinkedServer } from '../needs.js';
+import { LINKED_SERVERS_ADVICE, LINKED_SERVERS_LABEL } from '../lib/accountDeletionScope.js';
 
 /** Magic-link lifetime. Exported so the OAuth email-entry pages (#804)
  *  can surface the same number without hardcoding a drift-prone copy. */
@@ -79,11 +81,18 @@ async function sendAcked(message: Parameters<Resend['emails']['send']>[0]): Prom
  * #1647: tell a user an administrator erased their account. The text deliberately carries NO reason: the reason is an
  * audit record, not something the notice discloses. Throws when the provider refuses, so the caller can count a try.
  */
-export function accountDeletionNoticeContent(): { subject: string; html: string } {
+export function accountDeletionNoticeContent(opts: { registry?: boolean; linkedServers?: LinkedServer[] } = {}): { subject: string; html: string } {
   const brand = brandNameHtml();
+  // amalit-server#8936: on a registry server the mail says the deletion was this server's only, and names the servers it issued links to
+  // (the same sentences as the confirmation page: it says only what it knows). The address is the server's, escaped like any tenant text.
+  const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const servers = opts.registry ? opts.linkedServers ?? [] : [];
+  const scope = opts.registry ? `<p>This deleted your account on ${brand} only.</p>` : '';
+  const linked = servers.length === 0 ? '' :
+    `<p>${LINKED_SERVERS_LABEL}:</p><ul>${servers.map((s) => `<li>${esc(s.url ?? s.id)}</li>`).join('')}</ul><p>${LINKED_SERVERS_ADVICE}</p>`;
   return {
     subject: `Your ${brandName()} account was deleted`,
-    html: `<p>An ${brand} administrator deleted your account, and your data was erased.</p>` +
+    html: `<p>An ${brand} administrator deleted your account, and your data was erased.</p>` + scope + linked +
       `<p>If you believe this was a mistake, contact ${brand} support.</p>`,
   };
 }
@@ -116,8 +125,9 @@ export async function sendRootNotice(to: string, n: RootNoticeContent): Promise<
   await sendAcked({ from: mailSender(), to, ...rootNoticeEmail(n) });
 }
 
-export async function sendAccountDeletionNotice(to: string): Promise<void> {
-  await sendAcked({ from: mailSender(), to, ...accountDeletionNoticeContent() });
+/** `registry`: the server has joined a registry (the notice job asks the slot); its mail says the deletion was this server's only. */
+export async function sendAccountDeletionNotice(to: string, scope?: { registry: true; linkedServers: LinkedServer[] }): Promise<void> {
+  await sendAcked({ from: mailSender(), to, ...accountDeletionNoticeContent(scope) });
 }
 
 /**

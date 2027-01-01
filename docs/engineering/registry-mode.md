@@ -166,3 +166,28 @@ servers a person uses. The server records the target in `registry_link_targets` 
 - **The link is a bearer credential.** It is returned in the response only (`Cache-Control: no-store`, which Apollo sets; pinned in `accountLink.test.ts` on a real Apollo response, with the log check), travels in
   the URL fragment, is not stored and is not written to a log, a table or an analytics event. A response logger or an error envelope
   must never record it (`internal-error-envelope-1789.md`).
+
+## Delete my account (amalit-server#8936)
+
+Deleting is **local**. It deletes the account on this server only, sends nothing to the registry, and the name stays `released` in
+`principals` (nobody else is given it). There is no network-wide delete (D-2026-12-25-006, -010, -011). The server says only what it
+knows: the servers **it** issued links to (`registry_link_targets`), which the person may never have used.
+
+This is the reference wording the portal, the apps and the docs site copy (`src/modules/auth/lib/accountDeletionScope.ts`; do not promise
+that another account is deleted):
+
+- On the confirmation page, for one's own account: "This deletes your account on this server only. Accounts on other Amalit servers are
+  not affected." When the account has an identity id: "Your name is not given to anyone else." When it has linked servers, a row
+  "You asked for a link from here to" with their addresses (the id for a server no longer in the directory copy) and "If you have an
+  account on any of these servers, sign in there to delete it too."
+- For an administrator deleting someone else's account: only "This deletes the account on this server only." No list: the list goes to the
+  person, by mail.
+- The mail after an administrator's deletion (the only mail; a self-deletion gets none) says "This deleted your account on <this server>
+  only." and, when there are any, lists the servers with the same sentence. The list is kept encrypted in `user_deletion_notices`
+  (`linked_servers_ciphertext`) until the mail is sent or the notice ends, and is cleared then.
+- `accountDeletionScope` (query, the signed-in person, their own account): `thisServerOnly` (true in registry mode, false on an island) and
+  `linkedServers(limit, offset)`, a page (20 by default, at most 200) of `{ id, url }`; `url` is null for a server no longer in the
+  directory copy. A client that needs the whole list follows the pages. Empty on an island.
+- Island: the page, the mail and the API behave as before.
+- The release reason `deletion` is recorded on the principal only when the account had a **stored receipt** (S2b's `hadReceipt`, read
+  before the receipt is removed); an account deleted while its claim was still open carries none (#8927 point 3).

@@ -25,6 +25,7 @@
 
 import { randomBytes } from 'node:crypto';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import { authNeeds, type LinkedServer } from '../needs.js';
 import { isEmailSenderConfigured, sendAccessEndNotice, sendAccountDeletionNotice } from '../auth/email.js';
 import { decryptToken } from '../../../shared/lib/tokenCrypto.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
@@ -36,20 +37,25 @@ export const NOTICE_LEASE_MS = 5 * 60 * 1000;
 
 export interface NoticeSender {
   configured: () => boolean;
-  send: (to: string) => Promise<void>;
+  /** `scope`: amalit-server#8936, only a deletion notice on a registry server carries it: the deletion was this server's only, and the servers a link was issued to. */
+  send: (to: string, scope?: { registry: true; linkedServers: LinkedServer[] }) => Promise<void>;
 }
 
 const emailSender: NoticeSender = { configured: isEmailSenderConfigured, send: sendAccountDeletionNotice };
 const accessEndEmailSender: NoticeSender = { configured: isEmailSenderConfigured, send: sendAccessEndNotice };
 
 /** A notice intent's row: the same columns in `user_deletion_notices` and `user_access_end_notices` (#9637). */
-interface NoticeRow { auditId: string; recipientCiphertext: string | null; attempts: number }
+interface NoticeRow { auditId: string; recipientCiphertext: string | null; attempts: number; linkedServersCiphertext?: string | null }
 /**
  * The two calls a pass makes on a notice table. The two tables have the same columns, but Prisma's delegates are two types,
  * so each table gets an adapter that states its own argument types: no cast, and a column that changed in one table
  * stops compiling here.
  */
 interface NoticeTable {
+  /** What a terminal state clears besides the address: the deletion notice's list of linked servers (#8936); the other table has none. */
+  terminalExtra: { linkedServersCiphertext: null } | Record<string, never>;
+  /** The deletion notice says what the deletion reached on a registry server; End access's does not. */
+  scoped: boolean;
   findMany(args: { where: { status: 'PENDING' }; orderBy: { createdAt: 'asc' }; take: number }): Promise<NoticeRow[]>;
   updateMany(args: { where: NoticeWhere; data: NoticeData }): Promise<{ count: number }>;
 }
@@ -57,13 +63,26 @@ type NoticeWhere = Prisma.UserDeletionNoticeWhereInput & Prisma.UserAccessEndNot
 type NoticeData = Prisma.UserDeletionNoticeUpdateManyMutationInput & Prisma.UserAccessEndNoticeUpdateManyMutationInput;
 
 const deletionNoticeTable = (db: PrismaClient): NoticeTable => ({
+  terminalExtra: { linkedServersCiphertext: null },
+  scoped: true,
   findMany: (args) => db.userDeletionNotice.findMany(args),
   updateMany: (args) => db.userDeletionNotice.updateMany(args),
 });
 const accessEndNoticeTable = (db: PrismaClient): NoticeTable => ({
+  terminalExtra: {},
+  scoped: false,
   findMany: (args) => db.userAccessEndNotice.findMany(args),
   updateMany: (args) => db.userAccessEndNotice.updateMany(args),
 });
+
+/** The list the deletion transaction stored, encrypted: JSON `[{id, url}]`. */
+function linkedServersOf(ciphertext: string): LinkedServer[] {
+  const parsed: unknown = JSON.parse(decryptToken(ciphertext));
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((e): LinkedServer[] =>
+    e && typeof e === 'object' && typeof (e as LinkedServer).id === 'string'
+      ? [{ id: (e as LinkedServer).id, url: typeof (e as LinkedServer).url === 'string' ? (e as LinkedServer).url : null }] : []);
+}
 
 /** One pass over the PENDING intents. Returns how many reached a terminal state. */
 export async function processUserDeletionNotices(
@@ -93,7 +112,7 @@ async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, no
     take: 100,
   });
   let terminal = 0;
-  const terminalData = { recipientCiphertext: null, leaseUntil: null, claimToken: null };
+  const terminalData = { recipientCiphertext: null, leaseUntil: null, claimToken: null, ...table.terminalExtra };
   for (const notice of pending) {
     if (!notice.recipientCiphertext || !sender.configured()) {
       const done = await table.updateMany({
@@ -125,7 +144,8 @@ async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, no
     });
     if (claimed.count === 0) continue;
     try {
-      await sender.send(decryptToken(notice.recipientCiphertext));
+      await sender.send(decryptToken(notice.recipientCiphertext), table.scoped && authNeeds.use('registryMode')() === 'registry'
+        ? { registry: true, linkedServers: notice.linkedServersCiphertext ? linkedServersOf(notice.linkedServersCiphertext) : [] } : undefined);
     } catch {
       // Only the owner of this claim settles its failure: the last try is FAILED, an earlier one releases the lease.
       const last = notice.attempts + 1 >= MAX_NOTICE_ATTEMPTS;
