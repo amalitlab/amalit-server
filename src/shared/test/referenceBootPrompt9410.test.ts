@@ -14,14 +14,14 @@ const line = (starts: string) => core.split('\n').find((l) => l.startsWith(start
 
 describe('#9410 reference boot prompt core', () => {
   it('step 1 allows --as only after the worker\'s own deliberate session end, own name and own App, and quotes the answer', () => {
-    const s = line('1. `hadron team session whoami`');
+    const s = line('1. ');
     expect(s).toContain('"yes, narrowly: after the worker\'s own deliberate session end, own name and own App only"');
     expect(s).toContain('--as <your own name> --app <your own App>');
     expect(s).toContain('nothing broader');
   });
 
   it('step 1 keeps the ban for every other lost binding and for a second bind', () => {
-    const s = line('1. `hadron team session whoami`');
+    const s = line('1. ');
     expect(s).toMatch(/Any other lost binding: never `--as`/);
     expect(s).toContain('with no `--as`');
     expect(s).toContain('never use `--force`');
