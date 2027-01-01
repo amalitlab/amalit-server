@@ -20,8 +20,8 @@ ALTER TABLE sign_in_removal_events ADD CONSTRAINT chk_sign_in_removal_event_shap
 -- races the job has one winner.
 CREATE UNIQUE INDEX IF NOT EXISTS sign_in_removal_events_one_request_uniq ON sign_in_removal_events (request_id) WHERE kind = 'requested';
 CREATE UNIQUE INDEX IF NOT EXISTS sign_in_removal_events_one_terminal_uniq ON sign_in_removal_events (request_id) WHERE kind <> 'requested';
--- At most one open request per account and provider is judged by the door under the account's lock; this index is its floor
--- for a request that is still open (a `requested` row with no terminal row cannot be expressed as a partial index).
+-- At most one open request per account and provider is judged by the door under the account's lock only: no index is a floor
+-- for it (a `requested` row with no terminal row cannot be expressed as a partial index).
 
 CREATE OR REPLACE FUNCTION hadron_sign_in_removal_events_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public, pg_temp AS $$

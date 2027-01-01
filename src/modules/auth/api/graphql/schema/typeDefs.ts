@@ -883,7 +883,8 @@ export const authTypeDefs = `#graphql
     account's address, and removes nothing. Only a platform administrator on a fresh portal sign-in (no key, App, session,
     worker, run or impersonation), judged before the account is read: FORBIDDEN otherwise. Refused: the caller's own account,
     an account with no email address or a server that cannot send the notice (SIGN_IN_REMOVAL_NOT_AVAILABLE_YET), a merged or
-    suspended account, a sign-in the account does not have, and a second open request for it.
+    suspended account, a sign-in the account does not have, a second open request for it, and more than three requests for one
+    account in 24 hours. The reason is kept for good: write no personal data into it beyond what support needs.
     """
     requestSignInRemoval(userRef: ID!, provider: SignInProvider!, reason: String!): SignInRemoval!
     """

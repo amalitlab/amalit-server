@@ -2,7 +2,7 @@
  * amalit-server#9907, slice A (hrn:node:hadronmemory.com:specs:cor:aut:030:01, QATD/QATL): a platform administrator asks to
  * remove a provider sign-in a person lost, and it takes effect after a notice period unless the person, or an
  * administrator, stops it. Slice A is the request, the notice, the stop and the never-changed record. It removes nothing:
- * the job that takes effect is slice B (`processDueSignInRemovals`, registered off).
+ * the job that takes effect is slice B (`processDueSignInRemovals` is inert and no job starts it).
  *
  * Design: ama:node:hadronmemory.com:hadron-dev-team-lionel:designs:amalit-server-9907-slice-a, with the security design seat's
  * changes (ama:node:hadronmemory.com:hadron-dev-team-shared:sprints:current:reviews:amalit-server-9907:ruth-design-slice-a).
@@ -30,10 +30,15 @@ import { anotherWayIn } from './waysIn.js';
 
 /** The notice period (days), added to the database clock when the request is recorded. */
 export const SIGN_IN_REMOVAL_NOTICE_DAYS = 7;
-/** Open requests: per account and provider, per account, per administrator. Judged under the locks. */
+/** Open requests: per account and provider, per administrator. Judged under the locks. */
 export const MAX_OPEN_PER_ACCOUNT_PROVIDER = 1;
-export const MAX_OPEN_PER_ACCOUNT = 3;
 export const MAX_OPEN_PER_ADMINISTRATOR = 20;
+/**
+ * Requests per account in a window, open or ended (the events count, so a stop does not free a slot): one account cannot be
+ * flooded with notices by a request, stop, request loop. Judged under the account's lock, by the database clock.
+ */
+export const MAX_REQUESTS_PER_ACCOUNT_WINDOW = 3;
+export const REQUEST_WINDOW_HOURS = 24;
 export const SIGN_IN_REMOVAL_REASON_MAX = 1000;
 
 export type SignInRemovalState = 'OPEN' | 'STOPPED' | 'APPLIED' | 'DROPPED';
@@ -62,7 +67,9 @@ interface EventRow {
 /** A Postgres deadlock or serialization abort, as a refusal the caller may retry. */
 function asRetryable(e: unknown): unknown {
   const msg = e instanceof Error ? e.message : '';
-  if (/deadlock detected|40P01|could not serialize/i.test(msg)) {
+  const code = (e as { code?: unknown } | null)?.code;
+  // Prisma's own write-conflict (P2034) and transaction-timeout (P2028) errors are retryable too.
+  if (code === 'P2034' || code === 'P2028' || /deadlock detected|40P01|could not serialize/i.test(msg)) {
     return refuse('SIGN_IN_REMOVAL_RETRY', 'Another change to this account was in progress. Try again.');
   }
   return e;
@@ -135,9 +142,15 @@ export async function requestSignInRemoval(
       if (await openCount(tx, { account: targetUserId, provider }) >= MAX_OPEN_PER_ACCOUNT_PROVIDER) {
         throw refuse('SIGN_IN_REMOVAL_ALREADY_OPEN', 'A removal of this sign-in is already requested.');
       }
-      if (await openCount(tx, { account: targetUserId }) >= MAX_OPEN_PER_ACCOUNT
-        || await openCount(tx, { actor: actorUserId }) >= MAX_OPEN_PER_ADMINISTRATOR) {
+      if (await openCount(tx, { actor: actorUserId }) >= MAX_OPEN_PER_ADMINISTRATOR) {
         throw refuse('SIGN_IN_REMOVAL_TOO_MANY_OPEN', 'Too many removals are open.');
+      }
+      const [{ n: recent }] = await tx.$queryRaw<Array<{ n: bigint }>>`
+        SELECT count(*) AS n FROM sign_in_removal_events
+        WHERE kind = 'requested' AND account_user_id = ${targetUserId}
+          AND occurred_at > (clock_timestamp() AT TIME ZONE 'UTC') - make_interval(hours => ${REQUEST_WINDOW_HOURS}::int)`;
+      if (Number(recent) >= MAX_REQUESTS_PER_ACCOUNT_WINDOW) {
+        throw refuse('SIGN_IN_REMOVAL_TOO_MANY_REQUESTS', 'This account has had too many removal requests today. Try again later.');
       }
       const [row] = await tx.$queryRaw<EventRow[]>`
         INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, reason, effective_at, occurred_at)
@@ -173,7 +186,13 @@ export async function stopSignInRemoval(
         actorKind = 'account';
       } else {
         // The administrator's row first (FOR SHARE), then the account's, in the order the request takes them.
-        try { await assertLivePlatformAdmin(tx, callerUserId); } catch { throw requestNotFound(); }
+        try {
+          await assertLivePlatformAdmin(tx, callerUserId);
+        } catch (e) {
+          // Only the refusal is "not found"; a database error is not an answer about the request.
+          if (e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN') throw requestNotFound();
+          throw e;
+        }
         actorKind = 'administrator';
       }
       await tx.$executeRaw`SELECT 1 FROM users WHERE id = ${req.account_user_id} FOR UPDATE`;

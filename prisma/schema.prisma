@@ -11132,7 +11132,7 @@ model UserAccessEndNotice {
 /// deletion of either account.
 ///
 /// Behaviour:
-/// - Append-only: a trigger refuses every update, delete and truncate (prisma/sign-in-removal-invariants.sql), and
+/// - Append-only: a trigger refuses every update and delete (prisma/sign-in-removal-invariants.sql; TRUNCATE fires no row trigger and is the test-only cleanup path), and
 ///   refuses a terminal row with no `requested` row of the same account and provider.
 /// - At most one `requested` row and one terminal row per `requestId` (partial unique indexes): a double run removes once
 ///   and a stop racing the job has one winner.
