@@ -26,7 +26,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { authNeeds, type LinkedServer } from '../needs.js';
-import { isEmailSenderConfigured, sendAccessEndNotice, sendAccountDeletionNotice } from '../auth/email.js';
+import { isEmailSenderConfigured, sendAccessEndNotice, sendAccountDeletionNotice, sendSignInRemovalNotice } from '../auth/email.js';
 import { decryptToken } from '../../../shared/lib/tokenCrypto.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
@@ -37,56 +37,11 @@ export const NOTICE_LEASE_MS = 5 * 60 * 1000;
 
 export interface NoticeSender {
   configured: () => boolean;
-  /**
-   * `act` is the access record's act (amalit-server#9738); the deletion notices have none. `scope` (amalit-server#8936): only a deletion
-   * notice on a registry server carries it: the deletion was this server's only, and the servers a link was issued to.
-   */
-  send: (to: string, act?: string, scope?: { registry: true; linkedServers: LinkedServer[] }) => Promise<void>;
+  /** `act` is the access record's act (amalit-server#9738); the deletion notices have none. `notice` is the row being sent: a kind of notice whose text depends on it (#9907) reads it. */
+  send: (to: string, act?: string, notice?: NoticeRow) => Promise<void>;
 }
 
-const emailSender: NoticeSender = { configured: isEmailSenderConfigured, send: (to, _act, scope) => sendAccountDeletionNotice(to, scope) };
-const accessEndEmailSender: NoticeSender = { configured: isEmailSenderConfigured, send: sendAccessEndNotice };
-
-/** A notice intent's row: the same columns in `user_deletion_notices` and `user_access_end_notices` (#9637). */
-interface NoticeRow { auditId: string; recipientCiphertext: string | null; attempts: number; audit?: { act: string }; linkedServersCiphertext?: string | null }
-/**
- * The two calls a pass makes on a notice table. The two tables have the same columns, but Prisma's delegates are two types,
- * so each table gets an adapter that states its own argument types: no cast, and a column that changed in one table
- * stops compiling here.
- */
-interface NoticeTable {
-  /** What a terminal state clears besides the address: the deletion notice's list of linked servers (#8936); the other table has none. */
-  terminalExtra: { linkedServersCiphertext: null } | Record<string, never>;
-  /** The deletion notice says what the deletion reached on a registry server; End access's does not. */
-  scoped: boolean;
-  findMany(args: { where: { status: 'PENDING' }; orderBy: { createdAt: 'asc' }; take: number }): Promise<NoticeRow[]>;
-  updateMany(args: { where: NoticeWhere; data: NoticeData }): Promise<{ count: number }>;
-}
-type NoticeWhere = Prisma.UserDeletionNoticeWhereInput & Prisma.UserAccessEndNoticeWhereInput & Prisma.UserSuspensionNoticeWhereInput;
-type NoticeData = Prisma.UserDeletionNoticeUpdateManyMutationInput & Prisma.UserAccessEndNoticeUpdateManyMutationInput
-  & Prisma.UserSuspensionNoticeUpdateManyMutationInput;
-
-const deletionNoticeTable = (db: PrismaClient): NoticeTable => ({
-  terminalExtra: { linkedServersCiphertext: null },
-  scoped: true,
-  findMany: (args) => db.userDeletionNotice.findMany(args),
-  updateMany: (args) => db.userDeletionNotice.updateMany(args),
-});
-const accessEndNoticeTable = (db: PrismaClient): NoticeTable => ({
-  terminalExtra: {},
-  scoped: false,
-  findMany: (args) => db.userAccessEndNotice.findMany(args),
-  updateMany: (args) => db.userAccessEndNotice.updateMany(args),
-});
-/** #9738: a suspension's or a lift's notice, read with its record's act, which chooses the text. */
-const suspensionNoticeTable = (db: PrismaClient): NoticeTable => ({
-  terminalExtra: {},
-  scoped: false,
-  findMany: (args) => db.userSuspensionNotice.findMany({ ...args, include: { audit: { select: { act: true } } } }),
-  updateMany: (args) => db.userSuspensionNotice.updateMany(args),
-});
-
-/** The list the deletion transaction stored, encrypted: JSON `[{id, url}]`. */
+/** The list the deletion transaction stored, encrypted: JSON `[{id, url}]` (amalit-server#8936). */
 function linkedServersOf(ciphertext: string): LinkedServer[] {
   const parsed: unknown = JSON.parse(decryptToken(ciphertext));
   if (!Array.isArray(parsed)) return [];
@@ -94,6 +49,67 @@ function linkedServersOf(ciphertext: string): LinkedServer[] {
     e && typeof e === 'object' && typeof (e as LinkedServer).id === 'string'
       ? [{ id: (e as LinkedServer).id, url: typeof (e as LinkedServer).url === 'string' ? (e as LinkedServer).url : null }] : []);
 }
+
+/**
+ * amalit-server#8936: on a registry server the deletion notice says the deletion was this server's only and names the servers a link was
+ * issued to (the list the deletion transaction stored in the row). Only this sender: End access, suspension and sign-in removal notices
+ * have no such text.
+ */
+const emailSender: NoticeSender = {
+  configured: isEmailSenderConfigured,
+  send: (to, _act, notice) => sendAccountDeletionNotice(to, authNeeds.use('registryMode')() === 'registry'
+    ? { registry: true, linkedServers: notice?.linkedServersCiphertext ? linkedServersOf(notice.linkedServersCiphertext) : [] } : undefined),
+};
+const accessEndEmailSender: NoticeSender = { configured: isEmailSenderConfigured, send: sendAccessEndNotice };
+const signInRemovalEmailSender: NoticeSender = {
+  configured: isEmailSenderConfigured,
+  send: (to, _act, notice) => {
+    if (!notice?.provider || !notice.effectiveAt) throw new Error('a sign-in removal notice needs its provider and day');
+    return sendSignInRemovalNotice(to, notice.provider, notice.effectiveAt);
+  },
+};
+
+/**
+ * A notice intent's row: the same columns in `user_deletion_notices`, `user_access_end_notices` (#9637), `user_suspension_notices` (#9738)
+ * and `sign_in_removal_notices` (#9907). `key` is the row's key, whatever its column is called (`auditId` in the first three,
+ * `requestId` in the last); `provider` and `effectiveAt` are only on the last, whose text names them; `audit` only on the suspension table.
+ */
+export interface NoticeRow { key: string; recipientCiphertext: string | null; attempts: number; provider?: string; effectiveAt?: Date; audit?: { act: string }; linkedServersCiphertext?: string | null }
+/**
+ * The two calls a pass makes on a notice table. The two tables have the same columns, but Prisma's delegates are two types,
+ * so each table gets an adapter that states its own argument types: no cast, and a column that changed in one table
+ * stops compiling here.
+ */
+interface NoticeTable {
+  findMany(args: { where: { status: 'PENDING' }; orderBy: { createdAt: 'asc' }; take: number }): Promise<NoticeRow[]>;
+  /** `key` names the row; `where` is the rest of the condition. */
+  updateMany(args: { key: string; where: NoticeWhere; data: NoticeData }): Promise<{ count: number }>;
+}
+type NoticeWhere = Prisma.UserDeletionNoticeWhereInput & Prisma.UserAccessEndNoticeWhereInput & Prisma.UserSuspensionNoticeWhereInput
+  & Prisma.SignInRemovalNoticeWhereInput;
+type NoticeData = Prisma.UserDeletionNoticeUpdateManyMutationInput & Prisma.UserAccessEndNoticeUpdateManyMutationInput
+  & Prisma.UserSuspensionNoticeUpdateManyMutationInput & Prisma.SignInRemovalNoticeUpdateManyMutationInput;
+
+const deletionNoticeTable = (db: PrismaClient): NoticeTable => ({
+  findMany: async (args) => (await db.userDeletionNotice.findMany(args)).map((r) => ({ ...r, key: r.auditId })),
+  // The list of linked servers goes with the address, at every terminal state (#8936): both are cleared in the same update.
+  updateMany: ({ key, where, data }) => db.userDeletionNotice.updateMany({
+    where: { ...where, auditId: key }, data: data.recipientCiphertext === null ? { ...data, linkedServersCiphertext: null } : data,
+  }),
+});
+const accessEndNoticeTable = (db: PrismaClient): NoticeTable => ({
+  findMany: async (args) => (await db.userAccessEndNotice.findMany(args)).map((r) => ({ ...r, key: r.auditId })),
+  updateMany: ({ key, where, data }) => db.userAccessEndNotice.updateMany({ where: { ...where, auditId: key }, data }),
+});
+const signInRemovalNoticeTable = (db: PrismaClient): NoticeTable => ({
+  findMany: async (args) => (await db.signInRemovalNotice.findMany(args)).map((r) => ({ ...r, key: r.requestId })),
+  updateMany: ({ key, where, data }) => db.signInRemovalNotice.updateMany({ where: { ...where, requestId: key }, data }),
+});
+/** #9738: a suspension's or a lift's notice, read with its record's act, which chooses the text. */
+const suspensionNoticeTable = (db: PrismaClient): NoticeTable => ({
+  findMany: async (args) => (await db.userSuspensionNotice.findMany({ ...args, include: { audit: { select: { act: true } } } })).map((r) => ({ ...r, key: r.auditId })),
+  updateMany: ({ key, where, data }) => db.userSuspensionNotice.updateMany({ where: { ...where, auditId: key }, data }),
+});
 
 /** One pass over the PENDING intents. Returns how many reached a terminal state. */
 export async function processUserDeletionNotices(
@@ -115,9 +131,30 @@ export async function processUserAccessEndNotices(
 ): Promise<number> {
   // End access's table holds only End access's notices; a suspension's or a lift's are in their own (#9738), with the
   // record's act read for the text.
-  const ended = await processNoticeIntents(accessEndNoticeTable(db), { ...sender, send: (to) => sender.send(to, 'end-access') }, now);
-  const suspension = await processNoticeIntents(suspensionNoticeTable(db), sender, now);
-  return ended + suspension;
+  // Both passes run whatever the other does (amalit-server#9979): a throw in End access's pass (a database error on its table) must not skip the
+  // suspension notices until the loop retries, nor the reverse. What the passes settled is counted; a failure is then raised, so the caller logs
+  // it and the job line records the failed pass (never swallowed).
+  const settled = await Promise.allSettled([
+    processNoticeIntents(accessEndNoticeTable(db), { ...sender, send: (to) => sender.send(to, 'end-access') }, now),
+    processNoticeIntents(suspensionNoticeTable(db), sender, now),
+  ]);
+  const failures = settled.flatMap((r) => (r.status === 'rejected' ? [r.reason as unknown] : []));
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, 'both notice passes failed');
+  return settled.reduce((sum, r) => sum + (r.status === 'fulfilled' ? r.value : 0), 0);
+}
+
+/**
+ * amalit-server#9907: one pass over the PENDING notices of a requested sign-in removal (`sign_in_removal_notices`, keyed by
+ * `requestId`), with the same states, lease and tries. The address is cleared at the notice's own terminal state; a stopped
+ * request does not cancel its notice. Returns how many reached a terminal state.
+ */
+export async function processSignInRemovalNotices(
+  db: PrismaClient,
+  sender: NoticeSender = signInRemovalEmailSender,
+  now: () => Date = () => new Date(),
+): Promise<number> {
+  return processNoticeIntents(signInRemovalNoticeTable(db), sender, now);
 }
 
 async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, now: () => Date): Promise<number> {
@@ -127,11 +164,11 @@ async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, no
     take: 100,
   });
   let terminal = 0;
-  const terminalData = { recipientCiphertext: null, leaseUntil: null, claimToken: null, ...table.terminalExtra };
+  const terminalData = { recipientCiphertext: null, leaseUntil: null, claimToken: null };
   for (const notice of pending) {
     if (!notice.recipientCiphertext || !sender.configured()) {
       const done = await table.updateMany({
-        where: { auditId: notice.auditId, status: 'PENDING', OR: [{ leaseUntil: null }, { leaseUntil: { lt: now() } }] },
+        key: notice.key, where: { status: 'PENDING', OR: [{ leaseUntil: null }, { leaseUntil: { lt: now() } }] },
         data: { status: 'UNAVAILABLE', ...terminalData },
       });
       terminal += done.count;
@@ -141,7 +178,7 @@ async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, no
     // The ceiling: an expired lease on the last try is a crashed final attempt. No further send.
     if (notice.attempts >= MAX_NOTICE_ATTEMPTS) {
       const done = await table.updateMany({
-        where: { auditId: notice.auditId, status: 'PENDING', attempts: { gte: MAX_NOTICE_ATTEMPTS }, OR: [{ leaseUntil: null }, { leaseUntil: { lt: at } }] },
+        key: notice.key, where: { status: 'PENDING', attempts: { gte: MAX_NOTICE_ATTEMPTS }, OR: [{ leaseUntil: null }, { leaseUntil: { lt: at } }] },
         data: { status: 'FAILED', ...terminalData },
       });
       terminal += done.count;
@@ -149,8 +186,8 @@ async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, no
     }
     const token = randomBytes(12).toString('hex');
     const claimed = await table.updateMany({
+      key: notice.key,
       where: {
-        auditId: notice.auditId,
         status: 'PENDING',
         attempts: notice.attempts,
         OR: [{ leaseUntil: null }, { leaseUntil: { lt: at } }],
@@ -159,13 +196,12 @@ async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, no
     });
     if (claimed.count === 0) continue;
     try {
-      await sender.send(decryptToken(notice.recipientCiphertext), notice.audit?.act, table.scoped && authNeeds.use('registryMode')() === 'registry'
-        ? { registry: true, linkedServers: notice.linkedServersCiphertext ? linkedServersOf(notice.linkedServersCiphertext) : [] } : undefined);
+      await sender.send(decryptToken(notice.recipientCiphertext), notice.audit?.act, notice);
     } catch {
       // Only the owner of this claim settles its failure: the last try is FAILED, an earlier one releases the lease.
       const last = notice.attempts + 1 >= MAX_NOTICE_ATTEMPTS;
       const done = await table.updateMany({
-        where: { auditId: notice.auditId, status: 'PENDING', claimToken: token },
+        key: notice.key, where: { status: 'PENDING', claimToken: token },
         data: last ? { status: 'FAILED', ...terminalData } : { leaseUntil: null, claimToken: null },
       });
       if (last) terminal += done.count;
@@ -174,7 +210,7 @@ async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, no
     // Delivered: SENT whichever claim this is, and never overwritten after. A late ack may follow a FAILED settled by a
     // newer claim's failure; the truth is that it was sent.
     const sent = await table.updateMany({
-      where: { auditId: notice.auditId, status: { in: ['PENDING', 'FAILED'] } },
+      key: notice.key, where: { status: { in: ['PENDING', 'FAILED'] } },
       data: { status: 'SENT', ...terminalData },
     });
     terminal += sent.count;
@@ -186,6 +222,8 @@ async function processNoticeIntents(table: NoticeTable, sender: NoticeSender, no
 export const USER_DELETION_NOTICE_JOB = 'user-deletion-notice';
 /** #9637: the name of the End access notices' pass line. */
 export const USER_ACCESS_END_NOTICE_JOB = 'user-access-end-notice';
+/** #9907: the name of the sign-in removal notices' pass line. */
+export const SIGN_IN_REMOVAL_NOTICE_JOB = 'sign-in-removal-notice';
 
 /** Start the recurring pass (every minute, first run after 30s): resumes PENDING intents after a restart or a failed try. */
 export function startUserDeletionNoticeLoop(
@@ -205,6 +243,12 @@ export function startUserDeletionNoticeLoop(
       await runJobPass(USER_ACCESS_END_NOTICE_JOB, () => processUserAccessEndNotices(db));
     } catch (err) {
       console.error('[user-access-end-notice] pass failed:', err);
+    }
+    // #9907: the notices of a requested sign-in removal, in a try of their own.
+    try {
+      await runJobPass(SIGN_IN_REMOVAL_NOTICE_JOB, () => processSignInRemovalNotices(db));
+    } catch (err) {
+      console.error('[sign-in-removal-notice] pass failed:', err);
     }
   };
   return setTimeout(() => {

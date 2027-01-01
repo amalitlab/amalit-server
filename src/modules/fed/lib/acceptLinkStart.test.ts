@@ -16,7 +16,7 @@ import { refreshDirectory } from './directoryCopy.js';
 import { readRegistryState, setFeedCursor, setPrefixLength } from './registryState.js';
 import { AcceptLinkRefused, acceptLinkStart, cancelLinkStart, fetchedAtFromAge, sha256Hex } from './acceptLinkStart.js';
 import { RegistryUnavailable } from '../../auth/lib/registry/registryUnavailable.js';
-import { userWithIdentity } from '../test/registryFixture.js';
+import { ageDirectory, userWithIdentity } from '../test/registryFixture.js';
 import { PrismaClient } from '../../../generated/prisma/index.js';
 
 const realFetch = globalThis.fetch;
@@ -108,13 +108,13 @@ describe('#8932 a good link', () => {
   });
 });
 
-describe('#8932 the order: pending row, directory, prefix query', () => {
-  it('the pending row exists before the directory is fetched, and the prefix query comes after it', async () => {
+describe('#8932 the order: directory, pending row, prefix query (#9908 item 1)', () => {
+  it('the pending row is written after the directory fetch and the checks before the query, and exists when the query leaves', async () => {
     const pat = await personAtA();
     sent = []; pendingAt = [];
     await acceptLinkStart(db, await linkFor(pat));
     expect(registryCalls()).toEqual(['GET /v1/directory', 'POST /v1/identities/suspended']);
-    expect(pendingAt).toEqual([1, 1]);
+    expect(pendingAt).toEqual([0, 1]);
   });
 
   it('a forged link (check 1) makes the server send nothing but the directory fetch', async () => {
@@ -128,12 +128,13 @@ describe('#8932 the order: pending row, directory, prefix query', () => {
   });
 });
 
-describe('#8932 a fresh directory for each link', () => {
-  it('a link from a server revoked a minute ago is refused, though the background copy still shows it joined', async () => {
+describe('#8932 a fresh directory for each link (at most 10 seconds old, #9908 item 2)', () => {
+  it('a link from a server revoked a minute ago is refused, though the background copy (11 seconds old) still shows it joined', async () => {
     const pat = await personAtA();
     const token = await linkFor(pat);
     await refreshDirectory(db);
     fake.setServerState('a', 'revoked');
+    await ageDirectory(11);
     expect(await refusal(acceptLinkStart(db, token))).toBe('LINK_REFUSED');
   });
 
@@ -142,15 +143,16 @@ describe('#8932 a fresh directory for each link', () => {
     const token = await linkFor(pat);
     await refreshDirectory(db);
     fake.setServerState('a', 'suspended');
+    await ageDirectory(11);
     expect(await refusal(acceptLinkStart(db, token))).toBe('LINK_REFUSED');
     expect(events().find((e) => e.event === 'fed.link.refused')).toMatchObject({ check: 1 });
   });
 
-  it('with the registry down a link is refused (REGISTRY_UNAVAILABLE), whatever the background copy\'s age (10 seconds)', async () => {
+  it('with the registry down a link is refused (REGISTRY_UNAVAILABLE) when the background copy is older than 10 seconds (11)', async () => {
     const pat = await personAtA();
     const token = await linkFor(pat);
     await refreshDirectory(db);
-    await db.$executeRaw`UPDATE registry_state SET directory_fetched_at = clock_timestamp() AT TIME ZONE 'UTC' - interval '10 seconds'`;
+    await ageDirectory(11);
     fake.setDown(true);
     expect(await refusal(acceptLinkStart(db, token))).toBe('REGISTRY_UNAVAILABLE');
     expect(await db.registryPendingLink.count()).toBe(0);
@@ -235,8 +237,8 @@ describe('#8932 a link is accepted once; a refused one leaves only its used id',
     const token = await linkFor(await personAtA());
     await acceptLinkStart(db, token);
     expect(await refusal(acceptLinkStart(db, token))).toBe('LINK_REFUSED');
-    // Refused before the checks: no check number, but a line for the admin, with the issuer (FIT note 3).
-    expect(events().find((e) => e.event === 'fed.link.refused_early')).toMatchObject({ reason: 'seen', issuer: 'a' });
+    // Refused at check 2, the used id (#9908: the pending row no longer comes first), with the issuer for the admin (FIT note 3).
+    expect(events().find((e) => e.event === 'fed.link.refused')).toMatchObject({ check: 2, issuer: 'a' });
   });
 
   it('a refused link leaves no pending row and keeps its used jti', async () => {
@@ -373,15 +375,16 @@ describe('#8932 the edges BLIND named (F1, F3, F5)', () => {
 
   it('F3: if removing the pending row fails, the caller still gets the refusal, and the failure is logged', async () => {
     const pat = await personAtA();
-    const { privateKey } = generateKeyPairSync('ed25519');
-    const forged = await linkFor(pat, { key: { kid: a.kid, privateJwk: privateKey.export({ format: 'jwk' }) } });
+    // Refused at check 7, after its row was written (#9908: a link that fails checks 1 to 6 writes none).
+    fake.blockIdentity(pat.sub, 'suspended');
+    const blocked = await linkFor(pat);
     const original = db.$transaction.bind(db) as (...args: unknown[]) => Promise<unknown>;
     let calls = 0;
     // The first transaction stores the pending row; the second is the cleanup after the refusal.
     const spy = vi.spyOn(db, '$transaction').mockImplementation(((...args: unknown[]) =>
       ++calls === 2 ? Promise.reject(new Error('database gone')) : original(...args)) as typeof db.$transaction);
     try {
-      expect(await refusal(acceptLinkStart(db, forged))).toBe('LINK_REFUSED');
+      expect(await refusal(acceptLinkStart(db, blocked))).toBe('LINK_REFUSED');
     } finally {
       spy.mockRestore();
     }
@@ -440,31 +443,33 @@ describe('#8932 the writer rule of #9595 and the row\'s length (LOCAL P2, P3)', 
     try {
       expect(await settledWithin(started, 500)).toBe(false);
       expect(await db.registryPendingLink.count()).toBe(0);
-      expect(sent).toEqual([]);
+      // The directory is fetched before the row (#9908); the prefix query waits for it.
+      expect(registryCalls()).toEqual(['GET /v1/directory']);
     } finally {
       lock.release();
       await lock.done;
     }
     await started;
-    expect(registryCalls()[0]).toBe('GET /v1/directory');
+    expect(registryCalls()).toEqual(['GET /v1/directory', 'POST /v1/identities/suspended']);
   });
 
   it('P2: the row of a refused link is removed only once a merge holding the account has let it go', async () => {
     const pat = await personAtA();
     await userWithIdentity(pat.sub, 'patlocal');
-    const { privateKey } = generateKeyPairSync('ed25519');
-    const forged = await linkFor(pat, { key: { kid: a.kid, privateJwk: privateKey.export({ format: 'jwk' }) } });
+    // Refused at check 7, after its row was written (#9908: a link that fails checks 1 to 6 writes none).
+    fake.blockIdentity(pat.sub, 'suspended');
+    const blocked = await linkFor(pat);
     let lock: ReturnType<typeof holdAccount> | undefined;
     const toFake = globalThis.fetch;
-    // The merge takes the account while the directory is out: after the insert, before the refusal's delete.
+    // The merge takes the account while the prefix query is out: after the insert, before the refusal's delete.
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      if (!lock && String(input instanceof Request ? input.url : input).endsWith('/v1/directory')) {
+      if (!lock && String(input instanceof Request ? input.url : input).endsWith('/v1/identities/suspended')) {
         lock = holdAccount(pat.sub);
         await lock.held;
       }
       return toFake(input, init);
     }) as typeof fetch;
-    const started = acceptLinkStart(db, forged).catch((e: unknown) => e);
+    const started = acceptLinkStart(db, blocked).catch((e: unknown) => e);
     try {
       expect(await settledWithin(started, 800)).toBe(false);
       expect(await db.registryPendingLink.count()).toBe(1);
