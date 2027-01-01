@@ -103,19 +103,27 @@ describe('#3628 item 3: point 2, a worker of an uninstalled Agent reads and is w
     expect(await rowsOf(worker.id)).toEqual(BOTH);
   });
 
+  const placedSession = async (agentId: string) => {
+    const id = generateId();
+    await db.session.create({ data: { id, appId: app.id, userId: admin.id, workerId: worker.id, agentId, role: 'engineer', type: 'DEVELOPER', startedAt: new Date() } });
+    return { id, actor: { ...ctx(admin.id), sessionId: id } as Context };
+  };
+
   it('the placed Agent is the one judged: placed Agent uninstalled gives nothing, even with worker.agentId installed', async () => {
-    await db.session.create({ data: { id: generateId(), appId: app.id, userId: admin.id, workerId: worker.id, agentId: a.id, role: 'engineer', type: 'DEVELOPER', startedAt: new Date() } });
+    const s = await placedSession(a.id);
     await uninstall(app.id, a.id);
-    expect(await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) })).toBeNull(); // worker.agentId (B) is installed, the placed Agent (A) is not
-    expect(await collectRegisterRows(db, { workerId: worker.id })).toBeNull();
+    expect(await resolveRegister(db, { attendee: { workerId: worker.id }, actor: s.actor })).toBeNull(); // worker.agentId (B) is installed, the placed Agent (A) is not
+    expect(await collectRegisterRows(db, { workerId: worker.id }, s.id)).toBeNull();
+    expect(await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) })).not.toBeNull(); // any other reader sees the live row: B, installed
   });
 
-  it('the placed Agent is the one judged: placed Agent installed and worker.agentId not gives the placed Agent\'s rows, as today', async () => {
-    await db.session.create({ data: { id: generateId(), appId: app.id, userId: admin.id, workerId: worker.id, agentId: a.id, role: 'engineer', type: 'DEVELOPER', startedAt: new Date() } });
+  it('the placed Agent is the one judged: placed Agent installed and worker.agentId not gives the placed Agent\'s rows, as today; another reader gets nothing', async () => {
+    const s = await placedSession(a.id);
     await uninstall(app.id, b.id);
-    const view = await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) });
+    const view = await resolveRegister(db, { attendee: { workerId: worker.id }, actor: s.actor });
     expect(view).not.toBeNull();
     expect(view?.rows.map((r: any) => r.channel.loc)).toContain('chats:team');
+    expect(await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) })).toBeNull(); // worker.agentId (B) is not installed
   });
 
   it('no cross-tenant effect: another Agent\'s worker, and the same Agent\'s worker in another App, read as before', async () => {

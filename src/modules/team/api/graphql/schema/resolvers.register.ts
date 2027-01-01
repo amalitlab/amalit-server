@@ -68,6 +68,21 @@ async function writableEntry(ctx: ContextBase, ref: string): Promise<RegisterEnt
   return row;
 }
 
+/**
+ * #3628 (item 3, cor:dmo:090:04): a row whose attendee's Agent has no installation in the row's App is INERT (kept, read and woken by no one). Changing it is refused with the
+ * App's own code for an Agent that is not installed. Deleting it is not: it stays the way a manager cleans up. Only App-owned rows with an Agent or Worker attendee are judged.
+ */
+async function requireAttendeeInstalled(db: Prisma.TransactionClient, row: RegisterEntry): Promise<void> {
+  if (!row.appId || (!row.attendeeAgentId && !row.attendeeWorkerId)) return;
+  const agentId = row.attendeeAgentId
+    ?? (await db.worker.findUnique({ where: { id: row.attendeeWorkerId! }, select: { agentId: true } }))?.agentId
+    ?? null;
+  if (agentId && (await resolveAppInstallation(db, row.appId, agentId))) return;
+  throw new GraphQLError('The attendee\'s Agent is not installed in this App, so its register entry is inactive and cannot be changed.', {
+    extensions: { code: 'AGENT_NOT_INSTALLED', appId: row.appId, ...(agentId ? { agentId } : {}) },
+  });
+}
+
 /** Register changes can revoke a batch's resolved channel policy. Use the
  * same owner domain that delivery acknowledgements hold shared, exclusively
  * through the write/commit. Org-owned defaults share the App's org anchor.
@@ -441,6 +456,7 @@ export const registerMutations = {
     const row = await writableEntry(ctx, ref);
     return withRegisterOwnerWrite(ctx, row, async (tx, txCtx) => {
       const current = await writableEntry(txCtx, row.id);
+      await requireAttendeeInstalled(tx, current);
       return tx.registerEntry.update({
         where: { id: current.id },
         data: {

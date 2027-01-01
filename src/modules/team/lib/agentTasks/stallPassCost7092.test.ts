@@ -151,6 +151,7 @@ describe('#7092 — the registers of many workers, read at once, are the ones re
     const a = await makeApp('a', 3);
     const b = await makeApp('b', 2);
     const other = await db.agent.create({ data: { organizationId: org.id, name: 'Other', urn: `${org.urn}:other`, visibility: 'ORGANIZATION' } });
+    await db.appAgent.create({ data: { appId: a.app.id, agentId: other.id } }); // #3628: a worker reads the App's register through an INSTALLED Agent
     const own = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: a.app.id, agentId: other.id, name: 'O', slug: 'o' } });
     const ch = await Promise.all(['c1', 'c2', 'c3', 'c4'].map((n) => makeChannel(a.app.id, n)));
     const row = (i: number, data: Record<string, unknown>) => db.registerEntry.create({ data: { channelId: ch[i]!.id, role: 'BOTH', ...data } as never });

@@ -127,7 +127,11 @@ async function attendeeColumns(
     // #2458 (cor:dmo:050:11): the worker's OWN open session finishes under the agent it was bound with; any other reader
     // sees the live row.
     const placed = actingSessionId ? await openSessionPlacement(db, w.id, actingSessionId) : null;
-    return { workerId: w.id, agentId: placed?.agentId ?? w.agentId, appId: w.appId, organizationId: w.app.organizationId, attendeeUrn: urn, heldByUserId: w.heldByUserId };
+    const agentId = placed?.agentId ?? w.agentId;
+    // #3628 (item 3, cor:dmo:090:04): a worker survives an uninstall (cor:agt:020:02) but reads the App's data only through an INSTALLED Agent, the one whose columns are
+    // taken here (the placed one for the worker's own open session). Without an installation its rows are inert, as they are for a bare Agent attendee below: kept, read by no one.
+    if (!(await resolveAppInstallation(db, w.appId, agentId))) return null;
+    return { workerId: w.id, agentId, appId: w.appId, organizationId: w.app.organizationId, attendeeUrn: urn, heldByUserId: w.heldByUserId };
   }
   // An Agent-in-App attendee EXISTS only as a live install: without the
   // AppAgent row the pair is fabricated, and resolving it would hand the
@@ -283,15 +287,22 @@ export async function collectWorkersRegisterRows(db: Prisma.TransactionClient, w
   if (workers.length === 0) return new Map();
   const apps = await db.app.findMany({ where: { id: { in: [...new Set(workers.map((w) => w.appId))] } }, select: { id: true, organizationId: true } });
   const orgOf = new Map(apps.map((a) => [a.id, a.organizationId] as const));
+  // #3628 (item 3): a worker whose Agent has no installation in its App reads, and is woken by, nothing: one judgement per (App, Agent) pair, as `attendeeColumns` makes it.
+  const installed = new Map<string, boolean>();
+  for (const pair of new Set(workers.map((w) => `${w.appId}\u0000${w.agentId}`))) {
+    const [appId, agentId] = pair.split('\u0000') as [string, string];
+    installed.set(pair, !!(await resolveAppInstallation(db, appId, agentId)));
+  }
+  const live = workers.filter((w) => installed.get(`${w.appId}\u0000${w.agentId}`));
   const members = await db.channelMember.findMany({
-    where: { workerId: { in: workers.map((w) => w.id) }, ...LIVE_MEMBER },
+    where: { workerId: { in: live.map((w) => w.id) }, ...LIVE_MEMBER },
     select: MEMBER_SELECT,
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
   const rules = await liveRulesOn(db, [...new Set(members.map((m) => m.channelId))], [...orgOf.keys()], [...new Set([...orgOf.values()].filter((o): o is string => !!o))]);
   return new Map(workers.map((w) => [
     w.id,
-    viewRows(
+    !installed.get(`${w.appId}\u0000${w.agentId}`) ? [] : viewRows(
       members.filter((m) => m.workerId === w.id).map((m) => ({ ...m, workerId: w.id })),
       { appId: w.appId, organizationId: orgOf.get(w.appId) ?? null, agentId: w.agentId, workerId: w.id },
       rules,
