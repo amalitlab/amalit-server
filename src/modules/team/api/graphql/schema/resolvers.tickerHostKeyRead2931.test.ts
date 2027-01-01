@@ -8,9 +8,8 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
  * Every refusal is compared with what a non-participant gets (byte-identical: message and extensions), not just a code.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError, buildSchema, getNamedType, isLeafType, isObjectType, type GraphQLObjectType } from 'graphql';
-import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -19,7 +18,8 @@ import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { inHostKeyTickerReadTx } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { teamChatMutations } from '../../../../platform/api/graphql/schema/resolvers.teamChat.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js'; // the SDL-shape checks read the schema text
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -368,15 +368,13 @@ describe('#2931 the nested surface is no wider than today (executable schema)', 
   const appType = schema.getType('App');
   const workerType = schema.getType('Worker');
   if (!isObjectType(appType) || !isObjectType(workerType)) throw new Error('App and Worker are object types');
-  const run = async (api: ApolloServer<Context>, query: string, c: Context, variables: Record<string, unknown> = {}) => {
-    const r = await api.executeOperation({ query, variables }, { contextValue: c });
-    if (r.body.kind !== 'single') throw new Error('unexpected body');
-    const { data, errors } = r.body.singleResult;
+  const run = async (api: Awaited<ReturnType<typeof startServedSchema>>, query: string, c: Context, variables: Record<string, unknown> = {}) => {
+    const { data, errors } = await api.run(query, c, variables);
     return { data, errors: (errors ?? []).map((e) => ({ path: (e.path ?? []).slice(-1).join('.'), code: e.extensions?.code })).sort((a, b) => a.path.localeCompare(b.path)) };
   };
-  let api: ApolloServer<Context>;
-  beforeEach(async () => { api = new ApolloServer<Context>({ typeDefs, resolvers }); await api.start(); });
-  afterEach(async () => { await api.stop(); });
+  let api: Awaited<ReturnType<typeof startServedSchema>>;
+  beforeAll(async () => { api = await startServedSchema(); });
+  afterAll(async () => { await api?.stop(); });
 
   it('P-N1/P-N2: Ticker.app gives the host key what myApp gives it, field by field, errors included', async () => {
     // `keys` is non-null and refused to a key, so it would null the whole App on both paths; P-N2 pins it alone.
@@ -450,14 +448,12 @@ describe('#2931 Ticker.subscribers is a host-key read of its own: anchored, re-j
   });
 
   it('repeated selections are one recorded use each', async () => {
-    const api = new ApolloServer<Context>({ typeDefs, resolvers });
-    await api.start();
+    const api = await startServedSchema();
     try {
-      const r = await api.executeOperation(
-        { query: 'query($r:String!){ ticker(ref:$r){ a: subscribers { items { worker { id } } } b: subscribers(first: 1) { items { worker { id } } } } }', variables: { r: shared.id } },
-        { contextValue: keyCtx(hostKey) });
-      if (r.body.kind !== 'single') throw new Error('unexpected body');
-      expect(r.body.singleResult.errors).toBeUndefined();
+      const r = await api.run(
+        'query($r:String!){ ticker(ref:$r){ a: subscribers { items { worker { id } } } b: subscribers(first: 1) { items { worker { id } } } } }',
+        keyCtx(hostKey), { r: shared.id });
+      expect(r.errors).toBeUndefined();
     } finally { await api.stop(); }
     expect(await uses(hostKey)).toEqual([
       { action: 'read', hostId: 'orca1', count: 1, refusedCode: null },

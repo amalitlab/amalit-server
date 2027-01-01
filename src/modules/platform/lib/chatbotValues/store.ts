@@ -648,6 +648,28 @@ export async function moveChatbotValuesOfChat(
 }
 
 /**
+ * #9980: lock a chat's values kept with `memoryId` `FOR UPDATE`, in id order (the order `moveChatbotValuesOfChat` locks
+ * them in), and answer how many there are. `rehome` asks it before a move across Apps, which such a row refuses. A count.
+ */
+export async function lockChatValuesKeptWith(
+  tx: Prisma.TransactionClient,
+  { channelId, memoryId }: { channelId: string; memoryId: string },
+): Promise<number> {
+  const locked = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT v.id FROM chatbot_values v WHERE v.channel_id = ${channelId} AND v.memory_id = ${memoryId} ORDER BY v.id FOR UPDATE OF v`;
+  return locked.length;
+}
+
+/**
+ * #9980 (`channelsOfMemory.chatsHoldingValues`): how many live Channels of `memoryId` hold a value of their own kept with
+ * it, the rows a merge's `rehome` would move. A row of one of its chats kept with a third memory is that memory's and is not
+ * counted. A count only (acceptance 2: no value, name, chat id or App).
+ */
+export async function countChatsHoldingValues(db: Prisma.TransactionClient | PrismaClient, memoryId: string): Promise<number> {
+  return db.channel.count({ where: { memoryId, deletedAt: null, chatbotValues: { some: { memoryId } } } });
+}
+
+/**
  * #6332 A6: the rows the offline App-member split judges, hashes into its proof and counts: the values of `channelIds` kept
  * with one of `memoryIds` or with no memory (the split refuses those, Jamir BLIND P2-3), whole (a sealed value as its
  * ciphertext), in id order. The split's preview and apply only.

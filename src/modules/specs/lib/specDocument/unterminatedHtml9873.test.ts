@@ -3,7 +3,7 @@
  * CommonMark and markdown-it read the `--` as a setext underline, so the tag line starts an HTML block that holds the fence, and marked reads it so too
  * where the paragraph holds no line indented four or more. The walk read the `--` as paragraph text, took the tag for one more line of it and held the fence
  * open to the end of the text, so the pass appended a closer that every reader had no use for. The walk now reads `--` and a bare `-` as the underline it is
- * where a paragraph of the top level lies directly above it, in a plain text: no block quote line, bullet line, link definition, bare carriage return or earlier tag, and one `-` line at most (a row below for each). A bare `-` is left to the old reading (stated limit below).
+ * where a paragraph of the top level lies directly above it, in a plain text: no block quote line, bullet line, link definition, bare carriage return or earlier tag, and one `-` line at most (a row below for each). A bare `-` was left to the old reading; #9916 reads it as the underline too.
  *
  * Judged in commonmark.js, markdown-it and marked, each body followed by the anchor and a heading; the reference pass writes the same.
  */
@@ -49,7 +49,7 @@ describe('#9873 a `--` or `-` underline over a plain paragraph: no closer, as no
   });
 
   // The half the walk leaves alone: a paragraph that holds a line indented four or more. Marked refuses the setext heading over it (#9701), reads the `--` and the
-  // tag as lines of the paragraph, and the fence opens: the closer is needed there, and it is still written. The same body under a bare `-` (every reader keeps the anchor) is the stated limit below.
+  // tag as lines of the paragraph, and the fence opens: the closer is needed there, and it is still written. The same body under a bare `-` (every reader keeps the anchor) gets no closer since #9916.
   it.each<[string, string]>([
     ['`--` under a paragraph with an indented line', 'p\n    c\n--\n</x>\n```x'],
     ['an opening tag too', 'p\n    c\n--\n<y>\n```x'],
@@ -63,17 +63,11 @@ describe('#9873 a `--` or `-` underline over a plain paragraph: no closer, as no
     expect(losers(out)).toEqual([]);
     expect(referencePass(body, quiet)).toBe(out);
   });
-  // KNOWN LIMIT (#9916): the issue's own repro as the thread garbled it is the indented-paragraph half too; its closer is not needed by any reader and is still written.
-  it('KNOWN LIMIT: the #9810 F4 body as garbled in the thread', () => {
-    const body = 'p\n    c\n--\n</x>`xp\nc\n===\n</x>\n```x';
+  // #9916 lifted the two limits that stood here: the #9810 F4 body as garbled in the thread, and a bare `-` underline. Their rows are in unterminatedHtml9916.test.ts.
+  it.each<[string]>([['p\n    c\n--\n</x>`xp\nc\n===\n</x>\n```x'], ['p\n    c\n-\n</x>\n```x'], ['p\nc\n-\n</x>\n```x']])('no closer since #9916: %j', (body) => {
     expect(losers(body)).toEqual([]);
-    expect(neutraliseBodyEnd(body, quiet)).toBe(`${body}\n\`\`\``);
-    expect(referencePass(body, quiet)).toBe(`${body}\n\`\`\``);
-  });
-  it.each<[string]>([['p\n    c\n-\n</x>\n```x'], ['p\nc\n-\n</x>\n```x']])('KNOWN LIMIT (#9916): a bare `-` underline is still read as text, so a closer is written though no reader needs it: %j', (body) => {
-    expect(losers(body)).toEqual([]);
-    expect(neutraliseBodyEnd(body, quiet)).toBe(`${body}\n\`\`\``);
-    expect(referencePass(body, quiet)).toBe(`${body}\n\`\`\``);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(body);
+    expect(referencePass(body, quiet)).toBe(body);
   });
 
   // The conditions that kept the corpus runs at no new loss: each body below lost the anchor to a reader once the underline was read without them.

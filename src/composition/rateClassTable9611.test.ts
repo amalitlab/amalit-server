@@ -138,13 +138,20 @@ describe('#9611 what the rows say', () => {
   });
   it('nine CREDENTIALS rows are charged by this issue; #9612 adds fifteen OUTBOUND rows, #9613 86 FAN_OUT_READS rows, #9631 four SESSION_CREDENTIALS rows, #9614 419 WRITES rows and #9868 nine more, #9738 two more, #9907 one CREDENTIALS and one WRITES row, #9615 230 OTHER_READS rows, #8936 one more, and no other class is charged', () => {
     const byClass = (c: string) => rows('charged').filter((k) => RATE_CLASS_TABLE.get(k)?.fieldClass === c);
-    expect(byClass('CREDENTIALS')).toHaveLength(9 + 1);
-    expect(byClass('OUTBOUND')).toHaveLength(15);
-    expect(byClass('FAN_OUT_READS')).toHaveLength(86);
-    expect(byClass('SESSION_CREDENTIALS')).toHaveLength(4);
-    expect(byClass('WRITES')).toHaveLength(419 + 9 + 2 + 1);
-    expect(byClass('OTHER_READS')).toHaveLength(230 + 1 + 1);
-    expect(rows('charged')).toHaveLength(9 + 1 + 15 + 86 + 4 + 419 + 9 + 2 + 1 + 230 + 1 + 1);
+    // The counts of the classes this test names; the charged total below is their sum, so a new issue changes one line here and nothing else.
+    const pinned: Record<string, number> = {
+      CREDENTIALS: 9 + 1,
+      OUTBOUND: 15,
+      FAN_OUT_READS: 86,
+      SESSION_CREDENTIALS: 4,
+      WRITES: 419 + 9 + 2 + 1,
+      OTHER_READS: 230 + 1 + 1,
+    };
+    for (const [c, n] of Object.entries(pinned)) expect(byClass(c), c).toHaveLength(n);
+    // No class charges a row unless it is pinned above, and the total is what the pins add up to.
+    const classesCharged = new Set(rows('charged').map((k) => RATE_CLASS_TABLE.get(k)?.fieldClass));
+    expect([...classesCharged].sort()).toEqual(Object.keys(pinned).sort());
+    expect(rows('charged')).toHaveLength(Object.values(pinned).reduce((a, b) => a + b, 0));
   });
 });
 
