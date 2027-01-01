@@ -50,7 +50,9 @@
  *   row says `status` `CANCELLED`, or `FINISHED` with `result.outcome` exactly `superseded`, is not a candidate, since
  *   an ended task refuses edits and its pull-request reference cannot be taken off. Any other readable row stays a
  *   candidate; a row whose status, or a FINISHED row whose result, cannot be read is never left out and holds the PR.
- *   `list` and `record` pick the build task by this same rule.
+ *   `list` and `record` pick the build task by this same rule. A FINISHED build with any other outcome that was then
+ *   replaced is left out too (#9948, `replacedFinishedBuilds`), only when exactly two candidates remain, the other is
+ *   OPEN and froze the SAME head, and the finished one has no open non-seat child; otherwise the PR stays ambiguous.
  * - Seats at the head: `amalit team pr readiness <build> --head <sha> --json` (`{ready, head, slots}`; exit 5 with
  *   PR_HEAD_NOT_FROZEN when the head is not the frozen one). Printed per seat (slot, verdict, seat task, counts).
  * - The ready call: `amalit team events --task <build> --type pr.ready --newest --limit 200 --json`, payload `{head}`.
@@ -483,6 +485,31 @@ export function buildTaskCandidacy(task) {
   return { excluded: outcome === 'superseded', unreadable: null };
 }
 
+/**
+ * #9948: a build task that FINISHED with an outcome other than `superseded` and was then replaced still holds its PR as
+ * BUILD_TASK_AMBIGUOUS, and nothing can repair it (an ended task refuses `task update`). It leaves the candidates only when
+ * the task rows PROVE it was replaced. ALL must hold, else the PR stays ambiguous (fail closed):
+ * (1) exactly TWO candidates remain for the PR after {@link buildTaskCandidacy} (the finished one and exactly one other);
+ * (2) the other one is OPEN (PENDING or STARTED);
+ * (3) the other one froze the SAME head (its full SHA, equal to the finished one's; an empty or missing head never matches);
+ * (4) the finished one has no open completion child: no non-seat child that is not FINISHED or CANCELLED (a child whose
+ *     status cannot be read counts as open), read with `readChildren(task)`, which throws when the read fails.
+ * Two open candidates, two finished ones, different heads, a third candidate, or a finished one alone are not touched. No
+ * override exists and no task is changed. Both pickers use it: `collect` (for `list`) and `resolveRecordTask` (for `record`).
+ * `candidates` are `{ task, payload }` pairs that are readable and not already left out. Returns the pairs to leave out.
+ */
+export function replacedFinishedBuilds(candidates, readChildren) {
+  if (candidates.length !== 2) return [];
+  for (const [done, other] of [[candidates[0], candidates[1]], [candidates[1], candidates[0]]]) {
+    const head = done.payload?.head;
+    if (done.task?.status !== 'FINISHED' || !OPEN.has(other.task?.status)) continue;
+    if (typeof head !== 'string' || head === '' || other.payload?.head !== head) continue;
+    const openChild = readChildren(done.task).some((t) => !isSeat(t) && t?.status !== 'FINISHED' && t?.status !== 'CANCELLED');
+    if (!openChild) return [done];
+  }
+  return [];
+}
+
 /** Find the one open merge task using the same build/completion/creator invariant as list. */
 export function resolveRecordTask(run, repo, number, expectedHead, operator) {
   const urls = pullRequestUrls(repo, number);
@@ -504,10 +531,17 @@ export function resolveRecordTask(run, repo, number, expectedHead, operator) {
     const payload = ev.events[0]?.payload;
     return urls.includes(payload?.pullRequest) ? payload : null;
   };
+  const kept = [];
   for (const { task: t, payload } of frozenBuildCandidates(byId, readFrozen)) {
     const candidacy = buildTaskCandidacy(t);
     if (candidacy.unreadable) throw new DataError(`build task for #${number}: ${candidacy.unreadable}`);
     if (candidacy.excluded) excluded.push(t.handle ?? t.id);
+    else kept.push({ task: t, payload });
+  }
+  // #9948: a replaced build that finished with another outcome; a failed children read throws (page), which holds the PR.
+  const replaced = replacedFinishedBuilds(kept, (t) => page(['--parent', t.id]));
+  for (const { task: t, payload } of kept) {
+    if (replaced.some((r) => r.task === t)) excluded.push(t.handle ?? t.id);
     else builds.push({ id: t.id, handle: t.handle, frozenHead: payload.head });
   }
   // #7064: no candidate at all is not ambiguity; say which tasks were left out.
@@ -897,10 +931,31 @@ export function collect(run, repo, number, operator, now = Date.now()) {
     const last = ev?.events?.[0];
     return last && urls.includes(last.payload?.pullRequest) ? last.payload : null;
   };
+  const kept = [];
+  let unreadableBuild = false;
   for (const { task: t, payload } of frozenBuildCandidates(byId, readFrozen)) {
     const candidacy = buildTaskCandidacy(t);
-    if (candidacy.unreadable) facts.errors.push(`build task: ${candidacy.unreadable}`);
+    if (candidacy.unreadable) { facts.errors.push(`build task: ${candidacy.unreadable}`); unreadableBuild = true; }
     if (candidacy.excluded) facts.excludedBuilds.push(t.handle ?? t.id);
+    else kept.push({ task: t, payload });
+  }
+  // #9948: a replaced build that finished with another outcome leaves only on the task rows' proof; an unreadable row or a
+  // failed children read keeps both candidates (and the read error holds the PR in any case).
+  let replaced = [];
+  if (!unreadableBuild) {
+    try {
+      replaced = replacedFinishedBuilds(kept, (t) => {
+        const before = facts.errors.length;
+        const kids = page(`children of the finished build ${t.handle}`, ['--parent', t.id]);
+        if (facts.errors.length !== before) throw new DataError(`children of ${t.handle} unreadable`);
+        return kids;
+      });
+    } catch (e) {
+      if (!(e instanceof DataError)) throw e; // the read error is already in facts.errors, which holds the PR
+    }
+  }
+  for (const { task: t, payload } of kept) {
+    if (replaced.some((r) => r.task === t)) facts.excludedBuilds.push(t.handle ?? t.id);
     else facts.buildTasks.push({ id: t.id, handle: t.handle, frozenHead: payload.head });
   }
 
