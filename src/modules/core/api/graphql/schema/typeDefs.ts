@@ -4644,6 +4644,17 @@ export const coreTypeDefs = `#graphql
     committed stay committed (re-running completes the merge). Hard-delete the
     tombstone, or recreate a node there so it folds, then re-run.
 
+    A merge of two memories of different Apps (a memory with no App counts as
+    a different App; two with no App do not) is refused
+    MERGE_CHAT_VALUES_OF_OTHER_APP while a chat of the source holds data a
+    chatbot saved in it (its channel. or channel.user. values): moving the
+    chat would give that data to another App (#9980,
+    hrn:node:hadronmemory.com:specs:cor:cht:010:02). extensions.chats counts
+    those chats; no value, chat or App is named. Nothing of such a chat is
+    moved. It is judged before the first batch commits, and again as each
+    chat moves, so a value saved mid-merge refuses there, as a partial merge.
+    Within one App, a chat's values move with it.
+
     A caller who holds the platform ADMIN or OWNER role must also read the source in their own right; the role alone
     does not admit it (hrn:node:hadronmemory.com:specs:cor:acl:010:01). It is asked again in
     every batch, so a read that ends mid-merge refuses the next batch, as a partial merge.
