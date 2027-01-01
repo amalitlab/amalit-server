@@ -2982,8 +2982,11 @@ const TOP_LEVEL_BLOCK_LINE = /^(?:#{1,6}(?:[ \t][A-Za-z0-9 .,;:'"()-]*)?|>[ \t]?
  *
  * `onlyCertain` (#9514) also answers null for a fence run right under an item's paragraph line, which marked may read on in the item; without
  * it the walk names the run CommonMark opens there, as #7453's caller has always had it.
+ *
+ * `openOnly` (#9682) names the run CommonMark holds open even where a line of #9534's reading and a closer only marked takes stand in the text: the run is then
+ * the one only CommonMark and markdown-it hold open (the answer without it is null there, which keeps the caller's decision).
  */
-export function topFenceOpenPastItems(text: string, onlyCertain = false): string | null {
+export function topFenceOpenPastItems(text: string, onlyCertain = false, openOnly = false): string | null {
   let open: { run: string; inItem: boolean } | null = null;
   let item = 0; // the content column of the item the walk is in; 0 for none
   let held = 0; // the content column of an item that ended for CommonMark and may still be open for marked; 0 for none
@@ -3055,7 +3058,7 @@ export function topFenceOpenPastItems(text: string, onlyCertain = false): string
     item = content;
     paragraph = true;
   }
-  return open !== null && !open.inItem && !(sawModelledLine && sawMarkedOnlyCloser) ? open.run : null;
+  return open !== null && !open.inItem && (openOnly || !(sawModelledLine && sawMarkedOnlyCloser)) ? open.run : null;
 }
 
 /**
@@ -3119,6 +3122,8 @@ function closeOnce(text: string): string | null {
 
 function closeOnceMain(text: string): string | null {
   if (closedPastItems(text)) return text;
+  // #9682: this pass's own output (the run CommonMark holds open, `Gx`, `G`): left as it is by a second pass.
+  if (closedCommonmarkOnlyPair(text)) return text;
   // #9524: this pass's own output (a fence that stands after an ended item, closed) is left as it is by a second pass.
   if (closeFenceAfterEndedItem(text, fenceHides, true) === SETTLED) return text;
   // #9681: this pass's own output (an item's run, then marked's run), which the plain walk reads as hidden: left as it is by a second pass.
@@ -4000,6 +4005,47 @@ function closeMarkedOnlyFenceAtEnd(text: string): string {
   return text;
 }
 
+/**
+ * #9682 (cor:spc:030:02 (b), Victor's rule on #9679, "only G") — the fence `G` that CommonMark and markdown-it hold open at the end of the body, where the passes
+ * before this one left it open: a heading, a quote or a thematic break above it, a tag line that is no block of its own, or a closer of the other character. `G` is the
+ * run {@link topFenceOpenPastItems} names with `openOnly`, read on the output of the passes before. The closer is `Gx`, then `G`: marked reads `Gx` as a line of whatever it
+ * holds open and closes on `G`, CommonMark and markdown-it read `Gx` as code and close on `G`. It goes
+ *  - on `pre`, the body before {@link closeFenceAtEnd}, where the body itself ends on `G` and the walk names the same `G` there (the closer that pass wrote leaves `G` open: it is dropped), else
+ *  - after `closed`, the closer of the passes above staying (it may close a fence marked holds open: `~~~js` or a run with a character after it at the end).
+ * Not where marked holds a top-level fence open too ({@link markedTopFenceOpenAtEnd}): that is #9683's case (both open), and a closer for each is needed. Only appends to the
+ * author's lines, with the body's own line ending; a body whose `G` is closed comes back as the same string, and {@link closedCommonmarkOnlyPair} leaves the output as it is, so a second pass writes nothing.
+ */
+function closeCommonmarkOnlyFenceAtEnd(pre: string, fenceClosed: string, closed: string): string {
+  const g = topFenceOpenPastItems(closed, false, true);
+  if (g === null || /\r(?!\n)/.test(closed)) return closed;
+  // Only G: where marked holds a top-level fence open too, the pair is #9683's (both open) and a closer for each is needed: left as the passes above wrote it.
+  if (markedTopFenceOpenAtEnd(closed) !== null) return closed;
+  const pairOn = (base: string): string => {
+    const eol = bodyLineEnding(base);
+    return `${base}${base.endsWith('\n') ? '' : eol}${g}x${eol}${g}`;
+  };
+  // The text before the closer, where the walk names the same `G` there: the closer the passes above wrote leaves `G` open and is dropped.
+  // Only where the marked passes wrote nothing (`fenceClosed` is `closeFenceAtEnd`'s output, `closed` the text after the marked passes): their closers are not the pass's to drop.
+  const lead = pre !== fenceClosed && closed === fenceClosed && topFenceOpenPastItems(pre, false, true) === g && !/\r(?!\n)/.test(pre) ? pre : null;
+  // Where the body itself ends on `G`, the pair closes it.
+  if (lead !== null && lead.replace(/\r?\n$/, '').split('\n').pop()!.replace(/\r$/, '') === g) return pairOn(lead);
+  // Else the closer of the passes above stays: it may be marked's (it closes a fence marked holds open at the end: `~~~js`, a run with a character after it), and the pair goes after it.
+  return pairOn(closed);
+}
+
+/** #9682: whether `text` ends in the pair {@link closeCommonmarkOnlyFenceAtEnd} writes (`Gx`, then `G`) after a body whose walk names `G` open. */
+function closedCommonmarkOnlyPair(text: string): boolean {
+  const lines = text.replace(/\r?\n$/, '').split('\n').map(l => l.replace(/\r$/, ''));
+  const n = lines.length;
+  if (n < 3) return false;
+  const run = lines[n - 1]!;
+  if (!/^(?:`{3,}|~{3,})$/.test(run) || lines[n - 2] !== `${run}x`) return false;
+  const base = lines.slice(0, n - 2).join('\n');
+  // The writer's refusals, the same here: a bare CR (a line end to the readers and not to the walk), and a top-level fence marked holds open (#9683's case). The pair is no settled output there.
+  if (/\r(?!\n)/.test(text)) return false;
+  return topFenceOpenPastItems(base, false, true) === run && markedTopFenceOpenAtEnd(base) === null;
+}
+
 /** #9681: the run of the fence opener that is the last line of `text`, when the line above it is a list item's marker line and the opener stands in that item (no info string: the run is bare). Else null. */
 function trailingItemFenceRun(text: string): string | null {
   const lines = text.replace(/\r?\n$/, '').split('\n').map(l => l.replace(/\r$/, ''));
@@ -4150,8 +4196,10 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
  */
 export function neutraliseBodyEnd(text: string, onNoCloser?: () => void): string {
   // #6473 comes last: a start the first pass escaped no longer matches it.
-  const closed = closeFenceAtEnd(escapeHashInterruptedListFence(escapeUnterminatedHtml(text)), onNoCloser);
+  const pre = escapeHashInterruptedListFence(escapeUnterminatedHtml(text));
+  const closed = closeFenceAtEnd(pre, onNoCloser);
   // #9529: the body as the passes above left it, whose last fence marked holds open and the other readers do not. Read on their output, so that a
   // second pass finds the closer there and writes nothing (a body an earlier stage changed is read by the same rule).
-  return closeBareTextareaAtEnd(closeMarkedOnlyFenceAtEnd(closeMarkedHeldFenceAtEnd(closed)));
+  // #9682: the fence only CommonMark and markdown-it hold open, left open by the closers above: `Gx`, then `G`.
+  return closeBareTextareaAtEnd(closeCommonmarkOnlyFenceAtEnd(pre, closed, closeMarkedOnlyFenceAtEnd(closeMarkedHeldFenceAtEnd(closed))));
 }
