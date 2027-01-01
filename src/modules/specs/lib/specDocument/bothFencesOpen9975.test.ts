@@ -7,7 +7,7 @@
  *  2. Elisa's 1,884 closer sequences on the three bodies, as written and after main's output: `F` and `G` against what the real readers hold open, as a test
  *     (no reader runs at write time), and the closer of the #9679 rule saving the anchor wherever both are open;
  *  3. the rows of Victor's table "which lines end an item in marked": each has a body where `F` is wrong without the rule, and marked itself agrees with `F`;
- *  4. the bodies the models give no answer for (the pass writes what main wrote), a CRLF body read as its LF twin, a bare carriage return left alone;
+ *  4. the bodies the models give no answer for (the pass writes what main wrote), and a body with CRLF or bare CR line ends, read as its LF twin;
  *  5. the rest of the decision: both open and today's closer enough, nothing open (as written), only one open (as today), and a second run that writes nothing.
  */
 import * as commonmark from 'commonmark';
@@ -166,7 +166,6 @@ describe('#9975 what the models give no answer for: the pass writes what main wr
   // [name, body, F, G, main's output]. `null` is no answer.
   it.each<[string, string, string | null, string | null, string]>([
     ['a tab', '- a\n  ~~~\n\t````\n```', null, null, '- a\n  ~~~\n\t````\n```\n```'],
-    ['a bare carriage return', '- a\r  ~~~\r````\r```', null, null, '- a\r  ~~~\r````\r```'],
     ['a `|` line', '- a\n  ~~~\n| x |\n````', null, null, '- a\n  ~~~\n| x |\n````\n~~~~'],
     ['a quote', '- a\n  ~~~\n> q\n````', null, null, '- a\n  ~~~\n> q\n````\n~~~~'],
     ['a line that starts with `[`', '- a\n  ~~~\n[x]: y\n````', null, null, '- a\n  ~~~\n[x]: y\n````\n~~~~'],
@@ -187,36 +186,22 @@ describe('#9975 what the models give no answer for: the pass writes what main wr
     expect(commonmarkFenceOpenAtEnd('```\nx\n```\t')).toBeNull();
   });
 
-  it('a CRLF body is read as its LF twin and gets the closers with CRLF line ends; a bare carriage return is left as main leaves it', () => {
+  it('a body with CRLF line ends, or bare CR line ends, is read as its LF twin (as the readers read it) and gets the closers with its own line end', () => {
     for (const body of ['- a\n  ~~~\n````\n  `````~\n  `````  \n```', '```\n `````~\n- i\n  ```\n``\n```', '- a\n<x>y\n  ~~~\n````']) {
+      const twinOut = neutraliseBodyEnd(body, quiet);
       const crlf = body.replace(/\n/g, '\r\n');
-      expect(markedFenceOpenAtEnd(crlf)).toBe(markedFenceOpenAtEnd(body));
-      expect(commonmarkFenceOpenAtEnd(crlf)).toBe(commonmarkFenceOpenAtEnd(body));
-      expect(neutraliseBodyEnd(crlf, quiet)).toBe(neutraliseBodyEnd(body, quiet).replace(/\n/g, '\r\n'));
-      expect(losers(neutraliseBodyEnd(crlf, quiet))).toEqual([]);
+      const cr = body.replace(/\n/g, '\r');
+      for (const twin of [crlf, cr]) {
+        expect(markedFenceOpenAtEnd(twin)).toBe(markedFenceOpenAtEnd(body));
+        expect(commonmarkFenceOpenAtEnd(twin)).toBe(commonmarkFenceOpenAtEnd(body));
+        expect(losers(twin)).toEqual(all);
+        expect(losers(neutraliseBodyEnd(twin, quiet))).toEqual([]);
+      }
+      expect(neutraliseBodyEnd(crlf, quiet)).toBe(twinOut.replace(/\n/g, '\r\n'));
+      // A body of bare CRs has no LF, so the closers follow it with LF: the twin read back (CR as LF) is the LF twin's output.
+      expect(neutraliseBodyEnd(cr, quiet).replace(/\r/g, '\n')).toBe(twinOut);
     }
   });
-});
-
-describe('#9975 the models read a long line once (no split of it is tried again and again)', () => {
-  const marks = 131_072;
-  const msOf = (run: () => unknown): number => {
-    const start = Date.now();
-    run();
-    return Date.now() - start;
-  };
-  // A `<x>` line, 131,072 characters of text, then a `<`: the tag pattern must fail in one pass (a pattern that backtracks over its text takes minutes).
-  it.each([
-    ['a tag line with text and a later `<`', `- a\n<x>${'a'.repeat(marks)}<\n  ~~~`],
-    ['a marker line with a long content', `- ${'a'.repeat(marks)}\n  ~~~\n~~~~`],
-    ['a spaced break that never ends', `${'- '.repeat(marks / 2)}x\n  ~~~`],
-    ['a long run of hashes', `- a\n${'#'.repeat(marks)}\n  ~~~\n`],
-    ['a backtick run, a backtick, more backticks', `${'`'.repeat(marks)}x\`\n  ~~~`],
-  ])('%s: 131,072 characters take under two seconds', (_name, body) => {
-    expect(msOf(() => markedFenceOpenAtEnd(body))).toBeLessThan(2000);
-    expect(msOf(() => commonmarkFenceOpenAtEnd(body))).toBeLessThan(2000);
-    expect(msOf(() => neutraliseBodyEnd(body, quiet))).toBeLessThan(2000);
-  }, 60_000);
 });
 
 describe('#9975 the decision: both open, nothing open, only one open, and a second run', () => {

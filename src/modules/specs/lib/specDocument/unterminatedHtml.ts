@@ -4719,25 +4719,26 @@ const isTagWithTextLine = (line: string): boolean => {
 };
 
 /**
- * The lines of `body` as the models read them. A line end of CRLF is a line end, as it is to every reader, so a CRLF body is read as its LF twin (#9526's
- * twin rule); a carriage return anywhere else (a bare one, or one the body ends on) stays in its line and gives no answer ({@link hasTabOrCr}).
+ * The lines of `body` as the models read them: a line ends at LF, at CRLF and at a bare CR, as it does in every reader (commonmark.js, markdown-it and marked
+ * all take the three as one line end), so a body is read as its LF twin (#9526's twin rule, and hadron-internal#159's: the pass answers for a body as for the
+ * twin whose CRs are LFs).
  */
-const modelLines = (body: string): string[] => body.split('\n').map((line, at, all) => (at < all.length - 1 && line.endsWith('\r') ? line.slice(0, -1) : line));
+const modelLines = (body: string): string[] => body.split(/\r\n|\r|\n/);
 
 const columnOfFirstNonBlank = (line: string): number => line.search(/\S/);
 
 /**
  * A line neither model reads, anywhere in the body, also inside a fence: a tab (it may follow a closing run, which marked reads as text and CommonMark
- * does not, and it changes the indent of a line) or a carriage return that {@link modelLines} left in the line (one that is no part of a CRLF line end).
+ * does not, and it changes the indent of a line).
  */
-const hasTabOrCr = (line: string): boolean => /[\t\r]/.test(line);
+const hasTab = (line: string): boolean => line.includes('\t');
 
 /**
  * A line neither model reads outside a fence: a `|` (a table), a quote or a line that starts with `[` (a link reference), and a `<` anywhere but in
  * {@link isTagWithTextLine} (an HTML block). The walk answers `null` for the body.
  */
 function hasNoAnswerLine(line: string): boolean {
-  return hasTabOrCr(line) || line.includes('|') || /^ *[>[]/.test(line) || (line.includes('<') && !isTagWithTextLine(line));
+  return hasTab(line) || line.includes('|') || /^ *[>[]/.test(line) || (line.includes('<') && !isTagWithTextLine(line));
 }
 
 /** A line that holds only a run of fence characters (backticks and tildes, in any mix) and spaces, up to three spaces in: that run, else null. */
@@ -4825,7 +4826,7 @@ export function markedFenceOpenAtEnd(body: string): string | null {
   const item: MarkedItem = { column: 0, emptyMarkerLine: false, firstLine: false, blankAbove: false, above: '', tests: shallowLineTests(1) };
   for (const line of modelLines(body)) {
     if (fence !== '') {
-      if (hasTabOrCr(line)) return null;
+      if (hasTab(line)) return null;
       if (closesMarkedFence(line, fence)) fence = '';
       continue;
     }
@@ -4890,7 +4891,7 @@ export function commonmarkFenceOpenAtEnd(body: string): string | null {
     // The part of the line that belongs to the item: the whole line of a blank line or one indented to the column; else the item has ended or the line is lazy.
     const inItem = column > 0 && (blank || columnOfFirstNonBlank(line) >= column);
     if (fence !== '') {
-      if (hasTabOrCr(line)) return null;
+      if (hasTab(line)) return null;
       if (fenceColumn === 0 || (inItem && column === fenceColumn)) {
         const content = blank ? '' : line.slice(fenceColumn === 0 ? 0 : column);
         if (closesCommonmarkFence(content, fence)) fence = '';
@@ -4957,7 +4958,7 @@ export function closersForBoth(f: string, g: string): string[] {
 /** Appends the closers of {@link closersForBoth} to `text`, with the body's own line end, and closes a bare `<textarea` last as the passes before do. */
 const withCloserForBoth = (text: string, f: string, g: string): string => {
   const eol = bodyLineEnding(text);
-  return closeBareTextareaAtEnd(`${text}${text.endsWith('\n') ? '' : eol}${closersForBoth(f, g).join(eol)}`);
+  return closeBareTextareaAtEnd(`${text}${/[\r\n]$/.test(text) ? '' : eol}${closersForBoth(f, g).join(eol)}`);
 };
 
 /**
