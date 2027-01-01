@@ -38,6 +38,8 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
     ['a heading before the item', '# h\n- i\n  ```\n```', '```'],
     ['a quote before the item', '> q\n- i\n  ```\n```', '```'],
     ['a thematic break before the item', '---\n- i\n  ```\n```', '```'],
+    ['a thematic break of spaced dashes before the item (#9683)', '- - -\n- i\n  ```\n```', '```'],
+    ['a heading with a closing hash run before the item (#9683)', '# h #\n- i\n  ```\n```', '```'],
     ['a line of two backticks ends the item fence', '- i\n  ```\n``\n```', '```'],
     ['a type 7 tag line reads on in the item: the run that closes the last fence replaces `~~~~`', '- a\n</x>\n  ~~~\n````', '````'],
     ['a one-space run ends the item and its fence; the last fence is a tilde fence: `~~~` replaces ```` ```` ````', '- i\n  ```\n ```\n````\n  ```\n ```\n~~~js', '~~~'],
@@ -76,8 +78,6 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
   // KNOWN LIMITS: shapes the new reading does not model; each comes back as main returns it, with the readers that lose it listed.
   it.each<[string, string, string, string[]]>([
     ['a line of two backticks, with a fence marked closes at a run and a tilde (#9529, #9530): the walk names no run', '```\n `````~\n- i\n  ```\n``\n```', '```\n `````~\n- i\n  ```\n``\n```\n`````~\n`````', ['marked']],
-    ['a thematic break of spaced dashes', '- - -\n- i\n  ```\n```', '- - -\n- i\n  ```\n```', all],
-    ['a heading with a closing hash run', '# h #\n- i\n  ```\n```', '# h #\n- i\n  ```\n```', all],
     ['a tag with text after it under the item paragraph', '- a\n<x>y\n  ~~~\n````', '- a\n<x>y\n  ~~~\n````\n~~~~', ['commonmark', 'markdownIt']],
     ['a heading that ENDS the item (marked reads a hash line there as its own, #6204): left alone', '- a\n##\n  ~~~\n````', '- a\n##\n  ~~~\n````\n~~~~', []],
   ])('KNOWN LIMIT: %s', (_name, body, out, lost) => {
