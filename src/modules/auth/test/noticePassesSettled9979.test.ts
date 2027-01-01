@@ -1,7 +1,7 @@
 /**
  * amalit-server#9979 (follow-up of #9738, group 3): the notice job runs End access's pass and the suspension pass under `allSettled`. A throw
  * in one must not skip the other until the loop retries, and it must still surface (the loop logs it, the job line records the failed pass):
- * what the passes settled is counted, then the failure is raised. The tables are stand-ins: this pins the job's shape, not the notice states
+ * what a pass settled is saved in its table either way, and the count is returned only when both succeed (else the failure is raised; a double failure carries the first one's string code, #10044). The tables are stand-ins: this pins the job's shape, not the notice states
  * (those are pinned in endUserAccess9637 and suspendUserHere9738 on a real database).
  */
 import { describe, expect, it, vi } from 'vitest';
