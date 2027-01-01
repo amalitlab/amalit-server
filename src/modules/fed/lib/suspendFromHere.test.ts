@@ -39,7 +39,7 @@ afterEach(() => { restoreLog(); leaveFake(); });
 
 describe('suspendIdentityFromHere', () => {
   it('suspends: the registry shows the identity suspended, the flag is set, an action row names the actor, and the change is pushed to the other server', async () => {
-    expect(await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'suspended' });
+    expect(await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'SUSPENDED' });
     expect((await b.suspended('')).ids).toContain(who.identityId);
     expect(await flag(who.person)).not.toBeNull();
     expect(await actions()).toMatchObject([{ actorUserId: who.admin, action: 'suspend', targetUserId: who.person, detail: { outcome: 'applied' } }]);
@@ -48,7 +48,7 @@ describe('suspendIdentityFromHere', () => {
 
   it('lifts: the registry shows it active, the flag is cleared, a second action row is written', async () => {
     await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person });
-    expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'active' });
+    expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'ACTIVE' });
     expect((await b.suspended('')).ids).not.toContain(who.identityId);
     expect(await flag(who.person)).toBeNull();
     expect((await actions()).map((a) => a.action)).toEqual(['suspend', 'unsuspend']);
@@ -57,7 +57,7 @@ describe('suspendIdentityFromHere', () => {
   it("lifting while another server's suspension stands keeps the flag, and the answer says suspended", async () => {
     await b.suspend(who.identityId);
     await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person });
-    expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'suspended' });
+    expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'SUSPENDED' });
     expect(await flag(who.person)).not.toBeNull();
   });
 
@@ -90,7 +90,7 @@ describe('suspendIdentityFromHere', () => {
   it('a user deleted here since can still be lifted (the identity stays suspended at the registry until this server lifts it); unsuspending yourself is allowed', async () => {
     await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person });
     await db.user.update({ where: { id: who.person }, data: { deletedAt: new Date() } });
-    expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'active' });
+    expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'ACTIVE' });
     const self = await provisionEmailUser(db, 'self@example.test');
     await expect(unsuspendIdentityFromHere(db, { actorUserId: self.id, targetUserId: self.id })).resolves.toMatchObject({ state: expect.any(String) });
     expect((await actions()).filter((a) => a.actorUserId === self.id)).toHaveLength(1);
@@ -200,7 +200,7 @@ describe('the flag follows the feed (one writer)', () => {
     await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person });
     expect(await flag(who.person)).not.toBeNull();
     ctx.fake.failNext('/v1/identities/changes', 'internal');
-    expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'active' });
+    expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'ACTIVE' });
     expect(await flag(who.person)).not.toBeNull();
     await pullFeed(db);
     expect(await flag(who.person)).toBeNull();
@@ -216,7 +216,7 @@ describe('#10020 (8) an outcome that cannot be recorded', () => {
       return inner(input, init);
     }) as typeof fetch;
     try {
-      expect(await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'suspended' });
+      expect(await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'SUSPENDED' });
     } finally { globalThis.fetch = inner; }
     const line = lines.find((l) => l.includes('fed.suspend.outcome_not_recorded'));
     expect(line).toBeDefined();
