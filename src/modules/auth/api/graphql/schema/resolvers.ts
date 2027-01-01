@@ -12,6 +12,7 @@ import { passkeyQueries } from './resolvers.passkeys.js';
 import { principalGrantMutations, principalGrantQueries } from './resolvers.principalGrant.js';
 import { orgQueries } from './resolvers.query.org.js';
 import { rateLimitMutations, rateLimitQueries } from './resolvers.rateLimit.js';
+import { signInRemovalMutations, signInRemovalQueries } from './resolvers.signInRemovals.js';
 import { signInQueries } from './resolvers.signIns.js';
 import { authTypeResolvers } from './resolvers.types.js';
 
@@ -21,6 +22,7 @@ export const authResolvers = {
   Query: {
     ...passkeyQueries,
     ...signInQueries,
+    ...signInRemovalQueries,
     ...orgQueries,
     ...principalGrantQueries,
     ...ownerLimitQueries,
@@ -33,5 +35,6 @@ export const authResolvers = {
     ...principalGrantMutations,
     ...orgMutations,
     ...impersonationMutations,
+    ...signInRemovalMutations,
   },
 };
