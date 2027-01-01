@@ -134,11 +134,21 @@ export async function endUserAccess(
       };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   });
-  // The committed notice goes to the sender now, best effort; the recurring loop resumes anything this misses.
-  // Not awaited: the pass sends every PENDING notice (up to 100, one by one), and a slow or hung mail provider must not hold the
-  // administrator's answer. `Promise.resolve().then` also turns a synchronous throw of the delivery into a logged failure.
-  void Promise.resolve().then(() => deliverNotices(db)).catch((err) => {
-    console.error('[user-access-end-notice] post-commit send failed:', err);
-  });
+  deliverNoticesAfterCommit(deliverNotices, db);
   return result;
+}
+
+/** The one tag the post-commit delivery logs under, at every door (End access, suspend, lift). */
+export const POST_COMMIT_NOTICE_TAG = '[user-access-end-notice] post-commit send failed:';
+
+/**
+ * The committed notice goes to the sender now, best effort; the recurring loop resumes anything this misses (amalit-server#9979: one wrapper
+ * for the three doors, which used to deliver from different layers under two tags). Not awaited: the pass sends every PENDING notice (up to
+ * 100, one by one), and a slow or hung mail provider must not hold the administrator's answer. `Promise.resolve().then` also turns a
+ * synchronous throw of the delivery into a logged failure, not a failed mutation after the commit.
+ */
+export function deliverNoticesAfterCommit(deliverNotices: (db: PrismaClient) => Promise<unknown>, db: PrismaClient): void {
+  void Promise.resolve().then(() => deliverNotices(db)).catch((err) => {
+    console.error(POST_COMMIT_NOTICE_TAG, err);
+  });
 }

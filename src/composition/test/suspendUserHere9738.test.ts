@@ -103,6 +103,27 @@ describe('#9738 on a server with no registry (an island)', () => {
     expect(await authStatus(w.userKey)).toBe('AUTHENTICATED');
   });
 
+  it('amalit-server#9979: suspend and lift deliver from the door under the one tag; a throw at once or a rejection never fails the act', async () => {
+    const SEND_FAILED = '[user-access-end-notice] post-commit send failed:';
+    const logged: unknown[][] = [];
+    const quiet = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { logged.push(args); });
+    try {
+      const ctx = async () => portalPersonCtx(db, w.admin.id);
+      const cases: Array<['rejects' | 'throws at once', () => Promise<unknown>]> = [
+        ['rejects', async () => { throw new Error('mail provider down'); }],
+        ['throws at once', (() => { throw new Error('sender not built'); }) as () => Promise<unknown>],
+      ];
+      for (const [reason, deliver] of cases) {
+        const doors = createEndUserAccessMutations(deliver);
+        expect(await doors.suspendUserHere({}, { userRef: w.sue.id, reason }, await ctx())).toMatchObject({ userId: w.sue.id });
+        expect(await doors.liftUserSuspensionHere({}, { userRef: w.sue.id, reason }, await ctx())).toMatchObject({ userId: w.sue.id, suspendedAt: null });
+      }
+      await vi.waitFor(() => expect(logged.filter((args) => args[0] === SEND_FAILED)).toHaveLength(4));
+      // Nothing is logged under the tag the suspension door used before.
+      expect(logged.some((args) => String(args[0]).includes('[user-suspension-notice]'))).toBe(false);
+    } finally { quiet.mockRestore(); }
+  });
+
   it('it holds under the registry policy `ignore` too', async () => {
     vi.stubEnv('REGISTRY_SUSPENSION_POLICY', 'ignore');
     try {
