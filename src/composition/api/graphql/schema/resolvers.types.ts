@@ -111,6 +111,7 @@ import {
   primeAgentAiConfig,
   primeAppRow,
 } from './resolvers.types.batches.js';
+import { viewerMayChangeAgentMemoryItem } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.agentMemory.js';
 import { getMemberOrgIds } from '../../../../modules/auth/lib/auth/memberOrgIds.js';
 import { WORKLOG_LOC } from '../../../../modules/team/api/graphql/schema/resolvers.teamWork.js';
 import { isSessionLive, loadLastEventBySession, sessionLapsesAt, sessionState, DEFAULT_SESSION_DORMANCY_DAYS } from '../../../../modules/platform/lib/sessionActivity.js';
@@ -1570,6 +1571,17 @@ export const typeResolvers = {
     },
   },
   // 008-agent-installation: Agent dependency edge.
+  AgentMemoryItem: {
+    // #10018 (cor:dmo:050:09): the caller's own right to change this item, by the gate `updateAgentMemoryRole` checks. The item is
+    // reached only where Agent.memoryItems shows it, so this adds no reach of its own; it answers false, never null.
+    viewerMayChange: async (i: { agentId: string; memoryId: string; memory?: unknown }, _: unknown, ctx: Context) => {
+      const agent = await agentRowOf(ctx, i.agentId);
+      if (!agent || agent.deletedAt) return false;
+      const memory = (i.memory as Parameters<typeof viewerMayChangeAgentMemoryItem>[2] | undefined)
+        ?? await ctx.db.memory.findUnique({ where: { id: i.memoryId } });
+      return memory ? viewerMayChangeAgentMemoryItem(ctx, agent, memory) : false;
+    },
+  },
   AgentImport: {
     parentAgent: async (s: { parentAgentId: string }, _: unknown, ctx: Context) =>
       readableNestedAgent(ctx, await agentRowOf(ctx, s.parentAgentId)),

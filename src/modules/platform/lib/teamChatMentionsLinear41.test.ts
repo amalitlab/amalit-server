@@ -232,7 +232,6 @@ describe('regex inventory (hadron-internal#41)', () => {
     };
     visit(src);
     expect(found).toEqual([
-      '/\\r$/',
       '/^ {0,3}>[ \\t]?/',
       '/^( *)/',
       '/^ {0,3}(`+|~+)[ \\t]*$/',
