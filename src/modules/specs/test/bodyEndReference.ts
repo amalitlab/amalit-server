@@ -3011,6 +3011,7 @@ export function topFenceOpenPastItems(text: string, onlyCertain = false): string
   let item = 0; // the content column of the item the walk is in; 0 for none
   // #9721: the content columns of the open items, outermost first (the last is `item`): a line left of an item's column ends that item and the fence it holds, at every level, and stays in the outer item whose column it reaches.
   const items: number[] = [];
+  let sawNested = false; // #9721: an item nested in another has stood in the text
   let held = 0; // the content column of an item that ended for CommonMark and may still be open for marked; 0 for none
   let paragraph = false; // whether the line above is a paragraph's, which a plain line continues, even from outside the item
   let afterBlank = false;
@@ -3061,6 +3062,10 @@ export function topFenceOpenPastItems(text: string, onlyCertain = false): string
     }
     if (col - item >= 4) { // indented code, or a paragraph's continuation: it opens nothing
       if (!plain && run === undefined) return null;
+      // #9721 (BLIND re-check): once a nested item has stood in the text, a fence run four or more columns into an item is not certain: marked may
+      // read it as the item's code and pair the later runs otherwise, so a closer could cost marked an anchor it keeps as written. main gave no
+      // answer for any nested body; this keeps that for the one shape the nested reading could not be sure of.
+      if (sawNested && item > 0 && run !== undefined) return null;
       continue;
     }
     // #9534: a heading, a quote of plain text or a thematic break outside every item (and not the line that ends one: marked reads a hash line there as its own) opens nothing and ends a paragraph: modelled, so the walk reads on.
@@ -3082,6 +3087,7 @@ export function topFenceOpenPastItems(text: string, onlyCertain = false): string
     if (content - markerEnd > 4) return null; // the item starts with indented code
     item = content;
     items.push(content);
+    if (items.length > 1) sawNested = true;
     paragraph = true;
   }
   return open !== null && !open.inItem && !(sawModelledLine && sawMarkedOnlyCloser) ? open.run : null;

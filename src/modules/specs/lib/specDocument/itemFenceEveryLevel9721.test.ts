@@ -115,6 +115,38 @@ describe('#9721 a nested item\'s fence ends with the item, at every level', () =
     expect(pass(pass(body))).toBe(pass(body));
   });
 
+  // An empty item (a bare marker) indented to an open item's content is nested in it; the walk takes it for one now, so the fence under it is read from
+  // the outer item's column once a line ends it. Lost as written; main escaped the live opener, the head before this row left the body lost.
+  it('lost as written, a fence under an empty nested item: the pass escapes the live opener', () => {
+    const body = '1) a\n   - b\n    -\n     ```\n    ````\n    <!--\n    ```';
+    expect(losers(body)).toEqual(READERS);
+    expect(pass(body)).toBe(body.replace('<!--', '&lt;!--'));
+    expect(mirror(body)).toBe(pass(body));
+    expect(losers(pass(body))).toEqual([]);
+  });
+
+  // A bare `-` right under an item's paragraph line, at its content column, is a setext underline (and an empty item cannot interrupt a paragraph):
+  // it opens no item, so the fence below is the outer item's.
+  it('lost as written, a bare marker that underlines the item\'s paragraph: no empty item, the pass escapes the live opener', () => {
+    const body = '1) a\n   -\n     ```\n   ```\n   <!--';
+    expect(losers(body)).toEqual(READERS);
+    expect(pass(body)).toBe(body.replace('<!--', '&lt;!--'));
+    expect(mirror(body)).toBe(pass(body));
+    expect(losers(pass(body))).toEqual([]);
+  });
+
+  // Victor's acceptance 3 (https://github.com/amalitlab/amalit-server/pull/9889#issuecomment-8273665991): marked keeps these as written. A fence run four
+  // or more columns into an item after a nested item is no certain answer in topFenceOpenPastItems, so the pass leaves them, as main does. A closer here
+  // saved commonmark.js and markdown-it and cost marked the anchor.
+  it.each([
+    ['a sibling list at column 1 after a nested item', '1) a\n   - b\n - c\n        ~~~~\nx\n   ```\n`````\n  '],
+    ['a sibling list at column 1 after two nested items at four columns', '1) a\n    - b\n    - b\n - c\n       ~~~~\n x\n   ```\n`````'],
+  ])('kept by marked as written, %s: the pass leaves the body as it is', (_name, body) => {
+    expect(losers(body)).toEqual(['commonmark.js', 'markdown-it']);
+    expect(pass(body)).toBe(body);
+    expect(mirror(body)).toBe(body);
+  });
+
   it('a second pass changes nothing', () => {
     for (const body of [...KEPT.map(([, b]) => b), ...MORE_KEPT.map(([, b]) => b), LOST]) expect(pass(pass(body))).toBe(pass(body));
   });
