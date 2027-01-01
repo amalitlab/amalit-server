@@ -250,6 +250,9 @@ describe('#9738: the record and the notice', () => {
     // UTC that stored it an hour off (train 464). This client's sessions alone run in Europe/Berlin (UTC+1 in winter).
     const url = new URL(process.env.DATABASE_URL!);
     url.searchParams.set('options', '-c TimeZone=Europe/Berlin');
+    // One connection, so the zone asserted below is the zone every statement of this client runs in; a pooler that drops startup
+    // options fails that assertion loudly instead of storing the times in another zone.
+    url.searchParams.set('connection_limit', '1');
     const berlin = new PrismaClient({ datasourceUrl: url.toString() });
     try {
       const [{ zone }] = await berlin.$queryRaw<Array<{ zone: string }>>`SELECT current_setting('TimeZone') AS zone`;
@@ -268,10 +271,10 @@ describe('#9738: the record and the notice', () => {
       expect(Math.abs((await sue()).updatedAt.getTime() - lifted)).toBeLessThan(60_000);
 
       // End access writes the same way (amalit-server#9637): the revocation of the account's keys, and the account's row.
-      await userKey(w.olga.id);
+      const olgaKey = await userKey(w.olga.id);
       const ended = Date.now();
       await endUserAccess(berlin, { actorUserId: w.admin.id, targetUserId: w.olga.id, reason: 'x', deliverNotices: async () => {} });
-      const keys = await db.userApiKey.findMany({ where: { userId: w.olga.id }, select: { revokedAt: true } });
+      const keys = await db.userApiKey.findMany({ where: { userId: w.olga.id, keyHash: hashUserApiKey(olgaKey) }, select: { revokedAt: true } });
       expect(keys).toHaveLength(1);
       expect(keys[0]!.revokedAt).not.toBeNull();
       expect(Math.abs(keys[0]!.revokedAt!.getTime() - ended)).toBeLessThan(60_000);

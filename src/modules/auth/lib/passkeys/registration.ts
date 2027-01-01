@@ -84,7 +84,7 @@ export async function bindFirstRegistration(
   const userId = peek[0].user_id;
   return db.$transaction(async (tx) => {
     await lockAuthorityAnchors(tx, [{ kind: 'user', id: userId }], 'exclusive');
-    const user = await liveUser(tx, userId);
+    const user = await activeUser(tx, userId);
     if (!user) return null;
     if (!(await lockOpenCeremony(tx, input.ceremonyId, input.ceremonyNonceHash))) return null;
     const recheck = await qualifying(tx);
@@ -125,7 +125,7 @@ export async function bindLaterRegistration(
   } catch { return null; }
   return db.$transaction(async (tx) => {
     await lockAuthorityAnchors(tx, [{ kind: 'user', id: verified.ownerId }], 'exclusive');
-    const user = await liveUser(tx, verified.ownerId);
+    const user = await activeUser(tx, verified.ownerId);
     if (!user || !(await lockVoucher(tx, verified))) return null;
     if (!(await lockOpenCeremony(tx, input.ceremonyId, input.ceremonyNonceHash))) return null;
     await tx.$executeRaw`UPDATE passkey_credentials
@@ -182,7 +182,7 @@ export async function finishRegistration(
 
   return db.$transaction(async (tx) => {
     await lockAuthorityAnchors(tx, [{ kind: 'user', id: bound.user_id }], 'exclusive');
-    if (!(await liveUser(tx, bound.user_id))) return null;
+    if (!(await activeUser(tx, bound.user_id))) return null;
     if (bound.kind === 'first') {
       // cor:aut:040:02: still the user's first. A parallel ceremony that finished first makes this one a refusal.
       if ((await unrevokedCredentialIds(tx, bound.user_id, input.rpId)).length > 0) return null;
@@ -223,8 +223,8 @@ export async function finishRegistration(
 class RegistrationRefused extends Error {}
 const refusedAsNull = (err: unknown) => { if (err instanceof RegistrationRefused) return null; throw err; };
 
-/** The live user's handle, or null. */
-export async function liveUser(tx: Prisma.TransactionClient, userId: string): Promise<{ handle: string } | null> {
+/** The handle of a user who exists and is not suspended here, or null for a deleted, missing or suspended one: the gate of every passkey add and revoke. */
+export async function activeUser(tx: Prisma.TransactionClient, userId: string): Promise<{ handle: string } | null> {
   const user = await tx.user.findFirst({ where: { id: userId, deletedAt: null }, select: { handle: true, registrySuspendedAt: true, localSuspendedAt: true } });
   // amalit-server#9738: a suspended person (here, or by the registry where that blocks) adds and revokes no passkey.
   return user && !isSuspendedHere(user) ? { handle: user.handle } : null;
