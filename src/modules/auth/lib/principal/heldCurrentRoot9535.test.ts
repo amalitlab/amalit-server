@@ -1,7 +1,7 @@
 /**
  * amalit-server#9535 P3-4 (Rico, SECURITY delta on #8274): recording the root a former root is read as (`hadronmemory.com`
  * since amalit-server#9653) as a name the owner already holds (`held: true`, the backfill door) is refused like a claim.
- * Only the move script mints it (`forRootMove`): a former-root ref reads as that root, so a principal under it held by
+ * No door mints it: a former-root ref reads as that root, so a principal under it held by
  * anyone else would answer refs meant for the platform's organization (cor:urn:030:01). The code was right; this is the
  * missing pin.
  * The pool is never read: the refusal comes first.
