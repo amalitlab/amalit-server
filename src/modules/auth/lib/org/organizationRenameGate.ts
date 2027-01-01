@@ -26,12 +26,14 @@ export async function requireOrganizationUpdateRight(
 /**
  * Why `newUrn` cannot become this organization's name, or null when nothing in the name stops it:
  * - `'invalid'`: not a legal organization root (`validateOrgRoot`, which `updateOrganization` runs first);
- * - `'taken'`: a reserved word, a `tmp-` root, or a name in the principal pool, held or released, by anyone (the availability
- *   check's own word: which of these, and whose, is never said).
+ * - `'taken'`: a reserved word, a `tmp-` root, a name in the principal pool, held or released, by anyone (the availability
+ *   check's own word), or another organization's `urn`: an organization that never got a principal still holds its root
+ *   there, and the rename's `organizations.urn` unique refuses it with the same CONFLICT (#2822). Which of these, and whose,
+ *   is never said.
  * The organization's current name is no rename, so it is not judged.
  */
 export async function organizationRootProblem(
-  db: Pick<PrismaClient, 'principal'>,
+  db: Pick<PrismaClient, 'principal' | 'organization'>,
   currentUrn: string,
   newUrn: string,
 ): Promise<'invalid' | 'taken' | null> {
@@ -42,5 +44,8 @@ export async function organizationRootProblem(
   }
   if (newUrn === currentUrn) return null;
   const availability = await checkRootAvailable(db, newUrn);
-  return availability === 'free' ? null : availability;
+  if (availability !== 'free') return availability;
+  // A valid root is lowercase (validateOrgRoot), as every stored organization urn is, so the exact unique lookup finds it.
+  const holder = await db.organization.findUnique({ where: { urn: newUrn }, select: { id: true } });
+  return holder === null ? null : 'taken';
 }
