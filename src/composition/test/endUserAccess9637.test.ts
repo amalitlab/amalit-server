@@ -13,7 +13,7 @@
  * credential step costs what it cost before). Victor's addition 2: a token with no number counts as 0. Amendment: the
  * six half-finished acts.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
@@ -591,6 +591,8 @@ describe('#9637: every sign site carries `ae`', () => {
    * kept as text, so `'https://…'` or `'/auth/*'` cannot swallow the calls after it. Strings are kept, not removed. A text
    * scan is a tripwire, not a parser: a regex literal holding a quote or a comment opener is not recognised, and each checked
    * file therefore also asserts it found at least one read (below), so a strip that eats everything fails instead of passing.
+   * Because strings are kept, a string that holds `signInTokenEnded(` (a log line, an error message) counts as a check: that
+   * limit errs the quiet way, a check counted that is not one, and nothing below tells the two apart (amalit-server#9901).
    */
   const withoutComments = (text: string): string => {
     let out = '';
@@ -727,6 +729,34 @@ describe('#9839 (2): pins the first review of End access left open', () => {
     expect(await reasons(generateId())).toEqual([]);
   });
 
+  /**
+   * amalit-server#9869, #9901: runs `body` with RESEND_API_KEY stubbed to '' (so a notice pass settles as UNAVAILABLE) and
+   * console.error silenced, and puts both back whatever `body` does, a throw included. RESEND_API_KEY alone is put back:
+   * unstubbing every variable here would also clear the ones the file's beforeEach stubs.
+   */
+  const withSendingOffAndQuiet = async <T>(body: (logged: MockInstance<typeof console.error>) => Promise<T>): Promise<T> => {
+    const resendBefore = process.env.RESEND_API_KEY;
+    vi.stubEnv('RESEND_API_KEY', '');
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      return await body(logged);
+    } finally { logged.mockRestore(); vi.stubEnv('RESEND_API_KEY', resendBefore); }
+  };
+
+  it('a throw inside the notice test puts back RESEND_API_KEY and console.error (amalit-server#9901)', async () => {
+    const before = process.env.RESEND_API_KEY;
+    try {
+      for (const value of ['sentinel-9901', undefined]) {
+        vi.stubEnv('RESEND_API_KEY', value);
+        await expect(withSendingOffAndQuiet(async () => {
+          expect([process.env.RESEND_API_KEY, vi.isMockFunction(console.error)]).toEqual(['', true]);
+          throw new Error('a throw inside the notice loop (#9901)');
+        })).rejects.toThrow('a throw inside the notice loop (#9901)');
+        expect([process.env.RESEND_API_KEY, vi.isMockFunction(console.error)], String(value)).toEqual([value, false]);
+      }
+    } finally { vi.stubEnv('RESEND_API_KEY', before); }
+  });
+
   it('the two notice passes have a try each: a failing deletion pass does not skip the End access notices', async () => {
     await endAccess(w.sue.id);
     expect((await db.userAccessEndNotice.findMany()).map((n) => n.status)).toEqual(['PENDING']);
@@ -736,14 +766,10 @@ describe('#9839 (2): pins the first review of End access left open', () => {
         ? { findMany: async () => { throw new Error('deletion table unreadable (#9839 pin)'); }, updateMany: async () => ({ count: 0 }) }
         : Reflect.get(target, prop, receiver),
     });
-    // amalit-server#9869: one outer try, opened right after the stub, so a throw anywhere below (the loop's start, the timer
-    // advance, the wait) restores the spy and the stub. RESEND_API_KEY alone is put back: unstubbing every variable here would
-    // also clear the ones the file's beforeEach stubs.
-    const resendBefore = process.env.RESEND_API_KEY;
-    vi.stubEnv('RESEND_API_KEY', '');
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    let status = 'PENDING';
-    try {
+    // amalit-server#9869: a throw anywhere below (the loop's start, the timer advance, the wait) restores the spy and the stub;
+    // the test above throws inside the helper and checks both (#9901).
+    await withSendingOffAndQuiet(async (logged) => {
+      let status = 'PENDING';
       vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] });
       try {
         startUserDeletionNoticeLoop(broken as unknown as typeof db, { intervalMs: 60_000, initialDelayMs: 10 });
@@ -758,6 +784,6 @@ describe('#9839 (2): pins the first review of End access left open', () => {
       expect(status).toBe('UNAVAILABLE');
       // The deletion pass failed for the reason the fake gives, and said so.
       expect(logged).toHaveBeenCalledWith('[user-deletion-notice] pass failed:', expect.objectContaining({ message: expect.stringContaining('deletion table unreadable') }));
-    } finally { logged.mockRestore(); vi.stubEnv('RESEND_API_KEY', resendBefore); }
+    });
   }, 20_000);
 });
