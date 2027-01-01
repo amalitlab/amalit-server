@@ -68,6 +68,19 @@ describe('#9906 what the key reads while the owner is alone', () => {
   });
 });
 
+describe('#9906 the agent scope of a private memory made outside any App (Riana F2 on #9921)', () => {
+  it('one made for an Agent installed in this App is read; one made for an Agent that is not installed here is not', async () => {
+    const k = await makeKey();
+    const mk = (tag: string, agentId: string) => db.memory.create({ data: { id: generateId(), urn: `${w.privateUrn}-${tag}`, name: tag, class: 'private', userId: w.ownerId, ownerUserId: w.ownerId, userMemoryOfAgentId: agentId } });
+    const foreign = await db.agent.create({ data: { id: generateId(), name: 'foreign', urn: `${w.privateUrn}-foreign-agent`, ownerUserId: w.ownerId } });
+    const installed = await mk('installed-agent', w.agentId);
+    const notInstalled = await mk('foreign-agent', foreign.id);
+    const asks = async (id: string) => (await Q.memory(null, { ref: id }, k.ctx))?.id === id;
+    expect(await asks(installed.id), 'installed Agent').toBe(true);
+    expect(await asks(notInstalled.id), 'an Agent not installed in this App').toBe(false);
+  });
+});
+
 describe('#9906 the answer after a second member joins is the answer for a memory that never existed, on every surface', () => {
   it('every Query field and every MCP tool, as the key', async () => {
     const k = await makeKey();
@@ -133,7 +146,9 @@ describe('#9906 each condition is judged on every request (Riana F1)', () => {
   it('a caller that is not a pure App key reads nothing through it: a bound session, a run, an impersonation, a user', async () => {
     const k = await makeKey();
     const base = k.ctx as Record<string, unknown>;
-    for (const over of [{ sessionId: generateId() }, { clientId: `run:${w.appId}` }, { impersonation: { actorUserId: w.ownerId } }, { userId: w.ownerId }]) {
+    // `requestSession` (Riana F1 on #9921): a request bound to a session, or whose session was refused, never takes the rule. The run client
+    // id is also refused by the shape test (`isPureAppKeyShape`), so `isRunPrincipal` in the rule is a second guard of the same thing.
+    for (const over of [{ sessionId: generateId() }, { clientId: `run:${w.appId}` }, { impersonation: { actorUserId: w.ownerId } }, { requestSession: { sessionId: generateId() } }, { requestSession: { refused: true } }, { userId: w.ownerId }]) {
       // the user arm is the owner acting as themselves: it reads through its own gate, so only the key's own rule is judged here
       if ('userId' in over) continue;
       expect(await sees({ ...base, ...over }), JSON.stringify(over)).toBe(false);
