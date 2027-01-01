@@ -38,7 +38,7 @@ describe('#8923 who sets the email-verified stamp', () => {
 
   it('Google and Apple sign-ins never set it', async () => {
     const google = await resolveGoogleUser({
-      sub: 'g-8923', email: 'g8923@example.test', emailVerified: true, name: 'G', picture: null, authTime: null,
+      sub: 'g-8923', email: 'g8923@example.test', emailVerified: true, name: 'G', picture: null,
     });
     const apple = await resolveAppleUser({ sub: 'a-8923', email: 'a8923@example.test', emailVerified: true, isPrivateEmail: false }, 'A');
     expect(google.email).toBe('g8923@example.test');

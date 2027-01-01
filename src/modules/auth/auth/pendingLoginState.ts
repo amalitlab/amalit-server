@@ -66,7 +66,7 @@ export type NewPendingLogin =
   | { provider: 'github'; data: PendingLoginState }
   | { provider: 'google' | 'apple'; data: PendingLoginState & { providerNonceHash: string } };
 
-/** A claimed state, plus when it was minted (for re-authentication checks such as Google's `auth_time`). */
+/** A claimed state, plus when it was minted. */
 export interface ClaimedLoginState extends PendingLoginState {
   startedAt: Date;
 }

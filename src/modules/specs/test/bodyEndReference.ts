@@ -755,6 +755,8 @@ const LIST_MARKER_LINE = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
 const SOLID_BREAK_LINE = /^( {0,3})([-*_])(?:[ \t]*\2){2,}[ \t]*\r?$/;
 /** #7716 — a thematic break with blanks after its first character (`- - -`, `* * *`): it looks like a list marker and is none (CommonMark 4.1). */
 const SPACED_BREAK_LINE = /^( {0,3})([-*])[ \t]+\2[ \t]*\2(?:[ \t]*\2)*[ \t]*\r?$/;
+/** #9900: the two break regexes, for the test that pins SPACED a subset of SOLID and the pass and this copy the same. */
+export const breakLinesForTests = { SOLID_BREAK_LINE, SPACED_BREAK_LINE };
 /** HTML blocks of types 1 to 5 (CommonMark): the line start that opens one, where its closer is searched from, the closer, and whether marked keeps the rest of the closer's line in the block. */
 // The `close` patterns are global for a positioned `exec`: their one user sets `lastIndex` before each call (#5388 BLIND P3).
 const TYPE15: ReadonlyArray<{ open: RegExp; from: number; close: RegExp; wholeLine: boolean }> = [
@@ -3397,8 +3399,9 @@ function fenceStandsOutsideItem(lines: string[], k: number): boolean {
   for (let j = k - 1; j >= Math.max(0, k - ITEM_SCAN_LINES) && lines[j]!.trim() !== ''; j -= 1) {
     const l = lines[j]!;
     if (HTML_BLOCK_START_LINE.test(l)) return false;
+    // #9900: SOLID alone decides here: SPACED is a subset of SOLID (pinned in breakLineSubset9900.test.ts), and `---`, `___` never reach this test.
     // A lone type-7 tag right after a thematic break starts an HTML block (a rule is no paragraph text for it to interrupt): #7716, pinned in fenceAfterListColumn0_9523.test.ts.
-    if (isType7Line(l.replace(/^ {1,3}/, '')) && !(j > 0 && (PLAIN_TEXT_LINE.test(lines[j - 1]!) || LIST_MARKER_LINE.test(lines[j - 1]!)) && !SOLID_BREAK_LINE.test(lines[j - 1]!) && !SPACED_BREAK_LINE.test(lines[j - 1]!))) return false;
+    if (isType7Line(l.replace(/^ {1,3}/, '')) && !(j > 0 && (PLAIN_TEXT_LINE.test(lines[j - 1]!) || LIST_MARKER_LINE.test(lines[j - 1]!)) && !SOLID_BREAK_LINE.test(lines[j - 1]!))) return false;
   }
   // #9523: a fence at column 0 or 1 is no item's (an item's content starts at column 2 or later): it stands outside when a list item stands above it.
   if (/^ {0,1}\S/.test(lines[k]!)) {
@@ -3430,16 +3433,19 @@ function fenceStandsOutsideItem(lines: string[], k: number): boolean {
  */
 function fenceHeldByItemBelowMarker(lines: string[], k: number, to: number): boolean | null {
   let j = k - 1;
-  while (j >= 0 && !LIST_MARKER_LINE.test(lines[j]!)) {
-    if (ITEM_ENDING_LINE.test(lines[j]!) || SOLID_BREAK_LINE.test(lines[j]!) || SPACED_BREAK_LINE.test(lines[j]!) || HTML_BLOCK_START_LINE.test(lines[j]!)) return false;
-    j -= 1;
-  }
+  while (j >= 0 && !LIST_MARKER_LINE.test(lines[j]!)) j -= 1;
   if (j < 0) return false;
   const marker = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)(.*)$/.exec(lines[j]!);
   if (marker === null) return null; // #9922: a line the list-marker test takes for an item line but the marker regex cannot split (a bare CR ends the `.`): no answer
   const markerEnd = marker[1]!.length + marker[2]!.length;
   const padding = columnAfter(marker[3]!, markerEnd) - markerEnd;
   const content = markerEnd + (marker[4]!.trim() !== '' && padding >= 1 && padding <= 4 ? padding : 1);
+  // #9800: a quote, heading or tag line indented to the item's content column is a line of the item, not a line that ends it (the fence below it is still the item's);
+  // only such a line left of that column is item-ending. The other breaks end the item at any indent, as before.
+  for (let m = j + 1; m < k; m += 1) {
+    const l = lines[m]!;
+    if ((ITEM_ENDING_LINE.test(l) && columnAfter(/^[ \t]*/.exec(l)![0]) < content) || SOLID_BREAK_LINE.test(l) || SPACED_BREAK_LINE.test(l) || HTML_BLOCK_START_LINE.test(l)) return false;
+  }
   // The opener's own marker line is this one: no marker line stands between the fence and the opener.
   for (let m = k + 1; m < to; m += 1) if (LIST_MARKER_LINE.test(lines[m]!)) return false;
   return (marker[1]!.length === 0 || !markerEnclosedAbove(lines, j)) && columnAfter(/^[ \t]*/.exec(lines[k]!)![0]) >= content && k < to;

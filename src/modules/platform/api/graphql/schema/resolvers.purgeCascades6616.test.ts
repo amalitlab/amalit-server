@@ -352,6 +352,10 @@ const CASES: Case[] = [
     plant: async (t) => { await db.nodeEdgeMark.create({ data: { nodeId: (await nodeIn(t.systemMemoryId, 'marked')).id, seq: 1 } }); },
   },
   {
+    kind: 'PRIVATE_QUESTION_HOLDER', table: 'private_question_holders', key: 'node_id',
+    plant: async (t) => { await db.privateQuestionHolder.create({ data: { nodeId: (await nodeIn(t.systemMemoryId, 'asked')).id, holderUserId: 'u-9739' } }); },
+  },
+  {
     kind: 'AGENT_MEMORY_ITEM', table: 'agent_memory_items', key: 'id',
     plant: async (t, other) => { await db.agentMemoryItem.create({ data: { agentId: t.id, memoryId: other.memoryId, role: 'read' } }); },
   },

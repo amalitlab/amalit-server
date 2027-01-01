@@ -33,8 +33,6 @@ export interface GoogleIdentity {
   emailVerified: boolean;
   name: string | null;
   picture: string | null;
-  /** OIDC `auth_time` in epoch seconds, when Google sent it (it does when `max_age` was requested). */
-  authTime: number | null;
 }
 
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -47,15 +45,19 @@ export function isGoogleConfigured(): boolean {
 }
 
 /**
- * Build the Google authorization redirect URL for the given state-CSRF token. `reauthenticate` (#1631 PR1b, R154)
- * asks Google for a fresh authentication with `max_age=0`; the callback must then check `auth_time`. `selectAccount`
- * (#6772, after "Switch account" on the OAuth consent page) asks Google for its account chooser
- * (`prompt=select_account`).
+ * Build the Google authorization redirect URL for the given state-CSRF token. `selectAccount` (#6772, after "Switch account"
+ * on the OAuth consent page; #9920, the passkey-step sign-in leg) asks Google for its account chooser (`prompt=select_account`).
+ *
+ * There is no re-authentication option: Google does not support re-authentication requests, and documents neither `max_age` nor
+ * `auth_time` for one (https://developers.google.com/identity/siwg/security-bundle, amalit-server#9920). `auth_time` comes only
+ * through the `claims` parameter, for a verified app, and then says when the person last signed in to Google, which is often days
+ * ago and which Google offers no way to renew. So the leg counts the person's choice of a Google account as fresh, as for GitHub
+ * and Apple (`cor:aut:040:09`, Holger's answer to QATQ).
  */
 export function buildGoogleAuthUrl(
   state: string,
   nonce: string,
-  opts: { reauthenticate?: boolean; selectAccount?: boolean } = {},
+  opts: { selectAccount?: boolean } = {},
 ): string {
   const params = new URLSearchParams({
     client_id: process.env.GOOGLE_CLIENT_ID!,
@@ -66,7 +68,6 @@ export function buildGoogleAuthUrl(
     // #2204: echoed back inside the signed ID token; the callback compares its hash.
     nonce,
   });
-  if (opts.reauthenticate) params.set('max_age', '0');
   if (opts.selectAccount) params.set('prompt', 'select_account');
   return `${GOOGLE_AUTH_URL}?${params}`;
 }
@@ -135,20 +136,7 @@ export async function verifyGoogleIdToken(
     emailVerified: payload.email_verified === true,
     name: typeof payload.name === 'string' ? payload.name : null,
     picture: typeof payload.picture === 'string' ? payload.picture : null,
-    authTime: typeof payload.auth_time === 'number' && Number.isFinite(payload.auth_time) ? payload.auth_time : null,
   };
-}
-
-/** Tolerated clock difference between Google and this server when comparing `auth_time` (seconds). */
-export const GOOGLE_AUTH_TIME_SKEW_SECONDS = 60;
-
-/**
- * #1631 PR1b (R154): did Google re-authenticate the person for THIS leg? True only when `auth_time` is present and
- * no earlier than the moment the leg's state was minted, less a small clock skew. A missing `auth_time` fails
- * closed: we asked with `max_age=0`, so its absence means the request was not honoured.
- */
-export function googleReauthenticatedSince(authTime: number | null, startedAt: Date): boolean {
-  return authTime !== null && authTime * 1000 >= startedAt.getTime() - GOOGLE_AUTH_TIME_SKEW_SECONDS * 1000;
 }
 
 /**
