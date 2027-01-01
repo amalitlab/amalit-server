@@ -108,6 +108,15 @@ describe('#9862 (2, F5) the outer quote\'s open fence across the item line', () 
     expect(referencePass(body, quiet)).toBe(body);
   });
 
+  // LOCAL P2 (Andi): the hit's own line is not a line between the item and its fence, even when it opens with a quote marker.
+  it('the hit\'s own quote prefix does not end the item the fence belongs to', () => {
+    const body = '> - i\n  >   ```\n> - > i\n> > <!--';
+    expect(losers(body)).toEqual(all);
+    expect(neutraliseBodyEnd(body, quiet)).toBe('> - i\n  >   ```\n> - > i\n> > &lt;!--');
+    expect(referencePass(body, quiet)).toBe(neutraliseBodyEnd(body, quiet));
+    expect(losers(neutraliseBodyEnd(body, quiet))).toEqual([]);
+  });
+
   it('the plain item fence of #9816 is unchanged', () => {
     const body = '> - i\n>   ```\n> <!--';
     expect(neutraliseBodyEnd(body, quiet)).toBe('> - i\n>   ```\n> &lt;!--');

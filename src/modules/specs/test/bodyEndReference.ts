@@ -2521,6 +2521,7 @@ function firstUnterminatedInQuotedItemReading(text: string, depth = 0): number[]
  */
 function itemEndedBeforeFence(body: string, hit: number): boolean {
   const lines = body.slice(0, hit).split('\n');
+  lines.pop(); // the hit's own line: its prefix is the hit's, not a line between the marker and the fence
   let marker = -1;
   let width = 0; // the item's content column
   for (let j = lines.length - 1; j >= 0; j -= 1) {
