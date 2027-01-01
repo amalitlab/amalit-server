@@ -1,4 +1,5 @@
 import { Prisma } from '../../../../../generated/prisma/index.js';
+import { AccountSuspended } from '../../../lib/registry/signInGate.js';
 import { authorizationDenied } from '../../../lib/auth/authorizationDenied.js';
 import { authNeeds } from '../../../needs.js';
 import { carriesNoPlatformRole } from '../../../lib/auth/platformRole.js';
@@ -229,12 +230,16 @@ export async function liveReadSnapshotContext<C extends AuthRequestBase>(ctx: C,
 
 async function readLiveContext<C extends AuthRequestBase>(ctx: C, tx: Prisma.TransactionClient, lockCredentials: boolean): Promise<TxContext<C>> {
   const actor = ctx.userId
-    ? await tx.user.findUnique({ where: { id: ctx.userId }, select: { roles: true, deletedAt: true, accessEpoch: true } })
+    ? await tx.user.findUnique({ where: { id: ctx.userId }, select: { roles: true, deletedAt: true, accessEpoch: true, localSuspendedAt: true } })
     : null;
   if (ctx.userId && (!actor || actor.deletedAt)) throw authorizationDenied();
   // amalit-server#9637 (End access): a sign-in token whose account's access was ended while this request waited decides
   // nothing. End access holds the person's authority anchor exclusively, so a writer holding it shared reads the new number.
   if (actor && ctx.signInCredential && (ctx.signInAccessEpoch ?? 0) < actor.accessEpoch) throw authorizationDenied();
+  // amalit-server#9738 (Suspend on this server): a person suspended while this request waited decides nothing either. The act
+  // holds the person's anchor exclusively, so this read sees it. The person an administrator impersonates is not the one
+  // acting (#9623), so their suspension does not refuse support's request.
+  if (actor?.localSuspendedAt && !ctx.impersonation) throw new AccountSuspended();
   // Middleware authenticated this particular hdr_user_ key before the
   // transaction began. Its owner can revoke it while this request waits on
   // the user anchor, so validate the presented credential again here. The

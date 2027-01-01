@@ -1403,6 +1403,7 @@ ALTER TABLE "act_confirmation_requests" ADD CONSTRAINT "chk_act_confirmation_req
 -- amalit-server#9637: End access's audit (CHECK, append-only trigger) and the access number's floor. One source, shared verbatim
 -- with migration 20261231090000_user_access_end.
 \ir user-access-end-invariants.sql
+\ir user-access-epoch-invariants.sql
 
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql

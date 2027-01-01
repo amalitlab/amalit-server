@@ -1278,7 +1278,7 @@
     {
       "name": "chk_users_access_epoch",
       "kind": "check-constraint",
-      "file": "user-access-end-invariants.sql",
+      "file": "user-access-epoch-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
