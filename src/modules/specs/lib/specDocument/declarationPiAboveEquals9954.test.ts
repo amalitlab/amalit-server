@@ -83,6 +83,16 @@ describe('#9954 a declaration or a processing-instruction line above a = line', 
     }
   });
 
+  // QA (Colette) P2: main's escape stage reads a `=` line as an underline, and it saved this body (it escapes the item's fence); the refused-paragraph reading
+  // in that stage took the escape away, and the closers find nothing for it. The escape keeps main's reading, so the output is main's (pinned as it is).
+  it('an item fence that main escapes stays escaped (the escape stage keeps its reading of the = line)', () => {
+    const body = L('code', '<?x?>', '===', '</textarea>', '1. i', '   ```', '  ~~~');
+    const out = L('code', '<?x?>', '===', '</textarea>', '1. i', '   &#96;&#96;&#96;', '  &#126;&#126;&#126;');
+    expect(pass(body)).toBe(out);
+    expect(referencePass(body, () => undefined)).toBe(out);
+    for (const render of Object.values(readers)) expect(keepsAnchor(out, render)).toBe(true);
+  });
+
   // BLIND (Joshua) P2: where the line is no paragraph line, or the paragraph has more lines, the boundary of `prevKindBefore === 'other'`.
   // Each keeps the anchor in all three readers after the pass; the first group is the plain closer the new reading brings (main writes the
   // odd closer, or nothing), the second is the closer main writes (the line starts a block of its own, so nothing is different).

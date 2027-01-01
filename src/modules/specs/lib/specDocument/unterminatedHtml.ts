@@ -4501,7 +4501,16 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
  */
 export function neutraliseBodyEnd(text: string, onNoCloser?: () => void, meter?: LookupMeter): string {
   // #6473 comes last: a start the first pass escaped no longer matches it.
-  const pre = escapeHashInterruptedListFence(escapeUnterminatedHtml(text, meter));
+  // #9954 (QA, Colette): the escape keeps main's reading of a `=` line (an underline in every reader). The refused-paragraph reading belongs to the closer's question
+  // (which fence marked holds open); where the escape began to read a body by it, `code` / `<?x?>` / `===` / `</textarea>` / item fence lost the anchor that main's escape had saved.
+  equalsGateOn = false;
+  let escaped: string;
+  try {
+    escaped = escapeUnterminatedHtml(text, meter);
+  } finally {
+    equalsGateOn = true;
+  }
+  const pre = escapeHashInterruptedListFence(escaped);
   const closed = closeFenceAtEnd(pre, onNoCloser);
   // #9529: the body as the passes above left it, whose last fence marked holds open and the other readers do not. Read on their output, so that a
   // second pass finds the closer there and writes nothing (a body an earlier stage changed is read by the same rule).
