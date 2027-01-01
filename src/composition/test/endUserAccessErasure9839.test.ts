@@ -3,7 +3,8 @@
  * access-ended notice still waits, the notice is not sent and the address in it is removed. The rule is built in the deletion's own
  * transaction: every PENDING notice whose audit names the erased person is FAILED, with `recipientCiphertext`, `leaseUntil` and
  * `claimToken` cleared. The audit row stays (the record outlives the account). Another person's notice, and a notice that is no longer
- * PENDING, are left as they are. A merge leaves a waiting notice alone: it does not run the erasure.
+ * PENDING, are left as they are. A merge leaves a waiting notice alone: it does not run the erasure (pinned below). A person erased while
+ * a send is already in flight is the one case where the mail still goes: the send's own acknowledgement ends the row SENT, with no address.
  *
  * Real database; the sender is a stub, the delivery after the act fails.
  */
@@ -14,6 +15,7 @@ const { generateId } = await import('../../shared/lib/id.js');
 const { cleanDb } = await import('../../shared/test/helpers.js');
 const { endUserAccess } = await import('../../modules/platform/controller/operations/endUserAccess.js');
 const { deleteUserAccount } = await import('../../modules/auth/controller/operations/deleteUser.js');
+const { mergeUsers } = await import('../../modules/auth/test/mergeConsent.js');
 const { processUserAccessEndNotices } = await import('../../modules/auth/jobs/sendUserDeletionNotices.js');
 
 let admin: { id: string };
@@ -89,6 +91,31 @@ describe('#9839 item 1: erasing a person settles the notice that still waits', (
     await db.userAccessEndNotice.update({ where: { auditId: n.auditId }, data: { status: 'SENT', recipientCiphertext: null } });
     await deleteUserAccount(db, { targetUserId: sue.id, actorUserId: admin.id, reason: 'erasure after it was sent' });
     expect((await noticeOf(sue.id)).status).toBe('SENT');
+  });
+
+  it('a send already in flight when the person is erased is delivered, and the row ends SENT with no address (it cannot be recalled)', async () => {
+    await endAccessDeliveryFails(sue.id);
+    const sent: string[] = [];
+    await processUserAccessEndNotices(db, {
+      configured: () => true,
+      send: async (to) => {
+        sent.push(to);
+        // The person is erased while the send is in the air: the notice is FAILED with the address cleared, then the send returns.
+        await deleteUserAccount(db, { targetUserId: sue.id, actorUserId: admin.id, reason: 'erased during the send' });
+      },
+    });
+    expect(sent).toEqual([sue.email]);
+    expect(await noticeOf(sue.id)).toMatchObject({ status: 'SENT', recipientCiphertext: null, leaseUntil: null, claimToken: null });
+    expect(JSON.stringify(await db.userAccessEndNotice.findMany())).not.toContain(sue.email!);
+    expect(await db.userAccessEndAudit.count({ where: { targetUserId: sue.id } })).toBe(1);
+  });
+
+  it('a merge leaves a waiting notice alone: the source person\'s notice stays PENDING with its address', async () => {
+    await endAccessDeliveryFails(sue.id);
+    await mergeUsers(db, { sourceUserId: sue.id, targetUserId: tom.id, actorUserId: admin.id } as never);
+    const n = await noticeOf(sue.id);
+    expect(n.status).toBe('PENDING');
+    expect(n.recipientCiphertext).not.toBeNull();
   });
 
   it('a person erased with no notice waiting erases as before', async () => {
