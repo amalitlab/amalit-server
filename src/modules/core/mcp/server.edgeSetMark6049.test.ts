@@ -7,8 +7,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
+import { resolvers } from '../../../composition/memoryOnly/resolvers.js';
+import { createTestableMcpServer } from '../../../composition/memoryOnly/testable.js';
 import { loadCurrentReadProjection, renderNodeReadProjection } from './readProjection.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 

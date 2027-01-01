@@ -824,8 +824,8 @@ async function assertMemoryHoldsLog(tx: Tx, memoryId: string): Promise<void> {
 
 /**
  * #9675 (cor:dmo:140:01, :05; QARK = a): the first ask by App, when the App has no log at `questions`: make the log "Questions"
- * there, and the App's list of default deciders if it has none, in the transaction of the question. Under the App row FOR UPDATE
- * (`setAppQuestionDeciders` takes the same), so two first asks, or a first ask and a manager's list, never write two lists;
+ * there, and the App's list of default deciders if it has none, in the transaction of the question. Under the App row FOR NO KEY UPDATE
+ * (`setAppQuestionDeciders` takes the App row FOR UPDATE, which conflicts with it), so two first asks, or a first ask and a manager's list, never write two lists;
  * the address key on `questions` already made two first asks wait, and the one that waited finds the log and plans again.
  *
  * The asker is gated by the caller's write check (whoever can write the shared memory), not the manager gate of `createQuestionLog`:
@@ -839,13 +839,17 @@ async function createFirstLogOfApp(
   effects: Array<() => void>,
 ): Promise<{ row: LogRow; data: QuestionLogData }> {
   const { memoryId } = home;
-  // The App row FOR UPDATE first, directly (#9723 items 4, 11: not FOR SHARE and an update later, which is a lock upgrade, and two
-  // askers holding FOR SHARE would each wait on the other's upgrade). An uninstall (FOR UPDATE on this row) commits before this or
-  // after it, and the read below refuses an uninstalled App. A demotion that finished before this ask is seen by the owners read; one
-  // that runs at the same moment may go either way, and no fence is claimed for it (item 5, Victor's ruling on cor:dmo:140:01: the
-  // list is the owners as the first ask finds them, and a later demotion does not edit it). Every other holder takes FOR SHARE
-  // (`holdAppOwnerRow`) or FOR UPDATE and none takes a row lock after this one that this transaction holds, so there is no cycle.
-  await tx.$queryRaw`SELECT 1 FROM apps WHERE id = ${home.appId} FOR UPDATE`;
+  // The App row FOR NO KEY UPDATE first, directly (#9723 items 4, 11: not FOR SHARE and an update later, which is a lock upgrade, and
+  // two askers holding FOR SHARE would each wait on the other's upgrade; #9860: not FOR UPDATE, see below). An uninstall (FOR UPDATE on
+  // this row) commits before this or after it, and the read below refuses an uninstalled App. A demotion that finished before this ask
+  // is seen by the owners read; one that runs at the same moment may go either way, and no fence is claimed for it (item 5, Victor's
+  // ruling on cor:dmo:140:01: the list is the owners as the first ask finds them, and a later demotion does not edit it). Every other
+  // holder takes FOR SHARE (`holdAppOwnerRow`) or FOR UPDATE, and both conflict with FOR NO KEY UPDATE, so the fence against them is
+  // the one FOR UPDATE gave. It is not FOR UPDATE because that also conflicts with FOR KEY SHARE, which every insert of a row with a
+  // foreign key to `apps` holds to commit: a first ask would wait behind those inserts and block them. FOR NO KEY UPDATE leaves them
+  // alone (the key of the row does not change; `app.update` below takes this same lock, so there is no upgrade). None of the holders
+  // (FOR SHARE, FOR UPDATE, the FK inserts' FOR KEY SHARE) takes a row lock after this one that this transaction holds, so no cycle.
+  await tx.$queryRaw`SELECT 1 FROM apps WHERE id = ${home.appId} FOR NO KEY UPDATE`;
   const app = await tx.app.findFirst({
     where: { id: home.appId, deletedAt: null, uninstalledAt: null },
     select: { id: true, organizationId: true, ownerUserId: true, createdBy: true, questionDefaultDeciders: true },
