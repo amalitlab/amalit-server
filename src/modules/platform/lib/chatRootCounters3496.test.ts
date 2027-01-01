@@ -45,7 +45,7 @@ describe('#3496 counters', () => {
         if (encrypted) {
             enc.isEncrypted = true;
             await db.memory.update({ where: { id: enc.id }, data: { isEncrypted: true } });
-            sessionKeyCache.set(generateId(), enc.id, generateDataKey());
+            sessionKeyCache.set(generateId(), enc.id, generateDataKey(), { memoryClass: 'private' });
         }
         await db.node.update({
             where: { id: chat.id },
@@ -116,7 +116,7 @@ describe('#3496 counters', () => {
         if (encrypted) {
             enc.isEncrypted = true;
             await db.memory.update({ where: { id: enc.id }, data: { isEncrypted: true } });
-            sessionKeyCache.set(generateId(), enc.id, generateDataKey());
+            sessionKeyCache.set(generateId(), enc.id, generateDataKey(), { memoryClass: 'private' });
             await db.node.update({ where: { id: chat.id }, data: encryptNodeFields({ data: { messageCount: 9, title: 'keep' } }, enc) });
         }
         await fingerprint();
@@ -134,7 +134,7 @@ describe('#3496 counters', () => {
         if (encrypted) {
             enc.isEncrypted = true;
             await db.memory.update({ where: { id: enc.id }, data: { isEncrypted: true } });
-            sessionKeyCache.set(generateId(), enc.id, generateDataKey());
+            sessionKeyCache.set(generateId(), enc.id, generateDataKey(), { memoryClass: 'private' });
             await db.node.update({ where: { id: chat.id }, data: encryptNodeFields({ data: { messageCount: 9, lastMessageAt: '2026-01-01T00:00:00.000Z', title: 'keep' } }, enc) });
         }
         await post();
@@ -151,7 +151,7 @@ describe('#3496 counters', () => {
     it('lazy-seeds encrypted legacy data and keeps the ciphertext fingerprint synchronized', async () => {
         enc.isEncrypted = true;
         await db.memory.update({ where: { id: enc.id }, data: { isEncrypted: true } });
-        sessionKeyCache.set(generateId(), enc.id, generateDataKey());
+        sessionKeyCache.set(generateId(), enc.id, generateDataKey(), { memoryClass: 'private' });
         await db.node.update({ where: { id: chat.id }, data: encryptNodeFields({ data: { messageCount: 40, title: 'secret' } }, enc) });
         await fingerprint();
         const before = await raw();

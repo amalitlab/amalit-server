@@ -24,7 +24,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (p: string): string => readFileSync(resolve(HERE, p), 'utf8');
 
 type Via = 'server.tool' | 'off';
-type Family = { register: string; tools: Record<string, Via> };
+type Family = { register: string | string[]; tools: Record<string, Via> };
 
 /** Each family module (relative to src/composition/mcp): its registration function and its tools by mechanism. */
 const FAMILIES: Record<string, Family> = {
@@ -45,6 +45,43 @@ const FAMILIES: Record<string, Family> = {
       amalit_list_recovery_edges: 'server.tool',
       amalit_get_recovery_node: 'server.tool',
       amalit_restore_node: 'server.tool',
+    },
+  },
+  'resumeAndCastTools.ts': {
+    register: 'registerResumeAndCastTools',
+    tools: {
+      amalit_create_resume_claim: 'off',
+      amalit_resume_session: 'off',
+      amalit_cast_worker: 'off',
+    },
+  },
+  'teamChatTools.ts': {
+    register: 'registerTeamChatTools',
+    tools: {
+      amalit_channel_post: 'off',
+      amalit_channel_read: 'off',
+      amalit_team_chat_post: 'off',
+      amalit_team_chat_read: 'off',
+      amalit_team_chat_search: 'off',
+      amalit_team_chat_mark_read: 'off',
+    },
+  },
+  'workerRosterTools.ts': {
+    register: 'registerWorkerRosterTools',
+    tools: {
+      amalit_list_workers: 'off',
+      amalit_get_worker: 'off',
+      amalit_delete_worker: 'off',
+      amalit_update_worker: 'off',
+      amalit_change_worker_agent: 'off',
+      amalit_set_worker_reports_to: 'off',
+    },
+  },
+  'workRecordTools.ts': {
+    register: 'registerWorkRecordTools',
+    tools: {
+      amalit_record_work: 'off',
+      amalit_team_work_items: 'off',
     },
   },
   'channelTools.ts': {
@@ -76,6 +113,30 @@ const FAMILIES: Record<string, Family> = {
   'syncGraphTool.ts': {
     register: 'registerSyncGraphTool',
     tools: { amalit_sync_graph: 'server.tool' },
+  },
+  // Slice 1 (#46): the selection and identity tools. Registration order is part of the tool surface, so one module holds four
+  // register functions, each called where its tools were registered.
+  'selectionTools.ts': {
+    register: ['registerActiveMemoryTool', 'registerServerAppOrgTools', 'registerActiveScopeTool', 'registerWhoamiTool'],
+    tools: {
+      amalit_set_active_memory: 'server.tool',
+      amalit_server_info: 'server.tool',
+      amalit_list_apps: 'server.tool',
+      amalit_set_active_app: 'server.tool',
+      amalit_set_active_org: 'server.tool',
+      amalit_set_active_scope: 'server.tool',
+      amalit_whoami: 'server.tool',
+    },
+  },
+  // Slice 2 (#46): the session tools, two register functions (the resume and suspend tools are registered between them).
+  'sessionTools.ts': {
+    register: ['registerStartSessionTool', 'registerEndSessionTool'],
+    tools: { amalit_start_session: 'server.tool', amalit_end_session: 'server.tool' },
+  },
+  // Slice 3 (#46, the last): search and create_app_memory, two register functions (the core tools sit between them).
+  'searchAndAppMemoryTools.ts': {
+    register: ['registerSearchTool', 'registerCreateAppMemoryTool'],
+    tools: { amalit_search: 'server.tool', amalit_create_app_memory: 'server.tool' },
   },
   '../../modules/core/mcp/edgeTools.ts': {
     register: 'registerEdgeTools',
@@ -193,10 +254,18 @@ describe('hadron-server#46 seam B', () => {
   });
 
   it('each family registration function is called exactly once: in server.ts, or in core\'s list of groups', () => {
-    for (const [file, { register }] of Object.entries(FAMILIES)) {
+    for (const [file, { register: registers }] of Object.entries(FAMILIES)) {
       const [registrar, other] = registrarOf(file) === CORE_TOOLS ? [CORE_TOOLS, 'server.ts'] : ['server.ts', CORE_TOOLS];
-      expect(callsOf(registrar, register), `${register} calls in ${registrar}`).toBe(1);
-      expect(callsOf(other, register), `${register} calls in ${other}`).toBe(0);
+      for (const register of [registers].flat()) {
+        expect(callsOf(registrar, register), `${register} calls in ${registrar}`).toBe(1);
+        expect(callsOf(other, register), `${register} calls in ${other}`).toBe(0);
+      }
     }
+  });
+
+  // #46 slice 4 (the last): the line pin. server.ts held 3,637 lines before the disabled team-cut tools moved out; a tool
+  // added inline again starts the climb back, so the file stays under 3,000 and a new tool goes in a family module.
+  it('server.ts stays under 3,000 lines', () => {
+    expect(read('server.ts').split('\n').length).toBeLessThan(3000);
   });
 });

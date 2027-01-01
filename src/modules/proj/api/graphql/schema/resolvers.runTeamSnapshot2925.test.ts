@@ -76,6 +76,8 @@ beforeEach(async () => {
   appId = (await db.app.create({ data: { name: 'Team', urn: `${org.urn}:team`, organizationId: orgId } })).id;
   otherAppId = (await db.app.create({ data: { name: 'Other', urn: `${org.urn}:other`, organizationId: orgId } })).id;
   personalAppId = (await db.app.create({ data: { name: 'Personal', urn: `snap-owner-${generateId()}:personal`, ownerUserId: personalOwner } })).id;
+  // hadron-internal#125: an owner of an org App is a live member of it
+  await db.orgMember.create({ data: { organizationId: orgId, userId: owner, role: 'CONTRIBUTOR' } });
   await db.appMember.createMany({ data: [{ appId, userId: owner, role: 'owner' }, { appId, userId: member, role: 'member' }] });
   agentId = (await db.agent.create({ data: { name: 'Team Agent', urn: `${org.urn}:agent`, organizationId: orgId } })).id;
   workerId = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId, name: 'Builder', slug: 'builder' } })).id;
@@ -194,7 +196,9 @@ it('registers one cost-zero snapshot tool with no caller-App or credential argum
   const tool = snapshotTool();
   expect(tool.cost).toBe(0);
   expect(tool.policyAction ?? `tool.${tool.name}`).toBe('tool.amalit_team_snapshot');
-  expect(Object.keys((tool.inputSchema as any).properties).sort()).toEqual(['cursor', 'limit', 'since', 'until']);
+  // #6695 added status, finishedOnly, countsOnly and startedOlderThanSeconds: read selectors, never an App or a credential.
+  expect(Object.keys((tool.inputSchema as any).properties).sort())
+    .toEqual(['countsOnly', 'cursor', 'finishedOnly', 'limit', 'since', 'startedOlderThanSeconds', 'status', 'until']);
   expect(tool.description).toMatch(/untrusted/i);
 });
 it('a userless run snapshots only its enabled App, never an App supplied as data', async () => {

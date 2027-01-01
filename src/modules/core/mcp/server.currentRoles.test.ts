@@ -164,7 +164,7 @@ describe('#1251 — existing MCP sessions refresh platform roles', () => {
 
     const before = await mcpFetch(token, searchBody, sessionId);
     expect(before.status).toBe(200);
-    expect(await before.text()).toContain('hrn:node:');
+    expect(await before.text()).toContain('ama:node:');
 
     // Keep the same signed token and the same open MCP transport. Only the
     // authoritative row changes; a cached-role implementation still passes.
@@ -174,7 +174,7 @@ describe('#1251 — existing MCP sessions refresh platform roles', () => {
     expect(after.status).toBe(200);
     const text = await after.text();
     expect(text).toContain('No nodes found');
-    expect(text).not.toContain('hrn:node:');
+    expect(text).not.toContain('ama:node:');
   });
 
   it('uses roles from bearer resolution when demotion lands after the first role read', async () => {
@@ -216,7 +216,7 @@ describe('#1251 — existing MCP sessions refresh platform roles', () => {
     expect(response.status).toBe(200);
     const body = await response.text();
     expect(body).toContain('No nodes found');
-    expect(body).not.toContain('hrn:node:');
+    expect(body).not.toContain('ama:node:');
     expect(findFirst).toHaveBeenCalledTimes(2);
   });
 

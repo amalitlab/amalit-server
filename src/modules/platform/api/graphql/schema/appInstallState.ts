@@ -22,6 +22,7 @@ import { refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNa
 import { normalizeUrnForLookup, parseUrnInput } from '../../../../../shared/lib/urn.js';
 import { findLiveUrnAliasTargets } from '../../../../core/lib/urnAlias.js';
 import { listUnfilteredAppInstallations } from '../../../lib/appInstallations.js';
+import { reconcileAppInstallWorkers } from '../../../lib/installWorkers.js';
 import { clearInstallGrantReport, collectInstallGrantReport, emptyInstallGrantReport, writeInstallGrantRequests, type InstallGrantReportContext } from '../../../lib/grants/installRequests.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { APP_INCLUDE, requireAppRead, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -90,6 +91,9 @@ async function setInstalledApp(ctx: InstallGrantReportContext, ref: string, inst
           const holder = await tx.app.findFirst({ where: { urn: current.urn, uninstalledAt: null, NOT: { id: current.id } }, select: { id: true } });
           if (holder) throw urnInUse(current.id, current.urn);
           await tx.app.update({ where: { id: current.id }, data: { uninstalledAt: null, updatedBy: ctx.userId ?? null } });
+          // #8878 (#6382 W5, cor:dmo:050:21): no Worker was retired by the uninstall; the edges published or removed since reached no
+          // reconcile (the writers judge live Apps), so each pair's Workers are brought in step with its witnesses now.
+          await reconcileAppInstallWorkers(tx, { appId: current.id, byUserId: ctx.userId ?? null });
           // #5547 (cor:acl:140:01): the import edges published while the App was uninstalled become installed by this clear, so their
           // agents are owed their grant requests. A DERIVED installation carries the EARLIEST of its edges' times (the parent's too), so an
           // agent that was derived before the uninstall keeps that time however many edges it gained since, and is not new. Stated

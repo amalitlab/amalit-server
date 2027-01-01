@@ -303,16 +303,42 @@ export interface ResumeDriver {
   host: string | null | undefined;
   /** The informed takeover (#940's contract): the caller was shown who drives the session and proceeds anyway. */
   force: boolean;
+  /**
+   * #8673: the driver the caller was shown (`ResumeSessionInput.expectedDrivenFrom`), compared trimmed. Null or omitted
+   * means none was named, and nothing is compared. Judged on the resume of an OPEN session only; a rotation (the claimed
+   * session ended) starts a new one through startSession and never reaches this gate. When no driver is recorded the
+   * refusal names none (`drivenFrom` null) and tells the caller to leave this out: deliberate, since there is nothing to
+   * name, and the retry then drops the compare.
+   */
+  expectedDrivenFrom?: string | null;
 }
 
 /**
- * The session is LIVE and was last driven from another host (#8433). `drivenFrom` is the compared value
- * (`lastDrivenFromHost`, else `host`), and `lastSeenAt` the session's own derived activity: both are about the caller's
- * OWN session, which this gate admits only after ownership, so nothing here is about anyone else's.
+ * The session is LIVE and was last driven from another host (#8433), or its driver is not the one the caller named
+ * (#8673, `changed`). `drivenFrom` is the compared value (`lastDrivenFromHost`, else `host`; null when neither records
+ * one), and `lastSeenAt` the session's own derived activity: both are about the caller's OWN session, which this gate
+ * admits only after ownership, so nothing here is about anyone else's.
  */
 export interface DrivenElsewhere {
-  drivenFrom: string;
+  drivenFrom: string | null;
   lastSeenAt: Date;
+  changed: boolean;
+}
+
+/** What the refusal shows for a stored host made only of control characters, which would otherwise show as nothing. */
+export const HOST_CONTROL_ONLY = '(control characters only)';
+
+/**
+ * #8738: a stored host as the refusal shows it. The host is self-reported and bounded only for NUL and unpaired surrogates
+ * (`refuseUnstorableHost`), so ESC, CR/LF and the like are storable and would reach the holder's terminal or log: every C0
+ * and C1 control character (DEL included) and U+2028/U+2029 is replaced by a space, then the result is trimmed; a host
+ * that is nothing but such characters shows as `HOST_CONTROL_ONLY`, never as an empty string. Output only: the stored value
+ * and the stored-value comparison are untouched. One amendment, recorded on #8738: `expectedDrivenFrom` also names the
+ * driver when it equals this form (the shown value must be sendable back, #8673); two stored hosts that clean to the same
+ * text therefore both match it, which is no wider than the guard itself (it judges the caller's own session only).
+ */
+export function hostAsShown(host: string): string {
+  return host.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').trim() || HOST_CONTROL_ONLY;
 }
 
 /** What a resume answered: it resumed (both null), was refused for a named condition, or was held out as driven elsewhere. */
@@ -328,6 +354,10 @@ export interface ResumeOutcome {
  * - If the caller sent a host and the session records another one (`lastDrivenFromHost`, falling back to `host`), and
  *   the session is LIVE (the one derived predicate WORKER_TAKEN and every post gate use, {@link isSessionLive}, judged
  *   at the DATABASE clock, not the app's), the resume is held out (`drivenElsewhere`) unless `force`. Nothing is written.
+ * - #8673: if the caller named the driver it was shown and the recorded one differs, the resume is held out the same way,
+ *   with or without `force`, live or idle, and whether or not the caller sent a host of its own. No recorded driver
+ *   differs from every name (fails closed). The one exception: the recorded driver is the caller's own host, so nobody is
+ *   displaced (a repeated takeover whose answer was lost).
  * - Otherwise it passes and records the caller's host in `lastDrivenFromHost`; a takeover also touches `updatedBy`.
  *   `Session.host` and `transcriptPath` are never overwritten: the session carries the machine it ran on and where its
  *   transcript lives (cor:dmo:070:05).
@@ -361,6 +391,15 @@ export async function resumeOwnSessionFromHostInTx(
   if (!app || app.deleted_at || app.uninstalled_at) return refused('NOT_OWNER');
   await tx.$queryRaw`SELECT id FROM workers WHERE id = ${pre.workerId} FOR UPDATE`;
   const now = new Date();
+  // #8740: the database clock, read at most once in this transaction. The guard judges liveness on it, so the touch below
+  // writes it: an app clock behind the database would otherwise stamp an older `updatedAt` than the guard's own reading of
+  // "now", and the next cross-host resume would read the session as idle sooner and admit it without `force`. This write only:
+  // every other `updatedAt` (Prisma's `@updatedAt`) keeps the app clock.
+  let dbClock: Date | null = null;
+  const databaseNow = async (): Promise<Date> => {
+    if (!dbClock) [{ now: dbClock }] = await tx.$queryRaw<{ now: Date }[]>`SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS now`;
+    return dbClock!;
+  };
   const db = tx as unknown as Context['db'];
   const decision = await resumeDecision(ctx, db, sessionId, now);
   if (decision.verdict !== 'OK') return refused(decision.reason);
@@ -369,7 +408,8 @@ export async function resumeOwnSessionFromHostInTx(
   // holder anything), under the Worker lock, before any write.
   const callerHost = driver?.host?.trim() || null;
   let hostWrite: { lastDrivenFromHost: string; updatedBy?: string } | null = null;
-  if (driver && callerHost) {
+  const expectedHost = driver?.expectedDrivenFrom?.trim() ?? null;
+  if (driver && (callerHost || expectedHost !== null)) {
     const stored = await tx.session.findUniqueOrThrow({
       where: { id: sessionId },
       select: {
@@ -378,15 +418,17 @@ export async function resumeOwnSessionFromHostInTx(
       },
     });
     const drivenFrom = (stored.lastDrivenFromHost ?? stored.host)?.trim() || null;
-    const takeover = drivenFrom !== null && drivenFrom !== callerHost;
-    if (takeover && !driver.force) {
-      const [{ now: dbNow }] = await tx.$queryRaw<{ now: Date }[]>`SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS now`;
+    const takeover = callerHost !== null && drivenFrom !== null && drivenFrom !== callerHost;
+    const namesDriver = expectedHost !== null && drivenFrom !== null && (drivenFrom === expectedHost || hostAsShown(drivenFrom) === expectedHost);
+    const changed = expectedHost !== null && !namesDriver && (drivenFrom === null || drivenFrom !== callerHost);
+    if (changed || (takeover && !driver.force)) {
+      const dbNow = await databaseNow();
       const lastEventAt = (await loadLastEventBySession(db as never, [sessionId])).get(sessionId);
-      if (isSessionLive(stored, lastEventAt, dbNow)) {
-        return { reason: null, drivenElsewhere: { drivenFrom, lastSeenAt: sessionActivityAt(stored, lastEventAt) } };
+      if (changed || isSessionLive(stored, lastEventAt, dbNow)) {
+        return { reason: null, drivenElsewhere: { drivenFrom, lastSeenAt: sessionActivityAt(stored, lastEventAt), changed } };
       }
     }
-    if (stored.lastDrivenFromHost !== callerHost) {
+    if (callerHost && stored.lastDrivenFromHost !== callerHost) {
       hostWrite = { lastDrivenFromHost: callerHost, ...(takeover && ctx.userId ? { updatedBy: ctx.userId } : {}) };
     }
   }
@@ -398,7 +440,7 @@ export async function resumeOwnSessionFromHostInTx(
       ...(ctx.userId ? { userId: ctx.userId } : { userId: null, appId: ctx.appId }),
       OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
     },
-    data: { updatedAt: now, ...(hostWrite ?? {}) },
+    data: { updatedAt: await databaseNow(), ...(hostWrite ?? {}) },
   });
   // A guarded write that matched nothing means the session ended or expired between the decision and the write.
   return touched.count === 1 ? { reason: null, drivenElsewhere: null } : refused('ENDED');
@@ -627,9 +669,9 @@ async function standingMarks(db: Context['db'], workerId: string, channelId: str
   // current only while the channel was never recreated (incarnation 1). Under another label no position is claimed.
   const [row] = await db.$queryRaw<Array<{ has_row: boolean; stored_zero: boolean; read_position: number | null; delivered_through: number | null }>>`
     SELECT
-      EXISTS (SELECT 1 FROM channel_read_states rs WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id) AS has_row,
-      EXISTS (SELECT 1 FROM channel_read_states rs WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id AND rs.last_seen_seq = 0) AS stored_zero,
-      (SELECT rs.last_seen_seq FROM channel_read_states rs
+      EXISTS (SELECT 1 FROM channel_members rs WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id) AS has_row,
+      EXISTS (SELECT 1 FROM channel_members rs WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id AND rs.last_seen_seq = 0) AS stored_zero,
+      (SELECT rs.last_seen_seq FROM channel_members rs
          WHERE rs.worker_id = ${workerId} AND rs.channel_id = c.id
            AND (rs.channel_incarnation = c.incarnation OR (rs.channel_incarnation IS NULL AND c.incarnation = 1)) LIMIT 1) AS read_position,
       (SELECT d.delivered_through_seq FROM worker_delivery_channels d
@@ -983,7 +1025,7 @@ async function advanceOwnMentionsRead(
       }
       const d = await tx.workerDeliveryChannel.findUnique({ where: { workerId_channelId: { workerId, channelId: args.channelId } } });
       const delivered = d && d.channelIncarnation === channel.incarnation ? d.deliveredThroughSeq : 0;
-      const seen = (await tx.channelReadState.findFirst({ where: { workerId, channelId: args.channelId }, select: { lastSeenSeq: true } }))?.lastSeenSeq ?? 0;
+      const seen = (await tx.channelMember.findFirst({ where: { workerId, channelId: args.channelId }, select: { lastSeenSeq: true } }))?.lastSeenSeq ?? 0;
       if (sinceSeq > Math.max(seen, delivered)) return 'GAP';
       if (through <= delivered) return 'ALREADY_CURRENT';
       const s = await tx.session.findUnique({ where: { id: session.sessionId }, select: { userId: true } });
@@ -1062,7 +1104,7 @@ export async function markOwnTeamChatRead(
       const lastSeenSeq = await advanceReadState(tx as never, { workerId }, row.channel.id, args.seq);
       const stamped = await stampChannelCheck(tx as never, workerId, row.channel.id);
       const label = await tx.$queryRaw<Array<{ channel_incarnation: number | null }>>`
-        SELECT channel_incarnation FROM channel_read_states WHERE worker_id = ${workerId} AND channel_id = ${row.channel.id}`;
+        SELECT channel_incarnation FROM channel_members WHERE worker_id = ${workerId} AND channel_id = ${row.channel.id}`;
       return { lastSeenSeq, stamped, cursorIncarnation: label[0]?.channel_incarnation ?? null };
     });
     if (!done.stamped) {

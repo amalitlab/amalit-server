@@ -4,7 +4,7 @@ import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers
 import { generateId } from '../../../../../shared/lib/id.js';
 import { HttpEmbeddingClient } from '../../../lib/embedding/client.js';
 import { resetEmbeddingClientForTests, setEmbeddingClientForTests } from '../../../lib/embedding/index.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 afterEach(() => { resetEmbeddingClientForTests(); vi.unstubAllEnvs(); });
 

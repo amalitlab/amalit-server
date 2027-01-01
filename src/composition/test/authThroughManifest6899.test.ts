@@ -95,7 +95,9 @@ POST /oauth/authorize/switch x5
 POST /oauth/authorize/email x7
 POST /oauth/authorize/email/code x4
 POST /oauth/token x3
-POST /auth/email x5
+POST /auth/email x6
+GET /auth/email/code x2
+POST /auth/email/code x4
 GET /auth/email/verify x2
 GET /auth/dev/login x1
 GET /passkeys/register x1
@@ -120,11 +122,12 @@ POST /signing/:id/proof x4
 POST /signing/:id/challenge x3
 POST /signing/:id/complete x4
 POST /signing/:id/decline x4
+_ALL /core/v1/graph/memories/:memoryId x1
 GET /grant-signing/ceremony.js x2
 GET /grant-signing/:id x2
-POST /grant-signing/:id/proof/challenge x2
-POST /grant-signing/:id/proof x4
-POST /grant-signing/:id/challenge x3
+POST /grant-signing/:id/proof/challenge x3
+POST /grant-signing/:id/proof x5
+POST /grant-signing/:id/challenge x4
 POST /grant-signing/:id/complete x4
 POST /grant-signing/:id/decline x4
 GET /grant-selection-signing/ceremony.js x2
@@ -158,15 +161,20 @@ POST /passkeys/sign-in/email x5
 GET /passkeys/sign-in/confirm x1
 GET /passkeys/sign-in/email/verify x1
 POST /passkeys/sign-in/confirm x3
+GET /passkeys/sign-ins/connect/:provider x2
+GET /passkeys/sign-ins/disconnect/:provider x2
+POST /passkeys/sign-ins/disconnect/:provider x3
+POST /passkeys/sign-ins/connect/:provider x3
+POST /passkeys/sign-ins/connect/:provider/confirm x3
 POST /auth/session x2
 GET /auth/me x2
 `.trim().split('\n');
 
 /**
- * The ceremony pages of `core` (`/signing`) and `platform` (`/grant-signing`, `/grant-selection-signing`, `/secret-changes`,
+ * The ceremony pages of `core` (`/signing`), its graph route (`/core/…`, #8912) and `platform` (`/grant-signing`, `/grant-selection-signing`, `/secret-changes`,
  * `/secret-reveal`) stand between `auth`'s mounts in the list below; they are not `auth`'s routes (#7697).
  */
-const OTHER_MODULES_ROUTE = /^(GET|POST) \/(signing|grant-signing|grant-selection-signing|secret-changes|secret-reveal)\//;
+const OTHER_MODULES_ROUTE = /^(GET|POST) \/(signing|grant-signing|grant-selection-signing|secret-changes|secret-reveal|core)\//;
 
 afterEach(() => { vi.unstubAllEnvs(); });
 

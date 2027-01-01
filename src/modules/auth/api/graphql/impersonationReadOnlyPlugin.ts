@@ -17,7 +17,6 @@
  * tokens at session init, and /auth/me rejects `imp`-bearing JWTs.
  */
 
-import { GraphQLError } from 'graphql';
 import type {
   DocumentNode,
   FragmentDefinitionNode,
@@ -26,6 +25,7 @@ import type {
 } from 'graphql';
 import type { ApolloServerPlugin } from '@apollo/server';
 import type { ImpersonationContext } from '../../lib/auth/impersonation.js';
+import { impersonationReadOnlyError } from '../../../../shared/lib/refusals.js';
 
 /**
  * The ONE predicate for "this request is a read-only impersonation session". The mutation plugin below refuses on it,
@@ -120,10 +120,7 @@ export const impersonationReadOnlyPlugin: ApolloServerPlugin<{
         // incomplete traversal cannot prove no disallowed field is present.
         const blocked = fields === null ? ['<unresolvable selection set>'] : fields.filter((f) => !ALLOWED_MUTATION_FIELDS.has(f));
         if (blocked.length > 0) {
-          throw new GraphQLError(
-            'This is a read-only impersonation session; mutations are disabled.',
-            { extensions: { code: 'IMPERSONATION_READ_ONLY', blockedFields: blocked, http: { status: 403 } } },
-          );
+          throw impersonationReadOnlyError('This is a read-only impersonation session; mutations are disabled.', { blockedFields: blocked });
         }
       },
     };

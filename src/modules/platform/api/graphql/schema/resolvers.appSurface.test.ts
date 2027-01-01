@@ -1662,6 +1662,8 @@ describe('007-entity-id-or-urn — App ops accept ID or URN', () => {
       where: { id: agentId },
       select: { urn: true },
     });
+    // #9011: the first Agent is the App's main Agent, so the second is named first.
+    await resolvers.Mutation.setAppMainAgent({}, { appRef: created.id, agentRef: secondAgentId }, adminCtx());
     await resolvers.Mutation.removeAgentFromApp(
       {},
       { appRef: appStored.urn, agentRef: agentStored.urn },

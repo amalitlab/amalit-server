@@ -66,9 +66,9 @@ describe('#358 counts', () => {
     await nodeOf(m.id, {}, { vector: true });
     await nodeOf(m.id, {}, { vector: true });
     await nodeOf(m.id, { embeddingPendingAt: new Date() });
-    await nodeOf(m.id, { embeddingFailedAt: past(60_000), embeddingError: 'EmbeddingRequestError: EMBEDDING_REQUEST_FAILED: HTTP 500 from http://tei.internal:8080/embed' });
+    await nodeOf(m.id, { embeddingFailedAt: past(60_000), embeddingError: 'http-5xx' });
     const newest = past(1_000);
-    await nodeOf(m.id, { embeddingFailedAt: newest, embeddingPendingAt: new Date(Date.now() + 60_000), embeddingError: 'EmbeddingRequestError: EMBEDDING_REQUEST_FAILED: query embed timed out after 5000ms' });
+    await nodeOf(m.id, { embeddingFailedAt: newest, embeddingPendingAt: new Date(Date.now() + 60_000), embeddingError: 'timeout' });
     await nodeOf(m.id); // nothing to index yet: counted nowhere
 
     const v = await vectorIndex(m.id);
@@ -247,13 +247,14 @@ describe('#358 one grouped query per page', () => {
 
 describe('#358 lastError is a code from a closed list', () => {
   const FIXTURES: Array<[string, string]> = [
-    ['EmbeddingRequestError: EMBEDDING_REQUEST_FAILED: HTTP 502 from https://user:hunter2@tei.internal:8080/embed?key=sk-abc123', 'http-5xx'],
-    ['EmbeddingRequestError: EMBEDDING_REQUEST_FAILED: HTTP 413 from http://10.0.3.7:8080/embed', 'http-4xx'],
-    ['EmbeddingRequestError: EMBEDDING_REQUEST_FAILED: query embed timed out after 5000ms', 'timeout'],
-    ['EmbeddingDimensionMismatchError: EMBEDDING_DIMENSION_MISMATCH: expected 768, got 1024', 'dimension-mismatch'],
-    ['EmbeddingRequestError: EMBEDDING_REQUEST_FAILED: response was not valid JSON', 'bad-response'],
+    // what the column holds now: a code reads as itself
+    ['http-5xx', 'http-5xx'], ['http-4xx', 'http-4xx'], ['timeout', 'timeout'], ['dimension-mismatch', 'dimension-mismatch'],
+    ['bad-response', 'bad-response'], ['unknown', 'unknown'], ['encrypted-no-plaintext', 'encrypted-no-plaintext'],
     [FRESH_PLAINTEXT_REQUIRED, 'encrypted-no-plaintext'],
-    // fetch / AWS / database text that can hold an endpoint, a header, a key or node text
+    // rows written before the column held codes: the text of what the attempt threw reads `unknown`, whatever it says
+    ['EmbeddingRequestError: EMBEDDING_REQUEST_FAILED: HTTP 502 from https://user:hunter2@tei.internal:8080/embed?key=sk-abc123', 'unknown'],
+    ['EmbeddingRequestError: EMBEDDING_REQUEST_FAILED: query embed timed out after 5000ms', 'unknown'],
+    ['EmbeddingDimensionMismatchError: EMBEDDING_DIMENSION_MISMATCH: expected 768, got 1024', 'unknown'],
     ['EmbeddingRequestError: EMBEDDING_REQUEST_FAILED: connect ECONNREFUSED 10.0.3.7:8080 https://tei.internal/embed', 'unknown'],
     ['EmbeddingRequestError: EMBEDDING_REQUEST_FAILED: ValidationException: arn:aws:sagemaker:us-east-1:123456789012:endpoint/x Authorization: AWS4-HMAC-SHA256 Credential=AKIA', 'unknown'],
     ['PrismaClientKnownRequestError: INSERT ... VALUES ($1) -- node text: the quarterly numbers', 'unknown'],

@@ -31,7 +31,7 @@ import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
 import { upsertPlatformActions } from '../../lib/grants/actions.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../grantFixtures3668.js';
 import { isConcealedMemoryRefAmbiguity } from '../../../core/lib/entityRef/memoryRef.js';
 import { AmbiguousLegacyUrnError } from '../../../../shared/lib/entityRef/errors.js';
 import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
@@ -276,7 +276,7 @@ describe('#5779: an App key, with a branch-only claimant', () => {
   let branchMarks: string[];
 
   /** A memory reference in the bare form a node reference is built from. */
-  const bare = (r: string) => r.replace(/^hrn:mem:/, '');
+  const bare = (r: string) => r.replace(/^(?:ama|hrn):mem:/, '');
   const keyAuth = (): AuthContext => ({ workerCredential: null, appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
   async function kgql(query: string, ref: string): Promise<string> {
     const res = await apollo.executeOperation({ query, variables: { r: ref } }, { contextValue: { db, ...keyAuth() } as unknown as Context });

@@ -1,9 +1,10 @@
 import { openThreadsWhere } from '../../../lib/comments/openThreads.js';
+import { platformAdminOpensMemoryMetadata } from '../../../lib/auth/platformAdminMetadata.js';
 import { admitOperationRate, withRegexSearchSlot } from '../../../../auth/lib/rateLimit/index.js';
 import { unrelatedPublicWhere } from '../../../lib/auth/unrelatedPublicMemory.js';
 import { transportRateIdentity } from '../../../../auth/lib/rateLimit/identity.js';
 import { normalizeFindNodesPaging } from '../../../lib/findNodesPaging.js';
-import { selectsFieldBelow } from '../../../../../shared/lib/selectsField.js';
+import { selectsFieldBelow, selectsOnlyFields } from '../../../../../shared/lib/selectsField.js';
 import { liveTxContext, liveReadSnapshotContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../../../lib/includes/reconciledNodeRead.js';
 import { markBatchReadNodes } from './resolvers.nodeBatchEdges.js';
@@ -114,6 +115,13 @@ import { INDEXED_MEMORY_WHERE } from '../../../lib/embedding/indexing.js';
 import { edgeDisplayOrder, outgoingEdgeRows } from '../../../lib/edgeOrder.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
 
+/**
+ * amalit-server#8942: the `Node` fields a `node(ref:)` read may answer from a row without its `content` and `data` columns. Each
+ * is a stored column other than those two, or (`urn`) is resolved from `loc` and `memoryId`; none reads the content (no
+ * abstract falls back to it). A field joins only when its resolver, and every guard on it, reads neither column.
+ */
+export const LIGHT_NODE_FIELDS: ReadonlySet<string> = new Set(['__typename', 'id', 'memoryId', 'loc', 'urn', 'name', 'nodeType', 'abstract']);
+
 /** The scheme and type word of a URN of any scheme the server reads (the type is lower-cased by the caller). */
 const SCHEME_TYPE_PREFIX = new RegExp(`^${ANY_SCHEME_PATTERN}:([a-z][a-z0-9-]*):`, 'i');
 
@@ -184,6 +192,8 @@ export interface FindNodesArgs {
     nodeTypes?: string[] | null;
     /** #5637 — every node type; lifts only the node-type default. */
     allNodeTypes?: boolean | null;
+    /** #8504 — appNodes / appNodesPage only (it needs an App); findNodes refuses `true`. */
+    excludeChannelRoots?: boolean | null;
     /** #1608 — CONTENT (default) | COMMENTS | ALL (cor:dmo:110:08). */
     contentScope?: ContentScope | null;
     objectType?: string | null;
@@ -325,7 +335,19 @@ export async function resolveNodeReadScopeIds(
 }
 
 /**
- * The admission shared by `nodeRevisions` and `nodeRevisionsPage` (#2212 A1): READER, a node ref that
+ * The deleted target's address is another node's identity, and the edge's own loc is derived from both endpoints: an edge-removal
+ * entry shows neither where the target's memory is not readable. Shared by `nodeEdgeRemovals` and `nodeEdgeRemovalsPage` (#8609),
+ * so the two fields cannot mask differently.
+ */
+function maskEdgeRemovals<T extends { targetMemoryId: string; targetLoc: string; edgeLoc: string }>(rows: T[], canRead: (memoryId: string) => boolean) {
+  return rows.map((r) => {
+    const readable = canRead(r.targetMemoryId);
+    return { ...r, targetLoc: readable ? r.targetLoc : null, edgeLoc: readable ? r.edgeLoc : null };
+  });
+}
+
+/**
+ * The admission shared by `nodeRevisions`, `nodeRevisionsPage` and the edge-removal fields (#2212 A1, #8609): READER, a node ref that
  * resolves for the caller (a genuine miss collapses to the empty answer; a malformed ref propagates), a
  * live node, read on its CURRENT memory (#602) and no concealed comment history (#1663). `null` is the
  * empty answer. `canRead` is the per-snapshot memory gate; `accessible` (a materialised list, #3921) is the set
@@ -650,7 +672,8 @@ export const nodeQueries = {
             },
           });
           if (!memory || memory.deletedAt) return null;
-          if (!(await canReadMemoryRecord(ctx, memory))) return null;
+          // #8700: a memory a role-only admin opens as its metadata record resolves, as `memory(ref)` returns it.
+          if (!(await canReadMemoryRecord(ctx, memory)) && !(await platformAdminOpensMemoryMetadata(ctx, memory))) return null;
           return { kind: 'memory', id };
         }
         case 'node': {
@@ -778,12 +801,18 @@ export const nodeQueries = {
       _: unknown,
       { ref, memoryRef, raw }: { ref: string; memoryRef?: string | null; raw?: boolean | null },
       ctx: Context,
+      info?: GraphQLResolveInfo,
     ) => {
       const access = nodeMemoryAccess(ctx);
+      // amalit-server#8942: the row loads only what the query selects. An edge list is read only for a selection that asks for
+      // it (as the list query does, #7093); the edge fields read it themselves when it is absent (#7015), so a caller that selects
+      // none loses nothing. A selection of the light fields only (the graph view's details read) reads no `content` and no `data`
+      // column. Every doubt, a caller without `info` included, reads the row as before.
       const include = {
-        outgoingEdges: outgoingEdgeRows(),
-        incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() },
+        ...(selectsFieldBelow(info, 'outgoingEdges') ? { outgoingEdges: outgoingEdgeRows() } : {}),
+        ...(selectsFieldBelow(info, 'incomingEdges') ? { incomingEdges: { include: { source: true }, orderBy: edgeDisplayOrder() } } : {}),
       };
+      const omit = selectsOnlyFields(info, LIGHT_NODE_FIELDS) ? { content: true, data: true } : undefined;
       // Denied ≡ not-found (null) — same non-disclosure the old queries had.
       // #4139: the gate is shared with nodeExport (nodeReadMemoryAllowed).
       // #7053: the PUBLIC arm of that gate is for a caller without a user only.
@@ -812,7 +841,7 @@ export const nodeQueries = {
             if (await isMemoryReadableCached(fresh, inheritedFrom?.via ?? selected.memoryId)) return true;
             return !inheritedFrom && branchAdmitsLoc((await nodeBranchScopes(fresh)).get(selected.memoryId), selected.loc);
           },
-          (tx) => tx.node.findUnique({ where: { id: selected.id }, include }),
+          (tx) => tx.node.findUnique({ where: { id: selected.id }, include, omit }),
           { timeoutMs: 5_000, maxWaitMs: 2_000 });
         if (
           !current ||
@@ -853,7 +882,7 @@ export const nodeQueries = {
         // Form 1: primary key. #391: a soft-deleted node must not resolve by PK
         // (findUnique can't carry deletedAt in its where, so guard post-fetch).
         if (isId(address)) {
-          const node = await ctx.db.node.findUnique({ where: { id: address }, include });
+          const node = await ctx.db.node.findUnique({ where: { id: address }, include, omit });
           if (!node || node.deletedAt || !(await admits(node.memoryId, node.loc))) return null;
           return finish(node);
         }
@@ -881,7 +910,7 @@ export const nodeQueries = {
           if (!memory || !(await allowed(memory.id))) return null;
           const effective = await inheritedNodeAtLoc(ctx.db, memory.id, parts.loc);
           if (!effective) return null;
-          const inherited = await ctx.db.node.findUnique({ where: { id: effective.id }, include });
+          const inherited = await ctx.db.node.findUnique({ where: { id: effective.id }, include, omit });
           return inherited && !inherited.deletedAt ? finish(inherited, effective.inheritedFrom) : null;
         };
         const movedUrnRead = async () => {
@@ -892,7 +921,7 @@ export const nodeQueries = {
             if (e instanceof NodeNotFoundError) return inheritedUrnRead();
             throw e;
           }
-          const selected = await ctx.db.node.findUnique({ where: { id }, include });
+          const selected = await ctx.db.node.findUnique({ where: { id }, include, omit });
           return selected && !selected.deletedAt && (await admits(selected.memoryId, selected.loc))
             ? finish(selected)
             : null;
@@ -936,6 +965,7 @@ export const nodeQueries = {
           const node = await ctx.db.node.findFirst({
             where: { loc: value, memoryId: scopedMemoryId, deletedAt: null },
             include,
+            omit,
           });
           if (node) return finish(node);
           if (branchOnlyScope) return null; // #5412: a branch-only memory never reads through to a base
@@ -943,7 +973,7 @@ export const nodeQueries = {
           // memory reads through to the nearest base that passes one down.
           const effective = await inheritedNodeAtLoc(ctx.db, scopedMemoryId, value);
           if (!effective) return null;
-          const inherited = await ctx.db.node.findUnique({ where: { id: effective.id }, include });
+          const inherited = await ctx.db.node.findUnique({ where: { id: effective.id }, include, omit });
           return inherited && !inherited.deletedAt ? finish(inherited, effective.inheritedFrom) : null;
         }
 
@@ -970,6 +1000,7 @@ export const nodeQueries = {
               const node = await ctx.db.node.findFirst({
                 where: { loc: urnLoc, memoryId: memory.id, deletedAt: null },
                 include,
+                omit,
               });
               if (node) return finish(node);
             }
@@ -988,6 +1019,7 @@ export const nodeQueries = {
           // loc-scope-ok: deliberately cross-memory — scoped to the caller's readable set by ...access, then fails loud with AMBIGUOUS_NODE_LOC on >1 (#335)
           where: { loc: value, ...branchAwareScopeWhere(accessIdsOf(await access.everything()), branches), deletedAt: null },
           include,
+          omit,
         });
         if (candidates.length === 0) return null;
 
@@ -1186,6 +1218,10 @@ export const nodeQueries = {
       }
       nodeTypesOrRefuse(args.filter, 'findNodes');
       locsOrRefuse(args.filter, 'findNodes'); // #5556: before admission, scope work and every early return
+      // #8504: the option names an App's Channels, and findNodes has no App: refused, never ignored, before admission.
+      if (args.filter?.excludeChannelRoots === true) {
+        throw new GraphQLError('findNodes: filter.excludeChannelRoots is not supported. It needs an App: use appNodes or appNodesPage.', { extensions: { code: 'BAD_USER_INPUT' } });
+      }
       await admitOperationRate(ctx, ctx.db, 'FAN_OUT_READS', ctx.limiterIdentity ?? transportRateIdentity(ctx));
       const { scope, appRef, ...coreArgs } = args;
 
@@ -2654,31 +2690,46 @@ export const nodeQueries = {
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: nonNegativeTake(limit), // #8601: no ceiling: the CLI documents no upper bound and there is no page sibling to reach the rest
       });
-      // The deleted target's address is another node's identity, and the edge's own loc is derived from both
-      // endpoints: show neither where the target's memory is not readable.
-      return rows.map((r) => {
-        const readable = scope.canRead(r.targetMemoryId);
-        return { ...r, targetLoc: readable ? r.targetLoc : null, edgeLoc: readable ? r.edgeLoc : null };
-      });
+      return maskEdgeRemovals(rows, scope.canRead);
+    },
+
+    /**
+     * #8609 (slice of #2212) — `nodeEdgeRemovals` as a page. The same admission (the one shared `nodeRevisionsScope`), the same
+     * memory gate in the `where` (so `total` counts only entries the caller may read and a page never falls short), the same
+     * newest-first order with an id tiebreak, and the same masking of the target's address and the edge's loc
+     * (`maskEdgeRemovals`, one function for both fields). `nodeEdgeRemovals` is unchanged and stays uncapped: the CLI documents its
+     * `--limit` as having no upper bound, so a cap waits for the CLI to move to this page.
+     */
+    nodeEdgeRemovalsPage: async (
+      _: unknown,
+      args: { nodeRef: string; limit?: number | null; offset?: number | null },
+      ctx: Context,
+    ) => {
+      const { take, skip } = pageArgs(args);
+      const scope = await nodeRevisionsScope(ctx, args.nodeRef);
+      if (!scope) return pageEnvelope([], 0, skip);
+      const where: Prisma.NodeEdgeRemovalWhereInput = { sourceId: scope.nodeId, memoryId: { in: scope.accessible } };
+      const [total, rows] = await ctx.db.$transaction([
+        ctx.db.nodeEdgeRemoval.count({ where }),
+        ctx.db.nodeEdgeRemoval.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take, skip }),
+      ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+      return pageEnvelope(maskEdgeRemovals(rows, scope.canRead), total, skip);
     },
 
     nodeRevisions: async (_: unknown, { nodeRef, limit }: { nodeRef: string; limit?: number }, ctx: Context) => {
       const scope = await nodeRevisionsScope(ctx, nodeRef);
       if (!scope) return [];
-      const { nodeId, memoryId, canRead } = scope;
+      const { nodeId, memoryId, accessible } = scope;
+      // #8616: the per-snapshot memory gate is in the `where`, before `take`, with the same accessible set `nodeRevisionsPage` tests, so a
+      // snapshot captured while the node lived in a memory the caller cannot read never takes a place in the cut: the call returns
+      // `limit` readable snapshots when that many exist. Legacy rows (memoryId NULL) fall back to the node's current memory, already
+      // authorized by the scope. The order ends in `id`, so the cut inside equal timestamps is the same on every call.
       const revisions = await ctx.db.nodeRevision.findMany({
-        where: { nodeId },
-        orderBy: { createdAt: 'desc' },
+        where: { nodeId, OR: [{ memoryId: { in: accessible } }, { memoryId: null }] },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: clampListTake(limit), // #8601: at most LIST_PAGE_MAX; the page answer is nodeRevisionsPage
       });
-      // Drop snapshots captured while the node lived in a memory the caller
-      // can't read. Legacy rows (memoryId NULL) fall back to the node's current
-      // memory, already authorized above. (Filter after take: a >limit-revision
-      // node spanning inaccessible memories may under-return near the limit —
-      // safe, never over-returns.)
-      return decryptReadableRevisions(
-        ctx.db, revisions.filter((v) => canRead(v.memoryId ?? memoryId)), memoryId,
-      );
+      return decryptReadableRevisions(ctx.db, revisions, memoryId);
     },
 
     /**

@@ -48,8 +48,15 @@ const OPEN: [string, string][] = [
   ['an open fence under a rule of spaced dashes (#7716)', 'T.\n\n- - -\n\n  ```'],
   ['an open fence under a rule of spaced stars (#7716)', 'T.\n\n* * *\n\n  ```'],
 ];
-/** A body the pass has no closing lines for, so the document shows it as authored: the KNOWN LIMIT of #7583 (a tab after the closer closes for CommonMark, not for marked). It was the body of #7593 until that was fixed (it now gets a closer). */
-const NO_CLOSER = '```\ncode\n  ```\t\n</x>\n- a\n\n  ~~~';
+/**
+ * A body the pass has no closing lines for, so the document shows it as authored: marked closes the first fence on the tilde closer and holds the
+ * last one in the item, CommonMark holds the first fence open (unterminatedHtml7708.test.ts pins it). It was the body of #7593 until that was fixed,
+ * then the tab-closer KNOWN LIMIT of #7583 until #7708 closed it ({@link CLOSED_BY_7708}), then the fence of #9682's "only G" case until that closed it.
+ * Now a body from a generated run (five fence-line shapes, the pass finds no closer and the three readers do not all keep the anchor): both open fences are #9683's "both open" case, and when that is closed this body goes too.
+ */
+const NO_CLOSER = '- i\n```~\n```~\n   ~~~';
+/** #7708: a tab after the closer closes for CommonMark, not for marked; the document now closes both readers' fences, and the authored body is still open. */
+const CLOSED_BY_7708 = '```\ncode\n  ```\t\n</x>\n- a\n\n  ~~~';
 const CLOSED: [string, string][] = [
   ['a closed pre', 'Text.\n\n<pre x="1">a</pre>'],
   ['a closed comment', 'Text.\n\n<!-- later -->'],
@@ -126,6 +133,11 @@ describe('#7388 a body that ends inside an unterminated construct is reported', 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try { expect(shown(NO_CLOSER)).toBe(NO_CLOSER); } finally { warn.mockRestore(); }
     expect(open(NO_CLOSER)).toEqual([expect.objectContaining({ severity: 'ERROR', line: null })]);
+  });
+
+  it('a body the document closes (#7708) is still reported: the authored body leaves its fence open', () => {
+    expect(shown(CLOSED_BY_7708)).toBe(CLOSED_BY_7708 + '\n```\n~~~x\n~~~');
+    expect(open(CLOSED_BY_7708)).toEqual([expect.objectContaining({ severity: 'ERROR', line: null })]);
   });
 
   it('names the construct and its line when the server would escape it', () => {

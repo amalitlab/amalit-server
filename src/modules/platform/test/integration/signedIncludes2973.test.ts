@@ -63,7 +63,7 @@ async function signPart(pending = false) {
   }));
   await db.$transaction(tx => completeSigningRequestInTransaction(tx, req.id, {
     memoryId, signerId: writerId, credentialId: key.credentialId, mayWrite: async () => true,
-    assertion: key.assert({ payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId: partId, approvalHash: req.approvalHash, requestId: req.id }), origin: ORIGIN, rpId: RP }),
+    assertion: key.assert({ payload: signaturePayloadBytes(req.payloadVersion, { nodeId: partId, approvalHash: req.approvalHash, requestId: req.id }), origin: ORIGIN, rpId: RP }),
   }));
   return passkeyId;
 }

@@ -1,11 +1,12 @@
 OrgMember.findMany {"select":{"organizationId":true},"where":{"deletedAt":null,"userId":"<ANA>"}}
+$queryRaw {"sql":"SELECT k.id, hashtext(k.id) AS h FROM jsonb_array_elements_text(?::jsonb) AS k(id)","values":["[\"<ANA>\",\"<ADMIN>\"]"]}
 $executeRaw {"sql":"SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))","values":["authorization:org","<SOLO_ORG>"]}
 $executeRaw {"sql":"SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))","values":["authorization:user","<ANA>"]}
 $executeRaw {"sql":"SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))","values":["authorization:user","<ADMIN>"]}
 OrgMember.findMany {"select":{"organizationId":true},"where":{"deletedAt":null,"userId":"<ANA>"}}
 $queryRaw {"sql":"SELECT id FROM users WHERE id = ? FOR SHARE","values":["<ADMIN>"]}
 User.findUnique {"select":{"deletedAt":true,"roles":true},"where":{"id":"<ADMIN>"}}
-$queryRaw {"sql":"SELECT principal_id FROM users WHERE id = ? AND deleted_at IS NULL FOR UPDATE","values":["<ANA>"]}
+$queryRaw {"sql":"SELECT principal_id, identity_id FROM users WHERE id = ? AND deleted_at IS NULL FOR UPDATE","values":["<ANA>"]}
 CreditLedgerEntry.count {"where":{"ownerUserId":"<ANA>"}}
 CreditLedgerEntry.count {"where":{"ownerUserId":"<ANA>"}}
 $queryRaw {"sql":"SELECT grant_key FROM ( SELECT 'key:' || id AS grant_key FROM user_api_keys WHERE user_id = ? AND revoked_at IS NULL UNION ALL SELECT 'principal:' || id FROM principal_grants WHERE principal_id = ? UNION ALL SELECT 'share:' || memory_id || ':' || grantee_id FROM memory_shares WHERE grantee_id = ? OR grantor_id = ? UNION ALL SELECT 'member:' || memory_id FROM memory_members WHERE user_id = ? UNION ALL SELECT 'app-member:' || app_id FROM app_members WHERE user_id = ? UNION ALL SELECT 'agent-sub:' || agent_id FROM agent_subscriptions WHERE user_id = ? UNION ALL SELECT 'connection:' || id FROM exchange_connections WHERE user_id = ? UNION ALL SELECT 'connection-grant:' || id FROM connection_grants WHERE granted_by_user_id = ? UNION ALL SELECT 'grant:' || id FROM grants WHERE user_id = ? UNION ALL SELECT 'code:' || id FROM auth_codes WHERE user_id = ? ) AS user_grants ORDER BY grant_key","values":["<ANA>","<ANA>","<ANA>","<ANA>","<ANA>","<ANA>","<ANA>","<ANA>","<ANA>","<ANA>","<ANA>"]}
@@ -37,6 +38,7 @@ $executeRaw {"sql":"UPDATE credit_ledger_entries SET organization_id = NULL WHER
 UserInvitation.updateMany {"data":{"deletedAt":"<date>","deletedBy":"<ADMIN>"},"where":{"deletedAt":null,"organizationId":"<SOLO_ORG>"}}
 OrgMemberInvitation.updateMany {"data":{"deletedAt":"<date>","deletedBy":"<ADMIN>"},"where":{"acceptedAt":null,"deletedAt":null,"sender":{"organizationId":"<SOLO_ORG>"}}}
 Secret.deleteMany {"where":{"ownerId":"<SOLO_ORG>","ownerType":"org"}}
+AgentMemoryItem.deleteMany {"where":{"memory":{"organizationId":"<SOLO_ORG>"}}}
 OwnerLimit.findMany {"orderBy":{"key":"asc"},"where":{"organizationId":"<SOLO_ORG>"}}
 $queryRaw {"sql":"WITH gone AS ( UPDATE telegram_connections SET deleted_at = (clock_timestamp() AT TIME ZONE 'UTC'), deleted_by = ? WHERE organization_id = ? AND deleted_at IS NULL RETURNING id, provider, tool_connection_id) INSERT INTO chat_tool_teardown_intents (id, kind, provider, tool_connection_id, connection_id, state, attempts, created_at) SELECT replace(gen_random_uuid()::text, '-', ''), ?, gone.provider, gone.tool_connection_id, gone.id, 'PENDING', 0, (clock_timestamp() AT TIME ZONE 'UTC') FROM gone ON CONFLICT (kind, tool_connection_id) WHERE state = 'PENDING' DO NOTHING RETURNING id, kind, provider, tool_connection_id","values":["<ADMIN>","<SOLO_ORG>","telegram"]}
 $queryRaw {"sql":"WITH gone AS ( UPDATE slack_connections SET deleted_at = (clock_timestamp() AT TIME ZONE 'UTC'), deleted_by = ? WHERE organization_id = ? AND deleted_at IS NULL RETURNING id, provider, tool_connection_id) INSERT INTO chat_tool_teardown_intents (id, kind, provider, tool_connection_id, connection_id, state, attempts, created_at) SELECT replace(gen_random_uuid()::text, '-', ''), ?, gone.provider, gone.tool_connection_id, gone.id, 'PENDING', 0, (clock_timestamp() AT TIME ZONE 'UTC') FROM gone ON CONFLICT (kind, tool_connection_id) WHERE state = 'PENDING' DO NOTHING RETURNING id, kind, provider, tool_connection_id","values":["<ADMIN>","<SOLO_ORG>","slack"]}
@@ -45,9 +47,11 @@ UserInvitation.updateMany {"data":{"deletedAt":"<date>","deletedBy":"<ADMIN>"},"
 OrgMemberInvitation.updateMany {"data":{"deletedAt":"<date>","deletedBy":"<ADMIN>"},"where":{"acceptedAt":null,"deletedAt":null,"sender":{"organizationId":"<SOLO_ORG>","userId":"<ANA>"}}}
 App.findMany {"select":{"id":true},"where":{"ownerUserId":"<ANA>"}}
 $queryRaw {"sql":"SELECT id FROM apps WHERE id IN (?) ORDER BY id FOR UPDATE","values":["<APP>"]}
-Memory.updateMany {"data":{"appId":null,"appUserMemory":false,"userMemoryOfAgentId":null},"where":{"appId":{"in":["<APP>"]},"class":{"in":["personal","private"]},"userId":{"not":"<ANA>"}}}
+Memory.updateMany {"data":{"appId":null,"appMemberHolding":false,"appUserMemory":false,"userMemoryOfAgentId":null},"where":{"appId":{"in":["<APP>"]},"class":{"in":["personal","private"]},"userId":{"not":"<ANA>"}}}
 Memory.findMany {"select":{"id":true},"where":{"NOT":{"class":{"in":["personal","private"]},"userId":{"not":"<ANA>"}},"OR":[{"app":{"ownerUserId":"<ANA>"}},{"userId":"<ANA>"},{"ownerUserId":"<ANA>"}]}}
 Asset.findMany {"select":{"id":true,"memoryId":true,"storageKey":true},"where":{"memoryId":{"in":["<ANA_SYSTEM>","<APP_MEMORY>","<PERSONAL>","<TENANT>"]}}}
+Memory.findMany {"select":{"id":true},"where":{"NOT":{"class":{"in":["personal","private"]},"userId":{"not":"<ANA>"}},"OR":[{"app":{"ownerUserId":"<ANA>"}},{"userId":"<ANA>"},{"ownerUserId":"<ANA>"}]}}
+ChatbotValue.deleteMany {"where":{"OR":[{"appId":{"in":["<APP>"]}},{"memoryId":{"in":["<ANA_SYSTEM>","<APP_MEMORY>","<PERSONAL>","<TENANT>"]}},{"channel":{"memoryId":{"in":["<ANA_SYSTEM>","<APP_MEMORY>","<PERSONAL>","<TENANT>"]}}}]}}
 AgentImport.deleteMany {"where":{"importedAgent":{"ownerUserId":"<ANA>"}}}
 AppRun.deleteMany {"where":{"ownerUserId":"<ANA>"}}
 App.deleteMany {"where":{"ownerUserId":"<ANA>"}}
@@ -62,24 +66,33 @@ Worker.updateMany {"data":{"heldAt":null,"heldByUserId":null},"where":{"heldByUs
 Session.deleteMany {"where":{"userId":"<ANA>"}}
 AuthCode.deleteMany {"where":{"userId":"<ANA>"}}
 AuthHandoffCode.deleteMany {"where":{"userId":"<ANA>"}}
-ExchangeConnection.findMany {"select":{"provider":true,"toolConnectionId":true},"where":{"toolConnectionId":{"not":null},"userId":"<ANA>"}}
+ExchangeConnection.findMany {"select":{"id":true,"provider":true,"toolConnectionId":true},"where":{"toolConnectionId":{"not":null},"userId":"<ANA>"}}
 ExchangeConnection.deleteMany {"where":{"userId":"<ANA>"}}
+$queryRaw {"sql":"INSERT INTO chat_tool_teardown_intents (id, kind, provider, tool_connection_id, connection_id, state, attempts, created_at) SELECT replace(gen_random_uuid()::text, '-', ''), ?, ?, ?, ?, 'PENDING', 0, (clock_timestamp() AT TIME ZONE 'UTC') WHERE NOT EXISTS ( SELECT 1 FROM exchange_connections WHERE tool_connection_id = ? AND provider = ? AND deleted_at IS NULL) ON CONFLICT (kind, tool_connection_id) WHERE state = 'PENDING' DO NOTHING RETURNING id, kind, provider, tool_connection_id","values":["gmail","gmail","tool-6153","<id>","tool-6153","gmail"]}
 ConnectionGrant.deleteMany {"where":{"grantedByUserId":"<ANA>"}}
 PrincipalGrant.deleteMany {"where":{"principalId":"<ANA>"}}
 MemoryShare.deleteMany {"where":{"OR":[{"granteeId":"<ANA>"},{"grantorId":"<ANA>"}]}}
 MemoryMember.deleteMany {"where":{"userId":"<ANA>"}}
 AppMember.deleteMany {"where":{"userId":"<ANA>"}}
 AgentSubscription.deleteMany {"where":{"userId":"<ANA>"}}
+ChannelMember.deleteMany {"where":{"userId":"<ANA>"}}
+ChannelMember.updateMany {"data":{"addedBy":"erased"},"where":{"addedBy":"<ANA>"}}
+ChannelMember.updateMany {"data":{"removedBy":"erased"},"where":{"removedBy":"<ANA>"}}
+ChannelMember.updateMany {"data":{"pausedBy":"erased"},"where":{"pausedBy":"<ANA>"}}
 DashboardWidget.deleteMany {"where":{"userId":"<ANA>"}}
 DashboardWidgetPreset.deleteMany {"where":{"userId":"<ANA>"}}
 MemoryConfigTemplate.deleteMany {"where":{"ownerUserId":"<ANA>"}}
 PendingSetup.deleteMany {"where":{"userId":"<ANA>"}}
+ChatbotValue.deleteMany {"where":{"userId":"<ANA>"}}
 Secret.deleteMany {"where":{"ownerId":"<ANA>","ownerType":"user"}}
 OwnerLimit.findMany {"orderBy":{"key":"asc"},"where":{"ownerUserId":"<ANA>"}}
 User.findUnique {"select":{"email":true},"where":{"id":"<ANA>"}}
 UserDeletionAudit.create {"data":{"actorUserId":"<ADMIN>","completedAt":"<date>","id":"<id>","reason":"requested by the person","targetUserId":"<ANA>"}}
 UserDeletionNotice.create {"data":{"auditId":"<id>","recipientCiphertext":"<ciphertext>","status":"PENDING"}}
-User.update {"data":{"appleId":null,"avatarUrl":null,"deletedAt":"<date>","deletedBy":"<ADMIN>","email":null,"externalAppId":null,"externalId":null,"githubId":null,"githubUsername":null,"googleId":null,"handle":"deleted-<hex>","identityProvider":null,"linkedAt":null,"name":null,"policy":{},"principalId":null,"updatedBy":"<ADMIN>"},"where":{"id":"<ANA>"}}
+RegistryLinkTarget.findMany {"orderBy":{"serverId":"asc"},"select":{"serverId":true},"where":{"userId":"<ANA>"}}
+RegistryLinkTarget.deleteMany {"where":{"userId":"<ANA>"}}
+RegistryRefusedLink.deleteMany {"where":{"existingUserId":"<ANA>"}}
+User.update {"data":{"appleId":null,"avatarUrl":null,"deletedAt":"<date>","deletedBy":"<ADMIN>","email":null,"emailCodeVerifiedAt":null,"externalAppId":null,"externalId":null,"githubId":null,"githubUsername":null,"googleId":null,"handle":"deleted-<hex>","identityId":null,"identityProvider":null,"linkedAt":null,"localSuspendedAt":null,"name":null,"policy":{},"principalId":null,"registrySuspendedAt":null,"updatedBy":"<ADMIN>"},"where":{"id":"<ANA>"}}
 $executeRaw {"sql":"UPDATE credit_ledger_entries SET owner_user_id = NULL WHERE owner_user_id = ?","values":["<ANA>"]}
 $queryRaw {"sql":"SELECT id FROM grants WHERE grants.\"user_id\" = ? AND holder_departed_at IS NULL AND revoked_at IS NULL AND secret_deleted_at IS NULL AND EXISTS (SELECT 1 FROM apps a WHERE a.id = grants.app_id) ORDER BY id FOR UPDATE","values":["<ANA>"]}
 $executeRaw {"sql":"UPDATE grants SET holder_departed_at = (clock_timestamp() AT TIME ZONE 'UTC'), updated_at = (clock_timestamp() AT TIME ZONE 'UTC'), holder_departure_reason = hadron_fit_departure_cause(?::text, grants.user_id, grants.worker_id, grants.agent_id) WHERE grants.\"user_id\" = ? AND holder_departed_at IS NULL AND revoked_at IS NULL AND secret_deleted_at IS NULL AND EXISTS (SELECT 1 FROM apps a WHERE a.id = grants.app_id) AND NOT (activated_at IS NOT NULL AND ((expires_at IS NOT NULL AND expires_at <= (clock_timestamp() AT TIME ZONE 'UTC')) OR (max_uses IS NOT NULL AND use_count >= max_uses) OR EXISTS (SELECT 1 FROM actions x WHERE x.name = grants.action AND ((x.max_uses IS NOT NULL AND grants.use_count >= x.max_uses) OR (x.lifetime_seconds IS NOT NULL AND grants.activated_at + make_interval(secs => x.lifetime_seconds) <= (clock_timestamp() AT TIME ZONE 'UTC'))))))","values":["USER_ERASED","<ANA>"]}
@@ -87,5 +100,8 @@ $executeRaw {"sql":"UPDATE grants SET issuer_user_id = NULL WHERE issuer_user_id
 $executeRaw {"sql":"UPDATE grants SET requested_by_user_id = NULL WHERE requested_by_user_id = ?","values":["<ANA>"]}
 $executeRaw {"sql":"UPDATE passkey_credentials SET label = 'Erased passkey', cancel_ip = CASE WHEN cancelled_at IS NOT NULL THEN '' END, cancel_user_agent = CASE WHEN cancelled_at IS NOT NULL THEN '' END WHERE owner_id = ?","values":["<ANA>"]}
 FreshSignIn.deleteMany {"where":{"userId":"<ANA>"}}
+ProviderSignInRecord.deleteMany {"where":{"provider":{"in":["apple","github","google"]},"userId":"<ANA>"}}
+ProviderLinkLeg.deleteMany {"where":{"userId":"<ANA>"}}
 PasskeyCeremony.deleteMany {"where":{"userId":"<ANA>"}}
 PasskeyRegistrationNotice.updateMany {"data":{"cancelTokenEnc":null,"claimToken":null,"failedAt":"<date>","leaseUntil":null},"where":{"failedAt":null,"sentAt":null,"userId":"<ANA>"}}
+UserAccessEndNotice.updateMany {"data":{"claimToken":null,"leaseUntil":null,"recipientCiphertext":null,"status":"FAILED"},"where":{"audit":{"targetUserId":"<ANA>"},"status":"PENDING"}}

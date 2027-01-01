@@ -10,7 +10,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import {
   DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World,
-} from './grantFixtures3668.js';
+} from '../../test/grantFixtures3668.js';
 import { readGrantForUpdate } from './live.js';
 
 let w: World;

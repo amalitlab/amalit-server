@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { waitForLockWaiters, waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 // cor:dmo:040:03: only an owner (or a platform admin) gives the owner role, or changes or removes an owner; an
 // admin manages admins and below. One check serves the four doors that write an organization role: addOrgMember,
@@ -103,21 +103,21 @@ describe('the owner role is given, changed and removed by an owner or a platform
 
     it('a caller demoted from OWNER to ADMIN while queued is refused', async () => {
       let release!: () => void;
-      let held!: () => void;
+      let held!: (pid: number) => void;
       const gate = new Promise<void>((resolve) => { release = resolve; });
-      const locked = new Promise<void>((resolve) => { held = resolve; });
+      const locked = new Promise<number>((resolve) => { held = resolve; });
       const demoter = db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${orgId} FOR UPDATE`;
-        held();
+        held(await backendPid(tx));
         await gate;
         await tx.orgMember.updateMany({ where: { organizationId: orgId, userId: owner2Id }, data: { role: 'ADMIN' } });
       }, { timeout: 20_000 });
       // A demoter that fails before it signals must fail the test, not hang it until the timeout.
-      await Promise.race([locked, demoter]);
+      const holderPid = (await Promise.race([locked, demoter])) as number;
       let outcome: Promise<{ code?: string }> | undefined;
       try {
         outcome = refusal(() => M.updateOrgMember(null, { orgRef: orgId, userRef: readerId, role: 'OWNER' }, ctx(owner2Id)));
-        await waitForLockWaiters(db, 1);
+        await waitForLockWaitersBlockedBy(db, holderPid);
         release();
         await demoter;
         expect((await outcome).code).toBe('FORBIDDEN');

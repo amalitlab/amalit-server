@@ -10,7 +10,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../../lib/grants/branchReadFixtures5982.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node } from '../branchReadFixtures5982.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';

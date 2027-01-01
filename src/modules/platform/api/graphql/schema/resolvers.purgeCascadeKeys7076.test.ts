@@ -208,6 +208,17 @@ const KEY_CASES: Record<string, KeyCase[]> = {
     removes: true, ...id('channels'), via: 'a channel the purged memory holds whose chat root is a node of a live memory',
     plant: async (t, live) => [(await chatIn(t.systemMemoryId, live.memoryId)).id],
   }],
+  // #6332 A1: a value about a person kept with the purged memory, narrowed to no channel.
+  'chatbot_values.memory_id': [{
+    removes: true, ...id('chatbot_values'), via: 'a value about a person kept with the purged memory, on no channel',
+    plant: async (t, _live, mark) => {
+      const app = await appInOrg();
+      await mark();
+      return [(await db.chatbotValue.create({ data: {
+        appId: app.id, scope: 'APP', memoryId: t.systemMemoryId, userId: owner.id, shared: false, key: 'kept-with', value: { v: 1 }, writtenByKind: 'AGENT',
+      } })).id];
+    },
+  }],
   'memory_configs.memory_id': [{ removes: true, ...id('memory_configs'), plant: async (t) => [(await configOf(t.systemMemoryId)).id] }],
   'memory_config_default_skips.memory_id': [{
     removes: true, ...id('memory_config_default_skips'),
@@ -348,6 +359,14 @@ const KEY_CASES: Record<string, KeyCase[]> = {
       } })).id];
     },
   }],
+  'private_question_holders.node_id': [{
+    removes: true, table: 'private_question_holders', key: 'node_id', via: 'the holder row of a question in a purged memory',
+    plant: async (t, _live, mark) => {
+      const node = await nodeIn(t.systemMemoryId, 'asked');
+      await mark();
+      return [(await db.privateQuestionHolder.create({ data: { nodeId: node.id, holderUserId: 'u-9739' } })).nodeId];
+    },
+  }],
   'pending_edges.source_id': [{
     removes: true, ...id('pending_edges'), via: 'a pending edge from a purged node aimed at an address elsewhere',
     plant: async (t, _live, mark) => {
@@ -468,7 +487,31 @@ const KEY_CASES: Record<string, KeyCase[]> = {
       return [a.id, b.id];
     },
   }],
+  'chatbot_values.channel_id': [{
+    removes: true, ...id('chatbot_values'), via: 'an App value kept with no memory, narrowed to a channel of the purged memory',
+    plant: async (t, _live, mark) => {
+      const app = await appInOrg();
+      const ch = await chatIn(t.systemMemoryId);
+      await mark();
+      return [(await db.chatbotValue.create({ data: { appId: app.id, scope: 'CHANNEL', channelId: ch.id, key: 'narrowed', value: { v: 2 }, writtenByKind: 'AGENT' } })).id];
+    },
+  }],
+  'channel_members.channel_id': [{
+    removes: true, ...id('channel_members'), via: 'a person\'s and a worker\'s membership of a channel of the purged memory',
+    plant: async (t, live, mark) => {
+      const app = await appInOrg();
+      const ch = await chatIn(t.systemMemoryId);
+      await mark();
+      const person = await db.user.create({ data: { handle: `member-${slug()}` } });
+      const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: live.agentId, name: 'Member', slug: `member-${slug()}` } });
+      const a = await db.channelMember.create({ data: { channelId: ch.id, userId: person.id } });
+      const b = await db.channelMember.create({ data: { channelId: ch.id, workerId: worker.id } });
+      return [a.id, b.id];
+    },
+  }],
   'channel_read_states.channel_id': [{
+    // #8886: a worker's read state also makes its member row (a trigger), in the same transaction: that row goes with the channel too.
+    alsoMoves: { CHANNEL_MEMBER: 1 },
     removes: true, ...id('channel_read_states'), via: 'a live Agent\'s and a worker\'s read state on a channel of the purged memory',
     plant: async (t, live, mark) => {
       const app = await appInOrg();

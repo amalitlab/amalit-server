@@ -33,7 +33,7 @@ import { withCompileWrite } from '../../../lib/bootPrompt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
-import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../../test/grantFixtures3668.js';
 
 const COMPILED = 'prompt.boot.compiled';
 const SOURCE = 'prompt.boot.source';

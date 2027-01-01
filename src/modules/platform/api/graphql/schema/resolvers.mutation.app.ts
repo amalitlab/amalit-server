@@ -6,7 +6,7 @@ import { requireOwnerHeadroom } from '../../../../auth/lib/ownerLimits/gate.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { markNewInstallPayload } from './installationPayload.js';
 import { clearInstallGrantReport, collectInstallGrantReport, writeInstallGrantRequests, type InstallGrantReportContext } from '../../../lib/grants/installRequests.js';
-import { requireInstructedAct, sameActPrincipal, type StaffActAdmission } from '../../../lib/auth/instructedAct.js';
+import { requireInstructedAct, sameActPrincipal, spendAdmittedGrant, type StaffActAdmission } from '../../../lib/auth/instructedAct.js';
 import type { ActInstruction, ActAdmission } from '../../../../core/lib/auth/actInstruction.js';
 import { readActInstruction } from './resolvers.instruction.js';
 import { refArgNotFoundError } from '../../../../../shared/api/graphql/refArg.js';
@@ -54,6 +54,7 @@ import {
 } from '../../../controller/operations/ensureAppMember.js';
 import {
   joinApp,
+  resolveSelfJoinRole,
   SelfJoinNotAllowedError,
   AppUninstalledError,
 } from '../../../controller/operations/joinApp.js';
@@ -70,7 +71,7 @@ import { parsePolicyLink } from '@hadron-memory/access-control';
 import { GraphQLError } from 'graphql';
 import { assertUserRefIsNotEmail } from '../../../../auth/lib/entityRef/userRef.js';
 import { uninstallApp, reinstallApp, locateForDelete } from './appInstallState.js';
-import { requireUpdateAppTarget } from './appUpdateAccess.js';
+import { appOwnerLive, callerReachesApp, requireUpdateAppTarget } from './appUpdateAccess.js';
 import { assertTeamDarkWindow } from '../../../lib/appTeamDarkWindow.js';
 import {
   type AppType,
@@ -81,10 +82,12 @@ import { type Context,
   resolveRequiredUserRef,
   APP_INCLUDE,
   requireReadableAgent,
-  assertNameNotBlank, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+  assertNameNotBlank, canReadApp, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { lockAiConfigAppOwnerInstalled, rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
 import { resolveRequiredAppRef, assertAppNotUninstalled, appAsItsOwnReadAnswers } from './resolvers.helpers.app.js';
-import { installAgentIntoAppCore, uninstallAgentFromAppCore, requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
+import { installAgentIntoAppCore, setAppMainAgentCore, uninstallAgentFromAppCore, requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
+import { reconcileInstallWorkers } from '../../../lib/installWorkers.js';
+import { importedPairsOfParent } from '../../../lib/grants/agentInstallDeparture.js';
 import { findOrCreateAppClassMemory } from './chat-scope.js';
 // Spec 049 Phase 4 — the App's default Channel, created with the App.
 import { ensureDefaultChannelForApp } from '../../../lib/channels.js';
@@ -94,7 +97,9 @@ import { requireEndpointFor, requireKeyFor } from '../../../lib/aiEndpoint.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { managesApp, managesOnlyByPlatformRole } from '../../../lib/auth/appManagement.js';
 import { isRefusedPrincipal } from './resolvers.appViewerManages.js';
-import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import { assertAuthorityAnchorsLive, liveReadSnapshotContext, withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
+import { holdsAppMembership } from '../../../lib/auth/appMembershipBeforeAnchors.js';
 import { createUserApiKeyDoor } from '../../../../auth/api/graphql/schema/createUserApiKey.js';
 import { admitAppManagement, lockInstructedActRows, callerIsWorkerSession, credentialReachesManagedApp } from './resolvers.instruction.js';
 import { appendCredentialInstructionEvent } from '../../../lib/agentTasks/events.js';
@@ -104,6 +109,7 @@ import { requirePersonAsThemselves, requirePersonOnlyAct } from '../../../../aut
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { ensureProjectZero } from '../../../lib/projNeedsCalls.js';
 import { isId as isEntityId } from '../../../../../shared/lib/entityRef/shape.js';
+import { removeValuesOfDeletedApp } from '../../../lib/chatDeletionValues.js';
 
 /**
  * #3474 (cor:acl:040:07 S7): an App's policy link is exactly `{ allow: string[] }`, or null, or left out. `parsePolicyLink`
@@ -164,11 +170,10 @@ async function revokeUserKeySubtree(tx: Prisma.TransactionClient, userId: string
 }
 
 /**
- * #974 / cor:agt:020:02: a soft-deleted App keeps reserving its workers'
- * names FOREVER — history (PR trailers, chat archives) references them, and
- * `Worker.appId` is onDelete: Cascade, so hard-deleting the tombstone would
- * silently take the castings with it and recycle their names. Every
- * tombstone-reclaim path must refuse instead when castings exist.
+ * #974: `Worker.appId` is onDelete: Cascade, so hard-deleting a soft-deleted App's tombstone would silently take its
+ * castings, and every record that names them by id, with it. Every tombstone-reclaim path refuses instead when
+ * castings exist. #8884 (#6382 W10; QAHL, Proposed): the NAMES of a soft-deleted App's workers are free, as a retired
+ * worker's are (names are per App, and the reclaimed App is a new row); what this guards is the castings' history.
  */
 async function assertNoWorkers(
   db: Context['db'],
@@ -176,10 +181,13 @@ async function assertNoWorkers(
   appUrn: string,
   action: 'reclaim',
 ): Promise<void> {
-  const workers = await db.worker.count({ where: { appId } });
+  // #8876 (#6382 W3): an install's nameless Worker that was never used (no name, and no working memory, which its first bind
+  // makes) reserves no name and has no history, so it does not hold the URN; the hard delete takes it with the tombstone.
+  // Without this every App created since W3 would hold its URN forever.
+  const workers = await db.worker.count({ where: { appId, NOT: { name: null, memoryId: null } } });
   if (workers > 0) {
     throw new GraphQLError(
-      `Cannot ${action} the URN "${appUrn}": the deleted App holding it still has ${workers} worker casting(s), whose names are permanently reserved (cor:agt:020:02).`,
+      `Cannot ${action} the URN "${appUrn}": the deleted App holding it still has ${workers} worker casting(s), whose history a reclaim would delete.`,
       { extensions: { code: 'WORKER_NAMES_RESERVED', appId, workers } },
     );
   }
@@ -237,6 +245,7 @@ async function admitMemberAct(
   refuse: () => Error,
   expected?: StaffActAdmission,
   lock = false,
+  spend = true,
 ): Promise<StaffActAdmission> {
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: scope.id } });
   if (app.organizationId !== scope.organizationId || app.ownerUserId !== scope.ownerUserId) {
@@ -245,7 +254,7 @@ async function admitMemberAct(
   // #7970: another owner's App answers a credential as an unknown App does (`resolveRequiredAppRef`), before any refusal.
   if (!(await credentialReachesManagedApp(ctx, app))) throw refArgNotFoundError('app', app.id);
   const admission = await requireInstructedAct(ctx, app.id, instruction, async () => true, readActInstruction, refuse,
-    { name: 'app.members', lock });
+    { name: 'app.members', lock, spend });
   if (expected && !sameActPrincipal(expected, admission)) throw refuse();
   return admission;
 }
@@ -319,6 +328,15 @@ async function removeAppMemberWithAdmission(
   assertUserRefIsNotEmail(userRef);
   const resolvedAppId = await resolveRequiredAppRef(ctx.db, appRef);
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId } });
+  // cor:api:140:02 r10 (QAAQ A): removing oneself is judged on the App first, before any anchor: a caller who cannot reach it
+  // gets the answer a ref that names no App gets. Removing someone else keeps its answers below (not covered by that ruling).
+  if (ctx.userId && !(await callerReachesApp(ctx, app))) {
+    const target = await resolveRequiredUserRef(ctx.db, userRef).catch((e: unknown) => {
+      if (e instanceof GraphQLError && e.extensions?.code === 'NOT_FOUND') return null;
+      throw e;
+    });
+    if (target === ctx.userId) throw refArgNotFoundError('app', appRef);
+  }
   // #6602: `leaveApp` passes its own fixed refusal, so the locked re-check answers a grant lost after the first check
   // with the same sentence as the first check; every other door keeps the member-removal text.
   const forbidRemove = refusal ?? (() =>
@@ -343,20 +361,32 @@ async function removeAppMemberWithAdmission(
     if (resolvedUserId !== ctx.userId) throw forbidRemove();
   }
 
+  const anchors = [
+    { kind: 'app' as const, id: resolvedAppId }, { kind: 'user' as const, id: resolvedUserId },
+    ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
+    ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
+  ];
+
+  // hadron-internal#299: a person removing themselves directly, with no instruction, from an App they do not manage and
+  // hold no membership in is answered `true` from a read-only snapshot: there is nothing to remove (#2766) and nothing to
+  // record. The snapshot judges what the transaction below judges (anchor liveness, the live credential, the gate), so
+  // the answers are the same. A member, a manager, a worker session and an instruction take the transaction below.
+  if (initial.kind === 'person' && !instruction && resolvedUserId === ctx.userId
+    && await selfLeaveRemovesNothing(ctx, app, resolvedAppId, anchors, instruction, forbidRemove, initial)) {
+    return true;
+  }
+
   await withAuthorizedTx(
     ctx,
-    [
-      { kind: 'app', id: resolvedAppId }, { kind: 'user', id: resolvedUserId },
-      ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
-      ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
-    ],
+    anchors,
     async (txCtx) => {
       const current = await txCtx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId } });
       if (current.organizationId !== app.organizationId || current.ownerUserId !== app.ownerUserId) {
         throw new Error('App ownership changed; retry member management');
       }
       if (isRefusedPrincipal(txCtx)) throw forbidRemove();
-      admission = await admitMemberAct(txCtx, app, instruction, forbidRemove, initial, true);
+      // #6549 / QKD A: admitted, not yet spent: a use is spent only when this call deletes a member row (below).
+      admission = await admitMemberAct(txCtx, app, instruction, forbidRemove, initial, true, false);
       if (!(await callerManagesAppMembers(txCtx, current, resolvedAppId)) && resolvedUserId !== txCtx.userId) {
         throw forbidRemove();
       }
@@ -369,6 +399,7 @@ async function removeAppMemberWithAdmission(
       });
       const { count } = await tx.appMember.deleteMany({ where: { appId: resolvedAppId, userId: resolvedUserId } });
       // #2766: an idempotent no-op (no row) records nothing.
+      if (count > 0) await spendAdmittedGrant(tx, admission, resolvedAppId, ctx.sessionId, forbidRemove);
       if (count > 0 && existing) {
         await appendMemberRemovedEvent(tx, { appId: resolvedAppId, actor: staffingActActor(admission), userId: resolvedUserId, role: existing.role, instruction: staffingInstruction(admission) });
       } else {
@@ -389,12 +420,66 @@ async function removeAppMemberWithAdmission(
   return true;
 }
 
+/**
+ * hadron-internal#299: whether a person's direct self-leave would remove nothing, judged in one READ ONLY / REPEATABLE
+ * READ snapshot as the member-removal transaction judges it (`previewAppDeleteAuthority`'s protocol). It throws what that
+ * transaction throws for such a caller (a retired anchor, an ended credential, a refused principal, a lost admission, a
+ * changed owner), answers false for a manager or a member (they take the transaction), and true for neither.
+ */
+async function selfLeaveRemovesNothing(
+  ctx: Context,
+  app: { id: string; organizationId: string | null; ownerUserId: string | null },
+  appId: string,
+  anchors: readonly AuthorityAnchor[],
+  instruction: ActInstruction | null | undefined,
+  forbidRemove: () => Error,
+  initial: StaffActAdmission,
+): Promise<boolean> {
+  return ctx.db.$transaction(async (tx) => {
+    await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+    await assertAuthorityAnchorsLive(tx, anchors); // `anchors` names the caller: they are the target on this path
+    const snapCtx = await liveReadSnapshotContext(ctx, tx);
+    const current = await tx.app.findUniqueOrThrow({ where: { id: appId } });
+    if (current.organizationId !== app.organizationId || current.ownerUserId !== app.ownerUserId) {
+      throw new Error('App ownership changed; retry member management');
+    }
+    if (isRefusedPrincipal(snapCtx)) throw forbidRemove();
+    await admitMemberAct(snapCtx, app, instruction, forbidRemove, initial, false, false);
+    if (await callerManagesAppMembers(snapCtx, current, appId)) return false;
+    return !(await holdsAppMembership(tx, appId, ctx.userId!));
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+}
+
 /** The App a cascade reuses for a dependency Agent in an organization (one per pair). The headroom pre-count (#5016) and the install loop read it through here, so the two cannot drift. */
 async function findExistingDependencyApp(db: Context['db'], organizationId: string, agentId: string) {
   return db.app.findFirst({
     where: { organizationId, appAgents: { some: { agentId } }, deletedAt: null },
     select: { id: true },
   });
+}
+
+/**
+ * cor:api:140:02 r10 (QAAR A; "reaches" for the joiner, Proposed, cor:api:140:02): whether `joinApp` may answer this caller about
+ * the App at all. They reach it as `updateApp` reads reach, they may read it, or the App admits their self-join today: live, not uninstalled, its
+ * owner (organization or person) live, and the self-join decision `joinApp` makes (`resolveSelfJoinRole`). Nothing here admits a
+ * join: `joinApp` still decides it under the anchors. Reads only.
+ */
+async function joinerReachesApp(ctx: Context, appId: string): Promise<boolean> {
+  const app = await ctx.db.app.findUnique({
+    where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true, uninstalledAt: true },
+  });
+  if (!app || app.deletedAt) return false;
+  // A caller who may read the App already knows it exists (the `App.selfJoin` read answers them, #4490).
+  if ((await callerReachesApp(ctx, app)) || (await canReadApp(ctx, app))) return true;
+  if (app.uninstalledAt) return false;
+  if (!(await appOwnerLive(ctx.db, app))) return false;
+  try {
+    await resolveSelfJoinRole(ctx.db, app.id);
+    return true;
+  } catch (e) {
+    if (e instanceof SelfJoinNotAllowedError) return false;
+    throw e;
+  }
 }
 
 /**
@@ -507,7 +592,7 @@ export const appMutations = {
       // malformed request, not a personal-create signal — reject it so a client
       // bug can't silently bypass org resolution + the ADMIN gate.
       if (orgRef !== undefined && orgRef !== null && orgRef.trim() === '') {
-        throw new GraphQLError('orgRef must be a non-empty organization ID or URN — omit it entirely to create a personal App.', { extensions: { code: 'BAD_USER_INPUT' } });
+        throw new GraphQLError('orgRef must be a non-empty organization ID, slug or URN — omit it entirely to create a personal App.', { extensions: { code: 'BAD_USER_INPUT' } });
       }
       // The legacy AI arguments are validated BEFORE any write (#1389 review):
       // refusing them after the App, its memory and its Channel exist would
@@ -679,12 +764,10 @@ export const appMutations = {
       }) : null;
       if (existing) {
         if (existing.deletedAt) {
-          // #974 / cor:agt:020:02: a soft-deleted App keeps reserving all of
-          // its workers' names — history (PR trailers, chat archives)
-          // references them, and `Worker.appId` is onDelete: Cascade, so
-          // hard-deleting the tombstone here would silently take the castings
-          // with it and recycle their permanently-reserved names. Refuse
-          // instead.
+          // #974: `Worker.appId` is onDelete: Cascade, so hard-deleting the
+          // tombstone here would silently take the castings and their history
+          // with it. Refuse instead (assertNoWorkers; #8884: not a name
+          // reservation any more).
           await assertNoWorkers(ctx.db, existing.id, appUrn, 'reclaim');
           // #1468 — the delete cascades the App's memories: refused while one
           // is a stamped corpus still holding a spec.
@@ -782,9 +865,17 @@ export const appMutations = {
             anonymousTtlDays: anonymousTtlDays ?? 7,
             createdBy: ctx.userId ?? null,
             appAgents: { create: { agentId: resolvedAgentId, createdBy: ctx.userId ?? null } },
+            // #8875 (#6382 W2): the Agent createApp installs is the App's main Agent (the install trigger agrees).
+            mainAgentId: resolvedAgentId,
           },
           include: APP_INCLUDE,
         });
+          // #8876 (#6382 W3): the App's row install makes its default Worker, in this transaction.
+          await reconcileInstallWorkers(tx, { appId: app.id, agentId: resolvedAgentId, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+          // #8878 (W5): and each Agent it imports is installed here by derivation, so it has its Worker too.
+          for (const pair of [...(await importedPairsOfParent(tx, resolvedAgentId, [app.id]))].sort((x, y) => x.agentId.localeCompare(y.agentId))) {
+            await reconcileInstallWorkers(tx, { ...pair, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+          }
           // #2553: the App's reserved project AT0, in the transaction that creates the App.
           await ensureProjectZero(tx, app.id, { userId: app.ownerUserId ?? ctx.userId ?? null });
           // #4175 (cor:acl:140:01): the new App's install turns the Agent's grant requests, and those of every import it derives
@@ -957,6 +1048,11 @@ export const appMutations = {
                   },
                 },
               });
+              // #8876 (#6382 W3): the dependency App's row install makes its default Worker too, and (#8878) one for each Agent it imports.
+              await reconcileInstallWorkers(tx, { appId: cascaded.id, agentId: imp.importedAgentId, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+              for (const pair of [...(await importedPairsOfParent(tx, imp.importedAgentId, [cascaded.id]))].sort((x, y) => x.agentId.localeCompare(y.agentId))) {
+                await reconcileInstallWorkers(tx, { ...pair, byUserId: ctx.userId ?? null, make: true, onNoWitness: 'strand' });
+              }
               // #2553: the cascaded App's reserved project AT0, in the same transaction.
               await ensureProjectZero(tx, cascaded.id, { userId: ctx.userId ?? null });
               // #4175: the cascaded dependency App is an install like any other (no report on App!: #5525).
@@ -1333,6 +1429,9 @@ export const appMutations = {
           // #3690: an App that HOLDS a grant (another App's grantee) is a holder that went: those grants end here, after the apps FOR
           // UPDATE lock. Its OWN grants allow nothing already (the live check reads `apps.deleted_at`) and cascade at the reclaim.
           if (deleted.count > 0) await endHeldGrants(tx, 'app', resolvedId, 'APP_DELETED');
+          // #6332 A4 (acceptance 14): every value the App's chatbots saved goes for good, in this transaction (a soft delete fires no
+          // foreign key). Unconditional, so a repeated delete leaves none either.
+          await removeValuesOfDeletedApp(tx, resolvedId);
           if (deleted.count > 0) {
             const actor = secretActorOf(ctx);
             const secrets = await tx.secret.findMany({ where: { ownerType: 'app', ownerId: resolvedId }, select: { id: true, name: true } });
@@ -1386,6 +1485,16 @@ export const appMutations = {
     ) => {
       const result = await uninstallAgentFromAppCore(ctx, { appRef, agentRef });
       return { appId: result.appId, agentId: result.agentId };
+    },
+
+    // #8875 (#6382 W2; plan 4.3): name the App's main Agent. Gated like install; see setAppMainAgentCore.
+    setAppMainAgent: async (
+      _: unknown,
+      { appRef, agentRef }: { appRef: string; agentRef: string },
+      ctx: Context,
+    ) => {
+      const { appId } = await setAppMainAgentCore(ctx, { appRef, agentRef });
+      return ctx.db.app.findUniqueOrThrow({ where: { id: appId }, include: APP_INCLUDE });
     },
 
     // DEPRECATED — pre-023 callers. Delegates to installAgentIntoAppCore
@@ -1555,6 +1664,10 @@ export const appMutations = {
       let resolvedAppId: string;
       try {
         ({ id: resolvedAppId } = await resolveAppRef(ctx.db, appRef));
+        // cor:api:140:02 r10 (QAAR A): judged on the App first, before any anchor or lifecycle answer. The joiner reaches it
+        // when they reach it as `updateApp` reads reach, or when the App admits their self-join today (no wider: the same
+        // decision `joinApp` makes below); anyone else gets the answer a ref that names no App gets.
+        if (!(await joinerReachesApp(ctx, resolvedAppId))) throw new AppNotFoundError(appRef);
         // #1573: self-service membership is an authority write. Hold the App
         // and its owner (org or user) shared, alongside the joining user the
         // helper adds, so removeAppMember / deleteApp / uninstall (exclusive on
@@ -1641,7 +1754,7 @@ export const appMutations = {
         { name: 'app.members' });
       if (admission.kind === 'person') {
         // Keep legacy person cleanup, including idempotency and the existing App reference resolution.
-        await leaveApp(ctx.db, { appId: resolvedAppId, userId: ctx.userId });
+        await leaveApp(ctx.db, { appId: resolvedAppId, userId: ctx.userId }, { instructed: instruction != null });
       } else {
         // Reuse the locked member gate and canonical removal/no-op records for a worker's self-leave.
         await removeAppMemberWithAdmission(_, { appRef: resolvedAppId, userRef: ctx.userId, instruction }, ctx, admission, () => forbiddenError(LEAVE_APP_REFUSAL));

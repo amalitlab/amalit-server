@@ -286,7 +286,7 @@ describe('#1332 refusal order and the report\'s own checks', () => {
   it('6d. a task revision older than current and an older node revision are accepted (late)', async () => {
     await db.node.update({ where: { id: validationTask }, data: { revSeq: 3 } });
     await M.updateNode({}, { input: { memoryRef: memoryId, loc: 'doc', content: 'two' } }, person(leo));
-    const ok = await report(person(leo), { validationTaskRef: 'hrn:node:cv-org:mem:validate-task', validationTaskRevision: 2, nodeRevision: 1 });
+    const ok = await report(person(leo), { validationTaskRef: 'ama:node:cv-org:mem:validate-task', validationTaskRevision: 2, nodeRevision: 1 });
     expect(ok.report).toMatchObject({ nodeRevision: 1, validationTaskRevision: 2 });
   });
 
@@ -575,7 +575,7 @@ describe('#1332 fix head (LOCAL Bruno P2 on 21c79c2c; QA Charles observation)', 
     // one answer, so a refusal confirms neither which task the rule names nor its revSeq.
     for (const extra of [
       { validationTaskRef: hiddenTask, validationTaskRevision: 99 },
-      { validationTaskRef: 'hrn:node:cv-hidden-t:tasks:validate', validationTaskRevision: 99 },
+      { validationTaskRef: 'ama:node:cv-hidden-t:tasks:validate', validationTaskRevision: 99 },
       { validationTaskRef: generateId(), validationTaskRevision: 99 },
       { validationTaskRef: generateId(), validationTaskRevision: 1 },
     ]) {
@@ -604,7 +604,7 @@ describe('#1332 fix head (LOCAL Bruno P2 on 21c79c2c; QA Charles observation)', 
     const cases: Array<[string, Record<string, unknown>]> = [
       ['(a) current task revision', { validationTaskRef: hiddenTask, validationTaskRevision: 3, runId: 'a' }],
       ['(b) old valid task revision', { validationTaskRef: hiddenTask, validationTaskRevision: 1, runId: 'b' }],
-      ['(b) by URN', { validationTaskRef: 'hrn:node:cv-hidden-0199:tasks:validate', validationTaskRevision: 2, runId: 'b2' }],
+      ['(b) by URN', { validationTaskRef: 'ama:node:cv-hidden-0199:tasks:validate', validationTaskRevision: 2, runId: 'b2' }],
       ['(c) run id on record', { validationTaskRef: hiddenTask, validationTaskRevision: 3, runId: 'on-record' }],
       ['(d) own-authored revision, no run id', { validationTaskRef: hiddenTask, validationTaskRevision: 3 }],
       ['wrong ref', { validationTaskRef: generateId(), validationTaskRevision: 1 }],
@@ -797,7 +797,7 @@ describe('#3567 pins for the surviving #3534 mutants', () => {
     const org = (await db.organization.create({ data: { id: generateId(), name: urn, urn } })).id;
     const mem = (await db.memory.create({ data: { id: generateId(), organizationId: org, urn: `${urn}:tasks`, name: 'Tasks', class: 'knowledge', visibility: 'ORGANIZATION' } })).id;
     const task = (await db.node.create({ data: { id: generateId(), memoryId: mem, loc: 'validate', name: 'V', isRunnable: opts.runnable ?? true, content: 'check' } })).id;
-    return { org, mem, task, urn: `hrn:node:${urn}:tasks:validate` };
+    return { org, mem, task, urn: `ama:node:${urn}:tasks:validate` };
   }
   /** The direct in-transaction write, as the authorized transaction calls it. */
   const inTx = (extra: Partial<ContentValidationReportInput> = {}) => db.$transaction((tx) => recordContentValidationReportInTx(tx, {

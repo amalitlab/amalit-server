@@ -16,7 +16,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../../auth/test/softPasskey.js';
-import { DB_NOW, dropTestActions, insertGrant, seedWorld, type World } from '../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrant, seedWorld, type World } from '../grantFixtures3668.js';
 import { grantTermsFromRow, grantTermsHash } from '../../lib/grants/terms.js';
 import { deleteUserAccount } from '../../../auth/controller/operations/deleteUser.js';
 import { mergeUsers } from '../../../auth/test/mergeConsent.js';
@@ -190,7 +190,7 @@ describe('node read path (Node.signatureStatus, status.ts)', () => {
       memoryId, requester: { userId: otherId, appId: null, workerId: null, sessionId: null }, mayWrite: async () => true,
     }));
     const assertion = key.assert({
-      payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId: req.nodeId, approvalHash: req.approvalHash, requestId: req.id }),
+      payload: signaturePayloadBytes(req.payloadVersion, { nodeId: req.nodeId, approvalHash: req.approvalHash, requestId: req.id }),
       origin: ORIGIN, rpId: RP,
     });
     await db.$transaction((tx) => completeSigningRequestInTransaction(tx, req.id, {

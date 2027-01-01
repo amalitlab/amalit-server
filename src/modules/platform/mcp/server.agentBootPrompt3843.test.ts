@@ -30,6 +30,8 @@ import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 import { withCompileWrite } from '../lib/bootPrompt.js';
 import { sha256Hex } from '../lib/bootCompile/provenance.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
+import { setAppBootPromptPointer } from '../test/appBootPrompt.js';
+import { addInstallWorker } from '../test/installWorker.js';
 import { ensureChannelWithRoot } from '../lib/channels.js';
 import { readAgentServedBootPrompt } from '../api/graphql/schema/resolvers.bootPromptPointer.js';
 import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
@@ -205,7 +207,7 @@ describe('1, 8, 11: served text, parity, no derived blocks, the model', () => {
     expect(bodyOf(t)).toBe(g.data!.agentServedBootPrompt!.text);
     const [l1, l2, l3, blank] = textOf(t).split('\n');
     expect(l1).toBe(`Served boot prompt for Agent ${agentId}: AGENT pointer, revision 1.`);
-    expect(l2).toBe(`Compiled node: hrn:node:bp3843.test:system:${(await db.node.findUniqueOrThrow({ where: { id: agentCompiledId } })).loc}`);
+    expect(l2).toBe(`Compiled node: ama:node:bp3843.test:system:${(await db.node.findUniqueOrThrow({ where: { id: agentCompiledId } })).loc}`);
     expect(l3).toBe('Rendered as a chat or run would be given it: no worker, no derived blocks; session.llmModel = .');
     expect(blank).toBe('');
     // Gabriel BLIND F6: the two decision fields the main selection leaves out.
@@ -374,16 +376,16 @@ describe('4, 5: masking, judged before anything is resolved', () => {
 
   it('5 (Anne LOCAL P2-F2): an uninstalled App is masked by id and by URN (control: served while installed)', async () => {
     expect((await gql(tokens.admin, { a: agentId, p: appId })).data!.agentServedBootPrompt!.text).toBe(rendered());
-    expect((await gql(tokens.admin, { a: agentId, p: 'hrn:app:bp3843.test:team' })).data!.agentServedBootPrompt!.text).toBe(rendered());
+    expect((await gql(tokens.admin, { a: agentId, p: 'ama:app:bp3843.test:team' })).data!.agentServedBootPrompt!.text).toBe(rendered());
     await db.app.update({ where: { id: appId }, data: { uninstalledAt: new Date() } });
     await expectMasked(tokens.admin, { a: agentId, p: appId });
-    await expectMasked(tokens.admin, { a: agentId, p: 'hrn:app:bp3843.test:team' });
+    await expectMasked(tokens.admin, { a: agentId, p: 'ama:app:bp3843.test:team' });
     // Rico §10 revision: the App's own key too, by id and URN.
     await expectMasked(tokens.appKey, { a: agentId, p: appId });
-    await expectMasked(tokens.appKey, { a: agentId, p: 'hrn:app:bp3843.test:team' });
+    await expectMasked(tokens.appKey, { a: agentId, p: 'ama:app:bp3843.test:team' });
     // Xavier 94762: restored live, it is served again (user and key, both ref forms).
     await db.app.update({ where: { id: appId }, data: { uninstalledAt: null } });
-    for (const tok of [tokens.admin, tokens.appKey]) for (const p of [appId, 'hrn:app:bp3843.test:team']) {
+    for (const tok of [tokens.admin, tokens.appKey]) for (const p of [appId, 'ama:app:bp3843.test:team']) {
       expect((await gql(tok, { a: agentId, p })).data!.agentServedBootPrompt!.text).toBe(rendered());
     }
   });
@@ -415,7 +417,9 @@ describe('6: precedence', () => {
     await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId, name: 'Iris', slug: 'iris', ...pointer(workerNode) } });
     const before = await both(tokens.admin, { a: agentId, p: appId });
     expect(before.g.data!.agentServedBootPrompt).toMatchObject({ text: rendered(), decision: { pointerLevel: 'AGENT', compiledNodeId: agentCompiledId } });
-    await db.appAgent.update({ where: { appId_agentId: { appId, agentId } }, data: pointer(installNode) });
+    // #8881: the App's pointer lives on the pair's uncustomised Workers (the install's own Worker, W4); the customised Iris keeps hers.
+    await addInstallWorker(db, appId, agentId);
+    await setAppBootPromptPointer(db, appId, agentId, installNode, pointer(installNode).bootPromptUrn);
     const install = await both(tokens.admin, { a: agentId, p: appId });
     expect(install.g.data!.agentServedBootPrompt).toMatchObject({ text: 'Install text for Role.', decision: { pointerLevel: 'APP_AGENT', compiledNodeId: installNode } });
     expect(bodyOf(install.t)).toBe('Install text for Role.');

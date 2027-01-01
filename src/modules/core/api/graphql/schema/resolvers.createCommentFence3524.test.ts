@@ -10,7 +10,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 import { parseDataKey, isCiphertext } from '../../../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import { encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
@@ -54,7 +54,7 @@ async function memoryWithTarget(opts: { encrypted: boolean; name: string }) {
       ...(opts.encrypted ? encryptNodeFieldsWithKey({ content: 'Body' }, dataKey) : { content: 'Body' }),
     },
   });
-  if (opts.encrypted) sessionKeyCache.set('fence-3524', memory.id, dataKey);
+  if (opts.encrypted) sessionKeyCache.set('fence-3524', memory.id, dataKey, { memoryClass: 'private' });
   return { memory, target };
 }
 
@@ -115,7 +115,7 @@ describe('#3524 A2: the view is the committed comment, whatever happens after th
     const enq = vi.spyOn(enqueue, 'enqueueNodeEmbedding').mockResolvedValue(undefined as never);
     const seam = seamDb({ after: async () => {
       await db.memory.update({ where: { id: memory.id }, data: { isEncrypted: true, vectorIndexEnabled: false } });
-      sessionKeyCache.set('fence-3524', memory.id, dataKey);
+      sessionKeyCache.set('fence-3524', memory.id, dataKey, { memoryClass: 'private' });
     } });
     const view = await M.createComment(null, { targetRef: target.id, body: 'plain at commit' }, ctxOf(admin.id, seam));
     expect(view.body).toBe('plain at commit');
@@ -129,7 +129,7 @@ describe('#3524 A2: the in-fence key is the writer\'s key (G2) and the view read
     const { memory, target } = await memoryWithTarget({ encrypted: false, name: 'flip-before' });
     const seam = seamDb({ before: async () => {
       await db.memory.update({ where: { id: memory.id }, data: { isEncrypted: true, vectorIndexEnabled: false } });
-      sessionKeyCache.set('fence-3524', memory.id, dataKey);
+      sessionKeyCache.set('fence-3524', memory.id, dataKey, { memoryClass: 'private' });
     } });
     const view = await M.createComment(null, { targetRef: target.id, body: 'secret at fence' }, ctxOf(admin.id, seam));
     expect(view.body).toBe('secret at fence');

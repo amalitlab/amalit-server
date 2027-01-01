@@ -117,12 +117,15 @@ case "$action" in
       archive=$(mktemp)
       trap 'rm -- "$archive"' EXIT
       # Staged/tracked files only; never ship untracked notes or secrets.
+      # #9261: the archive keeps each file's mode, so a checkout made under umask 077 unpacks as root with mode-600 files that the
+      # non-root SeaweedFS cannot read (s3 exits 255). The chmod after the unpack (inside the Linux instance) makes the tree
+      # world-readable, so the host's tar needs no mode option (GNU `--mode` is not in bsdtar). The files are dev-only and tracked, so nothing secret becomes readable.
       git -C "$ROOT" ls-files -z package.json pnpm-lock.yaml pnpm-workspace.yaml prisma.config.ts tsconfig.json prisma src .dockerignore scripts/e2e scripts/objectstore scripts/db/upsert-actions.ts |
         tar -C "$ROOT" --null -T - -cf "$archive"
       # Not /tmp (#2858): the instance mounts a tmpfs there shortly after
       # launch, which would hide an archive pushed before it.
       incus file push "$archive" "$project/opt/hadron-source.tar" </dev/null
-      incus exec "$project" -- sh -c 'mkdir -p /opt/hadron && tar -xf /opt/hadron-source.tar -C /opt/hadron && rm -f /opt/hadron-source.tar' </dev/null
+      incus exec "$project" -- sh -c 'mkdir -p /opt/hadron && tar -xf /opt/hadron-source.tar -C /opt/hadron && chmod -R a+rX /opt/hadron && rm -f /opt/hadron-source.tar' </dev/null
       for i in {1..30}; do incus exec "$project" -- docker info </dev/null >/dev/null 2>&1 && break; sleep 1; done
       if (( private_env_active )); then
         # Recorded before the push, so a failed push still cleans up on down. Placed

@@ -20,6 +20,9 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { encryptWithSecret } from '../../platform/test/encryptMemoryWithSecret.js';
+import { countRateInMemory } from '../../auth/test/rateMemoryCounting.js';
+
+countRateInMemory(); // #9614: the write's rate charge takes no transaction, as on a running server
 
 const projectionBaseline: { scopes: Record<'abstract' | 'all', { fields: ProjectionFieldHashes }> } = JSON.parse(readFileSync(new URL('../test/fixtures/mcpProjection2801.json', import.meta.url), 'utf8'));
 
@@ -133,7 +136,7 @@ async function measuredRead(scope: 'abstract' | 'all', refs: string[], form: 'pk
     }, options);
   }) as typeof db.$transaction);
   try {
-    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_get_nodes', { ...(form === 'prefix' ? { memoryUrn: 'hrn:mem:batch-org:batchmem', locPrefix: 'dense:' } : { refs: form === 'urn' ? refs.map((_, i) => `hrn:node:batch-org:batchmem:dense:${i.toString().padStart(2, '0')}`) : refs }), contentScope: scope, raw });
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_get_nodes', { ...(form === 'prefix' ? { memoryUrn: 'ama:mem:batch-org:batchmem', locPrefix: 'dense:' } : { refs: form === 'urn' ? refs.map((_, i) => `ama:node:batch-org:batchmem:dense:${i.toString().padStart(2, '0')}`) : refs }), contentScope: scope, raw });
     return { text, hash: createHash('sha256').update(text).digest('hex'), loads, maxPendingBodies };
   } finally { many.mockRestore(); txSpy.mockRestore(); renderSpy.mockRestore(); }
 }
@@ -174,7 +177,11 @@ describe('#2774 golden projection (requires the en_US.UTF-8 database collation, 
     // hadron-server#6049: the read now carries its `Edge set: N` marker line (an intentional contract change); with that
     // line removed the output hashes to the previous baselines (cc1f4791…, 7099c697…).
     const baseline = { abstract: '2c4f6c196f756cc4649b791b03d589f9f028147d2fbbfca17c1561df5b13ce50', all: 'edbcd43e9367301814f047f9aa7006023d7e0cd433e4f5cd2fad73a466279582' };
-    expect(result.hash, projectionHashDiagnostic(result.text, projectionBaseline.scopes[scope].fields)).toBe(baseline[scope]);
+    // #7852: the server writes `ama:` now, where these baselines hashed `hrn:`. With each `ama:` URN spelled `hrn:` again the
+    // output hashes to the same baselines, so only the scheme moved. This hash cannot see the scheme itself (and the rewrite would
+    // also touch an `ama:` typed into node content): that the output is `ama:` is held by `src/shared/test/urnEmitsAma7852.test.ts`.
+    const inPreRenameScheme = result.text.replace(/(?<![A-Za-z0-9_])ama:/g, 'hrn:');
+    expect(createHash('sha256').update(inPreRenameScheme).digest('hex'), projectionHashDiagnostic(inPreRenameScheme, projectionBaseline.scopes[scope].fields)).toBe(baseline[scope]);
     expect.soft(result.loads.reduce((n, l) => n + l.endpointBodyBytes, 0)).toBe(0);
     if (scope === 'abstract') {
       expect.soft(result.loads.filter(l => l.phase === 'current').reduce((n, l) => n + l.rootBodyBytes, 0)).toBe(0);
@@ -190,11 +197,11 @@ it.each(['abstract', 'all'] as const)('#2774 preserves PK/URN/prefix and single/
   const server = createTestableMcpServer(adminAuth());
   const options = { contentScope, raw: true };
   const byPk = await server.callToolText('amalit_get_nodes', { refs: nodes.map(n => n.id), ...options });
-  const byUrn = await server.callToolText('amalit_get_nodes', { refs: nodes.map(n => `hrn:node:batch-org:batchmem:${n.loc}`), ...options });
-  const byPrefix = await server.callToolText('amalit_get_nodes', { memoryUrn: 'hrn:mem:batch-org:batchmem', locPrefix: 'dense:', ...options });
+  const byUrn = await server.callToolText('amalit_get_nodes', { refs: nodes.map(n => `ama:node:batch-org:batchmem:${n.loc}`), ...options });
+  const byPrefix = await server.callToolText('amalit_get_nodes', { memoryUrn: 'ama:mem:batch-org:batchmem', locPrefix: 'dense:', ...options });
   expect(byUrn).toBe(byPk);
   expect(byPrefix).toBe(byPk);
-  const single = await server.callToolText('amalit_get_node', { urn: `hrn:node:batch-org:batchmem:${nodes[0].loc}`, ...options });
+  const single = await server.callToolText('amalit_get_node', { urn: `ama:node:batch-org:batchmem:${nodes[0].loc}`, ...options });
   expect(byPk).toContain(single);
 });
 
@@ -212,7 +219,7 @@ it.each([
   const root = await db.node.create({ data: { memoryId: memory.id, loc: 'root', name: 'Root', content, abstract: 'A short summary', abstractOriginHash: contentHash.computeContentHash('old content'), data: { word: 'world' } } });
   const server = createTestableMcpServer(user2Auth(), { sessionId: 'batch2774-parity' });
   const options = { contentScope: scope, raw };
-  const single = () => server.callToolText('amalit_get_node', { urn: 'hrn:node:batch-org:parity:root', ...options });
+  const single = () => server.callToolText('amalit_get_node', { urn: 'ama:node:batch-org:parity:root', ...options });
   const batch = () => server.callToolText('amalit_get_nodes', { refs: [root.id], ...options });
   if (encrypted) {
     await encryptWithSecret({}, { memoryRef: memory.id, passphrase: 'synthetic2774' }, { db, roles: ['ADMIN'], userId: fx.user2.id } as Context);
@@ -266,7 +273,7 @@ it.each(['pk', 'prefix'] as const)('#2774 preserves first-oversized progress and
   const rows: Array<{ id: string }> = [];
   for (let i = 0; i < 3; i++) rows.push(await db.node.create({ data: { memoryId: fx.memory.id, loc: `oversize:${i}`, name: `Large${i}`, content: 'x'.repeat(1_200_000) } }));
   const output = await createTestableMcpServer(adminAuth()).callToolText('amalit_get_nodes', {
-    ...(form === 'pk' ? { refs: rows.map(n => n.id) } : { memoryUrn: 'hrn:mem:batch-org:batchmem', locPrefix: 'oversize:' }),
+    ...(form === 'pk' ? { refs: rows.map(n => n.id) } : { memoryUrn: 'ama:mem:batch-org:batchmem', locPrefix: 'oversize:' }),
     contentScope: 'all', raw: true,
   });
   expect(output).toContain('returned 1 node(s)');
@@ -274,7 +281,7 @@ it.each(['pk', 'prefix'] as const)('#2774 preserves first-oversized progress and
   expect(output).toContain('**Large0**');
   expect(output).not.toContain('**Large1**');
   expect(output).not.toContain('**Large2**');
-  expect(output).toMatch(/hrn:node:batch-org:batchmem:oversize:1[\s\S]*hrn:node:batch-org:batchmem:oversize:2/);
+  expect(output).toMatch(/ama:node:batch-org:batchmem:oversize:1[\s\S]*ama:node:batch-org:batchmem:oversize:2/);
 });
 
 
@@ -289,7 +296,7 @@ it.each([[true, false, false], [false, false, false], [true, true, false], [fals
     else sessionKeyCache.clear();
   }
   const result = await measuredRead('abstract', [node.id], 'pk', raw);
-  const single = await server.callToolText('amalit_get_node', { urn: 'hrn:node:batch-org:noabstract:no-abstract', contentScope: 'abstract', raw });
+  const single = await server.callToolText('amalit_get_node', { urn: 'ama:node:batch-org:noabstract:no-abstract', contentScope: 'abstract', raw });
   expect(result.text).toContain(single);
   expect(result.loads.filter(l => l.phase === 'current').reduce((n, l) => n + l.rootBodyBytes, 0)).toBe(0);
   expect(result.text).not.toContain('UNNEEDED');
@@ -307,12 +314,12 @@ it.each(['pk', 'urn', 'prefix'] as const)('#2774 pins SQL presence for null/empt
   const server = createTestableMcpServer(adminAuth());
   const options = { contentScope: 'abstract', raw: true };
   const output = await server.callToolText('amalit_get_nodes', {
-    ...(form === 'prefix' ? { memoryUrn: 'hrn:mem:batch-org:batchmem', locPrefix: 'presence:' }
-      : { refs: rows.map(row => form === 'pk' ? row.id : `hrn:node:batch-org:batchmem:${row.loc}`) }),
+    ...(form === 'prefix' ? { memoryUrn: 'ama:mem:batch-org:batchmem', locPrefix: 'presence:' }
+      : { refs: rows.map(row => form === 'pk' ? row.id : `ama:node:batch-org:batchmem:${row.loc}`) }),
     ...options,
   });
   for (const row of rows) {
-    const single = await server.callToolText('amalit_get_node', { urn: `hrn:node:batch-org:batchmem:${row.loc}`, ...options });
+    const single = await server.callToolText('amalit_get_node', { urn: `ama:node:batch-org:batchmem:${row.loc}`, ...options });
     expect(single.includes('Source: abstract-stale')).toBe(row.content === 'CURRENT BODY');
     expect(output).toContain(single);
   }
@@ -335,7 +342,7 @@ it('#2774 preserves denied/deleted root and endpoint concealment with narrowed p
     { sourceId: hidden.id, targetId: root.id, loc: 'denied-in' },
   ].map(edge => ({ id: generateId(), memoryId: fx.memory.id, ...edge })) });
   const server = createTestableMcpServer(adminAuth());
-  const single = await server.callToolText('amalit_get_node', { urn: 'hrn:node:batch-org:batchmem:safe-root', contentScope: 'abstract', raw: true });
+  const single = await server.callToolText('amalit_get_node', { urn: 'ama:node:batch-org:batchmem:safe-root', contentScope: 'abstract', raw: true });
   const result = await measuredRead('abstract', [root.id, deadRoot.id], 'pk');
   expect(result.text).toContain(single);
   expect(result.text).toContain('Visible end');

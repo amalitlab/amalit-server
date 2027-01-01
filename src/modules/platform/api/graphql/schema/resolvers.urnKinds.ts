@@ -10,6 +10,7 @@
  * acceptance and loads this file when a URN of the kind is resolved, so registering them loads none of the resolver
  * graph below.
  */
+import { platformAdminOpensAppMetadata } from '../../../lib/auth/platformAdminAppMetadata.js';
 import { GraphQLError } from 'graphql';
 import type { UrnKind } from '../../../../core/needs.js';
 import {
@@ -36,6 +37,7 @@ import { loadAiConfigOwners, aiConfigOwnerKey } from '../../../lib/aiConfigOwner
 import { isAppKeyInventoryReader } from './appKeyManagement.js';
 import { resolveGrantReader } from './resolvers.grant.js';
 import { requireWorkerProfileAccess } from './resolvers.worker.js';
+import { isUnlicensedDerivedWorker } from '../../../lib/workerLicenceVisibility.js';
 import { canReadAppRun } from './resolvers.appRun.js';
 import { readAiServiceConfigByUrn, aiConfigOwnerOf } from './resolvers.helpers.aiConfig.js';
 
@@ -174,7 +176,8 @@ export const appKind: UrnKind = {
     // global-admin bypass, the App's owner-user, and the
     // revoked-membership (deletedAt) rule.
     // #2089: plus a current owner-role member of a user-owned App.
-    if (!(await canReadApp(ctx, app))) return null;
+    // #8700: an App a role-only admin opens as its metadata record resolves, as `app(ref)` returns it.
+    if (!(await canReadApp(ctx, app)) && !(await platformAdminOpensAppMetadata(ctx, app))) return null;
     return { kind: 'app', id, organizationId: app.organizationId };
   },
 };
@@ -271,8 +274,10 @@ export const workerKind: UrnKind = {
       if (!(e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN')) throw e;
       return null;
     }
-    // A RETIRED worker still resolves: retirement never frees the name or
-    // slug (cor:agt:020:02), and history — PR trailers, chat archives —
+    // #8878: the same licence read filter `worker(ref)` applies; resolveUrn is a Worker door too.
+    if (await isUnlicensedDerivedWorker(ctx.db, id)) return null;
+    // A RETIRED worker still resolves: retirement keeps the slug and the
+    // URN (the name is free again since #8884; cor:agt:020:02), and history — PR trailers, chat archives —
     // must keep resolving.
     return { kind: 'worker', id, organizationId: app.organizationId };
   },

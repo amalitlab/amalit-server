@@ -33,7 +33,7 @@ const stateOf = async (nodeId: string, revNo: number) => (await revisionApproval
 const newest = async (nodeId: string) => (await newestApprovedRevisionOf(db, nodeId)).found;
 const liveRev = async (nodeId: string) => (await db.node.findUniqueOrThrow({ where: { id: nodeId } })).revSeq;
 const read = async (loc: string): Promise<string> => {
-  const n = await resolvers.Query.node(null, { ref: loc, memoryId: memory.id } as never, as());
+  const n = await resolvers.Query.node(null, { ref: loc, memoryRef: memory.id }, as());
   return (await (resolvers as never as { Node: { content: (...a: unknown[]) => Promise<string> } }).Node.content(n, {}, as(), {}));
 };
 
@@ -194,7 +194,7 @@ describe('#5481 a write that does not change the hashed content keeps the approv
     const n = await mk('m:4', 'A');
     await approve(n.id); // rev 1
     await resolvers.Mutation.updateNode(null, { input: { ref: n.id, role: 'note' } }, as()); // rev 2
-    await resolvers.Mutation.moveNode(null, { sourceRef: n.id, targetUrn: `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:moved:m4` }, as()); // rev 3
+    await resolvers.Mutation.moveNode(null, { sourceRef: n.id, targetUrn: `hrn:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:moved:m4` }, as()); // rev 3
     const live = await liveRev(n.id);
     expect(live).toBeGreaterThan(1);
     expect(await newest(n.id)).toMatchObject({ revNo: live, source: 'live', record: { revision: 1 } });

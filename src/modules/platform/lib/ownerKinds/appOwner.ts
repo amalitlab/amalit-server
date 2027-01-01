@@ -18,6 +18,7 @@ import { listAppInstallationsWithDerivedLicense } from '../appAgent.js';
 import { allowed } from '../../../core/lib/auth/allowed.js';
 import { credentialIsNarrowed } from '../../../core/lib/auth/credentialReach.js';
 import { sessionCredentialAppWhere } from '../auth/sessionCredentialReach.js';
+import { AGENT_LINK_MEMORY_LIVE } from '../../../core/lib/agentLinkMemoryLive.js';
 
 /**
  * An owner that is gone owns nothing a manager can reach. An organization's soft delete keeps its membership rows
@@ -177,7 +178,7 @@ export const appOwnerKind: OwnerKind = {
         where: { id: { in: installs.map((row) => row.agentId) } },
         select: {
           id: true, organizationId: true, deletedAt: true, memoryItems: {
-            where: { deletedAt: null, memory: { deletedAt: null, class: { not: 'system' } } }, orderBy: { createdAt: 'asc' },
+            where: { deletedAt: null, memory: { ...AGENT_LINK_MEMORY_LIVE, class: { not: 'system' } } }, orderBy: { createdAt: 'asc' },
             select: { memoryId: true, memory: { select: { appId: true, ownerUserId: true } } },
           },
         },

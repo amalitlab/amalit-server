@@ -7,12 +7,16 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware/auth.js';
-import { upsertPlatformActions } from '../../../lib/grants/actions.js';
-import { dropTestActions, insertGrant, seedReadableNodes, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
-import { grantTermsBytes, grantTermsHash } from '../../../lib/grants/terms.js';
+import { PLATFORM_ACTIONS, upsertPlatformActions } from '../../../lib/grants/actions.js';
+import { withDefinitionLens } from '../../../test/actionDefinitionLens9262.js';
+import { dropTestActions, insertGrant, seedReadableNodes, seedWorld, type World } from '../../../test/grantFixtures3668.js';
+import { grantTermsBytes, grantTermsHash, GRANT_TERMS_V1_AMALIT } from '../../../lib/grants/terms.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
+// #9262: a test definition, read under production's stored-row rule (actionDefinitionLens9262.ts).
+const lens = vi.hoisted(() => new Map<string, unknown>());
+vi.mock('../../../lib/grants/actions.js', async (orig) => (await import('../../../test/actionDefinitionLens9262.js')).withDefinitionLens(await orig(), lens));
 let http: Server, base: string, w: World, sessionId: string, key: string;
 let pubNodes: string[]; // #4067: nodes the requester can read
 beforeAll(async () => {
@@ -75,16 +79,37 @@ describe('#3834 grant write bounds over real GraphQL', () => {
     expect(await counts()).toEqual(before);
   });
   it('bounds each parameter separately, not the sum of lists', async () => {
-    // Synthetic two-parameter declaration exercises the generic per-parameter rule; no registry change ships.
+    // Synthetic two-parameter definition exercises the generic per-parameter rule; no registry change ships. Since #9262 creation reads
+    // the code list's definition while the stored row matches it, so the definition goes through the lens and the row is set to match.
     const parameters = [{ name: 'entryNode', type: 'node-ref', refusesWildcard: true }, { name: 'otherNode', type: 'node-ref', refusesWildcard: true }];
+    const shipped = PLATFORM_ACTIONS.find((a) => a.name === 'schedule.create')!;
+    lens.set('schedule.create', { ...shipped, parameters, listParameters: ['entryNode', 'otherNode'] });
     await db.$executeRaw`UPDATE actions SET parameters=${JSON.stringify(parameters)}::jsonb WHERE name='schedule.create'`;
-    const values = { entryNode: ids(100), otherNode: ids(100) };
-    const r = await create(input({ values }));
-    expect(r.errors).toBeUndefined(); expect(r.data.createGrant.values).toEqual(values);
-    const before = await counts();
-    const refused = await create(input({ values: { ...values, otherNode: ids(101) } }));
-    expect(refused.errors?.[0]?.extensions.code).toBe('GRANT_VALUES_INVALID');
-    expect(await counts()).toEqual(before);
+    try {
+      const values = { entryNode: ids(100), otherNode: ids(100) };
+      const r = await create(input({ values }));
+      expect(r.errors).toBeUndefined(); expect(r.data.createGrant.values).toEqual(values);
+      const before = await counts();
+      const refused = await create(input({ values: { ...values, otherNode: ids(101) } }));
+      expect(refused.errors?.[0]?.extensions.code).toBe('GRANT_VALUES_INVALID');
+      expect(await counts()).toEqual(before);
+    } finally {
+      lens.clear();
+      await db.$executeRaw`UPDATE actions SET parameters=${JSON.stringify(shipped.parameters)}::jsonb WHERE name='schedule.create'`;
+    }
+  });
+  it('#9262 (cor:acl:140:02): a declaration that only the table holds is no definition: refused before any bound, nothing written', async () => {
+    const parameters = [{ name: 'entryNode', type: 'node-ref', refusesWildcard: true }, { name: 'otherNode', type: 'node-ref', refusesWildcard: true }];
+    const shipped = PLATFORM_ACTIONS.find((a) => a.name === 'schedule.create')!;
+    await db.$executeRaw`UPDATE actions SET parameters=${JSON.stringify(parameters)}::jsonb WHERE name='schedule.create'`;
+    try {
+      const before = await counts();
+      const r = await create(input({ values: { entryNode: ids(100), otherNode: ids(100) } }));
+      expect(r.errors?.[0]?.extensions.code).toBe('GRANT_ACTION_UNKNOWN');
+      expect(await counts()).toEqual(before);
+    } finally {
+      await db.$executeRaw`UPDATE actions SET parameters=${JSON.stringify(shipped.parameters)}::jsonb WHERE name='schedule.create'`;
+    }
   });
   it('an already-stored oversized grant keeps its exact terms and can still request a signature', async () => {
     const reason = 'legacy reason '.repeat(200), values = { entryNode: ids(101) };
@@ -92,6 +117,6 @@ describe('#3834 grant write bounds over real GraphQL', () => {
     const terms = { appId: w.appId, holder: { kind: 'worker' as const, id: w.workerId }, action: 'schedule.create', values, startsAt: null, expiresAt: null, maxUses: null, reason };
     expect(grantTermsBytes(terms).toString('utf8')).toContain(`reason ${JSON.stringify(reason)}\n`);
     const r = await post('mutation($id:ID!){requestGrantSignature(grantRef:$id){id termsHash}}', { id });
-    expect(r.errors).toBeUndefined(); expect(r.data.requestGrantSignature.termsHash).toBe(grantTermsHash(terms));
+    expect(r.errors).toBeUndefined(); expect(r.data.requestGrantSignature.termsHash).toBe(grantTermsHash(terms, GRANT_TERMS_V1_AMALIT));
   });
 });

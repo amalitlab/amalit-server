@@ -2,7 +2,8 @@
  * Keys a caller's run input may not carry at the top level.
  *
  * A key starting `__` belongs to the platform. A manual run's input (`triggerAppRun` `eventData`, `runTask` `args`,
- * `importNode` `taskArgs`) is refused when one of its top-level keys starts with it: RUN_INPUT_KEY_RESERVED, a typed
+ * `importNode` `taskArgs`), and a schedule's or webhook's stored `eventData` when it is written (createAgentSchedule,
+ * updateAgentSchedule, createAgentWebhook; #8856), is refused when one of its top-level keys starts with it: RUN_INPUT_KEY_RESERVED, a typed
  * refusal (cor:api:260) whose `extensions.path` names the key and never a value. Nested keys stay data. The server adds its
  * own `__` keys after the check (`mintManualRun`, from the separate `aiConfigName` argument). `__proto__` keeps its own
  * refusal (`assertNoReservedJsonKey`, #5733), which is judged first.

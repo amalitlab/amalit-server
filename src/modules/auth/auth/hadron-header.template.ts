@@ -7,6 +7,8 @@
  * b796fddb8d92d2a6eeebb1e4e6a54a4e22c4e10cd7e71ce133169b45b72c998c
  * b9126770ea7d3f8fef82ae43ad209677992f2a89c55435631e278c30bda00ac0
  */
+import { isDefaultBrandName } from '../../../shared/lib/brandName.js';
+
 export const HADRON_HEADER_STYLE = `<style>
   .hadron-header { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 1.5rem; color: var(--text); font-size: 1.5rem; font-weight: 600; }
   .hadron-header picture { display: flex; flex: 0 0 48px; }
@@ -20,3 +22,23 @@ export const HADRON_HEADER = `<header class="hadron-header">
   </picture>
   <span aria-hidden="true">Amalit</span>
 </header>`;
+
+/**
+ * amalit-server#8950: the token the page templates carry in place of {@link HADRON_HEADER}. `renderBrandHeader` swaps it
+ * for the header of the configured brand: the default keeps the artwork exactly; any other name shows only that name,
+ * as text, because the logo and the "Amalit" caption are Amalit artwork, not words a deployment can restyle.
+ */
+export const BRAND_HEADER_TOKEN = '{{brandHeader}}';
+
+export function brandHeaderHtml(): string {
+  return isDefaultBrandName()
+    ? HADRON_HEADER
+    : `<header class="hadron-header">
+  <span>{{brandName}}</span>
+</header>`;
+}
+
+/** Splice the brand header (a fragment that may carry `{{brandName}}`, escaped by the render pass) into a template. */
+export function withBrandHeader(template: string): string {
+  return template.split(BRAND_HEADER_TOKEN).join(brandHeaderHtml());
+}

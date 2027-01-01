@@ -12,7 +12,8 @@ export function mcpDelegatedPrincipal(auth: AuthContext): AuthContext {
   const { portalHumanUserId: _portalHumanUserId, ...principal } = projectAuthContext(auth);
   // hadron-internal#122: a pure App key is handed the binding the MCP gates judge it by (mcpGateSessionBinding), on all
   // three fields, so the resolver behind a hand-built context, and any rule that reads the request projection, sees the
-  // session `initialize` bound it to when this request names none. Every hand-built context spreads this LAST.
+  // session `initialize` bound it to when this request names none. Every hand-built context spreads this after its own fields and
+  // then names `workerCredential` on the next line (the projected principal copies the same value; before the spread tsc names it overwritten, TS2783).
   if (!auth.userId && auth.appId) {
     const binding = mcpGateSessionBinding(auth);
     const sessionId = binding.sessionId ?? undefined;

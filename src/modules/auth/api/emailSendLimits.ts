@@ -8,10 +8,13 @@
  */
 import type { Express, RequestHandler } from 'express';
 import { buildEmailRecipientRateLimit, buildEmailSendPerIpRateLimit } from '../auth/index.js';
+import { buildReviewCodeRateLimit } from '../auth/reviewDemo.js';
 
 export interface EmailSendLimits {
   readonly emailSendPerIpRateLimit: RequestHandler;
   readonly emailRecipientRateLimit: RequestHandler;
+  /** Guesses of the App Review code, shared by the app's and the portal's code form. */
+  readonly reviewCodeRateLimit: RequestHandler;
 }
 
 const byApp = new WeakMap<Express, EmailSendLimits>();
@@ -20,7 +23,11 @@ const byApp = new WeakMap<Express, EmailSendLimits>();
 export function emailSendLimitsOf(app: Express): EmailSendLimits {
   let limits = byApp.get(app);
   if (!limits) {
-    limits = { emailSendPerIpRateLimit: buildEmailSendPerIpRateLimit(), emailRecipientRateLimit: buildEmailRecipientRateLimit() };
+    limits = {
+      emailSendPerIpRateLimit: buildEmailSendPerIpRateLimit(),
+      emailRecipientRateLimit: buildEmailRecipientRateLimit(),
+      reviewCodeRateLimit: buildReviewCodeRateLimit(),
+    };
     byApp.set(app, limits);
   }
   return limits;

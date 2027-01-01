@@ -1,6 +1,6 @@
 /**
  * #3709 (Grants S2a-urn; cor:urn:010:01's Grant row, rulings:0255 item 9; cor:acl:140:05's
- * read gate): a grant is addressable by its computed URN `hrn:grant:<root>:<app-slug>:<grant-id>`
+ * read gate): a grant is addressable by its computed URN `ama:grant:<root>:<app-slug>:<grant-id>`
  * on every read surface — `grant(ref:)`, `Grant.urn` and the `resolveUrn` arm — under the SAME
  * gate as the id read (a bound worker session in its own App, the row scope of
  * src/lib/grants/read.ts). The URN is computed, never stored, and keeps resolving through the
@@ -26,7 +26,7 @@ import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware
 import { recordUrnRename } from '../../../../core/lib/urnAlias.js';
 import { composeGrantUrnV2 } from '../../../../../shared/lib/urn.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { APP2_SLUG, APP_SLUG, DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { APP2_SLUG, APP_SLUG, DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from '../../../test/grantFixtures3668.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -84,7 +84,7 @@ beforeEach(async () => {
 });
 
 describe('#3709 — grant(ref:) accepts the computed URN under the id read gate', () => {
-  it('resolves a grant the reader holds by hrn:grant, exactly as by bare id', async () => {
+  it('resolves a grant the reader holds by ama:grant, exactly as by bare id', async () => {
     const g = await heldGrant();
     const byUrn = await asWorker(ONE, { r: g.urn });
     expect(byUrn.errors, JSON.stringify(byUrn.errors)).toBeUndefined();
@@ -99,10 +99,10 @@ describe('#3709 — grant(ref:) accepts the computed URN under the id read gate'
     const page = await asWorker('query{grants(limit:50){items{id urn}}}', {});
     expect(page.errors, JSON.stringify(page.errors)).toBeUndefined();
     const mine = (page.data.grants.items as Array<{ id: string; urn: string | null }>).find((i) => i.id === g.id);
-    // The corpus fixture form: hrn:grant:<root>:<app-slug>:<grant-id> — single colons,
+    // The corpus fixture form: ama:grant:<root>:<app-slug>:<grant-id> — single colons,
     // lower-case atoms, the App slug as the container, the grant id as the leaf.
     expect(mine?.urn).toBe(g.urn);
-    expect(mine?.urn).toMatch(/^hrn:grant:[a-z0-9.-]+:app:[0-9a-f]{32}$/); // the shape, a second witness beside the exact value above
+    expect(mine?.urn).toMatch(/^ama:grant:[a-z0-9.-]+:app:[0-9a-f]{32}$/); // the shape, a second witness beside the exact value above
   });
 
   it('resolveUrn answers kind "grant" for a readable grant, null for an unreadable one', async () => {
@@ -150,7 +150,7 @@ describe('#3709 — grant(ref:) accepts the computed URN under the id read gate'
     // ref resolves, so this is the same null — never URN_NOT_QUALIFIED, which
     // would tell a no-reader caller their ref's shape was heard (the gate order
     // the SDL promises: every other caller answers null, no error).
-    const r2m = await post(rawKey, null, ONE, { r: `hrn:grant:${orgUrn}` });
+    const r2m = await post(rawKey, null, ONE, { r: `ama:grant:${orgUrn}` });
     expect(r2m.errors, JSON.stringify(r2m.errors)).toBeUndefined();
     expect(r2m.data.grant).toBeNull();
 
@@ -188,10 +188,10 @@ describe('#3709 — grant(ref:) accepts the computed URN under the id read gate'
   });
 
   it('a malformed or wrong-type URN is the typed input refusal URN_NOT_QUALIFIED (acceptance 3)', async () => {
-    const malformed = await asWorker(ONE, { r: `hrn:grant:${orgUrn}` });
+    const malformed = await asWorker(ONE, { r: `ama:grant:${orgUrn}` });
     expect(malformed.errors?.[0]?.extensions?.code).toBe('URN_NOT_QUALIFIED');
 
-    const wrongType = await asWorker(ONE, { r: `hrn:worker:${orgUrn}:${APP_SLUG}:g-worker` });
+    const wrongType = await asWorker(ONE, { r: `ama:worker:${orgUrn}:${APP_SLUG}:g-worker` });
     expect(wrongType.errors?.[0]?.extensions?.code).toBe('URN_NOT_QUALIFIED');
 
     // A ref that is neither an id nor a URN is the SAME refusal — the entity-ref
@@ -204,7 +204,7 @@ describe('#3709 — grant(ref:) accepts the computed URN under the id read gate'
     // (typed `grant`, arity wrong) answers null there, error-free — the arms'
     // documented split. A wrong-TYPE URN is not this arm's case (resolveUrn
     // dispatches it to that type's own arm).
-    const concealed = await asWorker(RESOLVE, { u: `hrn:grant:${orgUrn}` });
+    const concealed = await asWorker(RESOLVE, { u: `ama:grant:${orgUrn}` });
     expect(concealed.errors, JSON.stringify(concealed.errors)).toBeUndefined();
     expect(concealed.data.resolveUrn).toBeNull();
   });

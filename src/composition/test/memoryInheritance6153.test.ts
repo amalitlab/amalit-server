@@ -51,8 +51,8 @@ const ids: Record<string, string> = {};
 const label = new Map<string, string>();
 
 const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] }) as unknown as Context;
-const childUrn = (loc: string) => `hrn:node:${backend.memUrn}:${loc}`;
-const baseUrn = (loc: string) => `hrn:node:${engineer.memUrn}:${loc}`;
+const childUrn = (loc: string) => `ama:node:${backend.memUrn}:${loc}`;
+const baseUrn = (loc: string) => `ama:node:${engineer.memUrn}:${loc}`;
 
 async function agent(slug: string, orgId: string, baseId?: string) {
   const memUrn = `${ORG}:${slug}-system`;

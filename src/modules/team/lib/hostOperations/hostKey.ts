@@ -11,8 +11,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
-import { prismaRuntime } from '../../../../shared/integrations/db/prismaRuntime.js';
-import { diagnosticErrorClass } from '../../../core/lib/diagnosticErrorClass.js';
+import { hostKeyErrorDiagnostic } from './errorDiagnostic.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { EntityNotFoundError } from '../../../../shared/lib/entityRef/entityNotFound.js';
 import { startedRootFields, markHostKeyDoorRecorded, markHostKeyTxRow, holdHostKeyUse, holdsHostKeyUses, takeHeldHostKeyUses, type CommittedUseCounter, type HeldHostKeyUse } from '../../../../shared/lib/requestHostKeyUse.js';
@@ -22,7 +21,7 @@ import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient
 /** An App key operating as one host of its App. */
 export type HostKey = { appKeyId: string; appId: string; hostId: string };
 
-/** What a host key did, for the use record (cor:agt:070:07). #2162: `reset` is a context reset's protocol step. #5799: `wake_ack` is `acknowledgeWakes`. #7866: `call` is an answered root field no door recorded (the central recorder at the request settle; never counted, never refused). #5810: `task_write` is a task write a host key is REFUSED (no key is admitted at those doors), recorded with its refusal code. #5815: `signing` is a call of a signing WRITE door (request or withdraw of a node, grant or selection signature), admitted (no count) or refused (its code). #5817: `app_write` is an App write a host key is REFUSED (`updateApp`, which admits no key), recorded with its refusal code. #5814: `mcp` is an MCP tool call by a host key (one that holds or held `host:operate`; any other key records nothing, a failed write is logged and the answer stands), recorded by outcome: an answered call only when no door of its own committed a row (admitted or refused), a refused call with its code unless a door committed a refusal, so a door's admitted row and the tool's refusal leave two rows; count always null. #6716: every tool call by a host key is now refused before any tool, recorded `mcp` with HOST_KEY_MCP_REFUSED. */
+/** What a host key did, for the use record (cor:agt:070:07). #2162: `reset` is a context reset's protocol step. #5799: `wake_ack` is `acknowledgeWakes`. #7866: `call` is an answered root field no door recorded (the central recorder at the request settle; never counted, never refused). #5810: `task_write` is a task write a host key is REFUSED (no key is admitted at those doors), recorded with its refusal code. #5815: `signing` is a call of a signing WRITE door (request or withdraw of a node, grant or selection signature), admitted (no count) or refused (its code). #5817: `app_write` is an App write a host key is REFUSED (`updateApp`, which admits no key), recorded with its refusal code. #5814, #6716: `mcp` is an MCP `tools/call` by a host key (one that holds or ever held `host:operate`; any other key records nothing, and a failed write is logged and the answer stands). Every such call is refused before any tool runs (a malformed one too, #6858), recorded `mcp` with HOST_KEY_MCP_REFUSED, or with INTERNAL_SERVER_ERROR when the scope lookup failed; count always null. Only a call already running when its key was granted `host:operate` is recorded by its own outcome (`recordedMcpToolCall`): an answered call only when no door of its own committed a row, a refused call with its code unless a door committed a refusal. */
 export type HostKeyAction = 'register' | 'collect' | 'report' | 'availability' | 'read' | 'session' | 'issue' | 'deliver' | 'stop' | 'reset' | 'terminal' | 'checkpoint' | 'sweep' | 'wake_ack' | 'task_write' | 'signing' | 'app_write' | 'mcp' | 'call';
 
 /**
@@ -85,22 +84,6 @@ export class HostKeyMcpCheckFailedError extends Error {
     super('This App key could not be checked, so the call was refused. No tool was run. Retry later.');
     this.name = 'HostKeyMcpCheckFailedError';
   }
-}
-
-/**
- * #7003: what a failed host-key check or record may put in the log: an error class from the fixed list of
- * `diagnosticErrorClass`, and the code of a known Prisma request error when it has the `P` and four digits shape. Never the
- * message, `meta`, stack, `name`, any other property or the error itself (a Prisma error can carry query metadata).
- */
-function hostKeyErrorDiagnostic(thrown: unknown): string[] {
-  // `instanceof` reads the prototype, which a hostile value (a revoked Proxy) makes throw: a log line must never turn a refusal or a record into a throw (#7002).
-  let code: string[] = [];
-  try {
-    code = thrown instanceof prismaRuntime.PrismaClientKnownRequestError && /^P\d{4}$/.test(thrown.code) ? [thrown.code] : [];
-  } catch {
-    code = [];
-  }
-  return [diagnosticErrorClass(thrown), ...code];
 }
 
 /**
@@ -313,7 +296,7 @@ async function centralUses(db: PrismaClient, answer: AnsweredRoots, held: HeldHo
       action: 'call', operationId: null, count: null, refusedCode: null, xid: null,
     }));
   } catch (err) {
-    console.error('[host-key] could not work out the answered root fields; none is recorded centrally:', err);
+    console.error('[host-key] could not work out the answered root fields; none is recorded centrally:', ...hostKeyErrorDiagnostic(err));
     return [];
   }
 }
@@ -339,7 +322,7 @@ export async function settleRequestHostKeyUses(db: PrismaClient, answer?: Answer
   try {
     standingIds = await standingXids(db, xids);
   } catch (err) {
-    console.error('[host-key] could not tell which transactions aborted; their uses are kept:', err);
+    console.error('[host-key] could not tell which transactions aborted; their uses are kept:', ...hostKeyErrorDiagnostic(err));
     standingIds = new Set(xids);
   }
   // #7866: a root is covered only by a use that STANDS (a rolled-back door's use records nothing, so its root is not covered).
@@ -370,7 +353,7 @@ export async function settleRequestHostKeyUses(db: PrismaClient, answer?: Answer
         },
       });
     } catch (err) {
-      console.error('[host-key] recording a request\'s use failed:', actions.join(','), err);
+      console.error('[host-key] recording a request\'s use failed:', actions.join(','), ...hostKeyErrorDiagnostic(err));
       // #7479 item 5: one use the table refuses must not take the others with it. The request's one row is refused as a whole,
       // so each use is written as a row of its own (the same shape a one-action request leaves), and the one that cannot be
       // stored alone is logged and left out. A request then leaves several rows only when its one row could not be written.
@@ -390,7 +373,7 @@ async function recordOneUse(db: PrismaClient, u: HeldHostKeyUse): Promise<void> 
       },
     });
   } catch (err) {
-    console.error('[host-key] recording one use of a request failed; it is left out:', u.action, err);
+    console.error('[host-key] recording one use of a request failed; it is left out:', u.action, ...hostKeyErrorDiagnostic(err));
   }
 }
 
@@ -479,6 +462,12 @@ export function mcpRefusalCodeOf(result: unknown): string {
  * needs a refusal row: when the only rows are admitted ones (a door recorded its read, then the tool refused) the refusal is
  * recorded here too, because cor:agt:070:07 records a refusal in a write of its own. A key that never held `host:operate`
  * records nothing. A failed record is logged and the call's answer stands.
+ *
+ * #6858 F3, kept on purpose: since #6716 a call by a key that was a host key when the call ARRIVED never gets here (it is
+ * refused in front of every tool). The host-key branches of this function and the door-dedupe above still serve one case:
+ * a scope granted while a tool call is already running. That call is not refused (it passed the check before the grant), and
+ * it is recorded by its outcome. `recordHostKeyUse` and `recordHostKeyUseApart` stay too: the GraphQL doors use them.
+ * A deliberate test: server.hostKeyMcpRefused6716.test.ts, 'a scope granted while a tool call is running'.
  */
 export async function recordedMcpToolCall<T>(
   db: PrismaClient,

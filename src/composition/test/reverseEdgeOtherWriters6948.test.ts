@@ -14,6 +14,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { mergeMemoryGraph } from '../../modules/core/controller/operations/mergeMemories.js';
+import { remedyOf } from '../../modules/core/lib/nodeAdviceRemedy.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<any>>;
 type Warning = { path?: string; code: string; text: string; edgeUrn?: string };
@@ -30,9 +31,9 @@ const ownerCtx = async (): Promise<Context> => {
   const u = await db.user.findUniqueOrThrow({ where: { id: ownerId } });
   return { workerCredential: null, db, roles: u.roles as Context['roles'], userId: ownerId, clientId: `user:${ownerId}` };
 };
-const short = (urn: string) => urn.replace(/^hrn:mem:/, '');
-const edgeUrnOf = (loc: string, mem = memoryUrn) => `hrn:edge:${short(mem)}:${loc}`;
-const nodeUrnOf = (loc: string, mem = memoryUrn) => `hrn:node:${short(mem)}:${loc}`;
+const short = (urn: string) => urn.replace(/^(?:ama|hrn):mem:/, '');
+const edgeUrnOf = (loc: string, mem = memoryUrn) => `ama:edge:${short(mem)}:${loc}`;
+const nodeUrnOf = (loc: string, mem = memoryUrn) => `ama:node:${short(mem)}:${loc}`;
 const node = async (loc: string, mem = memoryId) => (await M.createNode({}, { input: { memoryRef: mem, loc, name: loc } }, await ownerCtx())).id as string;
 const link = async (sourceRef: string, targetRef: string, name: string | null) => M.createEdge({}, { sourceRef, targetRef, name }, await ownerCtx());
 
@@ -71,7 +72,7 @@ describe('#6948 node writes that carry their links', () => {
     const saved = await gql(UPDATE, { ref: bId, edges });
     expect(saved.errors).toBeUndefined();
     expect(saved.data?.updateNode).toEqual({ id: bId });
-    expect(reverseWarnings(saved)).toEqual([{ path: 'updateNode', code: 'edge.create.reverse-exists', text: expect.any(String), edgeUrn: edgeUrnOf(first.loc) }]);
+    expect(reverseWarnings(saved)).toEqual([{ path: 'updateNode', code: 'edge.create.reverse-exists', text: expect.any(String), remedy: remedyOf('edge.create.reverse-exists'), edgeUrn: edgeUrnOf(first.loc) }]);
     expect(await db.edge.count({ where: { sourceId: bId, targetId: aId, deletedAt: null } })).toBe(1);
 
     const again = await gql(UPDATE, { ref: bId, edges });
@@ -100,6 +101,8 @@ describe('#6948 node writes that carry their links', () => {
     const added = await client.callToolText('amalit_update_node', { urn: nodeUrnOf('n:b'), addEdges: [{ targetUrn: nodeUrnOf('n:a'), name: 'contrasts-with' }, { targetUrn: nodeUrnOf('n:c'), name: 'contrasts-with' }] });
     expect(added).toContain('1 added, 1 unchanged');
     expect(mcpWarnings(added)).toBe(1);
+    // #8910: the remedy line follows the named link.
+    expect(added).toContain(`\nRemedy: ${remedyOf('edge.create.reverse-exists')}`);
     expect(added).toContain(edgeUrnOf(third.loc));
     expect(added).not.toContain(edgeUrnOf(first.loc));
   });
@@ -116,7 +119,7 @@ describe('#7403 the response key does not decide whether a GraphQL write is advi
       );
       expect(saved.errors).toBeUndefined();
       expect(saved.data?.[key]).toEqual({ id: bId });
-      expect(reverseWarnings(saved)).toEqual([{ path: key, code: 'edge.create.reverse-exists', text: expect.any(String), edgeUrn: edgeUrnOf(first.loc) }]);
+      expect(reverseWarnings(saved)).toEqual([{ path: key, code: 'edge.create.reverse-exists', text: expect.any(String), remedy: remedyOf('edge.create.reverse-exists'), edgeUrn: edgeUrnOf(first.loc) }]);
     },
   );
 });
@@ -272,7 +275,7 @@ describe('#6948 the cap (V105) and readability', () => {
     const got = reverseWarnings(r);
     expect(got).toHaveLength(5);
     expect(got.slice(0, 4).map(w => w.edgeUrn)).toEqual(locs.slice(0, 4).map(l => edgeUrnOf(l)));
-    expect(got[4]).toEqual({ path: 'updateNode', code: 'edge.create.reverse-more', text: 'More links in this call have a link with the same name in the opposite direction. Only the first ones are named.' });
+    expect(got[4]).toEqual({ path: 'updateNode', code: 'edge.create.reverse-more', text: 'More links in this call have a link with the same name in the opposite direction. Only the first ones are named.', remedy: remedyOf('edge.create.reverse-more') });
   });
 
   it('6 six matches, five readable: five named, no reverse-more', async () => {
@@ -358,11 +361,11 @@ describe('#6948 blind seat AT0.15728.1.2: keys, bounds and logged faults', () =>
     const { recordNewLinks, responseNewLinkWarnings } = await import('../../modules/core/lib/reverseEdgeWarning.js');
     const ctx = {};
     const link1 = { sourceId: bId, targetId: aId, name: 'r', memoryId, loc: 'l1' };
-    const failedLookup = vi.fn(async () => [{ code: 'edge.create.reverse-exists' as const, text: 't', edgeUrn: 'u1' }]);
-    const okLookup = vi.fn(async () => [{ code: 'edge.create.reverse-exists' as const, text: 't', edgeUrn: 'u2' }]);
+    const failedLookup = vi.fn(async () => [{ code: 'edge.create.reverse-exists' as const, text: 't', remedy: 'r', edgeUrn: 'u1' }]);
+    const okLookup = vi.fn(async () => [{ code: 'edge.create.reverse-exists' as const, text: 't', remedy: 'r', edgeUrn: 'u2' }]);
     recordNewLinks(ctx, 'failed', [link1], failedLookup);
     recordNewLinks(ctx, 'ok', [link1], okLookup);
-    expect(await responseNewLinkWarnings(ctx, new Set(['failed']))).toEqual([{ path: 'ok', code: 'edge.create.reverse-exists', text: 't', edgeUrn: 'u2' }]);
+    expect(await responseNewLinkWarnings(ctx, new Set(['failed']))).toEqual([{ path: 'ok', code: 'edge.create.reverse-exists', text: 't', remedy: 'r', edgeUrn: 'u2' }]);
     expect(failedLookup).not.toHaveBeenCalled();
   });
 
@@ -382,7 +385,7 @@ describe('#6948 blind seat AT0.15728.1.2: keys, bounds and logged faults', () =>
 });
 
 describe('#7327 bounded concurrent lookups (the response, not the cap)', () => {
-  const advice = (urn: string) => ({ code: 'edge.create.reverse-exists' as const, text: 't', edgeUrn: urn });
+  const advice = (urn: string) => ({ code: 'edge.create.reverse-exists' as const, text: 't', remedy: 'r', edgeUrn: urn });
   const record = async (n: number, lookup: (i: number) => Promise<ReturnType<typeof advice>[]>) => {
     const { recordNewLinks } = await import('../../modules/core/lib/reverseEdgeWarning.js');
     const ctx = {};
@@ -431,7 +434,7 @@ describe('#7327 bounded concurrent lookups (the response, not the cap)', () => {
 });
 
 describe('#7327 blind seat: a dropped or failing lookup is logged by a fixed event and never fails the response', () => {
-  const advice = { code: 'edge.create.reverse-exists' as const, text: 't', edgeUrn: 'u' };
+  const advice = { code: 'edge.create.reverse-exists' as const, text: 't', remedy: 'r', edgeUrn: 'u' };
   const link1 = (loc: string) => ({ sourceId: bId, targetId: aId, name: 'r', memoryId, loc });
 
   it('a lookup dropped for the start budget logs the fixed dropped event, no path or error', async () => {

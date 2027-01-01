@@ -30,9 +30,9 @@ const ownerCtx = async (): Promise<Context> => {
   const u = await db.user.findUniqueOrThrow({ where: { id: ownerId } });
   return { workerCredential: null, db, roles: u.roles as Context['roles'], userId: ownerId, clientId: `user:${ownerId}` };
 };
-const short = (urn: string) => urn.replace(/^hrn:mem:/, '');
-const edgeUrnOf = (loc: string) => `hrn:edge:${short(memoryUrn)}:${loc}`;
-const nodeUrnOf = (loc: string) => `hrn:node:${short(memoryUrn)}:${loc}`;
+const short = (urn: string) => urn.replace(/^(?:ama|hrn):mem:/, '');
+const edgeUrnOf = (loc: string) => `ama:edge:${short(memoryUrn)}:${loc}`;
+const nodeUrnOf = (loc: string) => `ama:node:${short(memoryUrn)}:${loc}`;
 const node = async (loc: string) => (await M.createNode({}, { input: { memoryRef: memoryId, loc, name: loc } }, await ownerCtx())).id as string;
 
 /** A link b→a in another memory, placed directly: the node already holds it when the call under test arrives. */
@@ -55,8 +55,14 @@ const mcpClient = (who: Caller) => createTestableMcpServer(who === 'plain'
   : { workerCredential: null, userId: ownerId, roles: ['READER'], appId, clientId: `app:${appId}` } as never);
 
 /** Each writer saves b→a (the reverse of the existing a→b) and returns the named reverse links it was advised of. */
-const WRITERS: Array<[string, (who: Caller) => Promise<string>]> = [
-  ['GraphQL updateNode', async (who) => {
+/**
+ * `advisedOnOtherAppsCopy`: whether the writer's own gate refuses an earlier copy held in the caller's memory of ANOTHER App
+ * (an advised link). MCP asks `canReadMemory` first and refuses it; GraphQL's edge read admits it (hadron-internal#165: the
+ * difference is only in what suppresses the advice. GraphQL's gate admits what `edge(ref:)` would show the same caller, so no
+ * link is hidden by it).
+ */
+const WRITERS: Array<[string, boolean, (who: Caller) => Promise<string>]> = [
+  ['GraphQL updateNode', false, async (who) => {
     const r = await server.executeOperation(
       { query: 'mutation($ref: String!, $edges: [NodeEdgeInput!]) { updateNode(input: { ref: $ref, edges: $edges }) { id } }', variables: { ref: bId, edges: [{ targetRef: aId, name: 'r' }] } },
       { contextValue: await gqlCtx(who) });
@@ -64,7 +70,7 @@ const WRITERS: Array<[string, (who: Caller) => Promise<string>]> = [
     expect(r.body.singleResult.errors).toBeUndefined();
     return ((r.body.singleResult.extensions?.warnings ?? []) as Warning[]).filter(w => w.code === 'edge.create.reverse-exists').map(w => w.edgeUrn).join(',');
   }],
-  ...(['edges', 'addEdges'] as const).map((field): [string, (who: Caller) => Promise<string>] => [`MCP amalit_update_node ${field}`, async (who) => {
+  ...(['edges', 'addEdges'] as const).map((field): [string, boolean, (who: Caller) => Promise<string>] => [`MCP amalit_update_node ${field}`, true, async (who) => {
     const out = await mcpClient(who).callToolText('amalit_update_node', { urn: nodeUrnOf('n:b'), [field]: [{ targetUrn: nodeUrnOf('n:a'), name: 'r' }] });
     expect(out).toMatch(/^Node updated: /);
     return [...out.matchAll(/Warning \[edge\.create\.reverse-exists\][^\n]*\n {2}(\S+)/g)].map(m => m[1]).join(',');
@@ -92,7 +98,7 @@ beforeEach(async () => {
 });
 afterEach(async () => { await server.stop().catch(() => {}); });
 
-describe.each(WRITERS)('hadron-internal#152 %s', (_label, save) => {
+describe.each(WRITERS)('hadron-internal#152 %s', (_label, advisedOnOtherAppsCopy, save) => {
   it('an earlier copy in a memory the caller cannot read leaves the link new: advised', async () => {
     await heldIn(await strangersMemory());
     expect(await save('plain')).toBe(edgeUrnOf(reverseLoc));
@@ -101,7 +107,7 @@ describe.each(WRITERS)('hadron-internal#152 %s', (_label, save) => {
   // Each surface asks its own read gate: MCP refuses another App's holding memory, GraphQL's edge read admits it.
   it('an earlier copy is judged by the gate of the surface the write came through', async () => {
     await heldIn(await otherAppsMemory());
-    expect(await save('app-selected')).toBe(_label.startsWith('MCP') ? edgeUrnOf(reverseLoc) : '');
+    expect(await save('app-selected')).toBe(advisedOnOtherAppsCopy ? edgeUrnOf(reverseLoc) : '');
   });
 
   it('an earlier copy in another memory the caller reads means the link is not new: no advice', async () => {
@@ -124,7 +130,7 @@ describe('hadron-internal#152 the lookup on a link the node already held', () =>
   it('links the caller already reads do not count toward the lookup limit', async () => {
     const { reverseEdgeWarnings, REVERSE_EDGE_LINK_LIMIT } = await import('../../modules/core/lib/reverseEdgeWarning.js');
     const resent = Array.from({ length: REVERSE_EDGE_LINK_LIMIT }, (_, i) => ({ ...made([memoryId], `l${i}`), name: `n${i}` }));
-    const out = await reverseEdgeWarnings(db, [...resent, { ...made([], 'fresh'), heldIn: undefined }], readable, yes, yes);
+    const out = await reverseEdgeWarnings(db, [...resent, made([], 'fresh')], readable, yes, yes);
     expect(out.map(w => w.code)).toEqual(['edge.create.reverse-exists']);
   });
 
@@ -143,7 +149,7 @@ describe('hadron-internal#152 the lookup on a link the node already held', () =>
   it('a link sent again is not one this call made, so it is still named as the reverse of a new one', async () => {
     const { reverseEdgeWarnings } = await import('../../modules/core/lib/reverseEdgeWarning.js');
     const resent = { sourceId: aId, targetId: bId, name: 'r', memoryId, loc: reverseLoc, heldIn: [memoryId] };
-    const out = await reverseEdgeWarnings(db, [resent, { ...made([], 'fresh'), heldIn: undefined }], readable, yes, yes);
+    const out = await reverseEdgeWarnings(db, [resent, made([], 'fresh')], readable, yes, yes);
     expect(out).toEqual([expect.objectContaining({ edgeUrn: edgeUrnOf(reverseLoc) })]);
   });
 });

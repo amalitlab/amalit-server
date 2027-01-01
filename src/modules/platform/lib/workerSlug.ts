@@ -47,7 +47,7 @@ export const workerSlugCandidate = derivedSlugCandidate;
 type WorkerSlugDb = {
   worker: {
     findMany: (args: {
-      where: { appId: string; OR: { slug: string | { startsWith: string } }[] };
+      where: { appId: string; id?: { not: string }; OR: { slug: string | { startsWith: string } }[] };
       select: { slug: true };
     }) => Promise<{ slug: string }[]>;
   };
@@ -63,19 +63,21 @@ type WorkerSlugDb = {
  * constraint-is-the-primitive shape the name allocation uses, minus the refusal.
  *
  * Retired workers hold their slug forever (the index is unfiltered), so they are
- * counted here too.
+ * counted here too. `exceptWorkerId` is a worker being renamed: its own slug is free to it, so a rename that derives
+ * the slug it has keeps it.
  */
 export async function nextFreeWorkerSlug(
   db: WorkerSlugDb,
   appId: string,
   name: string,
+  exceptWorkerId?: string,
 ): Promise<string> {
   const base = workerSlugBase(name);
   // One query, not one per candidate: everything that could collide starts with
   // the base. `startsWith` over-matches (`iris-team` for base `iris`), which
   // only ever makes the taken set larger — never wrong.
   const rows = await db.worker.findMany({
-    where: { appId, OR: [{ slug: base }, { slug: { startsWith: `${base}-` } }] },
+    where: { appId, ...(exceptWorkerId ? { id: { not: exceptWorkerId } } : {}), OR: [{ slug: base }, { slug: { startsWith: `${base}-` } }] },
     select: { slug: true },
   });
   const taken = new Set(rows.map((r) => r.slug));
@@ -86,4 +88,21 @@ export async function nextFreeWorkerSlug(
     // #5203 S3: a reserved word is skipped like a taken slug (cor:urn:010:01), case-insensitively.
     if (!taken.has(candidate) && !isReservedSlug(candidate)) return candidate;
   }
+}
+
+/**
+ * #8884 (#6382 W10, QAFR; plan section 4.2): THE slug of a Worker with this name, for every write that names, renames
+ * or un-names one (cast, `renameWorker`, first naming, a revival that comes back nameless). A named Worker's slug is
+ * minted from the name (its own current slug counts as free); a nameless Worker's slug is its id. The slug, and with it
+ * the URN, changes whenever the name does: the old URN text resolves to nothing (no alias), and a slug freed so may be
+ * minted for another Worker. Call it under the App's name lock (`lockWorkerNames`), in the transaction that writes.
+ */
+export async function workerSlugFor(
+  db: WorkerSlugDb,
+  appId: string,
+  workerId: string,
+  name: string | null,
+): Promise<string> {
+  if (name == null) return workerId.toLowerCase();
+  return nextFreeWorkerSlug(db, appId, name, workerId);
 }

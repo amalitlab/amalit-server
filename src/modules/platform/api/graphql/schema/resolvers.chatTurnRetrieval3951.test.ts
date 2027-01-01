@@ -1,6 +1,6 @@
 /**
- * hadron-server#3951 — retrieval inside the server-owned chat turn (hrn:node:hadronmemory.com:specs:cor:cht:020:01,
- * "Retrieval from memories"; the item's retrieval mark, hrn:node:hadronmemory.com:specs:cor:dmo:050:09).
+ * hadron-server#3951 — retrieval inside the server-owned chat turn (ama:node:hadronmemory.com:specs:cor:cht:020:01,
+ * "Retrieval from memories"; the item's retrieval mark, ama:node:hadronmemory.com:specs:cor:dmo:050:09).
  *
  * Every model call goes to a fake provider (the #1418 `chatTurnDeps` seam): no real provider, no production data.
  */
@@ -335,7 +335,7 @@ describe('#3951 hits: framed, whole nodes, cut never refused, never stored', () 
     const ctx = context();
     expect(ctx).toContain('<<<UNTRUSTED_EXTERNAL_CONTENT>>>');
     expect(ctx.split('<<<END_UNTRUSTED_EXTERNAL_CONTENT>>>')).toHaveLength(2);
-    expect(ctx).toMatch(/URN: hrn:node:[^\n]+:evil/);
+    expect(ctx).toMatch(/URN: ama:node:[^\n]+:evil/);
     expect(ctx).toContain('Title: evil');
     expect(turnCalls.at(-1)!.system).not.toContain('axolotl');
   });
@@ -560,7 +560,9 @@ describe('#3951 blind P2 2: the own-chat exclusion holds on the vector leg and t
     expect(context()).toContain('wombat fact one');
     expect(context()).toContain('wombat fact two');
     expect(out.retrieval.degraded).toBeNull();
-  });
+  },
+  // Seeds one vector per node and runs the turn twice: on a loaded CI shard it ran past the 5 s default (shard 4/12 of amalit-server#9775, 2026-12-31).
+  60_000);
 
   it('a loc with _ or % excludes exactly its own subtree, on the keyword and the vector leg', async () => {
     process.env.EMBEDDING_API_URL = 'http://stub.local/api/embed';
@@ -889,7 +891,7 @@ describe('#7385 blind N1 and N4 on #7373: a hit still in ciphertext never reache
     await db.memory.update({ where: { id: kb.id }, data: { isEncrypted: true } });
     return { kb, key, stored };
   }
-  const unlock = (memoryId: string, key: ReturnType<typeof generateDataKey>) => sessionKeyCache.set('s-7385', memoryId, key);
+  const unlock = (memoryId: string, key: ReturnType<typeof generateDataKey>) => sessionKeyCache.set('s-7385', memoryId, key, { memoryClass: 'private' });
   afterEach(() => { sessionKeyCache.evict('s-7385'); });
 
   it('N1: a key cached after the search, before the refusal check, does not let a still-encrypted hit through', async () => {

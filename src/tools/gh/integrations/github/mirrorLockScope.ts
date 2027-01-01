@@ -21,15 +21,26 @@ export class MirrorLockLostError extends Error {
 
 export interface MirrorLockScope {
   aborted: boolean;
-  children: Set<{ child: ChildProcess; closed: Promise<void> }>;
-  /** Children started as their own process-group leader. */
-  groupLeaders: WeakSet<ChildProcess>;
 }
+
+/** What only this file reads: the children registered under a scope. */
+interface ScopeChildren {
+  children: Set<{ child: ChildProcess; closed: Promise<void> }>;
+}
+const registered = new WeakMap<MirrorLockScope, ScopeChildren>();
+
+/**
+ * #8762 (a): the children started detached, so each leads its own process group. Only these are signalled as a group:
+ * a child that was not started detached shares the server's group, and its pid names no group at all.
+ */
+const groupLeaders = new WeakSet<ChildProcess>();
 
 const scopes = new AsyncLocalStorage<MirrorLockScope>();
 
 export function newMirrorLockScope(): MirrorLockScope {
-  return { aborted: false, children: new Set(), groupLeaders: new WeakSet() };
+  const scope: MirrorLockScope = { aborted: false };
+  registered.set(scope, { children: new Set() });
+  return scope;
 }
 
 export function runInMirrorLockScope<T>(scope: MirrorLockScope, work: () => T): T {
@@ -61,11 +72,15 @@ function trackGroup(child: ChildProcess): void {
   process.on('exit', () => { for (const group of liveGroups) { try { process.kill(-group, 'SIGKILL'); } catch { /* already gone */ } } });
 }
 
-/** Track a child under the current scope until it has closed. */
-export function registerLockScopeChild(child: ChildProcess): void {
+/**
+ * Track a child under the current scope until it has closed. `leader` says the child was started detached (#8762 (a)):
+ * only then is it tagged a group leader and stopped with the server's exit.
+ */
+export function registerLockScopeChild(child: ChildProcess, options: { leader?: boolean } = {}): void {
   const scope = scopes.getStore();
-  if (!scope) return;
-  if (leadsOwnGroup()) { scope.groupLeaders.add(child); trackGroup(child); }
+  const held = scope && registered.get(scope);
+  if (!held) return;
+  if (options.leader === true) { groupLeaders.add(child); trackGroup(child); }
   const entry = {
     child,
     closed: new Promise<void>((resolve) => {
@@ -75,22 +90,40 @@ export function registerLockScopeChild(child: ChildProcess): void {
       child.once('error', () => resolve());
     }),
   };
-  scope.children.add(entry);
-  void entry.closed.then(() => scope.children.delete(entry));
+  held.children.add(entry);
+  void entry.closed.then(() => held.children.delete(entry));
 }
 
-/** Abort the scope, SIGKILL every registered git child and wait for each to exit. Helpers git started are not signalled. */
+/**
+ * Stop a git child with SIGKILL: the one way every stop path does it (the fence, a deadline, the output limit, a failed
+ * output consumer).
+ *
+ * - #8760: a child that leads its own process group (started detached under a hold) is stopped with its whole group, so
+ *   the helpers git started (remote helpers, hooks, an alias's shell) go too. They would otherwise keep working in a
+ *   checkout this hold is about to give up, and a helper that holds git's pipes would keep the caller waiting for 'close'.
+ * - #8762 (b): a child that has already been reaped is signalled neither as a group nor as a pid. Its pid names our group
+ *   only while some member of it still lives, which nothing here can prove; once the group is empty the number may be
+ *   handed to another process (the server starts many detached gits, so another hold's git could lead a group by that
+ *   number). Our ends of its pipes are closed instead, so a helper that outlived git cannot keep the caller waiting.
+ *   Between git's exit and the reap, the zombie still holds the pid, so the group signal is safe.
+ */
+export function stopGitChild(child: ChildProcess): void {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+    return;
+  }
+  try {
+    if (child.pid !== undefined && groupLeaders.has(child)) { process.kill(-child.pid, 'SIGKILL'); return; }
+  } catch { /* the group is gone: fall through to the child itself */ }
+  try { child.kill('SIGKILL'); } catch { /* already gone */ }
+}
+
+/** Abort the scope, stop every registered git child ({@link stopGitChild}) and wait for each to exit. */
 export async function abortMirrorLockScope(scope: MirrorLockScope): Promise<void> {
   scope.aborted = true;
-  const live = [...scope.children];
-  for (const { child } of live) {
-    // Under a lock scope git runs as its own process-group leader (execGit), so the signal reaches the helpers it started
-    // (remote helpers, hooks) too; they would otherwise keep working in a checkout this hold no longer owns.
-    const running = child.exitCode === null && child.signalCode === null;
-    try {
-      if (running && child.pid !== undefined && scope.groupLeaders.has(child)) process.kill(-child.pid, 'SIGKILL');
-      else child.kill('SIGKILL');
-    } catch { try { child.kill('SIGKILL'); } catch { /* already gone */ } }
-  }
+  const held = registered.get(scope);
+  const live = held ? [...held.children] : [];
+  for (const { child } of live) stopGitChild(child);
   await Promise.all(live.map((entry) => entry.closed));
 }

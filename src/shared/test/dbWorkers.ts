@@ -144,7 +144,8 @@ export function baseDbName(url = baseTestDbUrl()): string {
  * guard that refuses to touch anything else (a fixture that seeds, a helper that changes a database default) asks.
  */
 export function isTestDatabaseName(name: string): boolean {
-  return /^hadron_(?:train_)?test(?:_|$)/.test(name);
+  // The tail is a plain name (lower-case letters, digits, underscores): every name a harness or a worker builds is.
+  return /^hadron_(?:train_)?test(?:_[a-z0-9_]*)?$/.test(name);
 }
 
 /**

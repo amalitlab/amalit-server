@@ -12,6 +12,7 @@ import { chatMutations } from '../api/graphql/schema/resolvers.mutation.chat.js'
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { testRunAgentId } from '../test/runAgent.js';
 import { encryptWithSecret } from '../test/encryptMemoryWithSecret.js';
+import { waitForLockWaitersOfType } from '../../../shared/test/lockWait.js';
 let root: { id: string; loc: string; memoryId: string }, userId: string, ctx: Context;
 beforeEach(async () => {
   await cleanDb(db);
@@ -123,7 +124,7 @@ it('malformed non-name legacy values stay in data while valid state edits procee
 
 it('4/16: state AND mirrors are encrypted, row-only edits preserve ciphertext root and stamp', async () => {
   const info = { id: root.memoryId, isEncrypted: true }, key = generateDataKey();
-  sessionKeyCache.set(generateId(), root.memoryId, key);
+  sessionKeyCache.set(generateId(), root.memoryId, key, { memoryClass: 'private' });
   await db.memory.update({ where: { id: root.memoryId }, data: { isEncrypted: true } });
   await db.node.update({ where: { id: root.id }, data: { data: encryptNodeFields({ data: (await raw()).data }, info).data! } });
   await updateChatRootData(db, root, info, d => ({ ...d, stageName: 'secret-stage' }));
@@ -139,12 +140,12 @@ it('4/16: state AND mirrors are encrypted, row-only edits preserve ciphertext ro
 });
 it.each(['wrong-key', 'tampered'])('13: %s state refuses before callback, no writes or reseed', async kind => {
   const info = { id: root.memoryId, isEncrypted: true }, key = generateDataKey();
-  sessionKeyCache.set(generateId(), root.memoryId, key);
+  sessionKeyCache.set(generateId(), root.memoryId, key, { memoryClass: 'private' });
   await db.memory.update({ where: { id: root.memoryId }, data: { isEncrypted: true } });
   await db.node.update({ where: { id: root.id }, data: { data: encryptNodeFields({ data: (await raw()).data }, info).data! } });
   await updateChatRootData(db, root, info, d => d);
   const encrypted = encryptNodeFields({ data: { conversationName: 'intake', stageName: 'first' } }, info).data as unknown as { __enc: string };
-  if (kind === 'wrong-key') { sessionKeyCache.clear(); sessionKeyCache.set(generateId(), root.memoryId, generateDataKey()); }
+  if (kind === 'wrong-key') { sessionKeyCache.clear(); sessionKeyCache.set(generateId(), root.memoryId, generateDataKey(), { memoryClass: 'private' }); }
   else encrypted.__enc = encrypted.__enc.slice(0, -4) + 'AAAA';
   await db.chatRootEngineState.update({ where: { chatRootNodeId: root.id }, data: { state: encrypted } });
   const before = await raw(), state = await db.chatRootEngineState.findUniqueOrThrow({ where: { chatRootNodeId: root.id } });
@@ -168,7 +169,7 @@ it('11: encryptMemory converts state on live AND tombstoned roots in its real co
   const rows = await db.chatRootEngineState.findMany({ where: { chatRootNodeId: { in: [root.id, dead.id] } } });
   expect(rows).toHaveLength(2);
   for (const row of rows) { expect(row.state).toHaveProperty('__enc'); expect(JSON.stringify(row.state)).not.toContain('stage'); }
-  sessionKeyCache.set(generateId(), root.memoryId, key);
+  sessionKeyCache.set(generateId(), root.memoryId, key, { memoryClass: 'private' });
   await updateChatRootData(db, root, { id: root.memoryId, isEncrypted: true }, d => ({ ...d, lastOffTrackReason: 'still works' }));
 });
 it('10: plaintext clone carries operational state through the node-id map', async () => {
@@ -239,6 +240,10 @@ it('7: actual revision restore rewinds title, but myChats and the next turn reta
   const revision = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: root.id }, orderBy: { revNo: 'asc' } });
   await updateChatRootData(db, root, enc(), d => ({ ...d, stageName: 'live-stage' }));
   await reconcile();
+  // #8890: the chat's turn adopted it, and its Channel holds its root against a generic restore.
+  await expect(nodeMutations.restoreNodeRevision(null, { nodeRevRef: revision.id }, ctx)).rejects.toMatchObject({ extensions: { code: 'LOC_PROTECTED' } });
+  // A chat no turn has adopted yet has no Channel: there the restore runs, as #3501 pins it.
+  await db.channel.deleteMany({ where: { chatRootNodeId: root.id } });
   await nodeMutations.restoreNodeRevision(null, { nodeRevRef: revision.id }, ctx);
   expect((await raw()).data).toMatchObject({ title: 'Before' });
   const memory = await db.memory.findUniqueOrThrow({ where: { id: root.memoryId } });
@@ -289,7 +294,7 @@ it('5: a real on-behalf-of run rename records a revision without HUMAN', async (
 
 it('1a encrypted FIRST unchanged-mirror turn strips legacy state without ciphertext-order drift or lost stamp', async () => {
   const info = { id: root.memoryId, isEncrypted: true };
-  sessionKeyCache.set(generateId(), root.memoryId, generateDataKey());
+  sessionKeyCache.set(generateId(), root.memoryId, generateDataKey(), { memoryClass: 'private' });
   await db.memory.update({ where: { id: root.memoryId }, data: { isEncrypted: true } });
   // Deliberately not the object-property order the engine overlay constructs.
   const data = { conversationName: 'intake', title: 'Before', stageName: 'first', scope: 'private', userId, goalStack: [], routeHistory: [] };
@@ -365,6 +370,9 @@ it('11: encrypted clone, transfer and memory merge retain their existing typed r
 it.each(['row', 'legacy', 'absent'] as const)('11: collision preserves target %s engine and cascades source without a future source seed', async kind => {
   const { mergeMemoryGraph } = await import('../../core/controller/operations/mergeMemories.js');
   await updateChatRootData(db, root, enc(), d => ({ ...d, stageName: 'source-stage' }));
+  // A source chat no turn has adopted since #8890 (no Channel): its root folds onto the target's as #3501 pins it. An adopted
+  // one is a Channel, and a merge refuses the collision at its address (#8892).
+  await db.channel.deleteMany({ where: { chatRootNodeId: root.id } });
   const own = await db.memory.findUniqueOrThrow({ where: { id: root.memoryId } });
   const target = await db.memory.create({ data: { id: generateId(), organizationId: own.organizationId, name: 'target', urn: `engine3501:collision-${generateId()}`, class: 'knowledge' } });
   const targetData = kind === 'absent' ? { title: 'Target' } : { title: 'Target', conversationName: 'target-conversation', stageName: 'target-stage' };
@@ -412,7 +420,7 @@ it.each([{ stageName: '\t', unknown: 'keep opaque' }, ['malformed', 'shape'], 42
   await db.$transaction(tx => encryptChatEngineStateWithKey(tx, root.id, key));
   const stored = (await db.chatRootEngineState.findUniqueOrThrow({ where: { chatRootNodeId: root.id } })).state;
   expect(stored).toHaveProperty('__enc');
-  sessionKeyCache.set(generateId(), root.memoryId, key);
+  sessionKeyCache.set(generateId(), root.memoryId, key, { memoryClass: 'private' });
   expect(decryptNodeFields({ data: stored }, { id: root.memoryId, isEncrypted: true }).data).toEqual(state);
   expect(await db.$transaction(tx => encryptChatEngineStateWithKey(tx, root.id, key))).toBe('unchanged');
 });
@@ -427,7 +435,7 @@ it('security: real encryptMemory completes past malformed engine state and encry
   const after = await db.node.findUniqueOrThrow({ where: { id: later.id } });
   expect(state).toHaveProperty('__enc');
   expect(after.content).not.toContain('SYNTHETIC-LATER-CONTENT');
-  sessionKeyCache.set(generateId(), root.memoryId, key);
+  sessionKeyCache.set(generateId(), root.memoryId, key, { memoryClass: 'private' });
   expect(decryptNodeFields({ content: after.content }, { id: root.memoryId, isEncrypted: true }).content).toBe('SYNTHETIC-LATER-CONTENT');
   expect(decryptNodeFields({ data: state }, { id: root.memoryId, isEncrypted: true }).data).toEqual({ stageName: '\t' });
   const before = await raw();
@@ -437,11 +445,97 @@ it('security: real encryptMemory completes past malformed engine state and encry
 
 it('3501: lazy seed on an unchanged encrypted turn is ciphertext at birth', async () => {
   const info = { id: root.memoryId, isEncrypted: true }, key = generateDataKey();
-  sessionKeyCache.set(generateId(), root.memoryId, key);
+  sessionKeyCache.set(generateId(), root.memoryId, key, { memoryClass: 'private' });
   await db.memory.update({ where: { id: root.memoryId }, data: { isEncrypted: true } });
   await db.node.update({ where: { id: root.id }, data: { data: encryptNodeFields({ data: (await raw()).data }, info).data! } });
   await updateChatRootData(db, root, info, d => d);
   const state = (await db.chatRootEngineState.findUniqueOrThrow({ where: { chatRootNodeId: root.id } })).state;
   expect(state).toHaveProperty('__enc');
   expect(decryptNodeFields({ data: state }, info).data).toMatchObject({ stageName: 'first' });
+});
+
+/**
+ * #6332 A4 (acceptance 24 and 24(c); `memoryRowsEncrypted`, issue comments 8188195945 and 8188217037): through both doors
+ * a memory's saved chatbot values are sealed under its key, `user.` and `channel.` alike, and none is left readable. In the
+ * `race` case a turn has taken the memory row FOR SHARE (as the store's write door does) and written its value in plaintext
+ * when the flip arrives: the flip waits for it, and the pass after the flip seals it; `promote-race` is the same race at
+ * the promotion door. Red on main: the rows stay plaintext.
+ */
+it.each(['encrypt', 'promote', 'promote-held-back', 'race', 'promote-race'])('#6332 A4: %s leaves every saved value of the memory sealed', async method => {
+  const { memoryMutations } = await import('../../core/api/graphql/schema/resolvers.mutation.memory.js');
+  const { withTestOperationKey } = await import('../../../shared/test/operationKey.js');
+  const { isAuthenticatedDataEnvelope } = await import('../../core/lib/nodeCrypto.js');
+  const { ensureChannelWithRoot } = await import('./channels.js');
+  const memory = await db.memory.findUniqueOrThrow({ where: { id: root.memoryId } });
+  const app = await db.app.create({ data: { id: generateId(), name: 'values6332', urn: `values6332:${generateId()}`, organizationId: memory.organizationId!, identifyUserMethod: 'SECRET', createUserPermission: 'IMPLICIT' } });
+  await db.appAgent.create({ data: { appId: app.id, agentId: memory.userMemoryOfAgentId! } });
+  const { channel } = await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:values', name: 'values', createdBy: userId });
+  // BLIND F1 on #9777: a scratch memory is App-class, so a turn keeps its chat's values with no memory (`keptMemoryId`
+  // null, chatTurnValues.ts); the promotion makes it a private memory, so those rows become kept with it and are sealed.
+  const keptWith = (scope: 'APP' | 'CHANNEL') => (method.startsWith('promote') && scope === 'CHANNEL' ? null : memory.id);
+  const save = (c: Pick<typeof db, 'chatbotValue'>, scope: 'APP' | 'CHANNEL', key: string) => c.chatbotValue.create({ data: {
+    appId: app.id, scope, memoryId: keptWith(scope), channelId: scope === 'CHANNEL' ? channel.id : null,
+    ...(keptWith(scope) === null ? { userId: null, shared: null } : { userId, shared: false }),
+    key, value: { said: `plaintext-${key}` }, writtenByKind: 'AGENT',
+  } });
+  await save(db, 'APP', 'user-x');
+  await save(db, 'CHANNEL', 'channel-user-x');
+  const key = generateDataKey();
+  if (method.startsWith('promote')) {
+    await db.memory.update({ where: { id: memory.id }, data: { class: 'app', appId: app.id, userId: null, createdBy: null, anonymousExpiresAt: new Date(Date.now() + 86400000) } });
+    const promote = () => withTestOperationKey(key.raw.toString('base64'), app.id, () => memoryMutations.linkMemoryToUser(null, { memoryRef: memory.id, externalUserId: '6332-synthetic' }, { workerCredential: null, db, appId: app.id, roles: [] } as Context));
+    if (method === 'promote-held-back') {
+      // Security P3 4 on #9777: a row marked sealed that does not open under the key refuses the whole promotion with the
+      // content-free ENCRYPTION_INCOMPLETE, and the throw rolls everything back (the memory stays an unencrypted scratch).
+      await db.chatbotValue.create({ data: {
+        appId: app.id, scope: 'APP', memoryId: memory.id, userId, shared: false, key: 'forged', value: { __enc: 'not-a-ciphertext' }, isEncrypted: true, writtenByKind: 'AGENT',
+      } });
+      const err: any = await promote().then(() => null, (e) => e);
+      expect(err?.extensions?.code).toBe('ENCRYPTION_INCOMPLETE');
+      expect(JSON.stringify({ message: err.message, extensions: err.extensions })).not.toContain('not-a-ciphertext');
+      const after = await db.memory.findUniqueOrThrow({ where: { id: memory.id } });
+      expect([after.class, after.isEncrypted]).toEqual(['app', false]);
+      const plain = await db.chatbotValue.findMany({ where: { key: { not: 'forged' } }, select: { key: true, isEncrypted: true } });
+      expect(plain.map((r) => [r.key, r.isEncrypted]).sort()).toEqual([['channel-user-x', false], ['user-x', false]]);
+      return;
+    }
+    if (method === 'promote-race') {
+      // BLIND N6 on #9777 (Gemma, AT0.20109.1.76): the promotion door's race. A turn holds the memory row FOR SHARE (the
+      // store's write door) and has written its value with no memory, as a turn of an App-class chat does, when the
+      // promotion arrives: the promotion's FOR UPDATE waits for the turn, and its pass seals the row and keeps it with the
+      // memory. Started only once the turn holds the row, so the promotion cannot take it first.
+      let promoting: Promise<unknown> | null = null;
+      await db.$transaction(async tx => {
+        const [row] = await tx.$queryRaw<Array<{ is_encrypted: boolean }>>`SELECT is_encrypted FROM memories WHERE id = ${memory.id} FOR SHARE`;
+        expect(row.is_encrypted).toBe(false);
+        await save(tx, 'CHANNEL', 'racing-turn');
+        promoting = promote();
+        await waitForLockWaitersOfType(db, 'transactionid');
+      }, { timeout: 30000 });
+      await promoting;
+    } else await promote();
+  } else {
+    await db.memory.update({ where: { id: memory.id }, data: { class: 'private' } });
+    const flip = () => encryptWithSecret(null, { memoryRef: memory.id, dataKey: key.raw.toString('base64') }, ctx);
+    if (method === 'encrypt') await flip();
+    else {
+      let flipping: Promise<unknown> | null = null;
+      await db.$transaction(async tx => {
+        const [row] = await tx.$queryRaw<Array<{ is_encrypted: boolean }>>`SELECT is_encrypted FROM memories WHERE id = ${memory.id} FOR SHARE`;
+        expect(row.is_encrypted).toBe(false);
+        await save(tx, 'CHANNEL', 'racing-turn');
+        flipping = flip();
+        await new Promise(resolve => setTimeout(resolve, 300));
+      }, { timeout: 30000 });
+      await flipping;
+    }
+  }
+  expect((await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).isEncrypted).toBe(true);
+  const rows = await db.chatbotValue.findMany({ where: { memoryId: memory.id }, select: { key: true, value: true, isEncrypted: true } });
+  expect(rows).toHaveLength(method.endsWith('race') ? 3 : 2);
+  for (const row of rows) {
+    expect(row.isEncrypted, row.key).toBe(true);
+    expect(isAuthenticatedDataEnvelope(row.value, key), row.key).toBe(true);
+    expect(JSON.stringify(row.value)).not.toContain('plaintext');
+  }
 });

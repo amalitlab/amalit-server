@@ -40,7 +40,8 @@ import { recordInEffect } from '../../../proj/lib/agentTasks/availability.js';
 import { collectWorkersRegisterRows } from '../../../platform/lib/resolveRegister.js';
 import { loadPendingReasons } from './checkPending.js';
 import { decryptNodeFields } from '../../../core/lib/nodeCrypto.js';
-import { BROADCAST_MENTION_TOKENS, mentionTokenOf } from '../../../platform/lib/mentionToken.js';
+import { BROADCAST_MENTION_TOKENS } from '../../../platform/lib/mentionToken.js';
+import { workerMentionTokens } from '../../../platform/lib/workerMentionTokens.js';
 import { currentTick, oldestUnackedTickAt, type TickerSchedule } from './ticks.js';
 import { liveAlarmTypes } from './alarmReasons.js';
 import { liveEventTypes } from './eventReasons.js';
@@ -208,6 +209,12 @@ export function workerStanding(s: { stopped: boolean; dormant: boolean; ownPause
  * due one (its wake). A team-paused worker's only possible wake is its stop notice, which carries no channel.
  */
 export const readsMessages = (s: WorkerStanding): boolean => s === 'dormant' || s === 'due';
+
+/**
+ * #8876 (#6382 W3, plan 5.5; cor:agt:080:05): the roster the default budget counts: the App's staffed Workers (not retired, run
+ * by a HOST). A nameless PLATFORM Worker an install makes adds nothing, so installing Agents does not raise the budget.
+ */
+export const wakeBudgetRosterWhere = (appId: string) => ({ appId, retiredAt: null, runBy: 'HOST' as const });
 
 /** The default daily wake budget: roster × (86,400 ÷ default self-subscribe cadence) × 2 (Q11). */
 export function defaultWakeBudget(roster: number, selfSubscribeCadenceSeconds: number): number {
@@ -507,6 +514,41 @@ async function latestPerWorker(db: Context['db'], workerIds: string[], probe: Pr
 // #7497: the lock lives in platform (one advisory-lock statement keyed by the App); this path keeps its name.
 export { lockWakeBudget };
 
+/** One wake reservation to write: the worker's wake, its identity key, and the keys the reservation absorbed (#2069). */
+export type WakeReservationRow = { workerId: string; key: string; wake: WorkerWake; absorbed?: string[] };
+
+/**
+ * #7187: writes every reservation of one poll in ONE statement (cor:agt:080:12 one wake per worker, cor:agt:080:15 the daily
+ * budget's reservations). It was one `INSERT … ON CONFLICT` per woken worker, the only per-worker term left in the wake poll's
+ * statement count. Same rows, same values and same transaction as before; the caller's `lock_timeout` (#6472) still bounds it.
+ * Nothing is sent for an empty list.
+ *
+ * Rows go in `worker_id` order, so two overlapping writers take the row locks in one order. A `worker_id` listed twice refuses
+ * loudly: Postgres would refuse it anyway ("cannot affect row a second time"), and a silent de-duplication would drop a wake.
+ */
+export async function upsertWakeReservations(
+  tx: Prisma.TransactionClient,
+  appId: string,
+  reservedAt: string,
+  reserve: readonly WakeReservationRow[],
+): Promise<void> {
+  if (reserve.length === 0) return;
+  const seen = new Set<string>();
+  for (const r of reserve) {
+    if (seen.has(r.workerId)) throw new Error(`upsertWakeReservations: worker ${r.workerId} is listed twice for one poll`);
+    seen.add(r.workerId);
+  }
+  const rows = reserve.map((r) => ({ worker_id: r.workerId, wake_key: r.key, wake: r.wake, absorbed: r.absorbed ?? [] }));
+  await tx.$executeRaw(Prisma.sql`
+    INSERT INTO app_wake_reservations (worker_id, app_id, reserved_at, wake_key, wake, absorbed_keys)
+    SELECT r.v->>'worker_id', ${appId}, ${reservedAt}::timestamp, r.v->>'wake_key', r.v->'wake',
+           ARRAY(SELECT jsonb_array_elements_text(r.v->'absorbed'))
+    FROM jsonb_array_elements(${JSON.stringify(rows)}::jsonb) AS r(v)
+    ORDER BY r.v->>'worker_id'
+    ON CONFLICT (worker_id) DO UPDATE SET reserved_at = EXCLUDED.reserved_at, app_id = EXCLUDED.app_id,
+      wake_key = EXCLUDED.wake_key, wake = EXCLUDED.wake, absorbed_keys = EXCLUDED.absorbed_keys`);
+}
+
 export async function computeDueWakes(args: {
   ctx: Context;
   app: AppLike;
@@ -567,7 +609,7 @@ export async function computeDueWakes(args: {
     }),
     db.workerDeliveryChannel.findMany({ where: { workerId: { in: ids } } }),
     db.workerDeliveryTick.findMany({ where: { workerId: { in: ids } } }),
-    db.channelReadState.findMany({ where: { workerId: { in: ids } }, select: { workerId: true, channelId: true, lastSeenSeq: true, lastCheckedAt: true } }),
+    db.channelMember.findMany({ where: { workerId: { in: ids } }, select: { workerId: true, channelId: true, lastSeenSeq: true, lastCheckedAt: true } }),
     // #1708: the latest task-event delivery per worker, for the floor (cor:agt:080:13).
     latestPerWorker(db, ids, Prisma.sql`
       SELECT d.delivered_at AS at FROM worker_delivery_task_events d
@@ -663,7 +705,7 @@ export async function computeDueWakes(args: {
         const types = liveEventTypes(s.ticker.eventReasons);
         if (k === null || k <= (tickAckOf.get(`${w.id}:${s.ticker.id}`)?.lastAckedTick ?? 0) || types.length === 0) return [];
         const since = s.ticker.eventSince && s.ticker.eventSince.getTime() > s.createdAt.getTime() ? s.ticker.eventSince : s.createdAt;
-        return [{ types, since, tag: s.ticker.eventTag, assigneeRole: s.ticker.eventAssigneeRole }];
+        return [{ types, since, tag: s.ticker.eventTag, assigneeRole: s.ticker.eventAssigneeRole, ownTasksOnly: s.ticker.eventOwnTasksOnly }];
       }),
     }));
     for (const [workerId, list] of await pendingSubscribedEventWakes(db, app.id, forEventSubs)) {
@@ -723,10 +765,11 @@ export async function computeDueWakes(args: {
       if (c.head > lo) floorOf.set(c.channelId, Math.min(floorOf.get(c.channelId) ?? Infinity, lo));
     }
   }
+  // #8884: every token that reaches each worker, a name it gave up included until another takes it.
+  const tokensOf = await workerMentionTokens(db, workers);
   const watchersOf = new Map<string, Watcher[]>();
   for (const w of workers) {
     if (!scanned(w.id)) continue;
-    const own = mentionTokenOf(w.name);
     const subsHere = subsOf.get(w.id) ?? [];
     const mentionsImmediate = (settingsOf.get(w.id)?.mentions ?? 'IMMEDIATE') === 'IMMEDIATE';
     for (const c of countedOf.get(w.id) ?? []) {
@@ -737,7 +780,7 @@ export async function computeDueWakes(args: {
       if (!mentionsImmediate && !subCovers) continue;
       watchersOf.set(c.channelId, [
         ...(watchersOf.get(c.channelId) ?? []),
-        { floor: Math.max(c.seen, c.delivered), workerId: w.id, tokens: own ? [own] : [], immediate: mentionsImmediate, subCovers, subAll },
+        { floor: Math.max(c.seen, c.delivered), workerId: w.id, tokens: tokensOf.get(w.id)!, immediate: mentionsImmediate, subCovers, subAll },
       ]);
     }
   }
@@ -774,8 +817,7 @@ export async function computeDueWakes(args: {
 
   for (const w of workers) {
     const ws = settingsOf.get(w.id);
-    const own = mentionTokenOf(w.name);
-    const workerTokens = own ? [own] : [];
+    const workerTokens = tokensOf.get(w.id)!;
     const inputs: ChannelInput[] = (countedOf.get(w.id) ?? []).map((c) => {
       const lo = Math.max(c.seen, c.delivered);
       return {
@@ -924,7 +966,7 @@ export async function computeDueWakes(args: {
     return { status: 'OK', withheld: 0, wakes, dormant: [], nextAfter, budgetNotice: null, ceilingHolds: null };
   }
   const budget = settings.wakeDailyBudget ?? defaultWakeBudget(
-    await db.worker.count({ where: { appId: app.id, retiredAt: null } }),
+    await db.worker.count({ where: wakeBudgetRosterWhere(app.id) }),
     settings.tickerSelfSubscribeCadenceSeconds,
   );
   if (issued.length > 0) {
@@ -992,7 +1034,7 @@ export async function computeDueWakes(args: {
       const live = new Map(rows.map((r) => [r.worker_id, r]));
       await loadTickers(tx, rows.map((r) => r.wake));
       let consumed = used + live.size;
-      const reserve: Array<{ workerId: string; key: string; wake: WorkerWake; absorbed?: string[] }> = [];
+      const reserve: WakeReservationRow[] = [];
       const refreshTicks = new Set<string>();
       wakes.length = 0;
       withheld = 0;
@@ -1109,15 +1151,7 @@ export async function computeDueWakes(args: {
         const a = annotations.get(r.workerId);
         if (a) r.wake = a.stored;
       }
-      const nowNaive = toNaiveUtc(now);
-      for (const { workerId, key, wake, absorbed } of reserve) {
-        await tx.$executeRaw(Prisma.sql`
-          INSERT INTO app_wake_reservations (worker_id, app_id, reserved_at, wake_key, wake, absorbed_keys)
-          VALUES (${workerId}, ${app.id}, ${nowNaive}::timestamp, ${key}, ${JSON.stringify(wake)}::jsonb,
-                  ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(absorbed ?? [])}::jsonb)))
-          ON CONFLICT (worker_id) DO UPDATE SET reserved_at = EXCLUDED.reserved_at, app_id = EXCLUDED.app_id,
-            wake_key = EXCLUDED.wake_key, wake = EXCLUDED.wake, absorbed_keys = EXCLUDED.absorbed_keys`);
-      }
+      await upsertWakeReservations(tx, app.id, toNaiveUtc(now), reserve);
     }, { timeout: bounds.timeoutMs });
   }
   return {

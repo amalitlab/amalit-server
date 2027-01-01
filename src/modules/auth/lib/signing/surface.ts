@@ -5,6 +5,19 @@ export function signingSurfacePolicy(env: NodeJS.ProcessEnv = process.env) {
 }
 
 /**
+ * amalit-server#9063 (S0 of #9060): the fresh sign-in legs (cor:aut:040:09) are served when passkey registration is on OR
+ * their own switch `FRESH_SIGN_IN_ENABLED` is. The second lets a step that is not a passkey step (connect and disconnect a
+ * sign-in, S1) use the fresh sign-in while registration stays off. Explicit lowercase `true` is the only opt-in, and unlike
+ * registration it does not wait for `PASSKEY_SIGNING_ENABLED`. It changes nothing else: the passkey steps and the ServerInfo
+ * fields stay on `signingSurfacePolicy().registration` alone.
+ */
+export function freshSignInSurface(env: NodeJS.ProcessEnv = process.env) {
+  const registration = signingSurfacePolicy(env).registration;
+  const own = env.FRESH_SIGN_IN_ENABLED === 'true';
+  return { registration, own, served: registration || own };
+}
+
+/**
  * #1925 — the switch capability tokens that are ON, in order, for MCP's capabilities line and `GET /capabilities`
  * alike (one source). An off switch is left out, never reported false, so a deployment with the switches off reads
  * exactly like a build without the features (#11049). The token words are ruled (Holger, 2026-10-14). `grant-signing`

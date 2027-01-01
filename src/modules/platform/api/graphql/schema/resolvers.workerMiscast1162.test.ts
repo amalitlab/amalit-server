@@ -1,7 +1,7 @@
 /** #1162: empty ended stints are repairable; persisted attribution is not. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { waitForLockWaiters, waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -11,6 +11,7 @@ import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { deleteUserAccount } from '../../../../auth/controller/operations/deleteUser.js';
 import { miscastHasReferences } from '../../../lib/workerMiscastRepair.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 let ctx: Context;
@@ -30,6 +31,11 @@ beforeEach(async () => {
   const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Repair team', urn: `${org.urn}:team` } });
   appId = app.id;
   await db.appAgent.create({ data: { appId, agentId } });
+  // #8876: the install's own Worker, so deleting the cast one is not deleting the Agent's last (WORKER_LAST_OF_INSTALL).
+  await addInstallWorker(db, appId, agentId);
+  // #8882: this file pins a Worker with its own working memory, so the App has no main Agent (a main Agent's Workers work
+  // in the App's shared memory; src/modules/team/test/mainAgentSharedMemory8882.test.ts).
+  await db.app.update({ where: { id: appId }, data: { mainAgentId: null } });
   await serveEveryAgent(db); // #2712: binds need a served prompt
 });
 
@@ -87,20 +93,20 @@ describe('#6744 encrypted history and never-started proof', () => {
   it('keeps a readable encrypted reference to the worker', async () => {
     const worker = await cast();
     const key = await encrypted({ authorWorkerId: worker.id });
-    sessionKeyCache.set('6744-readable', otherMemoryId, key);
+    sessionKeyCache.set('6744-readable', otherMemoryId, key, { memoryClass: 'private' });
     await refused(worker.id);
   });
   it('treats a wrong resident key as unreadable for a provably never-started worker', async () => {
     const worker = await cast();
     await encrypted({ authorWorkerId: 'someone-else' });
-    sessionKeyCache.set('6744-wrong-key', otherMemoryId, generateDataKey());
+    sessionKeyCache.set('6744-wrong-key', otherMemoryId, generateDataKey(), { memoryClass: 'private' });
     await allowed(worker.id);
   });
   it('refuses a started worker with ciphertext that a resident wrong key cannot decrypt', async () => {
     const worker = await cast();
     await db.session.create({ data: { id: generateId(), appId, agentId, workerId: worker.id, endedAt: new Date() } });
     await encrypted({ authorWorkerId: 'someone-else' });
-    sessionKeyCache.set('6744-started-wrong-key', otherMemoryId, generateDataKey());
+    sessionKeyCache.set('6744-started-wrong-key', otherMemoryId, generateDataKey(), { memoryClass: 'private' });
     await refused(worker.id);
   });
   it.each([
@@ -231,8 +237,11 @@ describe('#1162 never-referenced repair', () => {
       } });
     } finally { release(); }
     await holder;
-    expect(await deletion).toBe('WORKER_IN_USE');
+    // #8655: the first reference committed under the door's snapshot aborts it (40001): a retryable abort, not yet a census answer.
+    expect(await deletion).toBe('WORKER_CHANGED_CONCURRENTLY');
     expect(await db.worker.findUnique({ where: { id: worker.id } })).not.toBeNull();
+    // The retry re-runs the census and finds the reference.
+    await expect(remove(worker.id)).rejects.toMatchObject({ extensions: { code: 'WORKER_IN_USE' } });
   });
 
   it('refuses a REPEATABLE READ first reference after its snapshot Worker is deleted', async () => {
@@ -319,16 +328,18 @@ describe('#1162 never-referenced repair', () => {
         }
       } finally { release(); }
       await holder;
-      expect(await deletion).toBe('WORKER_IN_USE');
+      // #8655: aborted by the reference committed under its snapshot (a retryable abort); the retry's census finds it.
+      expect(await deletion).toBe('WORKER_CHANGED_CONCURRENTLY');
       expect(await db.worker.findUnique({ where: { id: worker.id } })).not.toBeNull();
+      await expect(remove(worker.id)).rejects.toMatchObject({ extensions: { code: 'WORKER_IN_USE' } });
     });
   }
 
   it('rejects a first reference whose Worker was deleted while the writer waited', async () => {
     const worker = await cast();
     let release!: () => void;
-    let locked!: () => void;
-    const ready = new Promise<void>((resolve) => { locked = resolve; });
+    let locked!: (pid: number) => void;
+    const ready = new Promise<number>((resolve) => { locked = resolve; });
     const done = new Promise<void>((resolve) => { release = resolve; });
     // Stage the winning delete transaction at the same two locks the resolver
     // takes; actual PostgreSQL triggers and the waiting publisher remain live.
@@ -336,14 +347,14 @@ describe('#1162 never-referenced repair', () => {
       await tx.$queryRaw`SELECT id FROM workers WHERE id = ${worker.id} FOR UPDATE`;
       await tx.$executeRaw`INSERT INTO worker_reference_fences(subject_id) VALUES (${worker.id})
         ON CONFLICT (subject_id) DO UPDATE SET version = worker_reference_fences.version + 1`;
-      locked(); await done;
+      locked(await backendPid(tx)); await done;
       await tx.worker.delete({ where: { id: worker.id } });
     }, { timeout: 20_000 });
-    await ready;
+    const holderPid = await ready;
     const publication = db.node.create({ data: {
       id: generateId(), memoryId: otherMemoryId, loc: 'late-publication', name: 'Late work', createdByWorkerId: worker.id,
     } }).then(() => null, (error: unknown) => error);
-    try { await waitForLockWaiters(db as any); } finally { release(); }
+    try { await waitForLockWaitersBlockedBy(db, holderPid); } finally { release(); }
     await deletion;
     expect(await publication).toMatchObject({ extensions: { code: 'WORKER_REFERENCE_NOT_FOUND', workerRef: worker.id, writer: 'nodes' } });
     expect(await db.node.count({ where: { memoryId: otherMemoryId, loc: 'late-publication' } })).toBe(0);
@@ -385,7 +396,7 @@ describe('#1162 never-referenced repair', () => {
     const data = encryptNodeFieldsWithKey({ data: { authorWorkerId: worker.id } }, key).data;
     await db.node.create({ data: { memoryId: otherMemoryId, loc: 'legacy-cipher', name: 'Legacy', data: data as never } });
     await expect(remove(worker.id)).rejects.toMatchObject({ extensions: { code: 'WORKER_IN_USE' } });
-    sessionKeyCache.set('legacy-test-key', otherMemoryId, key);
+    sessionKeyCache.set('legacy-test-key', otherMemoryId, key, { memoryClass: 'private' });
     await expect(remove(worker.id)).rejects.toMatchObject({ extensions: { code: 'WORKER_IN_USE' } });
   });
 
@@ -395,7 +406,7 @@ describe('#1162 never-referenced repair', () => {
     const key = generateDataKey();
     const data = encryptNodeFieldsWithKey({ data: { authorWorkerId: other.id } }, key).data;
     await db.node.create({ data: { memoryId: otherMemoryId, loc: 'other-cipher', name: 'Other', data: data as never } });
-    sessionKeyCache.set('other-test-key', otherMemoryId, key);
+    sessionKeyCache.set('other-test-key', otherMemoryId, key, { memoryClass: 'private' });
     expect(await remove(worker.id)).toBe(true);
   });
 
@@ -408,7 +419,7 @@ describe('#1162 never-referenced repair', () => {
       // loc-scope-ok: the fixture App and class scope this chat root.
       where: { loc: 'chats:team', memory: { appId: other.id, class: 'app' } },
     });
-    sessionKeyCache.set('repair-cipher-key', root.memoryId, generateDataKey());
+    sessionKeyCache.set('repair-cipher-key', root.memoryId, generateDataKey(), { memoryClass: 'private' });
     await db.memory.update({ where: { id: root.memoryId }, data: { isEncrypted: true } });
     const worker = await cast();
     const session = await M.startSession({}, { input: { id: generateId(), appRef: appId, workerRef: worker.id, tool: 'test' } }, ctx);

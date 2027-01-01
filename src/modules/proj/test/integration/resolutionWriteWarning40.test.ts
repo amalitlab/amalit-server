@@ -14,6 +14,7 @@ import { taskWarningsPlugin } from '../../api/graphql/taskWarningsPlugin.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { CONTENT_RESOLUTION_LIMIT_EXCEEDED, setResolutionLimits } from '../../../core/lib/includes/resolutionBudget.js';
 import { oversizeContentWarnings, renderIncludePinWarnings, safePlainPinWarnings } from '../../../core/lib/includes/plainPinWarnings.js';
+import { remedyOf } from '../../../core/lib/nodeAdviceRemedy.js';
 
 const CODE = 'content.resolution.oversize';
 let userId: string;
@@ -60,7 +61,7 @@ describe('#40 the oversize rule', () => {
 
   it('renders each code once, with its own fixed text', () => {
     const text = renderIncludePinWarnings([
-      { code: CODE, text: 'ignored' }, { code: 'include.pin.unkept', text: 'ignored' }, { code: CODE, text: 'ignored' },
+      { code: CODE, text: 'ignored', remedy: 'ignored' }, { code: 'include.pin.unkept', text: 'ignored', remedy: 'ignored' }, { code: CODE, text: 'ignored', remedy: 'ignored' },
     ]);
     expect(text.match(/Warning \[/g)).toHaveLength(2);
     expect(text).toContain(`Warning [${CODE}]: Saved. This content uses template syntax and is larger than a resolved read allows, so reading it resolved will almost always be refused; read it with raw: true to get the stored text, or edit it down.`);
@@ -75,6 +76,8 @@ describe('#40 GraphQL writes warn, never refuse', () => {
     const created = await execute(CREATE('{ id }'), { i: { memoryRef: memoryId, loc: 'big', name: 'Big', content: big } });
     expect(created.errors).toBeUndefined();
     expect(codes(created)).toEqual([CODE]);
+    // #8910: the warning carries its remedy, the one in the shared list, as a plain string.
+    expect(created.extensions?.warnings).toEqual([expect.objectContaining({ code: CODE, remedy: remedyOf(CODE) })]);
     const id = (created.data as any).createNode.id;
     expect((await db.node.findUniqueOrThrow({ where: { id } })).content).toBe(big);
 
@@ -107,6 +110,8 @@ describe('#40 MCP writes warn, never refuse', () => {
     const created = await client.callToolText('amalit_create_node', { urn, name: 'MCP', content: big });
     expect(created).toMatch(/Node (saved|created)/);
     expect(created).toContain(`Warning [${CODE}]`);
+    // #8910: the line after the warning names what to do.
+    expect(created).toMatch(new RegExp(`Warning \\[${CODE}\\]: [^\\n]+\\nRemedy: ${remedyOf(CODE).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
     const updated = await client.callToolText('amalit_update_node', { urn, content: big + 'b' });
     expect(updated).toContain('Node updated');
     expect(updated).toContain(`Warning [${CODE}]`);

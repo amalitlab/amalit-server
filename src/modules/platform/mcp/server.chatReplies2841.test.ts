@@ -54,6 +54,7 @@ import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { encryptNodeFieldsWithKey } from '../../core/lib/nodeCrypto.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { drainNodeUsage } from '../../../shared/lib/pendingUsageWrites.js';
+import { expandRulesToMembers } from '../test/expandRules.js';
 const Q = resolvers.Query as any;
 const context = (userId = admin.id) => ({ db, userId, roles: ['READER'] });
 async function fixture(encrypted: boolean) {
@@ -67,7 +68,7 @@ async function fixture(encrypted: boolean) {
     const channel = await db.channel.findFirstOrThrow({ where: { memory: { appId: app.id }, name: 'team' } });
     if (encrypted) {
         const key = generateDataKey();
-        sessionKeyCache.set('reply2841', channel.memoryId, key);
+        sessionKeyCache.set('reply2841', channel.memoryId, key, { memoryClass: 'private' });
         await db.memory.update({ where: { id: channel.memoryId }, data: { isEncrypted: true } });
         for (const m of await db.node.findMany({ where: { memoryId: channel.memoryId, nodeType: 'chat-message' } })) {
             const enc = encryptNodeFieldsWithKey({ content: m.content, data: m.data }, key);
@@ -129,6 +130,7 @@ it('a reply-filtered read delivers the replies but does not acknowledge unseen c
     const { s, channel } = await fixture(false);
     const agent = await db.agent.findFirstOrThrow({ where: { organizationId: org.id } });
     const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Reply reader', slug: 'reply-reader' } });
+    await expandRulesToMembers(db); // #8887: the rule written before the Worker names it once the member rows are made again
     const session = await db.session.create({ data: { id: generateId(), userId: admin.id, appId: app.id, agentId: agent.id, workerId: worker.id } });
     for (const pinned of [false, true]) {
         // #5606: this test's delivery proof used to be the attributed read
@@ -171,6 +173,7 @@ for (const pinned of [false, true])
         const { s, channel } = await fixture(false);
         const agent = await db.agent.findFirstOrThrow({ where: { organizationId: org.id } });
         const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Reply reader', slug: 'reply-reader' } });
+        await expandRulesToMembers(db); // #8887: the rule written before the Worker names it once the member rows are made again
         const session = await db.session.create({ data: { id: generateId(), userId: admin.id, appId: app.id, agentId: agent.id, workerId: worker.id } });
         await s.callToolText('amalit_team_chat_post', { asMe: true, body: '@reply-reader a reply mention', replyToSeq: 1 });
         await s.callToolText('amalit_team_chat_post', { asMe: true, body: '@reply-reader an unseen non-reply mention' });

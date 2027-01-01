@@ -12,7 +12,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { upsertPlatformActions } from './actions.js';
 import { endAgentGrantsAtApps, endHeldGrants } from './departure.js';
-import { DB_NOW, insertGrantUnguarded, raw, type World } from './grantFixtures3668.js';
+import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../test/grantFixtures3668.js';
 
 const EDIT = 'bootprompt.source.edit';
 

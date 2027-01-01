@@ -13,7 +13,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { PrismaClient, Prisma } from '../../../../generated/prisma/index.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 import { getRetrievalProvider } from '../../lib/retrieval/postgres.js';
 import {
   VECTOR_TX_MAX_WAIT_MS, isStatementTimeout, resetPoolWaitEarlyStopLogForTests, setIterativeScanSupportForTests, setVectorAnnMaxKForTests, setVectorSmallScopeRowsForTests,

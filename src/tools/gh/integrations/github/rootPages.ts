@@ -125,7 +125,7 @@ export async function rootReadmeBelongsToRepository(
 ): Promise<{ path: string } | null> {
   const path = nodeFilePath(localPath, slugRootLoc(memory.urn) ?? '', memory.urn);
   if (!existsSync(path)) return null;
-  const fileNodeId = readNodeFileId(path);
+  const fileNodeId = readNodeFileId(path, localPath);
   if (fileNodeId === node.id) return null;
   // A file that names a page of this memory since soft-deleted is that page's mirror, not the repository's: deleting the
   // legacy root is one of the two repairs #7067 asks for, and the slug node then takes README.md (twoRootPages7067).

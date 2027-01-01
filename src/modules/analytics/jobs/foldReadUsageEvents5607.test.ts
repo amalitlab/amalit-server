@@ -553,8 +553,16 @@ describe('#5607 day-row keys and the summary snapshot (blind P2)', () => {
       if (!fold) fold = await apply();
       return out;
     };
-    const touchesUsage = (q: unknown) => /usage_events|usage_node_read_days/.test(
-      Array.isArray(q) ? q.join(' ') : String((q as { strings?: string[] } | undefined)?.strings?.join(' ') ?? q));
+    // The SQL text of one argument of a raw query: a `Prisma.sql` value or a template, as `.sql` or its `strings`.
+    const sqlText = (x: unknown): string => {
+      if (Array.isArray(x)) return x.join(' ');
+      const v = x as { sql?: string; strings?: string[] } | undefined;
+      return String(v?.sql ?? v?.strings?.join(' ') ?? x);
+    };
+    // #9341 composes the usage query from a shared Prisma.sql fragment: the table names sit in an interpolated Sql value (`rest`), not in
+    // the outer template's strings, so the flattened `.sql` of each value is read too.
+    const touchesUsage = (q: unknown, rest: unknown[] = []) =>
+      /usage_events|usage_node_read_days/.test([sqlText(q), ...rest.map((x) => String((x as { sql?: string } | undefined)?.sql ?? ''))].join(' '));
     const wrapModel = (m: object) => new Proxy(m, {
       get(t, p, r) {
         const f = Reflect.get(t, p, r);
@@ -568,7 +576,7 @@ describe('#5607 day-row keys and the summary snapshot (blind P2)', () => {
         if (prop === '$queryRaw' || prop === '$queryRawUnsafe') {
           return async (q: unknown, ...rest: unknown[]) => {
             const out = await (v as (...a: unknown[]) => Promise<unknown>).call(target, q, ...rest);
-            return touchesUsage(q) ? foldOnce(out) : out;
+            return touchesUsage(q, rest) ? foldOnce(out) : out;
           };
         }
         return v;

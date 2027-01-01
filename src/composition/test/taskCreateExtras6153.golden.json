@@ -167,11 +167,11 @@
     "graphql": {
       "refused": {
         "code": "THROWN UrnNotQualifiedError",
-        "message": "URN \"no-such-agent\" is not fully qualified. Expected a agent URN with at least 2 hierarchy segments (org:agent-slug, e.g., \"hrn:agent:acme.com:coding-agent\"). The v1 double-colon form is still accepted on input."
+        "message": "URN \"no-such-agent\" is not fully qualified. Expected a agent URN with at least 2 hierarchy segments (org:agent-slug, e.g., \"ama:agent:acme.com:coding-agent\"). The v1 double-colon form is still accepted on input."
       }
     },
     "mcp": {
-      "refused": "Error: The ref is not a fully qualified agent URN. Expected a agent URN with at least 2 hierarchy segments (org:agent-slug, e.g., \"hrn:agent:acme.com:coding-agent\"). The v1 double-colon form is still accepted on input."
+      "refused": "Error: The ref is not a fully qualified agent URN. Expected a agent URN with at least 2 hierarchy segments (org:agent-slug, e.g., \"ama:agent:acme.com:coding-agent\"). The v1 double-colon form is still accepted on input."
     }
   },
   "index: an Agent the caller cannot read": {

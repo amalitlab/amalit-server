@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 import { computeApprovalHash } from '../approvalHash.js';
 import { BROKEN_INCLUDE_NOTICE } from './resolveNodeContent.js';
 import { spliceIncludes } from './spliceIncludes.js';
@@ -30,7 +30,7 @@ const snapshot = (nodeId: string, revNo: number, content: string, extra: Record<
 async function readUnder(loc: string, limits: Partial<ResolutionLimits> = {}) {
   setResolutionLimits({ limits });
   try {
-    const n = await resolvers.Query.node(null, { ref: loc, memoryId } as never, ctx());
+    const n = await resolvers.Query.node(null, { ref: loc, memoryRef: memoryId }, ctx());
     const content = (await (resolvers as any).Node.content(n, {}, ctx(), {})) as string;
     return { content, limit: null as string | null };
   } catch (e) {

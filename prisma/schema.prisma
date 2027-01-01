@@ -383,6 +383,7 @@ enum AssetScanStatus {
 ///
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:040:01.
 model User {
+  channelMembers ChannelMember[]
   secretChangeRequests SecretChangeRequest[]
   actConfirmationRequests ActConfirmationRequest[]
   chatTurns ChatTurn[]
@@ -445,7 +446,24 @@ model User {
   updatedBy        String?           @map("updated_by")
   deletedAt        DateTime?         @map("deleted_at")
   deletedBy        String?           @map("deleted_by")
+  /// amalit-server#8922 — the registry's identity id, 32 lower-case hex characters (CHECK in
+  /// prisma/registry-invariants.sql); NULL on a server that has joined no registry. One account per identity.
+  identityId          String?   @unique @map("identity_id")
+  /// amalit-server#8922 — when this account last proved its email by a sign-in this server mailed; S2b sets it.
+  emailCodeVerifiedAt DateTime? @map("email_code_verified_at")
+  /// amalit-server#8922 — set while the registry holds this account's identity suspended.
+  registrySuspendedAt DateTime? @map("registry_suspended_at")
+  /// amalit-server#9637 (End access, QAQZ = a): goes up by one each time a platform administrator ends this account's access.
+  /// A sign-in token carries the number its account had when it was signed (claim `ae`; none counts as 0) and is refused
+  /// once the account's number is higher. Read from the user row each place that accepts a sign-in token already reads.
+  accessEpoch         Int       @default(0) @map("access_epoch")
+  /// amalit-server#9738 (Suspend on this server): set while a platform administrator of this server holds the account
+  /// suspended, cleared by their lift. A mark of its own: the registry's (`registrySuspendedAt`) neither sets nor lifts it,
+  /// and it holds on an island and under the policy `ignore` too. Judged with the registry's by `isSuspendedHere`.
+  localSuspendedAt    DateTime? @map("local_suspended_at")
 
+  registryRefusedLinks          RegistryRefusedLink[]
+  registryLinkTargets           RegistryLinkTarget[]
   memberships                   OrgMember[]
   issuedGrants                  Grant[]                     @relation("GrantIssuer")
   sentInvitations               UserInvitation[]            @relation("SentInvitations")
@@ -460,6 +478,7 @@ model User {
   /// #1050 — worker names this person HOLDS. Held until released, never freed
   /// by a session ending; one human may hold many.
   heldWorkers                   Worker[]                    @relation("WorkerHolder")
+  releasedWorkers               Worker[]                    @relation("WorkerReleaser")
   /// #1705 — agent tasks this person owns / is assigned.
   ownedAgentTasks               AgentTask[]                 @relation("AgentTaskOwnerUser")
   assignedAgentTasks            AgentTask[]                 @relation("AgentTaskAssigneeUser")
@@ -487,6 +506,8 @@ model User {
   authCodes                     AuthCode[]
   passkeyCredentials            PasskeyCredential[]
   freshSignIns                  FreshSignIn[]
+  providerSignInRecords         ProviderSignInRecord[]
+  providerLinkLegs              ProviderLinkLeg[]
   passkeyCeremonies             PasskeyCeremony[]
   passkeyRegistrationNotices    PasskeyRegistrationNotice[]
   pendingEmailSignIns           PendingEmailSignIn[]
@@ -526,6 +547,7 @@ model User {
   // cannot see a partial index, so declaring it here made every later db push try to re-add it. It is not declared:
   // prisma/partial-index-invariants.sql (post-push) owns it. Nothing reads the generated externalAppId_externalId key.
   @@map("users")
+  chatbotValues ChatbotValue[]
 }
 
 /// The record of one account merge (`mergeUsers`): the source account was merged into the target account, and the
@@ -691,6 +713,7 @@ model DashboardWidgetPreset {
 ///
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:040:02.
 model Organization {
+  triggerDetachments TriggerDetachment[]
   id                           String    @id @default(cuid())
   name                         String
   /// The organization's domain name, e.g. "baragaun.com",
@@ -799,11 +822,16 @@ model Principal {
   /// 'active' | 'released' (tombstone) | 'reserved' (platform word).
   status     String    @default("active")
   releasedAt DateTime? @map("released_at")
+  /// Why a `released` principal was released: 'rename' | 'deletion' | 'displacement' (amalit-server#8926, QAIL). Null for a
+  /// tombstone with no reason (it never goes back to anyone). CHECK `chk_principals_release_reason`: only a released principal
+  /// carries one, so a takeover that makes it `active` again must clear it in the same statement.
+  releaseReason String? @map("release_reason")
   createdAt  DateTime  @default(now()) @map("created_at")
   updatedAt  DateTime  @updatedAt @map("updated_at")
 
-  user         User?         @relation("UserPrincipal")
-  organization Organization? @relation("OrgPrincipal")
+  user            User?            @relation("UserPrincipal")
+  organization    Organization?    @relation("OrgPrincipal")
+  registryReceipt RegistryReceipt?
 
   @@map("principals")
 }
@@ -921,6 +949,9 @@ model Memory {
   /// Marks per-user/session/anonymous holdings for exclusion from shared App/team
   /// memory folds. Free-standing personal/private memories leave this and appId NULL.
   userMemoryOfAgentId   String? @map("user_memory_of_agent_id")
+  /// Canonical runtime holding for the (App, strict owning user) pair.
+  /// Legacy holdings stay false until the resumable split is verified.
+  appMemberHolding Boolean @default(false) @map("app_member_holding")
   /// #723 — the IDENTITY of an App's `shared` app-class memory: the Agent whose
   /// shared space this is, under `appId`. Set ONLY on that runtime memory (NULL
   /// on every other row, including the name-addressable `createMemoryInApp`
@@ -1028,6 +1059,10 @@ model Memory {
   /// Whether the memory's contents (including asset bytes) are
   /// encrypted at rest using AES-256-GCM under AMALIT_ENCRYPTION_KEY.
   isEncrypted          Boolean           @default(false) @map("is_encrypted")
+  /// #9155 (hrn:node:hadronmemory.com:specs:cor:dmo:060:01, QAKO = memory): whether authored remote images in this memory's content are shown as images
+  /// (TRUE) or as the text written (FALSE). NULL = nobody has set it, and the class default decides (the ONE place:
+  /// `src/modules/core/lib/memory/authoredRemoteImages.ts`). Never carries a secret. A clone starts NULL.
+  authoredRemoteImages Boolean?          @map("authored_remote_images")
   // 005-agent-subscription (2026-04-30): four-way memory typology. Required
   // post-migration; backfilled by the migration's UPDATE statements.
   /// Per-class governance — see MemoryClass enum doc for the four
@@ -1204,6 +1239,7 @@ model Memory {
   @@index([legacyUrn])
   @@index([appId, userId, class])
   @@map("memories")
+  chatbotValues ChatbotValue[]
 }
 
 /// A file (a document or an image) stored for a Memory. The bytes are in object storage; this row holds the
@@ -1479,7 +1515,7 @@ model Node {
   /// work signal the embedding worker drains (FR-006/FR-007). Operational
   /// state only — intentionally NOT versioned on NodeRevision.
   embeddingPendingAt DateTime? @map("embedding_pending_at")
-  /// internal#4: opaque identity of one durable obligation; time only schedules it.
+  /// Opaque identity of one durable obligation; time only schedules it.
   /// Operational, never copied into revisions or approval/authorship state.
   embeddingWorkToken String?   @db.Uuid @map("embedding_work_token")
   /// Set when an embed attempt failed (record, not a work signal). Transient
@@ -1648,6 +1684,7 @@ model Node {
   compiledPromptRevisions  CompiledPromptRevision[]
   /// #1606 — present iff `nodeType = 'comment'` (deferred DB trigger).
   commentMeta              CommentMeta?                  @relation("CommentMetaNode")
+  privateQuestionHolder    PrivateQuestionHolder?
   /// #1606 — the comments (top-level and replies) whose target is this node.
   commentsOn               CommentMeta[]                 @relation("CommentMetaTarget")
   contentValidationReports NodeContentValidationReport[]
@@ -1814,10 +1851,12 @@ model Edge {
   /// JSONLogic gating expression evaluated by the shared
   /// edge-condition evaluator at edge-resolution time. NULL means the
   /// edge always fires. Validated against the v1 operator subset and
-  /// the FOUR variable scopes (`memory.*`, `chat.*`, `agent.*`,
-  /// `message.data.*` — `VALID_SCOPE_PREFIXES`; anything else is
+  /// the EIGHT variable scopes (`memory.*`, `chat.*`, `agent.*`,
+  /// `message.data.*`, and (#6332) the chatbot's saved values `app.*`,
+  /// `task.*`, `channel.*`, `user.*`, which read only in a chat's turn and
+  /// are empty elsewhere — `VALID_SCOPE_PREFIXES`; anything else is
   /// UNKNOWN_SCOPE). The time builtins `now()` and `today()` are a
-  /// SEPARATE constant, not a fifth scope: whole references rather than
+  /// SEPARATE constant, not a ninth scope: whole references rather than
   /// prefixes, pre-resolved by the evaluator from the request clock.
   /// Said "five variable scopes" here until #1246, in the same sentence
   /// as the GraphQL SDL and generated into the public Data Model
@@ -2105,12 +2144,16 @@ model Session {
   /// could not be classified. A worker's family is its live bound session's.
   /// A matching input only, never an authorization input: it is self-declared.
   family            String?
-  /// #2252 — when `llmModel` was last SELF-REPORTED (start, resume, or an
-  /// updateSession carrying a model; a repeat of the same model counts). Null
+  /// #2252 — when `llmModel` was last reported: by the session itself (start, resume, or an updateSession carrying
+  /// a model; a repeat of the same model counts) or, #9336, by its host (then when the host saw it). Null
   /// for a session that never reported, including every row from before this
   /// column: no historical backfill. Not `updated_at`, which unrelated writes
-  /// move. Describes a self-report, not verified detection.
+  /// move. Describes a report, not verified detection.
   modelReportedAt   DateTime?         @map("model_reported_at")
+  /// #9336 (hrn:node:hadronmemory.com:specs:cor:agt:060:04) — which report `llmModel` and `family` come from: an opaque
+  /// value replaced by every accepted report of either (start, resume, updateSession, a host's report). A host report names
+  /// the value it held before it read the session and is discarded when it has moved. Null until something reported.
+  modelReportVersion String?          @map("model_report_version")
   /// #4291 — the effort this session runs at, as the launcher applied it and the session reported it (start, resume or
   /// updateSession). Null until reported; NOT_APPLICABLE for a family with no effort control. A report, never a control.
   effort            EffortLevel?
@@ -2521,6 +2564,8 @@ model UsageReadFoldState {
 ///
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:050:01.
 model Agent {
+  /// #8827 (#6382 W1): the Apps whose main Agent this is (`App.mainAgentId`).
+  mainOfApps App[] @relation("AppMainAgent")
   chatTurnLimits Json? @map("chat_turn_limits")
   id                    String          @id @default(cuid())
   /// #2138 §3.5 — false: every worker cast from this Agent counts as HAVING a task (coordinators, the
@@ -3854,7 +3899,7 @@ model TelegramEventReceipt {
   @@map("telegram_event_receipts")
 }
 
-/// A durable request to drop one chat tool's side of a connection (Telegram or Slack) once core has deleted its row
+/// A durable request to drop one tool's side of a connection (Telegram, Slack, or a mail, calendar or Drive tool) once core has deleted its row
 /// (#4847; hrn:node:hadronmemory.com:specs:cor:int:030:03). Recorded in the deleting transaction, attempted after the commit,
 /// retried by a sweep until the tool CONFIRMS, capped after ten attempts with one alarm.
 ///
@@ -3867,9 +3912,9 @@ model TelegramEventReceipt {
 /// A row exists only for a deletion that happened after this table did: older orphans have no intent and are out of scope.
 model ChatToolTeardownIntent {
   id               String    @id @default(cuid())
-  /// 'telegram' | 'slack'.
+  /// The tool kind: 'telegram' | 'slack' | 'ms-exchange' | 'gmail' | 'google-cal' | 'google-drive' (#6917 added the mailbox kinds; no CHECK on it).
   kind             String
-  /// The client's dispatch key ('telegram' | 'slack' today).
+  /// The client's dispatch key: the kind for the chat tools, the `ExchangeConnection.provider` for the mailbox tools.
   provider         String
   toolConnectionId String    @map("tool_connection_id")
   connectionId     String?   @map("connection_id")
@@ -4154,7 +4199,7 @@ model WaitingListItem {
   requestedFeatures String?  @map("requested_features")
   createdAt         DateTime @default(now()) @map("created_at")
 
-  @@index([email])
+  @@unique([email])
   @@map("waiting_list")
 }
 
@@ -4209,6 +4254,11 @@ model App {
   securityReviewers                 AppSecurityReviewer[]
   /// Display name.
   name                              String
+  /// #8827 (#6382 W1, D-2026-12-11-005): the App's main Agent, named once instead of read as the oldest
+  /// installation. Written from W2 on (backfill, createApp, setAppMainAgent, and W2's uninstall clearing it); NULL until
+  /// then. Nothing here clears it on uninstall. SET NULL: a hard-deleted Agent leaves the App with no main Agent.
+  mainAgentId                       String?              @map("main_agent_id")
+  mainAgent                         Agent?               @relation("AppMainAgent", fields: [mainAgentId], references: [id], onDelete: SetNull)
   /// App-layer action-policy link (hrn:node:hadronmemory.com:specs:cor:acl:040:02) — same allow-list shape
   /// as Organization.policy; NULL = no restriction. Org-admin-authored
   /// (updateApp). Snapshotted into AppRun.policy at mint.
@@ -4238,6 +4288,11 @@ model App {
   createUserPermission              CreateUserPermission @default(EXPLICIT) @map("create_user_permission")
   identifyUserMethod                IdentifyUserMethod   @default(USER_ID) @map("identify_user_method")
   sessionTimeoutSeconds             Int                  @default(900) @map("session_timeout_seconds")
+  /// #9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:01): the App's default deciders for its question logs, one list for the whole App (1 to 20
+  /// people; CHECK `chk_apps_question_default_deciders` bounds it at 20). EMPTY = not chosen yet: each log of the App then
+  /// keeps its own list (the App's managers are asked to choose where the logs differ). Changed only by
+  /// `setAppQuestionDeciders`, each change one `AppQuestionDeciderAudit` row.
+  questionDefaultDeciders           String[]             @default([]) @map("question_default_deciders")
   /// Ruling DY-5: days of no activity after which a lapsed worker session of
   /// this App is DORMANT. No agent act resumes a dormant session (DA/DY-1);
   /// only an explicit rebind by its human holder brings the worker back. The
@@ -4424,6 +4479,7 @@ model App {
   stopSignals             TeamStopSignal[]
   stopConsumerDeclarations StopConsumerDeclaration[]
   launchGrants            LaunchGrant[]
+  hostLaunchConsents      HostLaunchConsent[]
   /// #1956 — resume claims written before a deliberate context reset (hrn:node:hadronmemory.com:specs:cor:agt:020:03).
   resumeClaims            ResumeClaim[]
   sessionEndRequests      TaskSessionEndRequest[]
@@ -4461,6 +4517,7 @@ model App {
   telegramConnections     TelegramConnection[]
   memoryConfigTemplates   MemoryConfigTemplate[]
 
+  @@index([mainAgentId])
   @@index([organizationId])
   // Spec 021 FR-027: keep `urn` lookups index-served. The DB-level
   // partial unique index `apps_urn_active_uniq` already covers active-row
@@ -4481,6 +4538,7 @@ model App {
   externalTasksReportedBy           String?              @map("external_tasks_reported_by")
   @@index([chatbotAiConfigId])
   @@map("apps")
+  chatbotValues ChatbotValue[]
 }
 
 /// An API key of an App. A request that presents the key acts as that App. An App can have several keys, and
@@ -4514,6 +4572,12 @@ model AppKey {
   createdBy  String?   @map("created_by")
   lastUsedAt DateTime? @map("last_used_at")
   revokedAt  DateTime? @map("revoked_at")
+  /// amalit-server#9906 (hrn:node:hadronmemory.com:specs:cor:dmo:060:20): a key that reads its owner's PRIVATE memory and writes nothing, apart from the App's
+  /// ordinary keys. Fixed when the key is made and never changed (nothing in `src` writes it; a test pins that). The key is shown
+  /// as `hdr_appr_<...>`, a prefix an older server does not recognise, so after a rollback below this column it is refused
+  /// instead of served as an ordinary key that can write. It reads only while its creator is still the App's owner and the owner
+  /// is the App's only member, judged on every request (`personalAppKeyRead.ts`).
+  readsPrivateMemory Boolean @default(false) @map("reads_private_memory")
 
   app      App              @relation(fields: [appId], references: [id], onDelete: Cascade)
   scopes   AppKeyScope[]
@@ -4618,8 +4682,14 @@ model AgentOrgGrant {
 /// imported Agent, and it cannot be deleted while the import exists.
 ///
 /// Behaviour:
-/// - An App that installs the parent also has its imported Agents: the required ones always, the optional ones
-///   (`required = false`) only when the installer chooses them.
+/// - An Agent that an installed Agent in the same App directly imports counts as installed there (one level, not
+///   transitive), optional imports (`required = false`) as well as required ones (ruling 0068, entity spec
+///   hrn:node:hadronmemory.com:specs:cor:dmo:050:06). `required` does not decide that. The organization's own
+///   grant of the imported Agent is still checked when it is cast, so an optional import adds no reach.
+/// - `required` governs the install cascade: when the parent is installed into an org App, each required import
+///   is also installed as its own sibling App (an existing App for the same organization and Agent is reused,
+///   `findExistingDependencyApp`), and each optional one only when the installer lists it
+///   (`installOptional`). A personal App cannot take the cascade yet.
 /// - Imports are one level deep: an imported Agent must not itself import anything. An Agent cannot import
 ///   itself.
 /// - `position` orders the imports of one parent and is unique per parent. Values are spaced out (100, 200, …)
@@ -4826,6 +4896,28 @@ model AppAgent {
   @@map("app_agents")
 }
 
+/// #8827 (#6382 W1): who runs a Worker (`Worker.runBy`).
+enum WorkerRunner {
+  HOST
+  PLATFORM
+}
+
+/// #8876 (#6382 W3): why a Worker was retired. MANUAL: a person retired it (`retireWorker`). UNINSTALL: the platform retired it
+/// when its Agent left the App with no witness of the install left; the only reason a reinstall revives (QAGK = a).
+/// AGENT_DELETED: its Agent was deleted (written from W5).
+enum WorkerRetiredReason {
+  MANUAL
+  UNINSTALL
+  AGENT_DELETED
+}
+
+/// #8881 (#6382 W7): whose choice a Worker's boot-prompt pointer is. OWN: a person set it on this Worker (QAFS = a: an App-level
+/// compile keeps it). APP: the App-level pointer, written to every Worker of the pair whose source is not OWN.
+enum BootPromptSource {
+  OWN
+  APP
+}
+
 /// A named member of a team: one Agent that is installed in an App, cast under a name of its own (for example
 /// "Iris"). The Agent carries the reusable part, its persona role and compiled boot prompt. The Worker is the local
 /// identity that work is attributed to: sessions, chat posts, agent tasks and commit trailers name the Worker.
@@ -4842,18 +4934,21 @@ model AppAgent {
 /// Behaviour:
 /// - Casting is opt-in: an installed Agent with no Worker row is just an Agent. The Agent must be installed in the
 ///   App at cast time, and several Workers may cast the same Agent in one App.
-/// - `name` is unique per App, case-insensitively: the functional unique index `workers_app_name_uniq` on `(app_id,
-///   lower(name))` in prisma/post-push.sql, which Prisma cannot express. The index is not filtered on retirement. A
-///   name binds to one casting forever, because commit trailers and chat archives refer to it and a reused name would
-///   attribute old work to someone else. `renameWorker` changes the name; the names the worker had stay taken
-///   (`WorkerName`), and records stamped with an old name keep it.
-/// - `slug` is the last part of the worker's URN (`hrn:worker:<root>:<app-slug>:<slug>`). It is derived from the name
-///   at cast and never changes. It is unique per App (`workers_app_slug_uniq`), and the mint tries `-2`, `-3` and so
-///   on instead of refusing, so the name stays the only collision a caller can see.
+/// - `name` is unique per App among LIVE workers, case-insensitively: the functional unique index
+///   `workers_app_name_uniq` on `(app_id, lower(name)) WHERE retired_at IS NULL` in prisma/post-push.sql, which Prisma
+///   cannot express. #8884 (#6382 W10; QAFO = a, D-2026-12-11-005): a retired worker's name is free again, and a name
+///   given up in a rename is free for another worker; until another takes it, the old name still leads to the worker
+///   that held it last (`WorkerName`, the name history). Records stamped with an old name keep it.
+/// - `slug` is the last part of the worker's URN (`hrn:worker:<root>:<app-slug>:<slug>`). #8884 (QAFR): it is
+///   re-minted from the name on every rename, first naming included, by `workerSlugFor` (src/modules/platform/lib/
+///   workerSlug.ts); a nameless worker's slug is its id. The old URN does not resolve any more (no alias), and a slug
+///   freed so may be taken by another worker. Retirement keeps the slug, so a retired worker's URN keeps resolving. It
+///   is unique per App (`workers_app_slug_uniq`), and the mint tries `-2`, `-3` and so on instead of refusing, so the
+///   name stays the only collision a caller can see.
 /// - A name is held by a person (`heldByUserId`, `heldAt`) until it is released. A session that ends or expires never
 ///   frees it, and the next bind of an unheld worker holds it (hrn:node:hadronmemory.com:specs:cor:agt:020:09).
 /// - Workers retire (`retiredAt`); there is no soft delete. A retired worker cannot author and refuses new session
-///   bindings, and its name stays reserved. A row is hard-deleted in three cases only: `deleteWorker` on a released
+///   bindings; its name is free again for another Worker (#8884) and its slug stays. A row is hard-deleted in three cases only: `deleteWorker` on a released
 ///   casting that nothing refers to, the cascade when its App is deleted, and the erasure of the account that owns
 ///   its Agent (src/controller/operations/deleteUser.ts).
 /// - `signature` and `trailer` are templates the platform fills in and delivers at each bind
@@ -4873,6 +4968,7 @@ model AppAgent {
 /// #991, #1050, #1726, #2045, #2771, #4041, #4224, #4291.
 model Worker {
   id                String    @id @default(cuid())
+  channelMembers    ChannelMember[]
   darkWorkerEpisodes DarkWorkerEpisode[]
   cadenceEpisodes    LeadCadenceEpisode[]
   cadenceClock       LeadCadenceClock?
@@ -4882,12 +4978,21 @@ model Worker {
   relaunchStuckEpisodes RelaunchStuckEpisode[]
   appId             String    @map("app_id")
   agentId           String    @map("agent_id")
-  /// The worker's name ("Iris") — the identity every surface renders.
-  name              String
+  /// The worker's name ("Iris") — the identity every surface renders when it has one.
+  /// #8827 (#6382 W1, D-2026-12-11-005): optional. Nothing writes a NULL yet; from W3 an install makes a nameless
+  /// Worker (capacity). A nameless Worker has no mention token and is shown by its URN (`Worker.displayName`).
+  /// NULL is distinct in both name uniques, and the `worker_names` triggers skip it.
+  name              String?
+  /// #8827 (#6382 W1): who runs this Worker. HOST: a person's harness (casting, today's every row). PLATFORM: the
+  /// platform itself (the nameless Worker an install makes, from W3).
+  runBy             WorkerRunner @default(HOST) @map("run_by")
+  /// #8827 (#6382 W1): the importing Agent when this Worker exists only through an import of `agentId` (a derived
+  /// install), NULL for a direct install. A record, like `retiredBy`: no foreign key. Written from W3/W5 on.
+  viaImportOfAgentId String?  @map("via_import_of_agent_id")
   /// #991 — the URN atom: `hrn:worker:<root>:<app-slug>:<slug>`. DERIVED from
-  /// `name` at cast time (`deriveSlugFromName`, then `-2`/`-3`… until free in
-  /// the App) and permanent thereafter: a rename (#1077) changes `name` only, so
-  /// a published URN keeps resolving (hrn:node:hadronmemory.com:specs:cor:agt:020:02).
+  /// `name` (`deriveSlugFromName`, then `-2`/`-3`… until free in the App). #8884 (#6382 W10, QAFR): re-minted on
+  /// every rename, so the old URN stops resolving (a hard break, no alias); the id, never the URN, is what the
+  /// platform stores to find a worker.
   ///
   /// This is a SECOND stored uniqueness (`workers_app_slug_uniq`), which
   /// hrn:node:hadronmemory.com:specs:cor:agt:020:02 otherwise forbids — the distinction that makes it legal is
@@ -4913,10 +5018,15 @@ model Worker {
   /// those deletes. `bootPromptUrn` is the target's canonical URN at write time,
   /// read only when the row is gone; both are set or both NULL
   /// (chk_*_boot_prompt_pointer_pair, prisma/boot-prompt-pointer-invariants.sql).
-  /// Written only through `setBootPromptPointer` (src/lib/bootPromptPointer.ts).
-  /// Set for customised workers only, empty otherwise (hrn:node:hadronmemory.com:specs:cor:dmo:050:11).
+  /// Written only through `setBootPromptPointer` (src/lib/bootPromptPointer.ts) and, from #8881, the adoption of the App's pointer.
+  /// #8881 (#6382 W7): the one pointer of the Worker's (App, Agent) pair lives here. A customised Worker's own (source OWN), or
+  /// the App-level pointer an App-level compile or `setAppAgentBootPrompt` wrote (source APP).
   bootPromptNodeId  String?   @map("boot_prompt_node_id")
   bootPromptUrn     String?   @map("boot_prompt_urn")
+  /// #8881 (#6382 W7): whose choice the pointer is; NULL exactly when there is no pointer (chk_workers_boot_prompt_source,
+  /// prisma/worker-boot-prompt-source-invariants.sql). Written with the pointer, by `setBootPromptPointer` and the adoption of
+  /// the App's pointer when a Worker is made, revived or moved (src/modules/platform/lib/bootPrompt/appPointer.ts).
+  bootPromptSource  BootPromptSource? @map("boot_prompt_source")
   /// #974 — the worker-scoped working memory in the App's container
   /// (`hrn:mem:<owner>:<app-slug>:<worker-slug>`), provisioned at cast.
   /// Identity is THIS column, never the memory's URN (the #723 rule).
@@ -4952,11 +5062,24 @@ model Worker {
   /// heldByUserId is — holds because it is enforced rather than remembered. A
   /// CHECK cannot do that job: it would make the FK's own SET NULL violate it.
   heldAt            DateTime? @map("held_at")
-  /// Retirement instant — the name stays reserved forever (hrn:node:hadronmemory.com:specs:cor:agt:020:02).
+  /// Who force-released this name, while it stays unheld (QAOS = no). Written by `releaseWorker` on the
+  /// non-holder path only, and only when the releaser does not own the working memory (`callerOwnsWorkerMemory`); cleared
+  /// by every claim (so the releaser may take the name once another person has held it) and moved with the hold by
+  /// `mergeUsers`. `startSession` refuses the releaser while it is set (WORKER_RELEASED_BY_CALLER). In no GraphQL type and
+  /// no MCP output. The FK clears it with the account.
+  releasedByUserId  String?   @map("released_by_user_id")
+  /// Retirement instant — the name is free again for another Worker, the slug and URN stay (#8884; hrn:node:hadronmemory.com:specs:cor:agt:020:02).
   /// A retired worker stops authoring (team chat's worker-App pin checks
   /// retirement at post time) and refuses new session bindings.
   retiredAt         DateTime? @map("retired_at")
   retiredBy         String?   @map("retired_by")
+  /// #8876 (#6382 W3): why it was retired; set exactly when `retiredAt` is (chk_workers_retired_reason,
+  /// prisma/worker-retirement-invariants.sql). A reinstall revives only the UNINSTALL ones (QAGK = a).
+  retiredReason     WorkerRetiredReason? @map("retired_reason")
+  /// #8876 (#6382 W3, QAGL = b): set on a non-retired Worker whose pair lost its last witness through an import's removal.
+  /// The Worker is left alone (not retired; its name and grants stay); a returning witness or a reinstall clears it.
+  /// "Installed" reads a non-retired Worker with this NULL (from W6a).
+  strandedAt        DateTime? @map("stranded_at")
   /// #1726 — the one Worker this worker reports to (Holger, 2026-10-09): a
   /// non-retired Worker of the same App, never itself, and never a cycle. Null
   /// reports to nobody (the top of a team, or an unclaimed worker). A property
@@ -4970,7 +5093,7 @@ model Worker {
   /// (`src/lib/workerTerminal.ts`): host {id,label}, status, prompt, reason (a closed code), lastTurnAt, checkedAt,
   /// reportedAt. Null until a host first reports. A stored report that decides ONE thing (#4933): the platform issues no
   /// desired-running start for a worker whose agent this host already runs (`src/lib/desiredState/desiredStart.ts`); it feeds no `checkStatus`,
-  /// availability, stall rule or alarm. No screen text is ever stored; `chk_workers_terminal_shape` (in
+  /// availability or stall rule; a counted lock feeds the dark-worker alarm (#9208). No screen text is ever stored; `chk_workers_terminal_shape` (in
   /// prisma/host-operation-invariants.sql) allows exactly the keys above, so a write that bypasses the resolver still
   /// cannot store more. Read behind `maySeeWorkerInternals` (hrn:node:hadronmemory.com:specs:cor:dmo:050:11).
   /// #4225 S4a — the object also carries `contextTokens` and `contextMeasuredAt` (the worker's context size as its
@@ -4978,6 +5101,9 @@ model Worker {
   /// #4247 — and, for a refused or failed relaunch only, `repair` (RELAUNCH_REFUSED | RELAUNCH_FAILED), `repairReason` and
   /// `repairAttempt`: all three or none (the other repair outcomes are not stored).
   terminal Json? @map("terminal")
+  /// #9208 (hrn:node:hadronmemory.com:specs:cor:agt:100:06, Proposed) — since when the reports have shown a terminal lock that counts; null otherwise.
+  /// Written with `terminal`, by the same store. The dark-worker alarm reads it.
+  terminalLockedSince DateTime? @map("terminal_locked_since")
   /// Unused since #6057: the marker of the last host repair notice the platform posted, on older rows. Never read by a client.
   repairNoticeKey String? @map("repair_notice_key")
   /// #4224 (S3 of #4229) — the leave-alone marker: the host sweep observes and reports this worker but never starts,
@@ -5023,6 +5149,7 @@ model Worker {
   /// SetNull, not Cascade: a deleted user's held names must be RELEASED, never
   /// take the castings (and their worklog and handoff history) with them.
   heldBy               User?                     @relation("WorkerHolder", fields: [heldByUserId], references: [id], onDelete: SetNull)
+  releasedBy           User?                     @relation("WorkerReleaser", fields: [releasedByUserId], references: [id], onDelete: SetNull)
   sessions             Session[]                 @relation("SessionWorker")
   /// #1077 — every name this worker has had, the current one included.
   names                WorkerName[]
@@ -5053,8 +5180,8 @@ model Worker {
   /// #2022 — worker- and team-scope stop signals naming this worker as target.
   stopSignalsTargeting TeamStopSignal[]
 
-  /// The URN atom's uniqueness. Unfiltered on retirement, like
-  /// `workers_app_name_uniq`: a retired worker's URN must keep resolving.
+  /// The URN atom's uniqueness. Unfiltered on retirement: a retired worker's URN must keep resolving
+  /// (hrn:node:hadronmemory.com:specs:cor:urn:010:01), so its slug stays reserved even though its name is free (#8884).
   @@unique([appId, slug], map: "workers_app_slug_uniq")
   /// #4222: the target of host_worker_assignments' (worker_id, app_id) key; unique trivially (id is the key).
   @@unique([id, appId], map: "workers_host_assignment_owner_uniq")
@@ -5062,22 +5189,24 @@ model Worker {
   @@index([agentId])
   /// #1050 — "what does this person hold", across Apps.
   @@index([heldByUserId])
+  @@index([releasedByUserId])
   @@index([reportsToWorkerId])
   @@index([bootPromptNodeId])
   @@map("workers")
 }
 
-/// One name a Worker has had in its App: its current name, or one it gave up in a rename. A name binds to one casting
-/// forever, so a former name stays taken for every other worker, and the worker itself may take it back
-/// (hrn:node:hadronmemory.com:specs:cor:agt:020:02).
+/// One name a Worker has had in its App: its current name, or one it gave up in a rename. #8884 (#6382 W10; QAFO = a,
+/// D-2026-12-11-005): the history of names, not a reservation. A name is taken only while a live Worker holds it
+/// (`workers_app_name_uniq`); a former name leads, on name lookups and mentions, to the Worker that took it last
+/// (`takenAt`) until another takes it (QAHK, Proposed).
 ///
 /// Relationships: belongs to a Worker, with the App it was cast in (one composite key, so the App is always the worker's
 /// own). Deleted with the worker, which happens only when a casting that did nothing is removed, or with its App.
 ///
 /// Behaviour: written only by the triggers on `workers` (prisma/worker-name-invariants.sql), in the statement that sets
-/// the name, so a writer that knows nothing of this table still records it. Unique per App, case-insensitively
-/// (`worker_names_app_name_uniq`, a functional index Prisma cannot express); not filtered on retirement. One row per
-/// name: a change of case alone, or a return to an earlier name, updates the spelling of the row that is there.
+/// the name, so a writer that knows nothing of this table still records it. One row per name per Worker
+/// (`worker_names_worker_name_uniq`, a functional index Prisma cannot express): a change of case alone, or a return to
+/// an earlier name, updates the spelling and `takenAt` of the row that is there.
 ///
 /// Background: #1077.
 model WorkerName {
@@ -5086,6 +5215,8 @@ model WorkerName {
   workerId  String   @map("worker_id")
   name      String
   createdAt DateTime @default(now()) @map("created_at")
+  /// #8884: when the Worker last took this name (set by the trigger, from the clock at the write).
+  takenAt   DateTime @default(now()) @map("taken_at") @db.Timestamp(6)
 
   worker Worker @relation(fields: [workerId, appId], references: [id, appId], onDelete: Cascade)
 
@@ -5612,12 +5743,70 @@ model FreshSignIn {
   signedInAt       DateTime? @map("signed_in_at")
   confirmedAt      DateTime? @map("confirmed_at")
   consumedAt       DateTime? @map("consumed_at")
-  /// 'register' | 'end-window' | 'revoke'
+  /// 'register' | 'end-window' | 'revoke', or 'connect:<provider>' / 'disconnect:<provider>' (provider: apple, google, github)
   consumedFor      String?   @map("consumed_for")
 
   @@index([browserNonceHash])
   @@index([createdAt])
   @@map("fresh_sign_ins")
+}
+
+/// When and how one provider sign-in (Apple, Google or GitHub) came to an account. The sign-in itself is the id column
+/// on User; this row only describes it.
+///
+/// Relationships: belongs to one User and is deleted with the user; erasing or merging away an account removes its rows.
+///
+/// Behaviour:
+/// - No row means the sign-in existed before these records were kept: no date, and how it came is 'unknown'. Rows are
+///   never backfilled or guessed.
+/// - Removing the sign-in removes the row.
+/// - `addedVia` is stored and not returned to any caller.
+///
+/// Definition: hrn:node:hadronmemory.com:specs:cor:aut:030:01. Background: amalit-server#9061.
+model ProviderSignInRecord {
+  userId   String   @map("user_id")
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// 'apple' | 'google' | 'github'
+  provider String
+  /// Null: the sign-in was there before rows were kept.
+  addedAt  DateTime? @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text)")) @map("added_at")
+  /// 'signup' | 'provider_fresh_sign_in' | 'emailed_link' | 'merge' | 'email_match' | 'helped' | 'unknown'
+  addedVia String   @map("added_via")
+
+  @@id([userId, provider])
+  @@map("provider_sign_in_records")
+}
+
+/// One started connection of an Apple or Google sign-in: from the step that spent the fresh sign-in, through the
+/// provider's callback, to the confirmation that attaches the id.
+///
+/// Relationships: belongs to the User it will attach to and is deleted with them.
+///
+/// Behaviour:
+/// - The row is found at the callback by the hash of the browser cookie issued at the start, and at the confirmation by
+///   that and the hash of a second secret the callback set. Neither raw value is stored.
+/// - The callback only records the provider account; nothing is attached until `attachedAt` is set by the confirmation.
+/// - Rows older than 24 hours are deleted when a new one is started.
+///
+/// Definition: hrn:node:hadronmemory.com:specs:cor:aut:030:01. Background: amalit-server#9061.
+model ProviderLinkLeg {
+  id               String    @id
+  userId           String    @map("user_id")
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// 'apple' | 'google' | 'github'
+  provider         String
+  /// How the fresh sign-in this start spent was made: 'github' | 'google' | 'apple' | 'email'
+  method           String
+  browserNonceHash String    @unique @map("browser_nonce_hash")
+  /// Set by the callback, with `legHash`.
+  subject          String?
+  legHash          String?   @unique @map("leg_hash")
+  createdAt        DateTime  @default(dbgenerated("(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'::text)")) @map("created_at")
+  expiresAt        DateTime  @map("expires_at")
+  attachedAt       DateTime? @map("attached_at")
+
+  @@index([createdAt])
+  @@map("provider_link_legs")
 }
 
 /// An email sign-in that has been held back until the user's passkey confirms it. While the row is pending nothing is
@@ -7075,6 +7264,50 @@ model AgentWebhook {
   @@map("agent_webhooks")
 }
 
+/// The record that a trigger was switched off because its entry node's Memory had been transferred away from the trigger's
+/// Organization, and what switching it back on needs. One row per detachment of one Schedule, Webhook or
+/// web-fetch poll; a row is kept after the trigger is attached again.
+///
+/// Relationships: belongs to the Organization whose trigger it is and is deleted with it. `triggerId` (the poll's `jobId`
+/// for a poll), `appId` and `memoryId` are plain values with no foreign key: the record outlives a deleted trigger or Memory.
+///
+/// Behaviour:
+/// - `kind` is `schedule`, `webhook` or `poll`. `priorState` is what the trigger held before: `{ "enabled": <bool>,
+///   "appliedUpdatedAt": <the row's `updatedAt` the detach left> }` for the first two, `{ "cancelledAt": null }` for a poll.
+///   A detach sets `enabled` false (a poll's `cancelledAt` to `detachedAt`); the re-attach puts the prior value back, and only
+///   where the trigger still holds exactly what the detach left (a trigger written since is left alone).
+/// - At most one row per trigger has no `reattachedAt` (the open one), so a second detach run finds the trigger already
+///   detached and changes nothing.
+/// - The row is read by the operator's tooling only (scripts/detach-transferred-triggers.ts). No API field returns it: it
+///   names an Organization's triggers, which no other tenant may see.
+///
+/// Background: amalit-server#8725.
+model TriggerDetachment {
+  id             String    @id
+  kind           String
+  triggerId      String    @map("trigger_id")
+  organizationId String    @map("organization_id")
+  appId          String    @map("app_id")
+  memoryId       String    @map("memory_id")
+  /// The trigger's entry node URN as stored, the source Organization's own address for it.
+  entryNodeUrn   String    @map("entry_node_urn")
+  priorState     Json      @map("prior_state")
+  /// When the Memory left the Organization (the transfer's log entry).
+  transferredAt  DateTime  @map("transferred_at")
+  detachedAt     DateTime  @map("detached_at")
+  detachedBy     String    @map("detached_by")
+  reattachedAt   DateTime? @map("reattached_at")
+  reattachedBy   String?   @map("reattached_by")
+  /// What the re-attach found: `restored`, or why it put nothing back (`trigger-gone`, `changed-since-detach`).
+  reattachNote   String?   @map("reattach_note")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([kind, triggerId])
+  @@map("trigger_detachments")
+}
+
 /// What one MCP client of one user has selected: its active App, memory, organization and scope. The row lets those
 /// selections survive a server restart or a reconnect, which the in-process state of an MCP connection does not.
 ///
@@ -7307,7 +7540,10 @@ model ScopeMemory {
 /// a value that a CHECK references is TWO migration files (the Postgres
 /// transaction rule).
 enum ChannelKind {
+  /// A team channel (`chats:team` and the named Channels of a memory).
   CHAT
+  /// #8890 (#6382 C6a): a chatbot chat (`startChat`): its person and its seated Worker are its members.
+  AGENT_CHAT
 }
 
 /// A durable, ordered stream of messages that people and Agents post to, hosted in one memory at one reserved address
@@ -7367,6 +7603,8 @@ model Channel {
   defaultOfApps   App[]              @relation("AppDefaultChannel")
   registerEntries RegisterEntry[]
   readStates      ChannelReadState[]
+  members         ChannelMember[]
+  chatbotValues   ChatbotValue[]
 
   /// One Channel per address.
   @@unique([memoryId, loc])
@@ -7489,6 +7727,13 @@ model ChannelReadState {
   /// inbox read or a mark-read, an empty one included). Stamped only by `stampChannelCheck`; a read by a
   /// person (asMe), by another worker or of another channel never moves it. NULL = never checked.
   lastCheckedAt      DateTime? @map("last_checked_at")
+  /// #8679 (hrn:node:hadronmemory.com:specs:cor:agt:100:03) — when the worker last POSTED to this channel through its own
+  /// live session. Written only by `stampChannelResponse`, which the post path calls only for a post made through the
+  /// worker's own session, so a person's post as the worker (asMe), a platform post and a read never move it. Read by the
+  /// dark-worker alarm beside `last_checked_at` to tell whether a delivered wake was answered. It is a response, not a
+  /// check: the check time, the read cursor and the mention watermark are untouched by it. NULL = never posted (or posted
+  /// before this column).
+  lastRespondedAt    DateTime? @map("last_responded_at")
   /// #2181 — the Channel incarnation the stored cursor was last RAISED under. Written by `advanceReadState` in the
   /// same statement that creates the row or raises `lastSeenSeq` (an equal or lower mark changes neither). NULL =
   /// legacy or never advanced under a known incarnation; it is never backfilled and never relabelled, so a stale cursor
@@ -8465,7 +8710,7 @@ model DarkWorkerEpisode {
   workerId String    @map("worker_id")
   /// The task-less alarm raised with the episode (agent_team_events, type `alarm.dark-worker`).
   eventId  String    @unique @map("event_id")
-  /// `overdue` | `wake-unacked`.
+  /// `overdue` | `wake-unacked` | `terminal-locked` (#9208).
   reason   String
   openedAt DateTime  @map("opened_at")
   endedAt  DateTime? @map("ended_at")
@@ -9104,6 +9349,11 @@ model AgentTaskStallSchedule {
   /// in minutes from when it is set; also the end of a mark set with none: 1 to 10080 (chk_agent_task_stall_schedule_waiting_max);
   /// null is the default, 1440 (24 hours).
   waitingMaxMinutes        Int?     @map("waiting_max_minutes")
+  /// #9338 (hrn:node:hadronmemory.com:specs:cor:agt:060:06, Holger QAOA: a setting for each team, off unless turned on) — how
+  /// many minutes a queued task waits for a busy worker of a lower sufficient tier before the matcher gives it to a higher
+  /// tier: 0 to 10080 (chk_agent_task_stall_schedule_escalation_wait); null and 0 are today's behaviour, no wait. The matcher
+  /// reads at most `assignmentMinutes - 2` of it (never below 0), so the wait always ends before the couldn't-be-assigned alarm.
+  escalationWaitMinutes    Int?     @map("escalation_wait_minutes")
   /// #4777 (hrn:node:hadronmemory.com:specs:cor:agt:060:16) — the roles a saturation alarm wakes: whoever manages the App
   /// sets it (setSaturationAlarmWakeRoles). Empty by default, and the platform names no role of its own. Stored trimmed,
   /// lower-cased, de-duplicated and sorted (at most 32 names of 1 to 64 characters, no ':' or whitespace); a worker's role
@@ -9162,6 +9412,9 @@ model HostRegistration {
   /// #2162 (hrn:node:hadronmemory.com:specs:cor:agt:070:01) — the capability-gated operation types this host declared it performs. A host
   /// is never issued such a type unless its live registration lists it; today that is only `worker.reset-context`.
   capabilities        String[]  @default([])
+  /// #9333 (hrn:node:hadronmemory.com:specs:cor:agt:070:01): whether this host carries out context resets the platform asks for. Off unless whoever manages
+  /// the App turns it on; checked when a reset is issued. A host key never changes it.
+  resetContextEnabled Boolean   @default(false) @map("reset_context_enabled")
 
   app         App                      @relation(fields: [appId], references: [id], onDelete: Cascade)
   workers     HostRegistrationWorker[]
@@ -9306,7 +9559,9 @@ model AccountLogin {
 ///   the App, as a person acting as themselves (hrn:node:hadronmemory.com:specs:cor:agt:070:07). Joining a removed
 ///   host revives its row with its settings reset.
 /// - A null setting is the product default: `pollIntervalSeconds` (1 to 86400) is what the host's own configuration
-///   or the CLI says, `deliveryEnabled` is on. Changed by `updateAgentTeamHost`; stored for the host to read and apply, never consumed by the server.
+///   or the CLI says, `deliveryEnabled` is on, `resetWorktreeOnStart` (amalit-server#9345) is off: null and false both mean the host
+///   leaves a worker's existing worktree as it is when it starts the worker. Changed by `updateAgentTeamHost`; stored for the host to read and apply, never consumed by the server.
+///   A host key reads it and never sets it; a re-joined removed host starts with it null.
 /// - Removing a host (`removeAgentTeamHost`, person-only) stamps `removedAt`, revokes its keys, ends its registration,
 ///   removes its assignments and fails its open operations, in one transaction.
 /// - Holds no path, program, credential, account detail or anything tool-specific (hrn:node:hadronmemory.com:specs:cor:agt:070:03).
@@ -9317,17 +9572,18 @@ model AccountLogin {
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:agt:070:01. Rules: hrn:node:hadronmemory.com:specs:cor:agt:070:04,
 /// hrn:node:hadronmemory.com:specs:cor:agt:070:07. Background: #5209, #5259.
 model AgentTeamHost {
-  id                  String    @id
-  appId               String    @map("app_id")
-  hostId              String    @map("host_id")
-  label               String
-  pollIntervalSeconds Int?      @map("poll_interval_seconds")
-  deliveryEnabled     Boolean?  @map("delivery_enabled")
-  createdByUserId     String?   @map("created_by_user_id")
-  createdAt           DateTime  @default(now()) @map("created_at")
-  updatedAt           DateTime  @default(now()) @map("updated_at")
-  removedAt           DateTime? @map("removed_at")
-  removedByUserId     String?   @map("removed_by_user_id")
+  id                   String    @id
+  appId                String    @map("app_id")
+  hostId               String    @map("host_id")
+  label                String
+  pollIntervalSeconds  Int?      @map("poll_interval_seconds")
+  deliveryEnabled      Boolean?  @map("delivery_enabled")
+  resetWorktreeOnStart Boolean?  @map("reset_worktree_on_start")
+  createdByUserId      String?   @map("created_by_user_id")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @default(now()) @map("updated_at")
+  removedAt            DateTime? @map("removed_at")
+  removedByUserId      String?   @map("removed_by_user_id")
 
   app App @relation(fields: [appId], references: [id], onDelete: Cascade)
 
@@ -9501,23 +9757,30 @@ model WorkerSessionCredential {
   keyHash             String    @unique @map("key_hash")
   /// Last 4 characters of the raw value, for display.
   keyPreview          String    @map("key_preview")
-  /// How it was issued: `bind` (a session bound by hand). Closed set (CHECK).
+  /// How it was issued: `bind` (a session bound by hand), `launch` (a host's start, redeemed with `redeemLaunchGrant` under a
+  /// HostLaunchConsent; amalit-server#8996), or (#8997) `reissue` / `relaunch` (issued again to its session by a rotation:
+  /// on its holder's own login, or on a relaunch grant under the consent). Closed set (CHECK), tied to `lineageKind`.
   issuedVia           String    @map("issued_via")
   /// What the bind authenticated with: `user-api-key` (an `hdr_user_` key, `lineageUserApiKeyId`, with the sign-in it
   /// descends from in `lineageSignInId` when it has one), `sign-in` (a token that names its sign-in,
-  /// `lineageSignInId`) or `token` (a token that names none, so nothing can be withdrawn). Closed set (CHECK).
+  /// `lineageSignInId`) or `token` (a token that names none, so nothing can be withdrawn); for a `launch`,
+  /// `launch-consent` (the HostLaunchConsent it was redeemed under, `lineageLaunchConsentId`). Closed set (CHECK).
   lineageKind         String    @map("lineage_kind")
   lineageUserApiKeyId String?   @map("lineage_user_api_key_id")
   lineageSignInId     String?   @map("lineage_sign_in_id")
+  /// amalit-server#8996: the giving of the host permission a `launch` credential was redeemed under. One giving per row,
+  /// so a permission given again never revives a credential of an earlier giving. Written once.
+  lineageLaunchConsentId String? @map("lineage_launch_consent_id")
   issuedAt            DateTime  @default(now()) @map("issued_at")
   revokedAt           DateTime? @map("revoked_at")
-  /// Why it ended, set with `revokedAt`. Closed set (CHECK).
+  /// Why it ended, set with `revokedAt`. Closed set (CHECK); `rotated` when a re-issue replaced it (#8997).
   revokedReason       String?   @map("revoked_reason")
 
   session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
   @@index([sessionId])
   @@index([workerId])
+  @@index([lineageLaunchConsentId])
   @@map("worker_session_credentials")
 }
 
@@ -9578,6 +9841,183 @@ model LaunchGrant {
   @@map("launch_grants")
 }
 
+/// How a member wants to be told about a Channel's messages. ALL: every message. MENTIONS: only messages that mention
+/// them. NONE: no wake at all (the member still reads and posts).
+enum ChannelNotify {
+  ALL
+  MENTIONS
+  NONE
+}
+
+/// One participant's membership of one Channel: the row that replaces the register rule, the read state, the chat
+/// counter and the chat engine state (hadron-server#6382 piece 2, slice C1, #8885; D-2026-12-11-003). A participant is
+/// a person (`userId`) or a Worker (`workerId`), never both and never neither.
+///
+/// Relationships: belongs to a Channel and is deleted with it. `userId` is the person (a plain FK: an account's
+/// deletion and merge SOFT-delete the User, so no foreign-key action fires and `erasePersonMemberships` and the
+/// `usersMerged` handler say what happens to the row). `workerId` is the Worker, deleted with it and fenced by
+/// `worker_reference_fence_1162`. `addedBy`, `removedBy` and `pausedBy` are plain User ids (audit stamps; a merge moves
+/// them to the survivor, and erasing a person replaces their id on other people's rows with the marker `erased`,
+/// hrn:node:hadronmemory.com:specs:cor:dmo:090:00; #9212 added `pausedBy`).
+///
+/// Behaviour:
+/// - Two CHECKs: exactly one of `userId` and `workerId` (`num_nonnulls = 1`), and `scriptState` only on a Worker's row.
+/// - One row per participant per Channel: `(channelId, userId)` and `(channelId, workerId)` are unique (NULLs are
+///   distinct, so each constrains only its own participant kind). The two uniques carry correctness.
+/// - `removedAt` keeps the row for the read mark and history; a re-join clears it and keeps `lastSeenSeq`.
+/// - Erased with the account (Q15, Proposed in the plan: built as the plan states it). A merge maps the source's row to
+///   the target and, where both have one, keeps the further read mark.
+/// - This slice adds the table and nothing reads or writes it yet: C3a, C3b and C4 build on it.
+///
+/// Plan: hrn:node:hadronmemory.com:hadron-dev-team-shared:plans:server-6382-channel-merge section 5.1. Background:
+/// #6382, #8885.
+model ChannelMember {
+  id                 String        @id @default(cuid())
+  channelId          String        @map("channel_id")
+  userId             String?       @map("user_id")
+  workerId           String?       @map("worker_id")
+  notify             ChannelNotify @default(ALL)
+  canPost            Boolean       @default(true) @map("can_post")
+  active             Boolean       @default(true)
+  /// The read mark: the highest sequence number this member has seen in the Channel.
+  lastSeenSeq        Int           @default(0) @map("last_seen_seq")
+  channelIncarnation Int?          @map("channel_incarnation")
+  lastCheckedAt      DateTime?     @map("last_checked_at")
+  lastRespondedAt    DateTime?     @map("last_responded_at")
+  /// A scripted Worker's state; sealed when the memory is encrypted. Only a Worker's row carries one (CHECK).
+  scriptState        Json?         @map("script_state")
+  /// The script revision the state started with (plan Q11).
+  scriptRevisionId   String?       @map("script_revision_id")
+  addedBy            String?       @map("added_by")
+  createdAt          DateTime      @default(now()) @map("created_at")
+  updatedAt          DateTime      @updatedAt @map("updated_at")
+  removedAt          DateTime?     @map("removed_at")
+  removedBy          String?       @map("removed_by")
+  /// #9212: the person who paused this member (`active` false), or acted for the Worker that did; NULL while active (trigger).
+  /// A paused row with no record (before #9212, or the previous image's pause) reads as paused by someone else.
+  pausedBy           String?       @map("paused_by")
+  /// #9212: set when a Worker paused (a worker session's act); the member paused themself when this is the row's Worker.
+  pausedByWorkerId   String?       @map("paused_by_worker_id")
+
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user    User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  worker  Worker? @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, userId])
+  @@unique([channelId, workerId])
+  @@index([userId])
+  @@index([workerId])
+  @@map("channel_members")
+}
+
+/// A value the chatbot saved (amalit-server#6332 Slice A; hrn:node:hadronmemory.com:specs:cor:cht:010:02, section "Where the
+/// chatbot's data is filed"). It belongs to an App (`appId`), is narrowed by its word (`scope`) to the whole App, one task or
+/// one chat, and is optionally about one person (`userId`, the account id, never a handle). `memoryId` is set only for a value
+/// kept with a chat's memory outside the App's shared memory: that memory's readers, its key, deleted with it.
+///
+/// One row per declared field, or per item of a list; no history. Every read and write goes through
+/// `src/modules/platform/lib/chatbotValues/store.ts`, whose access is decided only by `access.ts`. The raw-SQL rules
+/// (the place rules, the key charset, the one-value-per-place unique index, the Worker fence) are in
+/// `prisma/chatbot-value-invariants.sql`.
+///
+/// Relationships: the foreign keys cascade as a backstop only. Deleting a chat, a memory, an App or an account soft-deletes
+/// its row, so each of those deletes removes the values explicitly. `taskId` is an id only (the task is `proj`'s, above
+/// `platform`). `sourceChannelId` is the chat a value came from, provenance only, never a deletion key.
+model ChatbotValue {
+  id                String              @id @default(cuid())
+  appId             String              @map("app_id")
+  scope             ChatbotValueScope
+  taskId            String?             @map("task_id")
+  channelId         String?             @map("channel_id")
+  memoryId          String?             @map("memory_id")
+  userId            String?             @map("user_id")
+  key               String
+  itemKey           String?             @map("item_key")
+  shape             ChatbotValueShape   @default(SINGLE)
+  shared            Boolean?
+  value             Json
+  isEncrypted       Boolean             @default(false) @map("is_encrypted")
+  logNextSeq        Int?                @map("log_next_seq")
+  writtenByKind     ChatbotValueWriter  @map("written_by_kind")
+  writtenByAgentId  String?             @map("written_by_agent_id")
+  writtenByWorkerId String?             @map("written_by_worker_id")
+  sourceChannelId   String?             @map("source_channel_id")
+  createdAt         DateTime            @default(now()) @map("created_at")
+  createdBy         String?             @map("created_by")
+  updatedAt         DateTime            @updatedAt @map("updated_at")
+  updatedBy         String?             @map("updated_by")
+
+  app     App      @relation(fields: [appId], references: [id], onDelete: Cascade)
+  channel Channel? @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  memory  Memory?  @relation(fields: [memoryId], references: [id], onDelete: Cascade)
+  user    User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([appId])
+  @@index([channelId])
+  @@index([memoryId])
+  @@index([userId])
+  @@map("chatbot_values")
+}
+
+/// Where a chatbot value is narrowed to (#6332): `APP` the whole App (or, with `memoryId`, the whole memory it is kept
+/// with), `TASK` one task, `CHANNEL` one chat. A value about a person carries `userId` beside its scope.
+enum ChatbotValueScope {
+  APP
+  TASK
+  CHANNEL
+}
+
+/// A chatbot value's shape (#6332, D-2026-12-08-005): one value, an append-only log (one row, its entries in `value`),
+/// or one item of a list (one row per item, `itemKey` set).
+enum ChatbotValueShape {
+  SINGLE
+  LOG
+  LIST_ITEM
+}
+
+/// Who wrote a chatbot value (#6332): an Agent in its turn, or the App with its key.
+enum ChatbotValueWriter {
+  AGENT
+  APP_KEY
+}
+
+/// A person's standing permission for one host of one App to start the workers they hold, with no personal token on
+/// that host (amalit-server#8996, S5 of #1880; Holger, QME A: "the one-time ticket, plus a standing permission the
+/// holder gave that computer").
+///
+/// Relationships: belongs to an App and is deleted with it. `hostId` is the host's id within the App
+/// (AgentTeamHost.hostId), and `holderUserId` the person who gave it; both plain ids. A WorkerSessionCredential issued
+/// at a launch names the giving it was redeemed under (`lineageLaunchConsentId`).
+///
+/// Behaviour:
+/// - Given and withdrawn only by the person, as themselves (`host-launch-consent.give`, `.withdraw` are person-only
+///   acts): never a worker session, an App key, a run or an impersonation.
+/// - One giving per row: at most one live (`withdrawnAt` null) per (App, host, person). Giving it again after a
+///   withdrawal is a new row; a withdrawal is final and never revives a credential of an earlier giving.
+/// - A launch grant is redeemed (`redeemLaunchGrant`) only under a live permission of the grant's holder for the
+///   grant's host, and the credential it yields ends when the permission does.
+/// - Withdrawn by the person (`withdrawn`, which also ends the sessions started under it), when the host is removed
+///   from the App (`host-removed`), when the person may no longer hold the App's workers (`holder-may-not-hold`), or
+///   when the App is uninstalled (`app-uninstalled`). Written once; only the withdrawal is ever set, once (trigger).
+///
+/// Rule: hrn:node:hadronmemory.com:specs:cor:agt:020:03. Background: #1880, #8996.
+model HostLaunchConsent {
+  id               String    @id @default(cuid())
+  appId            String    @map("app_id")
+  hostId           String    @map("host_id")
+  holderUserId     String    @map("holder_user_id")
+  givenAt          DateTime  @default(now()) @map("given_at")
+  withdrawnAt      DateTime? @map("withdrawn_at")
+  /// Why it was withdrawn, set with `withdrawnAt`. Closed set (CHECK).
+  withdrawnReason  String?   @map("withdrawn_reason")
+
+  app App @relation(fields: [appId], references: [id], onDelete: Cascade)
+
+  @@index([holderUserId])
+  @@index([appId, hostId])
+  @@map("host_launch_consents")
+}
+
 /// One reset of a worker's context: the worker's agent is stopped and started again by its host so that it
 /// continues with a fresh context, while its session and its binding to the worker stay as they are. The row
 /// is the state of that procedure, step by step.
@@ -9636,6 +10076,8 @@ model ContextReset {
   agentStoppedAt       DateTime? @map("agent_stopped_at")
   relaunchedAt         DateTime? @map("relaunched_at")
   relaunchProcess      Json?     @map("relaunch_process")
+  /// #9333: when the host reported it cleared the conversation in the same process (no stop, no relaunch).
+  clearedAt            DateTime? @map("cleared_at")
   /// When a cancellation found a stop lease outstanding: the mark lifts no earlier than this.
   releasePendingAt     DateTime? @map("release_pending_at")
   endedAt              DateTime? @map("ended_at")
@@ -9723,7 +10165,8 @@ model HostKeyUse {
   /// App's host registrations or host-operations listing, read with the key;
   /// #2931: its host's tickers, `count` the rows returned) |
   /// `session` (#1969: a refused session write, always with a refusedCode; #4292: also
-  /// endAgentlessSession, accepted with refusedCode null and `count` 1 when it ended the session, else 0) |
+  /// endAgentlessSession, accepted with refusedCode null and `count` 1 when it ended the session, else 0; #9336:
+  /// reportHostSessionModel, `count` 1 when the report was applied, else 0, refusals with their code) |
   /// `wake_ack` (#5799: `acknowledgeWakes`, `count` the proofs newly acknowledged, never the unchanged ones; `read` also
   /// records `dueWakes`, `count` the distinct workers shown, null when refused) |
   /// `read` (#5810: also the App's task, event, roster, usage and grant reads and `globalSearch`, `count` the rows returned, 0 for an
@@ -9852,6 +10295,9 @@ model Ticker {
   /// #6311: the moment the event codes or their filters last widened. A subscriber is woken only for events at or after the later of this
   /// and its own subscription, so adding a code to a ticker never replays events the subscriber did not agree to. Null until a ticker names a code.
   eventSince        DateTime? @map("event_since")
+  /// #9339 (hrn:node:hadronmemory.com:specs:cor:agt:080:01, Proposed): with `eventReasons` of exactly `assignment:matched`, wake a subscriber only for a task it owns that the
+  /// matcher gave to another worker, while that assignment stands and the owner has not acted since. False = every task, as before.
+  eventOwnTasksOnly Boolean   @default(false) @map("event_own_tasks_only")
   enabled           Boolean   @default(true)
   ownerUserId       String?   @map("owner_user_id")
   ownerWorkerId     String?   @map("owner_worker_id")
@@ -10617,6 +11063,102 @@ model UserDeletionAudit {
   @@map("user_deletion_audits")
 }
 
+/// The record that a platform administrator ended another account's access without deleting it (amalit-server#9637, "End
+/// access", QAQZ = a): who, whose account, the reason, when, and how many of each kind it ended. Never a key or a token.
+///
+/// Relationships: has at most one UserAccessEndNotice. `actorUserId` and `targetUserId` are plain values, deliberately not
+/// foreign keys, so the record outlives a later deletion of either account. An account can have many rows: a repeated call
+/// is recorded too.
+///
+/// Behaviour:
+/// - Written by `endUserAccess` (src/modules/platform/controller/operations/endUserAccess.ts) in the transaction that ends the
+///   access, so the record and the change commit together or not at all.
+/// - Append-only: a trigger refuses every update and delete (`user_access_end_audits_immutable`, prisma/user-access-end-invariants.sql).
+///   `reason` is trimmed and 1 to 500 characters long, and every count is at least 0 (CHECKs).
+/// - Platform administrators read the rows (`userAccessEndRecords`).
+///
+/// Rule: proposed as hrn:node:hadronmemory.com:specs:cor:aut:020:05 (not yet confirmed). Background: amalit-server#9637.
+model UserAccessEndAudit {
+  id                     String   @id @map("id")
+  /// amalit-server#9738: which act this records: `end-access` (End access), `suspend` or `lift` (Suspend on this server and
+  /// its lift). A suspension or lift ends nothing, so its counts are 0 and its access number is the account's, unchanged.
+  act                    String   @default("end-access")
+  actorUserId            String   @map("actor_user_id")
+  targetUserId           String   @map("target_user_id")
+  reason                 String
+  /// The account's access number after this act: sign-in tokens carrying a lower one are refused.
+  accessEpoch            Int      @map("access_epoch")
+  /// The person's API keys revoked here, not counting those of connected clients (`connectedClientKeys`).
+  apiKeys                Int      @map("api_keys")
+  /// The person's API keys that connected (OAuth) clients got, revoked here.
+  connectedClientKeys    Int      @map("connected_client_keys")
+  /// The person's worker session credentials ended here.
+  workerCredentials      Int      @map("worker_credentials")
+  /// The person's host launch permissions ended here (`access-ended`).
+  hostLaunchPermissions  Int      @map("host_launch_permissions")
+  /// The keys of Apps the person owns, revoked here.
+  ownedAppKeys           Int      @map("owned_app_keys")
+  /// The person's sign-ins with a row (`sign_ins`) ended here.
+  signIns                Int      @map("sign_ins")
+  /// Unused sign-in links, codes and client approvals of the person ended here.
+  pendingSignIns         Int      @map("pending_sign_ins")
+  /// Half-finished acts removed here: started add-a-sign-in legs and passkey ceremonies, waiting passkey confirmations, and
+  /// unspent merge approvals naming the person.
+  pendingActs            Int      @map("pending_acts")
+  /// Sessions in which the person acted as someone else (impersonation), ended here.
+  impersonations         Int
+  /// Keys of an organization's Apps this person made, left live and listed in the answer for someone to check.
+  organizationAppKeysListed Int   @map("organization_app_keys_listed")
+  createdAt              DateTime @default(now()) @map("created_at")
+
+  notice UserAccessEndNotice?
+  /// amalit-server#9738: the notice of a suspension or a lift (act `suspend` or `lift`), kept apart from End access's.
+  suspensionNotice UserSuspensionNotice?
+
+  @@index([targetUserId, createdAt])
+  @@index([createdAt])
+  @@map("user_access_end_audits")
+}
+
+/// The pending email that tells a person an administrator ended their access (amalit-server#9637). Written with the
+/// UserAccessEndAudit and sent after the commit by the same sender as UserDeletionNotice, with the same states, lease and
+/// retries. The notice text never carries the reason.
+model UserAccessEndNotice {
+  auditId             String                   @id @map("audit_id")
+  status              UserDeletionNoticeStatus @default(PENDING)
+  recipientCiphertext String?                  @map("recipient_ciphertext")
+  attempts            Int                      @default(0)
+  leaseUntil          DateTime?                @map("lease_until")
+  claimToken          String?                  @map("claim_token")
+  createdAt           DateTime                 @default(now()) @map("created_at")
+  updatedAt           DateTime                 @updatedAt @map("updated_at")
+
+  audit UserAccessEndAudit @relation(fields: [auditId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@map("user_access_end_notices")
+}
+
+/// amalit-server#9738 (Suspend on this server): the notice to the person of a suspension or a lift, one per record of act
+/// `suspend` or `lift` that changed something; never the reason. Its own table, not `user_access_end_notices`: a server
+/// image from before #9738 sends every notice it finds there with End access's text, and must never see one of these
+/// (BLIND F1). The same job (`processUserAccessEndNotices`) sends both, choosing the text by the record's act.
+model UserSuspensionNotice {
+  auditId             String                   @id @map("audit_id")
+  status              UserDeletionNoticeStatus @default(PENDING)
+  recipientCiphertext String?                  @map("recipient_ciphertext")
+  attempts            Int                      @default(0)
+  leaseUntil          DateTime?                @map("lease_until")
+  claimToken          String?                  @map("claim_token")
+  createdAt           DateTime                 @default(now()) @map("created_at")
+  updatedAt           DateTime                 @updatedAt @map("updated_at")
+
+  audit UserAccessEndAudit @relation(fields: [auditId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@map("user_suspension_notices")
+}
+
 /// Delivery state of the notice sent after an administrator erased a user's account: PENDING until sent, then
 /// SENT, FAILED after the retries, or UNAVAILABLE when there is no address or no mail sender. See
 /// UserDeletionNotice.
@@ -10890,6 +11432,43 @@ model AssetPublicLinkAudit {
   @@map("asset_public_link_audits")
 }
 
+/// Completion ledger of the offline App/member holding split: one row per applied proof, written in the
+/// same transaction as the moves. It holds the exact proof and the original capture-memory mapping, so both stay
+/// available after the rows are relocated, and its unique proof hash makes a second apply of the same proof refuse.
+///
+/// Relationships: `ownerUserId` names the person whose holdings moved; it is deliberately not a foreign key, so the
+/// receipt outlives the account.
+///
+/// Behaviour: written by the offline executor only (`src/modules/platform/admin/appMemberSplitExecutor.ts`); there is
+/// no resolver. Never updated or deleted by a request path.
+model AppMemberSplitRun {
+  id          String   @id
+  ownerUserId String   @map("owner_user_id")
+  proofHash   String   @unique @map("proof_hash")
+  manifest    Json
+  resultHash  String   @map("result_hash")
+  completedAt DateTime @default(now()) @map("completed_at")
+
+  @@map("app_member_split_runs")
+}
+
+/// #9155 (hrn:node:hadronmemory.com:specs:cor:dmo:060:01): one row per change of `Memory.authoredRemoteImages`, in the transaction that writes it: who
+/// changed it, when, and the old and new STORED values (NULL = unset, the class default decides).
+///
+/// Relationships: none by foreign key; `memoryId` and `actorUserId` are plain values, so the record outlives the memory
+/// and the user. The code only inserts rows. No API returns them.
+model MemoryRemoteImagesAudit {
+  id            String   @id @map("id")
+  memoryId      String   @map("memory_id")
+  actorUserId   String   @map("actor_user_id")
+  previousValue Boolean? @map("previous_value")
+  newValue      Boolean? @map("new_value")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([memoryId, createdAt])
+  @@map("memory_remote_images_audits")
+}
+
 /// One include tag found in one node's text. An include is a reference to another node whose text is put in
 /// its place when the node is read. The row holds the tag's structure: where it points and what it asks for.
 /// The table is an index of who includes what, kept so that the pruning of old revisions can find the revisions
@@ -11018,8 +11597,8 @@ model IncludeRetentionGeneration {
   @@map("include_retention_generation")
 }
 
-/// The request limits for one class of API calls. The platform sorts rate-limited calls into five classes
-/// (`CREDENTIALS`, `OUTBOUND`, `WRITES`, `FAN_OUT_READS`, `OTHER_READS`), and each class has one row.
+/// The request limits for one class of API calls. The platform sorts rate-limited calls into six classes
+/// (`CREDENTIALS`, `SESSION_CREDENTIALS`, `OUTBOUND`, `WRITES`, `FAN_OUT_READS`, `OTHER_READS`), and each class has one row.
 ///
 /// Relationships: none. `fieldClass` is the primary key. RateLimitBucket and RateLimitPolicyAudit name a class
 /// by the same value.
@@ -11585,6 +12164,9 @@ model GrantSignature {
   holderKind          String   @map("holder_kind")
   holderId            String   @map("holder_id")
   payloadVersion      String   @map("payload_version")
+  /// #8365 (hrn:node:hadronmemory.com:specs:cor:acl:140:09 v2): the attempt's nonce, the GRANT_SIGN ceremony's id, signed in the payload's `attempt` line. Set exactly
+  /// on a `amalit-grant-signature-v2` record (CHECK chk_grant_signature_shape); a verifier rebuilds the bytes from it.
+  attemptNonce        String?  @map("attempt_nonce")
   /// The WebAuthn RP ID the signature was made under (re-verification uses it, never the current config).
   rpId                String   @map("rp_id")
   authenticatorData   Bytes    @map("authenticator_data")
@@ -11853,4 +12435,178 @@ model InstalledModule {
   installedAt DateTime @default(now()) @map("installed_at")
 
   @@map("installed_modules")
+}
+
+/// amalit-server#8922 — what this server last heard from the registry: one row, `id` 1 (CHECK in
+/// prisma/registry-invariants.sql). Empty on a server that has joined no registry.
+model RegistryState {
+  id                 Int       @id @default(1)
+  feedCursor         BigInt?   @map("feed_cursor")
+  directory          Json?
+  directoryEtag      String?   @map("directory_etag")
+  directoryFetchedAt DateTime? @map("directory_fetched_at")
+  /// The last time a push or a feed answer arrived.
+  lastRegistryWordAt DateTime? @map("last_registry_word_at")
+  prefixLength       Int?      @map("prefix_length")
+
+  @@map("registry_state")
+}
+
+/// amalit-server#8922 — the receipt and chain of hops a server keeps for one of its principals. The only place a
+/// name and an identity id are joined. `storedAt` moves only when the receipt or the hops change.
+model RegistryReceipt {
+  principalId  String   @id @map("principal_id")
+  receipt      String
+  /// An array of hop tokens, empty on the holder server.
+  hops         Json
+  holderServer String   @map("holder_server")
+  storedAt     DateTime @default(now()) @map("stored_at")
+
+  principal Principal @relation(fields: [principalId], references: [id], onDelete: Cascade)
+
+  @@map("registry_receipts")
+}
+
+/// amalit-server#8938 (S14, item 1) — the names of accounts this server held at the registry and then deleted or merged
+/// away. A name and nothing else: no user id, no identity id. A reissue presents them as `gone`. `seeded` rows were
+/// filled by the migration for earlier deletions and may name more than was held.
+model RegistryGoneName {
+  name      String   @id
+  seeded    Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("registry_gone_names")
+}
+
+/// amalit-server#8922 — an open claim of a name at the registry. `reservation` is a bearer secret: stored here only,
+/// deleted once the receipt is stored, never logged.
+model RegistryClaim {
+  id                  String    @id @default(cuid())
+  reservation         String    @unique
+  name                String
+  /// `user` or `org`.
+  kind                String
+  identityId          String?   @map("identity_id")
+  /// Set at confirm. No foreign key.
+  principalId         String?   @map("principal_id")
+  /// The old principal of a rename.
+  previousPrincipalId String?   @map("previous_principal_id")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  commitBy            DateTime? @map("commit_by")
+  attempts            Int       @default(0)
+  /// Set when the claim is given up for the admin.
+  stuckAt             DateTime? @map("stuck_at")
+
+  @@index([createdAt])
+  @@map("registry_claims")
+}
+
+/// amalit-server#8922 — a link being accepted, kept until the link expires. Holds hashes, never the link token.
+model RegistryPendingLink {
+  jti               String    @id
+  identityId        String    @map("identity_id")
+  expiresAt         DateTime  @map("expires_at")
+  /// A change for the id arrived meanwhile.
+  flaggedAt         DateTime? @map("flagged_at")
+  /// SHA-256 of the link token.
+  linkHash          String    @map("link_hash")
+  /// SHA-256 of a secret the browser holds.
+  ceremonyHash      String    @map("ceremony_hash")
+  proofMethod       String    @map("proof_method")
+  proofOkAt         DateTime? @map("proof_ok_at")
+  emailAddressTries Int       @default(0) @map("email_address_tries")
+  emailCodeTries    Int       @default(0) @map("email_code_tries")
+  emailCodeHash     String?   @map("email_code_hash")
+
+  @@index([identityId])
+  @@map("registry_pending_links")
+}
+
+/// amalit-server#8922 — a link id already used, kept until the link expires.
+model RegistryUsedLinkId {
+  jti       String   @id
+  expiresAt DateTime @map("expires_at")
+
+  @@map("registry_used_link_ids")
+}
+
+/// amalit-server#8922 — a refused link attempt, for a platform admin to read.
+model RegistryRefusedLink {
+  id             String    @id @default(cuid())
+  identityId     String    @map("identity_id")
+  existingUserId String    @map("existing_user_id")
+  issuerServer   String    @map("issuer_server")
+  hopCount       Int       @map("hop_count")
+  proofMethod    String    @map("proof_method")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  resolvedAt     DateTime? @map("resolved_at")
+  resolvedBy     String?   @map("resolved_by")
+
+  existingUser User @relation(fields: [existingUserId], references: [id], onDelete: Cascade)
+
+  @@index([identityId])
+  @@index([existingUserId])
+  @@map("registry_refused_links")
+}
+
+/// amalit-server#8922 — a server an account asked to link to. A server id, never an account there.
+model RegistryLinkTarget {
+  userId    String   @map("user_id")
+  serverId  String   @map("server_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, serverId])
+  @@map("registry_link_targets")
+}
+
+/// amalit-server#8935 (S10) — one row per use of an admin action on the registry that changes the network (`suspend`, `unsuspend`; S13 adds its own):
+/// who did it and to which local user. **No identity id**, and no reason (the registry is sent none). `actorUserId` and `targetUserId` are user ids
+/// kept as plain text, not relations: the record of who did what outlives either account. `detail` holds the outcome of the attempt (`attempted`, then `applied`, `failed` or `unknown`).
+model RegistryAdminAction {
+  id           String   @id @default(cuid())
+  actorUserId  String   @map("actor_user_id")
+  action       String
+  targetUserId String?  @map("target_user_id")
+  detail       Json?
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([actorUserId])
+  @@index([targetUserId])
+  @@index([createdAt])
+  @@map("registry_admin_actions")
+}
+
+/// #9576 (hrn:node:hadronmemory.com:specs:cor:dmo:140:01): one row per change of an App's default question deciders: who, what it was, what it is now, why.
+/// `actorId` is NULL for the one-time move of the logs' lists up to the App (migration 20261230170000).
+model AppQuestionDeciderAudit {
+  id        String   @id
+  appId     String   @map("app_id")
+  actorId   String?  @map("actor_id")
+  op        String
+  before    String[]
+  after     String[]
+  reason    String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([appId, createdAt])
+  @@map("app_question_decider_audits")
+}
+
+/// #9739 part 3 (hrn:node:hadronmemory.com:specs:cor:dmo:140:05, Holger's QASN = b): who held the worker when it asked a PRIVATE
+/// question, one row per such question, written in the ask's own transaction from the worker row (never from the request).
+/// A worker's private question is read by the member, by this person (whoever holds the worker now) and by the worker only while
+/// its current holder is this person; a new holder does not read it. No row = the holder is unknown: the question is closed to
+/// every holder and open to the member only (fail closed; nothing is back-filled from the current holder).
+/// A side table, not a key in the question's data, because the question schemas are strict: an older image cannot parse a new key
+/// and would answer not-found to its own askers mid-deploy, while it ignores a table it does not know (expand-safe).
+/// `holderUserId` names no foreign key (as the question's stored asker ids do): a user's erasure never waits on it.
+model PrivateQuestionHolder {
+  nodeId       String   @id @map("node_id")
+  holderUserId String   @map("holder_user_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+  node         Node     @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+
+  @@map("private_question_holders")
 }

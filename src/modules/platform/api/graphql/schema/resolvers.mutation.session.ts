@@ -1,6 +1,9 @@
 import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js';
+import { callerOwnsWorkerMemory } from '../../../lib/auth/workingMemoryReach.js';
+import { workerDisplayName } from '../../../lib/workerDisplayName.js';
 import { requireAgentDefinitionAccess } from '../../../lib/auth/agentDefinitionAccess.js';
 import { ownerLimitCaller, requireNodeHeadroom } from '../../../../auth/lib/ownerLimits/nodes.js';
+import { findOrCreateAppMemberHolding } from '../../../lib/appMemberHolding.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { edgeRunOrder } from '../../../../core/lib/edgeOrder.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
@@ -48,7 +51,8 @@ import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { refNamesNothing, refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { isAppGateRefusal, appNotFound } from '../../../lib/auth/workerRead.js';
-import { serveBindInTransaction, resolveReadableWorkerRef, resolveWorkerIdByNameGated, resolveWorkerBindCandidatesByName, provisionWorkerMemory, ensureWorkerMemoryForBind, requireWorkerReadAccess, resolveReportsToTarget } from './resolvers.worker.js';
+import { serveBindInTransaction, resolveReadableWorkerRef, resolveWorkerIdByNameGated, resolveWorkerBindCandidatesByName, ensureWorkerWorkspace, ensureWorkerMemoryForBind, requireWorkerReadAccess, resolveReportsToTarget } from './resolvers.worker.js';
+import { resolveWorkerWorkspaceById } from '../../../lib/workerWorkspace.js';
 import { lockAppReportsTo, writeReportsTo } from '../../../lib/workerReportsTo.js';
 import { eventActor } from '../../../lib/agentTasks/events.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
@@ -58,7 +62,7 @@ import { nodesUsed, toNodeRefs } from '../../../../core/lib/nodeUse.js';
 import { usageAppKeyOf } from '../../../../core/lib/usageWrites.js';
 import { trackUsageWrite } from '../../../../../shared/lib/pendingUsageWrites.js';
 import {
-  HANDOFFS_PARENT_LOC,
+  handoffsParentLocIn,
   HANDOFF_SESSION_KEY,
   nextHandoffLoc,
   newestHandoff,
@@ -70,6 +74,9 @@ import { foreignIncludeReader } from '../../../../core/lib/includes/foreignInclu
 import { deriveEdgeLoc, edgeLocDecodesAsDerived } from '../../../../core/lib/edgeLoc.js';
 import { generateUniqueHandle } from '../../../../auth/lib/userHandle.js';
 import { ensureUserPrincipal } from '../../../../auth/lib/principal/mintPrincipal.js';
+import {
+  confirmClaimInTx, inRegistryMode, releaseClaim, reportClaim, reserveGeneratedHandle, type MintedRoot, type RootClaim,
+} from '../../../../auth/lib/registry/claimedRoot.js';
 import { isRoutingName, routingNameOf } from '../../../lib/runner/selectNextEdge.js';
 import { compileTemplate } from '../../../../core/lib/includes/template.js';
 import { chargeRequestServed } from '../../../../core/lib/includes/resolveNodeContent.js';
@@ -80,8 +87,9 @@ import {
   AgentNotFoundError,
   AppNotFoundError,
   AmbiguousLegacyUrnError,
+  WorkerNotFoundError,
 } from '../../../../../shared/lib/entityRef/errors.js';
-import { triggerManualRun } from './resolvers.appRun.js';
+import { assertLaunchEntryVisible, triggerManualRun } from './resolvers.appRun.js';
 import { assertNoReservedJsonKey, jsonKeyReservedError } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { GraphQLError } from 'graphql';
 import { agentHasNoSystemMemory } from '../../../lib/agentSystemMemory.js';
@@ -90,7 +98,8 @@ import { Prisma, SessionType } from '../../../../../generated/prisma/index.js';
 
 import { CHAT_SCRIPT_EDGE_FORMAT } from '../../../lib/chatScript.js';
 import { serializeJson } from '../../../../../shared/integrations/db/provider.js';
-import { deleteToolConnection, runEmailOperation, type ToolCalendarEvent } from '../../../lib/emailClient.js';
+import { runEmailOperation, type ToolCalendarEvent } from '../../../lib/emailClient.js';
+import { dispatchChatToolTeardown, recordMailboxTeardown } from '../../../lib/chatToolTeardown.js';
 import {
   loadLastEventBySession,
   mostRecentlyActive,
@@ -111,7 +120,12 @@ import {
   requireCallerIdentity,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
-import { attachIssuedCredential, bindLineageOf, issueWorkerSessionCredential, issuedCredentialOf, mayHoldWorkerOfApp, whyNotTakeWorkerOfApp } from '../../../lib/workerSessionCredential.js';
+import {
+  attachIssuedCredential, bindLineageOf, issueWorkerSessionCredential, issuedCredentialOf, mayHoldWorkerOfApp, reissueWorkerSessionCredential, whyNotTakeWorkerOfApp,
+  workerSessionCredentialEnabled, type WorkerSessionCredentialLineage,
+} from '../../../lib/workerSessionCredential.js';
+import { hostLaunchConsentLive } from '../../../lib/hostLaunchConsent.js';
+import { withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
 import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { requireAgentBindable, resolveBindableAgentRef } from '../../../lib/auth/agentSessionBind.js';
 import { readAgentBindBriefing } from '../../../lib/bootPrompt/agentBind.js';
@@ -133,11 +147,12 @@ import {
   toCandidates,
   writeResumeClaim,
 } from '../../../lib/resumeClaims.js';
-import { lapsedResumeVerdict, resumeOwnSessionFromHostInTx, type DrivenElsewhere } from '../../../lib/ownWorkerSessions.js';
+import { hostAsShown, lapsedResumeVerdict, resumeOwnSessionFromHostInTx, type DrivenElsewhere } from '../../../lib/ownWorkerSessions.js';
 import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { deriveFamily, normalizeFamily } from '../../../lib/family.js';
+import { modelFamilyRefresh } from '../../../lib/agentTasks/modelReport.js';
 import { accountLabelOrThrow } from '../../../lib/accountLabel.js';
 import { assertInstructionPlacement, isTaskRole, modernTaskKind } from '../../../../core/lib/instructionRoles.js';
 import { assertSpecPlacement } from '../../../../core/lib/specPlacement.js';
@@ -145,7 +160,7 @@ import { BOOT_PROMPT_COMPILED_ROLE, COMPILED_BOOT_PROMPT_WHERE, NOT_COMPILED_BOO
 import { effortFromToken, fillEmptyAppliedRunSettings, isEffortLevel, recordRunSettings, type EffortLevel } from '../../../lib/agentTasks/runSettings.js';
 import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
 import { forbiddenError, notFoundError, appUserNotFoundError } from '../../../../../shared/lib/refusals.js';
-import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
+import { requirePersonAsThemselves, requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { oauthSurfaceRefusal, oauthSurfaceRefusalMessage } from '../../../../auth/middleware/auth.js';
 import { carriesNoPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
@@ -251,6 +266,11 @@ type LaunchCtx = {
   grant: LoadedGrant; issuedBy: 'platform' | 'manager'; hold: { holdUserId: string | null; holdAt: Date | null };
   /** #4291: the settings the start named (`family`, and `model` and `effort` when it carried them): what a bind that reports none runs as. #4306: empty when the bind said the start did not apply them. */
   args: { family?: string; model?: string; effort?: string };
+  /**
+   * amalit-server#8996: set only on a redemption (`redeemLaunchGrant`, no bearer): the holder's live host launch permission
+   * for the grant's host when it was read, or null when there was none. Undefined on a holder's-token launch.
+   */
+  consentId?: string | null;
 };
 
 const launchGrantInvalid = () =>
@@ -400,14 +420,27 @@ async function requireWorkerVisibleOrNotFound(ctx: Context, appId: string, worke
 }
 
 /** The bind refusals that mean something changed since the start was issued: they fail the start (Holger via Vera #10775). */
-const LAUNCH_STATE_REFUSALS: Record<string, string> = {
+export const LAUNCH_STATE_REFUSALS: Record<string, string> = {
   LAUNCH_REFUSED: 'The hold changed after this start was issued.',
   WORKER_HELD: 'The hold changed after this start was issued.',
+  // hadron-internal#290: a name force-released by the person this start would bind it for is not theirs to take back yet.
+  WORKER_RELEASED_BY_CALLER: 'The hold was released after this start was issued, and may not be taken back by whoever released it.',
   WORKER_TAKEN: 'The worker already has a live session.',
   FORBIDDEN: 'The holder may no longer hold this worker.',
   WORKER_RETIRED: 'The worker was retired.',
   APP_UNINSTALLED: 'The App was uninstalled.',
+  // amalit-server#8996 (FIT delta 1): a valid grant redeemed with no permission from its holder for its host fails the start
+  // with its reason, so whoever started the worker sees why.
+  NO_HOST_PERMISSION: 'The holder has not given this host permission to start their workers, or took it back.',
 };
+
+/** `RedeemLaunchGrantInput`: SessionInput's self-reported fields, the grant and the host; nothing that names an App or a link. */
+type RedeemLaunchGrantInput = Pick<SessionInput,
+  'id' | 'workerRef' | 'type' | 'repo' | 'branch' | 'prNumber' | 'language' | 'llmModel' | 'transcriptPath' | 'host' | 'tool' | 'family'
+  | 'effort' | 'accountLabel' | 'startSettingsApplied' | 'plan'> & { launchGrant: string; hostId: string };
+
+const noHostPermission = () =>
+  new GraphQLError('No host launch permission.', { extensions: { code: 'NO_HOST_PERMISSION' } });
 
 /**
  * cor:agt:070:08 / Holger's ruling A (Vera #10761): a host-launched agent binds with its HOLDER's own token and the
@@ -417,7 +450,10 @@ const LAUNCH_STATE_REFUSALS: Record<string, string> = {
  * reason and spends the grant; a grant that is unknown, expired, used or someone else's reads as one refusal and
  * changes nothing (no oracle, and no way to fail another's start).
  */
-async function withLaunch<T>(given: SessionInput, ctx: Context, run: (input: SessionInput, launch: LaunchCtx | null) => Promise<T>): Promise<T> {
+async function withLaunch<T>(
+  given: SessionInput, ctx: Context, run: (input: SessionInput, launch: LaunchCtx | null) => Promise<T>,
+  redeemed?: { grant: LoadedGrant; consentId: string | null },
+): Promise<T> {
   // #7466: `type` is a String on the wire and a SessionType in the database. A value that is none of the four is the caller's
   // mistake, answered here, before anything is read or written (a working memory made for the bind, a launch grant spent), and
   // never quoting the value sent (#5225). Omitted or null still means DEVELOPER. The SDL type stays String: an enum would be a
@@ -436,7 +472,8 @@ async function withLaunch<T>(given: SessionInput, ctx: Context, run: (input: Ses
     throw new GraphQLError('A launch cannot be forced: a worker with a live session is not started again.', { extensions: { code: 'BAD_USER_INPUT' } });
   }
   const now = new Date();
-  const grant = await loadLiveGrant(ctx.db, given.launchGrant, now);
+  // amalit-server#8996: a redemption's grant was loaded and judged by `redeemLaunchGrant`, and `ctx` is its holder's.
+  const grant = redeemed ? redeemed.grant : await loadLiveGrant(ctx.db, given.launchGrant, now);
   if (!grant || grant.holderUserId !== ctx.userId) throw launchGrantInvalid();
   const op = await ctx.db.hostOperation.findUniqueOrThrow({ where: { id: grant.operationId }, select: { issuedBy: true, holdUserId: true, holdAt: true, args: true } });
   const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
@@ -448,8 +485,10 @@ async function withLaunch<T>(given: SessionInput, ctx: Context, run: (input: Ses
     // worker's last-used record and the task's applied stamp hold only what the bind itself reports. Emptied here, the
     // one place the start's args enter a bind, so no later read of `launch.args` can inherit by another path.
     args: given.startSettingsApplied === false ? {} : { family: str(opArgs.family), model: str(opArgs.model), effort: str(opArgs.effort) },
+    ...(redeemed ? { consentId: redeemed.consentId } : {}),
   };
   try {
+    if (launch.consentId === null) throw noHostPermission();
     return await run({ ...given, workerRef: given.workerRef ?? grant.workerId }, launch);
   } catch (e) {
     const code = e instanceof GraphQLError ? String(e.extensions?.code ?? '') : '';
@@ -555,20 +594,20 @@ export async function writeSessionHandoff(
   // (An encrypted working memory would hide the envelope and re-write — worker
   // memories are provisioned unencrypted, and the same limitation already
   // applies to the continuity status.)
-  const worker = await ctx.db.worker.findUniqueOrThrow({
-    where: { id: workerId },
-    select: { memoryId: true },
-  });
-  if (worker.memoryId) {
-    const newest = await newestHandoff(ctx.db, worker.memoryId);
+  // #8882: in the Worker's workspace (lib/workerWorkspace.ts): the App's shared memory under `workers:<id>:` for a
+  // main-Agent Worker with no memory of its own.
+  const current = await resolveWorkerWorkspaceById(ctx.db, workerId);
+  if (current) {
+    const newest = await newestHandoff(ctx.db, current.memoryId, handoffsParentLocIn(current.locPrefix));
     if (newest && handoffSessionId(newest.data) === sessionId) return;
   }
 
   try {
     const worker = await ctx.db.worker.findUniqueOrThrow({
       where: { id: workerId },
-      select: { id: true, name: true, slug: true, memoryId: true, appId: true },
+      select: { id: true, name: true, slug: true, appId: true, app: { select: { urn: true } } },
     });
+    const shown = workerDisplayName(worker, worker.app.urn); // #8827: a nameless Worker is named by its URN
 
     // AUTHORITY. The caller has already cleared `requireSessionWriteAccess` on
     // the session being ended, and the target memory is DERIVED from the worker
@@ -593,20 +632,10 @@ export async function writeSessionHandoff(
     // rather than refusing: refusing would mean a worker unlucky at cast can
     // NEVER write a handoff, which is a permanent gap created by a transient
     // failure.
-    let memoryId = worker.memoryId;
-    if (!memoryId) {
-      const app = await ctx.db.app.findUniqueOrThrow({
-        where: { id: worker.appId },
-        select: {
-          id: true, name: true, urn: true,
-          organizationId: true, ownerUserId: true, uninstalledAt: true,
-        },
-      });
-      memoryId = await provisionWorkerMemory(ctx, app, worker);
-      if (!memoryId) {
-        throw new Error(`worker ${worker.id} has no working memory and provisioning it failed`);
-      }
-    }
+    // #8882: or the main Agent's Worker's prefix of the App's shared memory, which is never provisioned per Worker.
+    const workspace = await ensureWorkerWorkspace(ctx, worker.id);
+    const memoryId = workspace.memoryId;
+    const parentLoc = handoffsParentLocIn(workspace.locPrefix);
 
     // The parent carries the convention for a human reading the sequence in the
     // portal. Created on first handoff, like the team chat's own root — and
@@ -614,19 +643,19 @@ export async function writeSessionHandoff(
     // (loc, memoryId).
     // loc-scope-ok: scoped to one memory by id.
     const parent = await ctx.db.node.findFirst({
-      where: { memoryId, loc: HANDOFFS_PARENT_LOC, deletedAt: null },
+      where: { memoryId, loc: parentLoc, deletedAt: null },
       select: { id: true },
     });
     if (!parent) {
       await writeNodeCore(
         {
           memoryId,
-          loc: HANDOFFS_PARENT_LOC,
+          loc: parentLoc,
           name: 'handoffs',
           nodeType: 'record',
-          description: `Handoff records for ${worker.name}, newest last — one per closed worker session.`,
+          description: `Handoff records for ${shown}, newest last — one per closed worker session.`,
           content:
-            `# Handoffs — ${worker.name}\n\n` +
+            `# Handoffs — ${shown}\n\n` +
             'One child per closed worker session, newest last, written by ' +
             '`endSession(handoff:)`.\n\n' +
             'Starting a session as this worker returns the newest child ' +
@@ -645,14 +674,14 @@ export async function writeSessionHandoff(
     }
 
     const at = new Date();
-    const loc = await nextHandoffLoc(ctx.db, memoryId, at);
+    const loc = await nextHandoffLoc(ctx.db, memoryId, at, parentLoc);
     await writeNodeCore(
       {
         memoryId,
         loc,
-        name: loc.slice(HANDOFFS_PARENT_LOC.length + 1),
+        name: loc.slice(parentLoc.length + 1),
         nodeType: 'record',
-        description: `Handoff from ${worker.name}'s session ${sessionId.slice(0, 8)}.`,
+        description: `Handoff from ${shown}'s session ${sessionId.slice(0, 8)}.`,
         content: body,
         // The writing session, which is what lets a later bind tell a CURRENT
         // handoff from a stale one it never replaced.
@@ -869,24 +898,6 @@ function explicitFamilyOrThrow(family: string | null | undefined): string | null
   return explicit;
 }
 
-/**
- * What a binding-preserving flow writes back: an explicit family wins, otherwise a supplied model is read against
- * the session's STORED tool (never a transport's). Null/omitted input never clears, and a model nothing classifies
- * keeps the existing family rather than guessing one. Shared by updateSession and the resume of an open session,
- * so the two cannot drift.
- */
-function modelFamilyRefresh(
-  explicitFamily: string | null,
-  llmModel: string | null | undefined,
-  storedTool: string | null,
-  /** #4291: the effort the session reports, written beside the model and family; null or omitted never clears. */
-  effort: EffortLevel | null = null,
-): { llmModel?: string; modelReportedAt?: Date; family?: string; effort?: EffortLevel } {
-  const family = explicitFamily ?? (llmModel != null ? deriveFamily({ llmModel, tool: storedTool }) : null);
-  // #2252: a supplied model IS a report, so it stamps the time (a repeat of the same model refreshes it).
-  return { ...(llmModel != null ? { llmModel, modelReportedAt: new Date() } : {}), ...(family != null ? { family } : {}), ...(effort != null ? { effort } : {}) };
-}
-
 /** #4291: a supplied effort must be one of the generic scale; checked before any write (and, on a resume, before the claim is spent). */
 function explicitEffortOrThrow(effort: string | null | undefined): EffortLevel | null {
   if (effort == null) return null;
@@ -933,6 +944,8 @@ type ResumeSessionInput = {
   transcriptPath?: string | null;
   /** #7987: recorded on a session the redemption starts; an open session it resumes keeps its start label. */
   accountLabel?: string | null;
+  /** #8997: the session credential was lost: a RESUMED session's is issued again, by a rotation. A person act. */
+  credentialLost?: boolean | null;
   /**
    * #3822: the worker the caller expects to recover (the CLI worktree's last-bound worker). #5163: a reference, an id
    * or a worker URN (cor:api:140:01).
@@ -943,6 +956,8 @@ type ResumeSessionInput = {
    * resume from another host refuses SESSION_DRIVEN_ELSEWHERE; with it the resume passes and records the new host.
    */
   force?: boolean | null;
+  /** #8673: the driver the caller was shown, so a takeover is refused when another has driven the session since. */
+  expectedDrivenFrom?: string | null;
 };
 
 /**
@@ -988,14 +1003,26 @@ const resumeRefused = (dormant: boolean) =>
  * derived activity: both are about the caller's own session, judged only after ownership, so it says nothing of anyone else's
  * and no one without standing ever sees it (NOTHING_TO_RESUME, byte for byte). Nothing was written, and a claim redeemed is
  * left UNSPENT, so the retry with `force: true` redeems the same one.
+ *
+ * #8673: the same code answers a retry whose `expectedDrivenFrom` no longer names the driver ("Takeover is informed and
+ * deliberate"): the caller is shown the current one. `drivenFrom` is null there when the session records none; the text then
+ * says to leave `expectedDrivenFrom` out, deliberately: there is no driver to name, so that retry drops the compare (and
+ * with no recorded host the host guard has nothing to hold out either). A rotation never gets here: it starts a new session.
  */
-const sessionDrivenElsewhere = (e: DrivenElsewhere) =>
-  new GraphQLError(
-    `That session is live and was last driven from another host (${e.drivenFrom}). Nothing was bound and any resume claim ` +
-      'is unspent. If you mean to take it over, resume again with force (the other host is then no longer the driver); ' +
+const sessionDrivenElsewhere = (e: DrivenElsewhere) => {
+  // #8738: the stored host is echoed without control characters (output only: the stored value is not rewritten and the stored-value comparison is as it was; `hostAsShown` names the one amendment).
+  const drivenFrom = e.drivenFrom === null ? null : hostAsShown(e.drivenFrom);
+  return new GraphQLError(
+    (e.changed
+      ? `That session's driver is not the one you named: ${drivenFrom === null ? 'it records none' : `it was last driven from ${drivenFrom}`}. ` +
+        'Nothing was bound and any resume claim is unspent. If you still mean to take it over, resume again with force, ' +
+        'naming the driver shown here (with no driver recorded, leave expectedDrivenFrom out); '
+      : `That session is live and was last driven from another host (${drivenFrom}). Nothing was bound and any resume claim ` +
+        'is unspent. If you mean to take it over, resume again with force (the other host is then no longer the driver); ') +
       'this refusal is a guard against duplicates, not fencing, and holds only until the per-session credential is in effect.',
-    { extensions: { code: 'SESSION_DRIVEN_ELSEWHERE', drivenFrom: e.drivenFrom, lastSeenAt: e.lastSeenAt.toISOString() } },
+    { extensions: { code: 'SESSION_DRIVEN_ELSEWHERE', drivenFrom, lastSeenAt: e.lastSeenAt.toISOString() } },
   );
+};
 
 /**
  * #3822 (cor:agt:020:03; Vera's FIT and ruling on the issue) — the caller named the worker it expects to recover, nothing
@@ -1062,6 +1089,56 @@ async function holderMayStillHold(tx: Prisma.TransactionClient, ctx: Context, ap
   return !!txCtx && !!app && (await mayHoldWorkerOfApp(txCtx, app));
 }
 
+/** #8997: `worker-credential.reissue` is person-only; every other shape of caller gets this one answer. */
+const refuseCredentialReissue = () => forbiddenError('Only the person who holds the worker may ask for its session credential again, with their own login.');
+
+/**
+ * #8997 (S6, QMF A): issue the credential of the caller's own open worker session again, because it was lost. The one door
+ * behind `reissueSessionCredential` and `resumeSession`'s `credentialLost`. A person act (`worker-credential.reissue`):
+ * a worker session credential, an impersonation, a run or an App key is refused (QMF: the old credential never earns a new
+ * one). Another person's session, and one that does not exist, are SESSION_NOT_FOUND. A credential that ended for good is
+ * CREDENTIAL_NOT_REISSUED with a closed `reason` (`reissueWorkerSessionCredential`), told to the holder only.
+ *
+ * Under the anchors a hand bind takes, so a door that takes the holder's access away (which takes them exclusively)
+ * either commits first and is judged here, or waits for the new credential and ends it. The presented login is judged
+ * again inside (`liveTxContext`): a key revoked while the call waited issues nothing. The refusal is answered after the
+ * transaction commits, so an end it found stays stamped.
+ */
+async function reissueOwnSessionCredential(ctx: Context, sessionId: string): Promise<string> {
+  await requirePersonOnlyAct(ctx, 'worker-credential.reissue', refuseCredentialReissue);
+  const lineage = bindLineageOf(ctx);
+  if (!ctx.userId || !lineage) throw refuseCredentialReissue();
+  const userId = ctx.userId;
+  const own = await ctx.db.session.findFirst({ where: { id: sessionId, userId, deletedAt: null }, select: { appId: true } });
+  if (!own) throw notFoundError('SESSION_NOT_FOUND', 'Session not found');
+  const anchors: AuthorityAnchor[] = [{ kind: 'user', id: userId }];
+  if (own.appId) {
+    const app = await ctx.db.app.findUnique({ where: { id: own.appId }, select: { organizationId: true, ownerUserId: true } });
+    anchors.unshift(
+      { kind: 'app', id: own.appId },
+      ...(app?.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
+      ...(app?.ownerUserId && app.ownerUserId !== userId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
+    );
+  }
+  const outcome = await ctx.db.$transaction(async (tx) => {
+    await lockAuthorityAnchors(tx, anchors, 'shared');
+    const asked = await liveTxContext(ctx, tx).catch((e: unknown) => {
+      if (e instanceof Error && e.message === 'Forbidden') return null;
+      throw e;
+    });
+    if (!asked) return { forbidden: true as const };
+    return reissueWorkerSessionCredential(tx, { sessionId, holderUserId: userId, lineage });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+  if ('forbidden' in outcome) throw refuseCredentialReissue();
+  if ('refused' in outcome) {
+    throw new GraphQLError(
+      `This session's credential is not issued again (${outcome.refused}): it ended for good, not lost. Bind the worker again.`,
+      { extensions: { code: 'CREDENTIAL_NOT_REISSUED', reason: outcome.refused, sessionId } },
+    );
+  }
+  return outcome.raw;
+}
+
 export const sessionMutations = {
     /**
      * `agentBindGate` is the MCP door's (#7430, cor:agt:020:03; Holger's QSE): the Agent the session is bound to, named or
@@ -1069,7 +1146,11 @@ export const sessionMutations = {
      * refused. It is not in the SDL, so no GraphQL caller can set or clear it; that door keeps `agentRef`'s read gate, where
      * the Agent is provenance and nothing is served.
      */
-    startSession: async (_: unknown, { input: given, agentBindGate }: { input: SessionInput; agentBindGate?: true }, ctx: Context) => withLaunch(given, ctx, async (input, launch) => {
+    startSession: async (
+      _: unknown,
+      { input: given, agentBindGate, redeemed }: { input: SessionInput; agentBindGate?: true; redeemed?: { grant: LoadedGrant; consentId: string | null } },
+      ctx: Context,
+    ) => withLaunch(given, ctx, async (input, launch) => {
       // #928: optional persona link. `agentRef` (PK or URN, cor:api:140)
       // resolves to Session.agentId. Gate mirrors Query.agent's read gate —
       // a PUBLIC agent attaches for any caller, otherwise owner / org member
@@ -1288,7 +1369,7 @@ export const sessionMutations = {
         if (launch && worker.id !== launch.grant.workerId) throw launchGrantInvalid();
         if (worker.retiredAt) {
           throw new GraphQLError(
-            'This worker is retired — its name stays reserved, but it takes no new sessions.',
+            'This worker is retired: it takes no new sessions.',
             { extensions: { code: 'WORKER_RETIRED', workerId: worker.id } },
           );
         }
@@ -1405,7 +1486,7 @@ export const sessionMutations = {
           });
           const who = holder?.handle ?? holder?.githubUsername ?? worker.heldByUserId;
           throw new GraphQLError(
-            `The name "${worker.name}" is held by ${who}. A held name is not freed by a worker session ending, ` +
+            `The name "${workerDisplayName(worker, null)}" is held by ${who}. A held name is not freed by a worker session ending, ` +
               'and this cannot be forced — cast your own worker instead ' +
               '(the holder, or an App/org admin, can release it).',
             {
@@ -1643,7 +1724,9 @@ export const sessionMutations = {
       // Without them a loss could commit beside it: the door would not see the new credential, nor the bind the loss.
       // #7430: a bind over MCP gets no credential: its answer is a chat transcript, no place to hand a secret back once. It
       // rests on the same standing (the bind gate re-judges it below), so it holds the same anchors and rows.
-      const credentialLineage = workerId && appId && !launch && !agentBindGate ? bindLineageOf(ctx) : null;
+      // amalit-server#8996: a redemption's credential descends from the host launch permission it was redeemed under.
+      const credentialLineage: WorkerSessionCredentialLineage | null = workerId && appId && !launch && !agentBindGate ? bindLineageOf(ctx)
+        : workerId && appId && launch?.consentId ? { kind: 'launch-consent', consentId: launch.consentId } : null;
       const restsOnStanding = !!launch || credentialLineage !== null || (!!agentBindGate && agentId !== undefined);
       const launchAnchors: AuthorityAnchor[] = [];
       if (restsOnStanding && appId && ctx.userId) {
@@ -1670,6 +1753,10 @@ export const sessionMutations = {
       const bound = await answerStartSessionWriteFaults(ctx.db.$transaction(async (tx) => {
         issuedCredential = null;
         if (launchAnchors.length) await lockAuthorityAnchors(tx, launchAnchors, 'shared');
+        // amalit-server#8996: a redemption holds the permission it is redeemed under FOR SHARE right after the anchors, before
+        // any row, as a withdrawal takes it FOR UPDATE before the sessions and credentials it ends: one commits wholly before
+        // the other.
+        if (launch?.consentId && !(await hostLaunchConsentLive(tx, launch.consentId, true))) throw noHostPermission();
         // #1001: appId may have come only from an App key or an MCP active-App
         // selection, so neither the appRef nor Worker branches necessarily
         // checked lifecycle. Recheck the settled App in the transaction before
@@ -1750,7 +1837,7 @@ export const sessionMutations = {
           // must not proceed on the name as it was.
           if (!locked || locked.retired_at) {
             throw new GraphQLError(
-              'This worker is retired — its name stays reserved, but it takes no new sessions.',
+              'This worker is retired: it takes no new sessions.',
               { extensions: { code: 'WORKER_RETIRED', workerId } },
             );
           }
@@ -1884,9 +1971,24 @@ export const sessionMutations = {
               });
             }
 
+            // hadron-internal#290 (QAOS = no): the record of who force-released this name is read from the LOCKED worker row,
+            // in the claim's own transaction, so a release and a take cannot interleave. Whoever released it, and does not own
+            // its working memory, may not take it until another person has held it (every claim clears the record below).
+            const [lockedRelease] = await tx.$queryRaw<Array<{ released_by_user_id: string | null }>>`
+              SELECT released_by_user_id FROM workers WHERE id = ${claimWorkerId} FOR UPDATE`;
+            // The bar ends at once for a releaser who now owns the working memory (made the organization's OWNER, or the App
+            // transferred to them): the record may outlive that fact, so ownership is asked at the take as well.
+            if (lockedRelease?.released_by_user_id === ctx.userId
+              && !(app && await callerOwnsWorkerMemory(tx as unknown as Context['db'], ctx, app))) {
+              throw new GraphQLError(
+                'You released this name, and you do not own its working memory, so you cannot take it until another person has held it. ' +
+                  'Ask the organization\'s owner or another member to take it, or cast your own worker.',
+                { extensions: { code: 'WORKER_RELEASED_BY_CALLER', workerId: claimWorkerId } },
+              );
+            }
             const claimed = await tx.worker.updateMany({
               where: { id: claimWorkerId, heldByUserId: null },
-              data: { heldByUserId: ctx.userId, heldAt: new Date() },
+              data: { heldByUserId: ctx.userId, heldAt: new Date(), releasedByUserId: null },
             });
             // LOSING the race must refuse, not proceed. Both callers read
             // `heldByUserId: null` and cleared the liveness check; the
@@ -1973,6 +2075,8 @@ export const sessionMutations = {
           llmModel: boundModel,
           // #2252: a model given at bind is a report (one taken from the start's args is not self-reported).
           modelReportedAt: input.llmModel != null ? new Date() : null,
+          // #9336: a start that reports a model or a family is the session's first report.
+          modelReportVersion: input.llmModel != null || (input.family != null && input.family.trim() !== '') ? generateId() : null,
           effort,
           parentSessionId: input.parentSessionId,
           prevSessionId: input.prevSessionId ?? supersedes[0]?.id ?? derivedPrevSessionId,
@@ -2048,6 +2152,8 @@ export const sessionMutations = {
             });
           }
         }
+        // amalit-server#8996: a redemption exists to answer its credential; one that would bind without it binds nothing.
+        if (launch?.consentId && issuedCredential === null) throw new Error('A redeemed launch issued no credential');
         if (supersedes.length > 0) {
           const ids = supersedes.map((r) => r.id).filter((id) => id !== created.id);
           const endedAt = new Date();
@@ -2066,7 +2172,54 @@ export const sessionMutations = {
       }));
       for (const id of supersededIds) sessionKeyCache.evict(id);
       return attachIssuedCredential(bound, issuedCredential);
-    }),
+    }, redeemed),
+
+    /**
+     * amalit-server#8996 (S5 of #1880; QME A): a host-launched agent redeems its launch grant with NO bearer: the grant is
+     * the only credential, good for this one act. Checked as a holder's-token launch is (`withLaunch`), plus the holder's
+     * live permission for the grant's host; it binds on the holder's behalf in the transaction that spends the grant and
+     * answers the session's credential once (`issued_via = 'launch'`). Refused, the grant unspent, while the credential is
+     * not accepted (WORKER_SESSION_CREDENTIAL_ENABLED off: FIT delta 4) and whenever any bearer is presented (a host key
+     * never redeems). One refusal, LAUNCH_GRANT_INVALID, for a grant unknown, used, expired, or for another host or worker;
+     * a valid grant with no permission, or a changed world, fails the start with its reason (LAUNCH_REFUSED).
+     */
+    redeemLaunchGrant: async (_: unknown, { input: redeemInput }: { input: RedeemLaunchGrantInput }, ctx: Context) => {
+      if (!workerSessionCredentialEnabled()) {
+        throw new GraphQLError('Launch grants are not redeemed without a token yet: start the session with the holder\'s own token (startSession with launchGrant).', {
+          extensions: { code: 'LAUNCH_REDEEM_UNAVAILABLE' },
+        });
+      }
+      if (ctx.userId || ctx.appId || ctx.appKeyId || ctx.apiKeyId || ctx.workerCredential || ctx.impersonation || ctx.clientId) {
+        throw new GraphQLError('redeemLaunchGrant takes no bearer: the launch grant is its only credential.', { extensions: { code: 'REDEEM_TAKES_NO_BEARER' } });
+      }
+      const { hostId, ...given } = redeemInput ?? ({} as RedeemLaunchGrantInput);
+      if (typeof given.launchGrant !== 'string' || given.launchGrant === '' || typeof hostId !== 'string') {
+        throw new GraphQLError('redeemLaunchGrant needs input.launchGrant and input.hostId.', { extensions: { code: 'BAD_USER_INPUT' } });
+      }
+      const grant = await loadLiveGrant(ctx.db, given.launchGrant, new Date());
+      if (!grant || grant.hostId !== hostId) throw launchGrantInvalid();
+      // A worker named that is not the grant's is the same one refusal, judged on identity only, scoped to the grant's
+      // worker: no read of another worker or App, so the answer says nothing about either.
+      if (given.workerRef != null) {
+        const named = await resolveWorkerRefId(ctx.db, given.workerRef, { scope: { id: grant.workerId } }).catch((e: unknown) => {
+          if (e instanceof WorkerNotFoundError || e instanceof AppNotFoundError || e instanceof AmbiguousLegacyUrnError) return null;
+          throw e;
+        });
+        if (!named) throw launchGrantInvalid();
+      }
+      const consent = await ctx.db.hostLaunchConsent.findFirst({
+        where: { appId: grant.appId, hostId: grant.hostId, holderUserId: grant.holderUserId, withdrawnAt: null }, select: { id: true },
+      });
+      // On the holder's behalf: their user id and their platform roles as the user row holds them now, and nothing of this
+      // request's (no caches, no credential). The bind re-reads their standing under its locks (liveTxContext).
+      const holder = await ctx.db.user.findUnique({ where: { id: grant.holderUserId }, select: { roles: true, deletedAt: true } });
+      const holderCtx = {
+        ...withoutRequestCaches(ctx), userId: grant.holderUserId, roles: holder && !holder.deletedAt ? holder.roles : [],
+        // Nothing this anonymous request named about a session stands for the holder.
+        sessionId: undefined, sessionBindingRefused: undefined,
+      } as unknown as Context;
+      return sessionMutations.startSession({}, { input: given as SessionInput, redeemed: { grant, consentId: consent?.id ?? null } }, holderCtx);
+    },
 
     // #931: set a live session's mutable provenance fields mid-session — a PR
     // usually gets opened AFTER startSession already ran, so prNumber needs a
@@ -2220,6 +2373,16 @@ export const sessionMutations = {
      * once, and only by this caller. Replaces any unused claim for the same session. The receipt names no claim id:
      * redemption is judged by the caller's token, so there is nothing to present.
      */
+    /**
+     * #8997 (S6 of #1880): the caller's own session credential was lost (a dropped startSession answer, a process that no
+     * longer has it): issue it again, by a rotation that ends the old one. See {@link reissueOwnSessionCredential}.
+     */
+    reissueSessionCredential: async (_: unknown, { sessionId }: { sessionId: string }, ctx: Context) => {
+      const raw = await reissueOwnSessionCredential(ctx, sessionId);
+      const session = await ctx.db.session.findUniqueOrThrow({ where: { id: sessionId }, include: SESSION_INCLUDE });
+      return attachIssuedCredential(session, raw);
+    },
+
     createResumeClaim: async (_: unknown, { sessionId }: { sessionId: string }, ctx: Context) => {
       const own = await ownSessionForClaim(ctx, sessionId);
       if (own.endedAt) throw sessionEndedForClaim(sessionId);
@@ -2249,12 +2412,19 @@ export const sessionMutations = {
       const given = input ?? {};
       if (!ctx.userId || ctx.impersonation) throw nothingToResume();
       const userId = ctx.userId;
+      // #8997: a resume that asks for the credential again is a person act, judged before any claim is read or spent.
+      if (given.credentialLost === true) await requirePersonOnlyAct(ctx, 'worker-credential.reissue', refuseCredentialReissue);
       // #2086: a bad family refuses BEFORE any claim is read or spent. It sits after the NOTHING_TO_RESUME line
       // above, so an App key or an impersonation learns nothing about the value either way.
       const explicitFamily = explicitFamilyOrThrow(given.family);
       const explicitEffort = explicitEffortOrThrow(given.effort);
       refuseBlankModel(given.llmModel);
       refuseUnstorableHost(given.host);
+      // #8673: a blank name would read as "none named" and drop the compare the caller asked for. Only compared, never
+      // stored, so it needs no length or character bound: a session may have started on a longer host than a resume sends.
+      if (given.expectedDrivenFrom != null && !given.expectedDrivenFrom.trim()) {
+        throw new GraphQLError('expectedDrivenFrom must not be blank: omit it to resume without naming the driver you were shown.', { extensions: { code: 'BAD_USER_INPUT' } });
+      }
       // #7987: a bad account label refuses before any claim is read or spent. It is recorded only on a session this
       // redemption STARTS (a rotation); an open session it resumes keeps the label of its start, never overwritten or filled.
       const accountLabel = accountLabelOrThrow(given.accountLabel);
@@ -2375,7 +2545,7 @@ export const sessionMutations = {
         let elsewhere: DrivenElsewhere | null = null;
         try {
           verdict = await ctx.db.$transaction(async (tx) => {
-            const outcome = await resumeOwnSessionFromHostInTx(ctx, tx, sessionId, { host: given.host, force: given.force === true });
+            const outcome = await resumeOwnSessionFromHostInTx(ctx, tx, sessionId, { host: given.host, force: given.force === true, expectedDrivenFrom: given.expectedDrivenFrom });
             // #8433: a live session driven from another host holds the resume out BEFORE the claim is consumed and
             // before anything is written, so the claim stays unspent for the retry with force.
             if (outcome.drivenElsewhere) {
@@ -2406,7 +2576,11 @@ export const sessionMutations = {
         if (verdict === 'GONE') throw nothingToResume();
         if (verdict === 'ELSEWHERE') throw sessionDrivenElsewhere(elsewhere!);
         if (verdict === 'REFUSED') throw resumeRefused((await lapsedResumeVerdict(ctx, sessionId)) === 'DORMANT');
-        return resumed(sessionId, 'RESUMED');
+        const answer = await resumed(sessionId, 'RESUMED');
+        // #8997: a plain resume never rotates (QMF: issued again only if it was lost); one that says it was lost does,
+        // after the resume committed. A refusal answers that the credential was not issued again; the resume stands.
+        if (given.credentialLost === true) attachIssuedCredential(answer.session, await reissueOwnSessionCredential(ctx, sessionId));
+        return answer;
       };
       const redeem = async (c: (typeof claims)[number]) => {
         const claimed = await ctx.db.session.findUnique({ where: { id: c.sessionId }, select: { endedAt: true, deletedAt: true } });
@@ -2559,9 +2733,22 @@ export const sessionMutations = {
       const appId = ctx.appId;
       if (!appId) throw forbiddenError('Forbidden: App Key required');
       const hasSuppliedKey = hasRequestOperationKey();
+      // amalit-server#8925 (S3c): on a server that has joined a registry, an implicit end user's name is reserved BEFORE the
+      // transaction (a network call), only when the user does not exist yet; an existing user, and an island, make no call. The
+      // claim is confirmed as the LAST statement of the whole transaction, reported after the commit, and released when the
+      // transaction fails or created no user. With the registry down a NEW implicit user fails REGISTRY_UNAVAILABLE (P-26 is out of scope).
+      let claim: RootClaim | null = null;
+      if (externalUserId && inRegistryMode()) {
+        const [known, appRow] = await Promise.all([
+          ctx.db.user.findFirst({ where: { externalAppId: appId, externalId: externalUserId, deletedAt: null }, select: { id: true } }),
+          ctx.db.app.findUnique({ where: { id: appId }, select: { createUserPermission: true } }),
+        ]);
+        if (!known && appRow?.createUserPermission === 'IMPLICIT') claim = await reserveGeneratedHandle(ctx.db, {});
+      }
+      let mintedRoot = null as MintedRoot | null;
       // Lock the App before provisioning any dependent row. The lock and all
       // writes commit together, so uninstall cannot pass the check mid-flight.
-      const { session, memoryId, parsedKey } = await ctx.db.$transaction(async (tx) => {
+      const txResult = await ctx.db.$transaction(async (tx) => {
         await lockSessionAppActive(tx, appId);
         const app = await tx.app.findUniqueOrThrow({ where: { id: appId } });
 
@@ -2599,9 +2786,6 @@ export const sessionMutations = {
         if (app.identifyUserMethod === 'SECRET' && !hasSuppliedKey) {
           throw new GraphQLError('A supplied operation key is required in SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
         }
-        if (app.identifyUserMethod === 'USER_ID' && hasSuppliedKey) {
-          throw new GraphQLError('An operation key is only accepted in SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
-        }
 
         // #2406 / cor:aut:020:02: malformed caller timeouts cannot provision a session.
         assertPositiveSessionTimeout(sessionTimeoutSeconds);
@@ -2612,10 +2796,18 @@ export const sessionMutations = {
         // Resolve user (optional — null means anonymous session)
         let userId: string | null = null;
         if (externalUserId) {
+          // External identity precedes canonical identity. Distinct one-arg
+          // advisory namespace; no path takes it after a holding lock.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([appId, externalUserId])}, 5701))`;
           let user = await tx.user.findFirst({
             where: { externalAppId: appId, externalId: externalUserId, deletedAt: null },
           });
           if (!user) {
+            // A key is accepted outside SECRET mode only for an existing encrypted holding, and a user not known yet has
+            // none: the key gate still answers before the user lookup refusal (#6607) and before any user is created.
+            if (app.identifyUserMethod !== 'SECRET' && hasSuppliedKey) {
+              throw new GraphQLError('An operation key is only accepted for an existing encrypted holding or SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
+            }
             if (app.createUserPermission !== 'IMPLICIT') {
               // #6607: IMPLICIT is excluded above, so only EXPLICIT or DENY reaches here; DENY alone gets the "does not create users" advice.
               throw appUserNotFoundError(app.createUserPermission === 'DENY' ? 'DENY' : 'EXPLICIT');
@@ -2624,7 +2816,12 @@ export const sessionMutations = {
             // end-user gets a RANDOM handle — it's addressed by (externalAppId,
             // externalId), not by handle, and its externalId must not leak into a
             // global handle.
-            const appUserHandle = await generateUniqueHandle(tx);
+            // Registry mode takes the handle the registry confirmed; a user that was not there at the read above but must be
+            // created now (it appeared and went away in between) has no reservation, and the request is retried by the caller.
+            if (inRegistryMode() && !claim) {
+              throw new GraphQLError('The end user changed while the session started; try again.', { extensions: { code: 'CONFLICT' } });
+            }
+            const appUserHandle = claim ? claim.name : await generateUniqueHandle(tx);
             user = await tx.user.create({
               data: {
                 externalAppId: appId,
@@ -2634,7 +2831,8 @@ export const sessionMutations = {
                 createdBy: appId,
               },
             });
-            await ensureUserPrincipal(tx, user); // #692: pool principal
+            const principalId = await ensureUserPrincipal(tx, user); // #692: pool principal
+            if (claim && principalId) mintedRoot = { kind: 'user', userId: user.id, principalId };
           }
           userId = user.id;
         }
@@ -2649,63 +2847,26 @@ export const sessionMutations = {
           });
         }
 
-        // Find or lazily provision the user memory for (agent, user)
+        // Canonical holding is keyed by App and owning user, independent of Agent.
         let memoryId: string;
         let memoryIsEncrypted = false;
         if (userId) {
-          const existing = await tx.memory.findFirst({
-            where: { userMemoryOfAgentId: agentId, createdBy: userId, deletedAt: null },
+          const holding = await findOrCreateAppMemberHolding(tx, {
+            appId, userId, agentId, encrypted: app.identifyUserMethod === 'SECRET' && parsedKey !== null,
+            keyVerifier: app.identifyUserMethod === 'SECRET' && parsedKey ? makeKeyVerifier(parsedKey) : null,
           });
-          if (existing) {
-            memoryId = existing.id;
-            memoryIsEncrypted = existing.isEncrypted;
-          } else {
-            const org = await tx.organization.findUniqueOrThrow({
-              where: { id: agent.organizationId }, select: { urn: true },
+          // #6909 (cor:sec:040:02): a `personal` memory its owner encrypted is opened by its owner only. An App session
+          // is not its owner acting as themselves, so its key is never held from this door: holding it as `private`
+          // would serve it to the App, and holding it as `personal` would serve the owner a key the App supplied.
+          // Refused before the verifier is consulted, so the refusal says nothing about the key. A holding this door
+          // creates is never one (an encrypted one is born `private`), so only an existing holding meets it.
+          if (holding.isEncrypted && holding.class === 'personal') {
+            throw new GraphQLError('This user memory is an encrypted personal memory; only its owner opens it, not an App session.', {
+              extensions: { code: 'PERSONAL_MEMORY_ENCRYPTED', memoryId: holding.id },
             });
-            const opaqueId = generateId();
-            // #697 Stage 3: mint a FLAT single-atom v2 urn (`<org>:<opaqueId>`) —
-            // the `app-user` scope now lives in the row columns (class/userId/
-            // userMemoryOfAgentId/appId), not the URN path, so node URNs in this
-            // memory round-trip through splitNodeUrn. The opaque id can't collide,
-            // so this stores `<org>:<opaqueId>` unaliased.
-            const memoryUrn = await mintMemoryUrnV2(tx, {
-              root: org.urn,
-              desiredSlug: opaqueId,
-              authorRoot: agentSlugFromUrn(agent.urn),
-            });
-            const created = await tx.memory.create({
-              data: {
-                organizationId: agent.organizationId,
-                urn: memoryUrn,
-                name: `User memory (${agent.name})`,
-                // 005-agent-subscription: per-user memory keyed on userId.
-                // Bidirectional CHECK constraint requires class IN
-                // (personal,private) ⇔ userId IS NOT NULL.
-                userId,
-                // 041 (#516): 'private' is the ONLY encryptable class. In SECRET
-                // mode we birth the memory encrypted, so it must be born 'private'
-                // (owner-only, caller-held key — that IS the private threat model).
-                // Plaintext USER_ID memories stay 'personal'. Both satisfy the
-                // bidirectional CHECK class IN (personal,private) ⇔ userId IS NOT NULL.
-                class: parsedKey !== null ? 'private' : 'personal',
-                // 035-visibility-enum-cleanup: personal/private privacy is
-                // class-driven; visibility is NULL (was PERSONAL).
-                visibility: null,
-                userMemoryOfAgentId: agentId,
-                // 008-agent-installation: personal memories pivot on
-                // (app_id, user_id). The chk_memory_class_app_id constraint
-                // requires app_id when class IN ('app', 'personal').
-                appId,
-                // New user memories in SECRET mode are encrypted from creation.
-                isEncrypted: parsedKey !== null,
-                keyVerifier: parsedKey ? makeKeyVerifier(parsedKey) : null,
-                createdBy: userId,
-              },
-            });
-            memoryId = created.id;
-            memoryIsEncrypted = parsedKey !== null;
           }
+          memoryId = holding.id;
+          memoryIsEncrypted = holding.isEncrypted;
         } else {
           // Anonymous session — create a scratch memory with expiry. Anonymous
           // memories are always plaintext until linkMemoryToUser promotes them.
@@ -2761,6 +2922,9 @@ export const sessionMutations = {
         // If the memory is encrypted, the caller must provide a matching key.
         // (In SECRET mode we already required a supplied key above; this check also
         // handles a later call with USER_ID mode on an already-encrypted mem.)
+        if (app.identifyUserMethod === 'USER_ID' && parsedKey && !memoryIsEncrypted) {
+          throw new GraphQLError('An operation key is only accepted for an existing encrypted holding or SECRET mode.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
+        }
         if (memoryIsEncrypted && !parsedKey) {
           throw new GraphQLError('A supplied operation key is required for the encrypted memory.', { extensions: { code: 'BAD_UNLOCK_INPUT' } });
         }
@@ -2806,11 +2970,24 @@ export const sessionMutations = {
           },
         });
 
-        return { session, memoryId, parsedKey };
+        // The confirm is the LAST statement of the transaction: nothing after it can fail the commit but the commit itself.
+        if (claim && mintedRoot) await confirmClaimInTx(tx, claim, mintedRoot);
+        return { session, memoryId, parsedKey, memoryIsEncrypted };
+      }).catch(async (error: unknown) => {
+        if (claim) await releaseClaim(claim); // the transaction failed: nothing was created, the reservation is given back
+        throw error;
       });
+      if (claim) {
+        if (mintedRoot) await reportClaim(ctx.db, claim);
+        else await releaseClaim(claim); // the user existed after all (a race): nothing was claimed
+      }
+      const { session, memoryId, parsedKey, memoryIsEncrypted } = txResult;
 
       // The cache must only observe a committed session.
-      if (parsedKey) sessionKeyCache.set(session.id, memoryId, parsedKey);
+      // #6909: a key is held only for an encrypted memory, after its verifier passed. Such a memory is `private` here:
+      // one born under a supplied key is born `private` (above), and an encrypted `personal` one was refused (above).
+      // A key supplied for a plaintext memory is not held.
+      if (parsedKey && memoryIsEncrypted) sessionKeyCache.set(session.id, memoryId, parsedKey, { memoryClass: 'private' });
       return session;
     },
 
@@ -3359,6 +3536,8 @@ export const sessionMutations = {
           orgId,
           redirect: '/',
           origin: 'graphql',
+          // The same shared gate every writer under the person's anchor uses: a deleted person, a revoked key or an ended sign-in is refused.
+          judgeCaller: async (tx) => { await liveTxContext(ctx, tx); },
         });
         return {
           flowId,
@@ -3398,7 +3577,8 @@ export const sessionMutations = {
             data: { deletedAt: new Date(), deletedBy: ctx.userId ?? ctx.clientId ?? null },
           });
           if (count === 0) throw authorizationDenied();
-          return locked;
+          // #6917 (cor:int:030:03 clause 2): the teardown is recorded with the delete, in this transaction.
+          return recordMailboxTeardown(tx, { connectionId: id, provider: locked.provider, toolConnectionId: locked.toolConnectionId });
         },
         {
           lockMode: 'exclusive',
@@ -3407,12 +3587,9 @@ export const sessionMutations = {
           },
         },
       );
-      // Tear down the provider tool's side (token + Graph subscriptions) —
-      // best-effort fire-and-forget (deleteToolConnection never throws); the
-      // soft-delete above already committed and must not wait on the tool.
-      if (deleted.toolConnectionId) {
-        void deleteToolConnection(deleted.provider, deleted.toolConnectionId);
-      }
+      // The first attempt on the provider tool's side (token + subscriptions), after the commit; the sweep retries an
+      // unconfirmed one (#6917). The delete never waits on the tool.
+      if (deleted) dispatchChatToolTeardown([deleted]);
       return true;
     },
 
@@ -4035,7 +4212,8 @@ export const sessionMutations = {
       // loc without a memory rejects as UrnNotQualifiedError.
       let resolvedNodeId: string;
       try {
-        ({ id: resolvedNodeId } = await resolveNodeRefForCaller(ctx, ref, undefined, { concealUnreadable: false }));
+        // A render (no appRef) has no run: the caller's own read decides. A launch is judged below, where the run is known.
+        ({ id: resolvedNodeId } = await resolveNodeRefForCaller(ctx, ref, undefined, { concealUnreadable: !appRef }));
       } catch (e) {
         if (e instanceof NodeNotFoundError || e instanceof UrnNotQualifiedError) {
           throw new GraphQLError(refusalText(e), { extensions: { code: 'NOT_FOUND' } });
@@ -4054,6 +4232,11 @@ export const sessionMutations = {
           extensions: { code: 'NOT_FOUND' },
         });
       }
-      return dispatch(emitNodeUrnV2(resolved.memory.urn, resolved.loc));
+      const entryNodeUrn = emitNodeUrnV2(resolved.memory.urn, resolved.loc);
+      if (appRef) {
+        await assertLaunchEntryVisible(ctx, { appRef, entryNodeUrn, runAsSelf }, () =>
+          new GraphQLError(refusalText(new NodeNotFoundError(ref)), { extensions: { code: 'NOT_FOUND' } }));
+      }
+      return dispatch(entryNodeUrn);
     },
 };

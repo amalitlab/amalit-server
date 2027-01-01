@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../../auth/test/softPasskey.js';
-import { CURRENT_SIGNATURE_PAYLOAD_VERSION, SIGNATURE_PAYLOAD_V3, signaturePayloadBytes, UnsupportedSignaturePayloadError } from './payload.js';
+import { CURRENT_SIGNATURE_PAYLOAD_VERSION, SIGNATURE_PAYLOAD_V3, SIGNATURE_PAYLOAD_V3_AMALIT, signaturePayloadBytes, UnsupportedSignaturePayloadError } from './payload.js';
 import { signatureChallenge } from '../../../auth/lib/signing/challenge.js';
 import { clearSignatureVerifyCache } from '../../../auth/lib/signing/verify.js';
 import { signatureRecordVerifies } from './recordVerify.js';
@@ -45,7 +45,7 @@ describe('v3 payload bytes match the draft conformance fixture byte for byte (R8
   });
 
   it('is the current version, and the only one a server builds', () => {
-    expect(CURRENT_SIGNATURE_PAYLOAD_VERSION).toBe(SIGNATURE_PAYLOAD_V3);
+    expect(CURRENT_SIGNATURE_PAYLOAD_VERSION).toBe(SIGNATURE_PAYLOAD_V3_AMALIT); // #8431: the same v3, signed under the amalit-* prefix
     const ok = { nodeId: 'n', approvalHash: 'a'.repeat(64), requestId: 'AAAAAAAAAAAAAAAAAAAAAA' };
     // R80: v1 is no longer produced anywhere, v2 stays retired.
     expect(() => signaturePayloadBytes('hadron-signature-v1', ok)).toThrow(UnsupportedSignaturePayloadError);
@@ -102,11 +102,11 @@ describe('the verifier accepts v3 only, and new requests pin v3 (R80, R81)', () 
     delete process.env.PASSKEY_RP_ID;
   });
 
-  it('a new request pins hadron-signature-v3', async () => {
+  it('a new request pins amalit-signature-v3 (#8431)', async () => {
     const req = await db.$transaction((tx) => createSigningRequestInTransaction(tx, nodeId, {
       memoryId, requester: { userId: signerId, appId: null, workerId: null, sessionId: null }, mayWrite: async () => true,
     }));
-    expect(req.payloadVersion).toBe('hadron-signature-v3');
+    expect(req.payloadVersion).toBe('amalit-signature-v3');
   });
 
   it('re-verification: a v3 record verifies, and a v1 record over its own v1 bytes does NOT (no v1 fallback)', async () => {

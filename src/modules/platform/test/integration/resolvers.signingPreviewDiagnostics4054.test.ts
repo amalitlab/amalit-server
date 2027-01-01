@@ -11,6 +11,8 @@ import { sha256Hex } from '../../lib/bootCompile/provenance.js';
 import { requireFreshSigningPreview, SIGNING_PREVIEW_STALE_CODE, signingPreviewDigest, type SigningPreviewRow } from '../../lib/bootPrompt/signingSwitch.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { setAppBootPromptPointer } from '../appBootPrompt.js';
+import { addInstallWorker } from '../installWorker.js';
 
 const api = new ApolloServer<Context>({ typeDefs, resolvers });
 afterAll(() => api.stop());
@@ -39,7 +41,10 @@ beforeEach(async () => {
   await db.compiledPromptRevision.create({ data: { compiledNodeId: node.id, compiledRevNo: node.revSeq, contentHash: sha256Hex(node.content!), targetKind: 'AGENT', targetAgentId: agentId,
     provenance: { version: 1, occurrences: [{ order: 0, depth: 0, parent: null, kind: 'source', nodeId: 'source', revNo: 1, hash: sha256Hex('source'), selection: { rev: null, approved: true, signed: false } }] }, occurrenceCount: 1 } });
   await db.node.update({ where: { id: node.id }, data: { approvedRevNo: node.revSeq, approvedAt: new Date(), approvedByInfo: 'fixture', approvalHash: computeApprovalHash({ title: node.name, abstract: node.abstract, content: node.content }) } });
-  await db.appAgent.create({ data: { appId, agentId, bootPromptNodeId: node.id, bootPromptUrn: 'fixture-pointer' } });
+  await db.appAgent.create({ data: { appId, agentId } });
+  // #8881: the App-level pointer lives on the pair's uncustomised Workers: the install's own Worker (W4) holds it, source APP.
+  await addInstallWorker(db, appId, agentId);
+  await setAppBootPromptPointer(db, appId, agentId, node.id, 'fixture-pointer');
   const worker = await db.worker.create({ data: { appId, agentId, name: 'Display Worker + punctuation', slug: 'worker-slug-2', signature: '', trailer: '', bootPromptNodeId: node.id, bootPromptUrn: 'fixture-pointer' } }); workerId = worker.id;
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -76,7 +81,7 @@ describe('#4054 address-composition diagnostic', () => {
     await db.agent.update({ where: { id: agentId }, data: { urn: `${authorRoot}:agent-slug` } });
     await breakApp();
     const { rows } = await preview();
-    expect(rows.every((r: any) => r.agentUrn === `hrn:agent:${authorRoot}:agent-slug`)).toBe(true);
+    expect(rows.every((r: any) => r.agentUrn === `ama:agent:${authorRoot}:agent-slug`)).toBe(true);
     expect(events().map(c => c[1])).toEqual([{ schemaVersion: 1, reason: 'COMPOSITION_FAILED', agentFailures: 0, workerFailures: 1 }]);
   });
   it('is silent for success', async () => {
@@ -119,8 +124,8 @@ describe('#4054 address-composition diagnostic', () => {
 });
 
 const row = (): SigningPreviewRow => ({
-  appId: 'a', appUrn: 'x:app', agentId: 'g', agentName: 'Agent', agentUrn: 'hrn:agent:x:g', workerId: null, workerName: null, workerUrn: null,
-  compiledNodeId: 'n', compiledNodeUrn: 'hrn:node:x:m:l', servedRevSeq: 2, state: 'UNSIGNED_STOPS', changesToRevSeq: null,
+  appId: 'a', appUrn: 'x:app', agentId: 'g', agentName: 'Agent', agentUrn: 'ama:agent:x:g', workerId: null, workerName: null, workerUrn: null,
+  compiledNodeId: 'n', compiledNodeUrn: 'ama:node:x:m:l', servedRevSeq: 2, state: 'UNSIGNED_STOPS', changesToRevSeq: null,
 } as SigningPreviewRow);
 
 describe('#4054 digest controls', () => {
@@ -138,7 +143,7 @@ describe('#4054 digest controls', () => {
   });
   it.each([
     ['appUrn', { appUrn: 'y:app' }], ['agentName', { agentName: 'Other' }], ['agentUrn', { agentUrn: null }], ['workerName', { workerName: 'W' }],
-    ['workerUrn', { workerUrn: 'hrn:worker:x:a:w' }], ['compiledNodeUrn', { compiledNodeUrn: null }],
+    ['workerUrn', { workerUrn: 'ama:worker:x:a:w' }], ['compiledNodeUrn', { compiledNodeUrn: null }],
   ])('ignores display field %s', (_n, patch) => {
     expect(signingPreviewDigest([{ ...row(), ...patch } as SigningPreviewRow])).toBe(base);
   });

@@ -77,20 +77,26 @@ describe('mergeMemories consults both gates (#1191)', () => {
     expect(moved).not.toBeNull();
   });
 
-  it('refuses when the SOURCE holds a Channel', async () => {
-    // Every source node relocates or folds, so a Channel here would have its
-    // root moved out from under `Channel.memoryId`/`loc` — the reservation
-    // would point at a memory the root no longer lives in.
-    await ensureChannelWithRoot(db, { memoryId: srcMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id });
-    expect(await codeOf(merge({ source: srcMem.id, target: tgtMem.id }))).toBe('LOC_PROTECTED');
+  it('a SOURCE Channel moves with its root, never apart from it (#8892, was refused)', async () => {
+    // Every source node relocates or folds, so a Channel left behind would have its root moved out from under
+    // `Channel.memoryId`/`loc`. Since QAFQ = a the merge moves the Channel row with its subtree, in one transaction.
+    const { channel } = await ensureChannelWithRoot(db, { memoryId: srcMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id });
+    expect(await codeOf(merge({ source: srcMem.id, target: tgtMem.id }))).toBe('OK');
+    const row = await db.channel.findUniqueOrThrow({ where: { id: channel.id } });
+    expect(row.memoryId).toBe(tgtMem.id);
+    expect((await db.node.findUniqueOrThrow({ where: { id: row.chatRootNodeId } })).memoryId).toBe(tgtMem.id);
   });
 
   it('refuses when the TARGET holds a Channel', async () => {
     // Both endpoints, because a fold OVERWRITES its target counterpart — a
     // gate on the source alone would leave the write half open.
+    // #8892: a row that lands AT the target Channel's address refuses; one elsewhere does not.
     await ensureChannelWithRoot(db, { memoryId: tgtMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id });
     await mkNode(srcMem.id, 'a');
+    await mkNode(srcMem.id, 'chats:team:x');
     expect(await codeOf(merge({ source: srcMem.id, target: tgtMem.id }))).toBe('LOC_PROTECTED');
+    await db.node.deleteMany({ where: { memoryId: srcMem.id, loc: 'chats:team:x' } });
+    expect(await codeOf(merge({ source: srcMem.id, target: tgtMem.id }))).toBe('OK');
   });
 
   it('refuses when either side holds a GOVERNED node', async () => {
@@ -115,11 +121,13 @@ describe('mergeMemories consults both gates (#1191)', () => {
   it('refuses BEFORE relocating anything — no partial merge', async () => {
     // A merge commits per page, so a refusal discovered mid-run would leave
     // earlier pages already moved. The preflight runs before Phase 1.
+    // #8892: the refusal is now a Channel address the target already uses.
     await mkNode(srcMem.id, 'a');
     await mkNode(srcMem.id, 'b');
     await ensureChannelWithRoot(db, { memoryId: srcMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id });
+    await ensureChannelWithRoot(db, { memoryId: tgtMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id });
 
-    expect(await codeOf(merge({ source: srcMem.id, target: tgtMem.id }))).toBe('LOC_PROTECTED');
+    expect(await codeOf(merge({ source: srcMem.id, target: tgtMem.id }))).toBe('CHANNEL_ADDRESS_TAKEN');
     // Asserted on the SOURCE rows, not on a target count: `createMemory` seeds
     // the target, so "the target is empty" was never the claim this test makes.
     // The claim is that nothing MOVED.
@@ -224,8 +232,11 @@ describe('the gate is AUTHORITATIVE, not a point-in-time read (@codex + @copilot
     // Channel is present from the start (so the preflight would also catch it),
     // but with the preflight removed this still refuses — which is what pins
     // the per-batch call rather than the preflight.
+    // #8892: a target Channel refuses only a row that lands AT its address (here the fold of `chats:team:messages`
+    // onto the Channel's own `:messages` child); a fold elsewhere (`shared`) no longer refuses.
     await mkNode(srcMem.id, 'shared');
     await mkNode(tgtMem.id, 'shared');
+    await mkNode(srcMem.id, 'chats:team:messages');
     await ensureChannelWithRoot(db, {
       memoryId: tgtMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id,
     });
@@ -273,11 +284,13 @@ describe('round 2 — the paths the gate still did not reach (@copilot)', () => 
       db.$transaction((tx) => assertNoProtectedReach(tx, tgtMem.id, 'all', 'delete')),
     ).resolves.toBeUndefined();
 
-    // And end-to-end: the merge refuses and the memory is NOT soft-deleted.
+    // End-to-end since #8892: the Channel phase moves the Channel before the step, so the step finds none and the
+    // source is deleted. The step's check is for a Channel created in the source after that phase (asserted above).
     expect(
       await codeOf(merge({ source: srcMem.id, target: tgtMem.id, deleteSourceMem: true })),
-    ).toBe('LOC_PROTECTED');
-    expect((await db.memory.findUniqueOrThrow({ where: { id: srcMem.id } })).deletedAt).toBeNull();
+    ).toBe('OK');
+    expect((await db.memory.findUniqueOrThrow({ where: { id: srcMem.id } })).deletedAt).not.toBeNull();
+    expect(await db.channel.count({ where: { memoryId: tgtMem.id, deletedAt: null } })).toBe(1);
   });
 
   it('the final soft-delete gate releases a TOMBSTONED Channel but not a live one (#1226)', async () => {

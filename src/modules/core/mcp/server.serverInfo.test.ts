@@ -15,12 +15,15 @@
  */
 
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { readFileSync } from 'fs';
+import { readdirSync, readFileSync } from 'fs';
+import { fileURLToPath } from 'node:url';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { getDeploymentInfo, HADRON_SERVER_VERSION } from '../../../composition/mcp/deploymentInfo.js';
+import { LAST_HAND_SET_MINOR } from '../../../composition/mcp/versionNotes.js';
+import { NOTE_FILE } from '../../../../scripts/check-server-version-claim.mjs';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
 
@@ -90,6 +93,16 @@ describe('getDeploymentInfo (#187 / #190 diagnostics)', () => {
 });
 
 describe('source audit — no hardcoded version literal in createMcpServerInstance', () => {
+  it('HADRON_SERVER_VERSION is derived from the version notes, and no source carries a version string (#8581)', () => {
+    // The value is pinned against the note count (counted here with a plain readdirSync and the note-file pattern, not with the loader's own listing, so a fault in the loader cannot make both sides agree; the loader's candidate search is pinned in versionNotes8581.test.ts), and the
+    // declaration is the one derived line: a literal at the constant, or a second copy anywhere, is an offender below.
+    const notes = readdirSync(fileURLToPath(new URL('../../../composition/mcp/version-notes', import.meta.url))).filter((n) => NOTE_FILE.test(n));
+    expect(notes.length).toBeGreaterThan(0);
+    expect(HADRON_SERVER_VERSION).toBe(`0.${LAST_HAND_SET_MINOR + notes.length}.0`);
+    const decl = readFileSync(new URL('../../../composition/mcp/deploymentInfo.ts', import.meta.url), 'utf8').match(/^export const HADRON_SERVER_VERSION\b.*$/m);
+    expect(decl?.[0]).toBe('export const HADRON_SERVER_VERSION = loadServerVersion();');
+  });
+
   it('only the exported HADRON_SERVER_VERSION constant carries the version string', () => {
     // Catches the historical drift mode: a contributor bumps the
     // constant but the McpServer constructor (or some other emission
@@ -114,8 +127,7 @@ describe('source audit — no hardcoded version literal in createMcpServerInstan
         // version shape). Comments are tolerant: the audit lives in the
         // test file so callers reading the source can see why.
         if (/version:\s*['"`]\d+\.\d+\.\d+['"`]/.test(line)) {
-          // Allow only the constant declaration site.
-          if (/HADRON_SERVER_VERSION\s*=\s*['"`]/.test(line)) continue;
+          // #8581: the constant is no longer a literal, so nothing is allowed here; a literal at its declaration is an offender too.
           offenders.push({ file: `src/composition/mcp/${file.slice(file.lastIndexOf('/') + 1)}`, line: i + 1, text: line.trim() });
         }
       }

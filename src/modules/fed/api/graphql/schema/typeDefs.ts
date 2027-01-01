@@ -1,0 +1,89 @@
+/**
+ * fed's part of the schema text (amalit-server#8931, S7; the plan names no API for it, so this is a choice: `auth` may not import `fed`,
+ * and `fed` may import `auth`, so the two fields live here). Served at /fed/v1/graphql, and as one part of /graphql.
+ *
+ * No backticks inside the text (the file is one template literal); the one placeholder is the shared page-argument text.
+ */
+import { PAGE_ARGS_TEXT } from '../../../../../shared/api/graphql/schema/typeDefs.js';
+
+export const fedTypeDefs = `#graphql
+  "The sign-in the person picks at this server to show it is the same person at the next one."
+  enum LinkProof {
+    GOOGLE
+    GITHUB
+    APPLE
+    EMAIL
+  }
+
+  "A server an account can be taken to: its id in the registry's directory and its address."
+  type LinkServer {
+    id: String!
+    url: String!
+  }
+
+  "One page of AccountLinkOptions.servers. 'total' is the whole list; 'hasMore' is whether rows remain past this page."
+  type LinkServersPage {
+    items: [LinkServer!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  """
+  What the signed-in person may do about taking their account to another server (amalit-server#8931). When 'available' is false,
+  'reason' says why: ISLAND, REGISTRY_CLAIM_OPEN, ACCOUNT_SUSPENDED or COPIES_STALE. The list of reasons grows (a client reads one it does not
+  know as 'not available'), and 'servers' and 'proofs' are empty then.
+  """
+  type AccountLinkOptions {
+    available: Boolean!
+    reason: String
+    "The joined servers but this one, by id. ${PAGE_ARGS_TEXT}"
+    servers(limit: Int, offset: Int): LinkServersPage!
+    "The sign-ins the person may pick: at most four. EMAIL only for an address this server mailed a code to and saw confirmed."
+    proofs: [LinkProof!]!
+  }
+
+  """
+  A link to the server the person is going to: a bearer credential for five minutes. Open the URL in the person's browser; the token is in
+  the fragment, so no server log holds it. It is not stored and not logged here.
+  """
+  type AccountLink {
+    url: String!
+    expiresAt: DateTime!
+  }
+
+  "The identity's state at the registry after a suspend or an unsuspend of it: 'suspended', or 'active' when no suspension of any server stands."
+  type IdentitySuspension {
+    userId: ID!
+    state: String!
+  }
+
+  extend type Query {
+    "For the signed-in person, about their own account: where it can be taken, and by which sign-in."
+    accountLinkOptions: AccountLinkOptions!
+  }
+
+  extend type Mutation {
+    """
+    Issues a link that takes the signed-in person's account to another server (the server id, or an address the person typed that
+    matches a joined server of the directory). Needs the portal sign-in of the last ten minutes (hrn:node:hadronmemory.com:specs:cor:aut:020:03), not an API key, an App key
+    or a session: FRESH_SIGN_IN_REQUIRED. Refused with LINK_TARGET_UNKNOWN for a server that is not joined, is this one or is not in the
+    directory. At most ten links an hour per account (RATE_LIMITED). LINK_INPUT_INVALID when the registry client cannot build a link from the stored receipt. Nothing is sent to the registry.
+    """
+    issueAccountLink(targetServer: String!, proof: LinkProof!): AccountLink!
+
+    """
+    Suspends the user's identity across the network (userRef: the user's id or handle) (amalit-server#8935): the registry tells every joined server, and each decides what a
+    suspension does there. It deletes nothing and is reversible. Only a platform admin on a fresh portal sign-in
+    (hrn:node:hadronmemory.com:specs:cor:aut:020:03), not an API key or an impersonation. Refused with REGISTRY_NOT_PERMITTED when this
+    server has no permission to suspend, REGISTRY_RATE_LIMITED past the registry's hourly limit, REGISTRY_UNAVAILABLE when the registry
+    cannot be reached (nothing changes here; the registry may have applied it, and the feed then sets the flag), NO_IDENTITY for a user with no identity at the registry, NOT_FOUND for a user that does not exist (userRef is an id, a handle or an email), BAD_USER_INPUT for yourself, and ISLAND
+    on a server with no registry. The user's flag here follows the registry's feed.
+    """
+    suspendIdentity(userRef: String!): IdentitySuspension!
+    """
+    Lifts THIS server's suspension of the user's identity. The identity stays suspended while another server's or the operator's stands
+    (the answer's state says which). The same gates and refusals as suspendIdentity.
+    """
+    unsuspendIdentity(userRef: String!): IdentitySuspension!
+  }
+`;

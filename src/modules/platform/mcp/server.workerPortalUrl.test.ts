@@ -95,8 +95,8 @@ function workerUrns(text: string): string[] {
     // design; they are not identifiers, like the `URL:` lines. #3140: only that link span is dropped, so a worker URN
     // printed ELSEWHERE on the same line still counts as an identifier.
     .filter((line) => !/^\s*URL:/.test(line))
-    .map((line) => line.replace(/\]\([^\s)]*\/app\/u\/hrn:worker:[^\s)]+\)/g, ']()'))
-    .flatMap((line) => [...line.matchAll(/hrn:worker:[^\s)]+/g)].map((m) => m[0]));
+    .map((line) => line.replace(/\]\([^\s)]*\/app\/u\/(?:ama|hrn):worker:[^\s)]+\)/g, ']()'))
+    .flatMap((line) => [...line.matchAll(/(?:ama|hrn):worker:[^\s)]+/g)].map((m) => m[0]));
 }
 
 /**
@@ -115,13 +115,13 @@ function expectLinkForEveryUrn(out: string): void {
 describe('#3140 — the workerUrns oracle drops only the link span', () => {
   const link = (urn: string) => `[Anna, engineer](${PORTAL}/app/u/${urn})`;
   it('a line holding only the link span yields no identifier', () => {
-    expect(workerUrns(`— ${link('hrn:worker:o:t:anna')} · model`)).toEqual([]);
+    expect(workerUrns(`— ${link('ama:worker:o:t:anna')} · model`)).toEqual([]);
   });
   it('a bare URN on the same line as a link span is still counted, alone', () => {
-    expect(workerUrns(`— ${link('hrn:worker:o:t:anna')} see hrn:worker:o:t:berta`)).toEqual(['hrn:worker:o:t:berta']);
+    expect(workerUrns(`— ${link('ama:worker:o:t:anna')} see ama:worker:o:t:berta`)).toEqual(['ama:worker:o:t:berta']);
   });
   it('a URL: line is still excluded and a bare URN line is still counted', () => {
-    expect(workerUrns(`URL: ${PORTAL}/app/u/hrn:worker:o:t:anna\nhrn:worker:o:t:berta`)).toEqual(['hrn:worker:o:t:berta']);
+    expect(workerUrns(`URL: ${PORTAL}/app/u/ama:worker:o:t:anna\nhrn:worker:o:t:berta`)).toEqual(['hrn:worker:o:t:berta']);
   });
 });
 
@@ -136,7 +136,7 @@ describe('#1026 — a worker URN never appears without its link', () => {
       data: { id: generateId(), workerId: worker.id, appId: app.id, userId: user.id },
     });
     const out = await createTestableMcpServer(auth()).callToolText('amalit_whoami', {});
-    expect(out).toContain(`hrn:worker:${org.urn}:team:dara`);
+    expect(out).toContain(`ama:worker:${org.urn}:team:dara`);
     expectLinkForEveryUrn(out);
   });
 });
@@ -159,7 +159,7 @@ describe('#1026 — no portal origin means no link, never a guess', () => {
       expect(urlLines(out), `${tool} emitted a link with no portal configured`).toEqual([]);
       // The identifier survives — losing the link must not cost the caller the
       // URN, which is the part that is still usable as a workerRef.
-      expect(out, `${tool} dropped the URN`).toContain(`hrn:worker:${org.urn}:team:dara`);
+      expect(out, `${tool} dropped the URN`).toContain(`ama:worker:${org.urn}:team:dara`);
     }
   });
 
@@ -169,7 +169,7 @@ describe('#1026 — no portal origin means no link, never a guess', () => {
     // amalit_get_worker is off over MCP (#3082): the same rule, read at the resolver it delegated to.
     expect(await resolvers.Worker.portalUrl(worker as never, {}, { db, userId: user.id, roles: ['READER'] } as never)).toBeNull();
     expect(await resolvers.Worker.urn(worker as never, {}, { db, userId: user.id, roles: ['READER'] } as never)).toContain(
-      `hrn:worker:${org.urn}:team:dara`,
+      `ama:worker:${org.urn}:team:dara`,
     );
   });
 });

@@ -20,7 +20,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { roleWritersRefusal, appCarriesOwnersAgent, assertRoleWritersForNodes } from '../../../core/lib/nodeRoleWriters.js';
-import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { makeProdRunDeps, runContext } from '../../jobs/appRunDeps.js';
 import { testRunAgentId } from '../runAgent.js';
@@ -353,11 +353,11 @@ describe('the App, its AppAgent link and its Agent are held while the write deci
   async function raceHeldJudgement(appId: string, start: () => Promise<unknown>): Promise<void> {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    let judged!: () => void;
-    const judgedFirst = new Promise<void>((res) => { judged = res; });
+    let judged!: (pid: number) => void;
+    const judgedFirst = new Promise<number>((res) => { judged = res; });
     const writing = db.$transaction(async (tx) => {
       expect(await appCarriesOwnersAgent(tx as never, appId, owner())).toBe(true);
-      judged();
+      judged(await backendPid(tx));
       await gate;
     }, { timeout: 8_000 });
     let settled = false;
@@ -366,13 +366,13 @@ describe('the App, its AppAgent link and its Agent are held while the write deci
     let failure: unknown;
     try {
       // Readiness races the transaction itself, so a transaction that fails before judging surfaces at once, not by timeout.
-      await within(Promise.race([judgedFirst, writing.then(() => { throw new Error('write ended before judging'); })]), 5_000);
+      const holderPid = await within(Promise.race([judgedFirst, writing.then(() => { throw new Error('write ended before judging'); })]), 5_000);
       op = start().then(() => { settled = true; });
       // The change itself is raced against the lock-wait: a database error from it surfaces as ITSELF at once, and a
       // change that finishes without ever waiting is a failure. The observer is attached now so a fast rejection is never unhandled.
       const early = op.then(() => { throw new Error('the competing change finished without waiting on the held lock'); });
       early.catch(() => undefined);
-      lockWait = waitForLockWaiters(db, 1, 3_000);
+      lockWait = waitForLockWaitersBlockedBy(db, holderPid, 1, 3_000);
       lockWait.catch(() => undefined);
       await Promise.race([lockWait, early]);
       expect(settled).toBe(false);
@@ -402,11 +402,11 @@ describe('the App, its AppAgent link and its Agent are held while the write deci
   ): Promise<void> {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    let changed!: () => void;
-    const changedFirst = new Promise<void>((res) => { changed = res; });
+    let changed!: (pid: number) => void;
+    const changedFirst = new Promise<number>((res) => { changed = res; });
     const changing = db.$transaction(async (tx) => {
       await change(tx);
-      changed();
+      changed(await backendPid(tx));
       await gate;
     }, { timeout: 8_000 });
     let judging: Promise<boolean> | undefined;
@@ -414,12 +414,12 @@ describe('the App, its AppAgent link and its Agent are held while the write deci
     let settled = false;
     let failure: unknown;
     try {
-      await within(Promise.race([changedFirst, changing.then(() => { throw new Error('change ended before holding'); })]), 5_000);
+      const holderPid = await within(Promise.race([changedFirst, changing.then(() => { throw new Error('change ended before holding'); })]), 5_000);
       judging = db.$transaction((tx) => appCarriesOwnersAgent(tx as never, appId, owner()), { timeout: 8_000 })
         .then((v) => { settled = true; return v; });
       const early = judging.then(() => { throw new Error('the judgement finished without waiting behind the held change'); });
       early.catch(() => undefined);
-      lockWait = waitForLockWaiters(db, 1, 3_000);
+      lockWait = waitForLockWaitersBlockedBy(db, holderPid, 1, 3_000);
       lockWait.catch(() => undefined);
       await Promise.race([lockWait, early]);
       expect(settled).toBe(false);
@@ -607,21 +607,21 @@ describe('the live headless path: amalit_update_node under the real run principa
 
 describe('a preview reads plainly and never queues behind the App rows (blind review F1, #4613 fresh seat)', () => {
   /** Another transaction holds the App, its link and the Agent exclusively, as an uninstall or an Agent update would. */
-  async function withRowsHeldExclusively<T>(appId: string, body: () => Promise<T>): Promise<T> {
+  async function withRowsHeldExclusively<T>(appId: string, body: (holderPid: number) => Promise<T>): Promise<T> {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    let held!: () => void;
-    const heldFirst = new Promise<void>((r) => { held = r; });
+    let held!: (pid: number) => void;
+    const heldFirst = new Promise<number>((r) => { held = r; });
     const holder = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT a.id FROM apps a JOIN app_agents aa ON aa.app_id = a.id JOIN agents ag ON ag.id = aa.agent_id WHERE a.id = ${appId} FOR UPDATE OF a, aa, ag`;
-      held();
+      held(await backendPid(tx));
       await gate;
     }, { timeout: 15_000 });
     holder.catch(() => undefined);
     let result!: T;
     try {
-      await Promise.race([heldFirst, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('rows not held')), 5_000))]);
-      result = await body();
+      const holderPid = await Promise.race([heldFirst, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('rows not held')), 5_000))]);
+      result = await body(holderPid);
     } finally {
       release();
       await holder;
@@ -633,7 +633,7 @@ describe('a preview reads plainly and never queues behind the App rows (blind re
 
   it('a preview (lock: false) completes while another transaction holds the rows; a judgement for a write waits for them', async () => {
     const a = await app({ orgId: org.id, agents: [await agent(org.id, null)] });
-    const pendingWrite = await withRowsHeldExclusively(a, async () => {
+    const pendingWrite = await withRowsHeldExclusively(a, async (holderPid) => {
       const preview = roleWritersRefusal(db, principalOf(a) as never, memoryId, { priorRole: null, nextRole: 'vault' }, { lock: false });
       expect(await settlesWithin(preview, 3_000)).toBe(true);
       expect(await preview).toBeNull();
@@ -641,7 +641,7 @@ describe('a preview reads plainly and never queues behind the App rows (blind re
       // and once the holder releases it answers that the App qualifies.
       const forWrite = roleWritersRefusal(db, principalOf(a) as never, memoryId, { priorRole: null, nextRole: 'vault' });
       forWrite.catch(() => undefined);
-      await waitForLockWaiters(db, 1, 5_000);
+      await waitForLockWaitersBlockedBy(db, holderPid, 1, 5_000);
       // Wrapped: returning the bare promise would make the body wait for it, and it waits for the holder this body releases.
       return { forWrite };
     });

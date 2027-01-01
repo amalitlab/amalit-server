@@ -11,6 +11,14 @@
  *     unterminated raw-HTML construct or an open code fence: it would swallow the next part of the assembled document.
  *     Judged by the assembly's own pass (`judgeBodyEnd`), over the same text: the part above the closing `---`. A retired spec is judged too
  *     (#7719): it is the shape of the text, not its authority, that this check is about.
+ *     Known limitation (#8211, closed as a documented limitation on Petra's ruling, chat #207941; pinned in
+ *     `unterminatedHtml8211.test.ts`, #8678). Item 9 of #6600 (a bare `- ` marker with one blank under a spaced break, then fences,
+ *     the last fence line only marked) is KEPT by the pass and so NOT refused: marked loses the next anchor, CommonMark and
+ *     markdown-it keep it. Escaping the last fence line would rescue it, but the walk's marked model over-reports: on 20,000
+ *     random bodies of that shape it rewrote 666, of which 416 kept their anchor on main, so a live fence in a real body would
+ *     turn into text for nothing. Item 11 (a fence under a block quote that holds a list) is escaped, and marked still loses
+ *     the anchor; the quote family loses 0.6% (main keeps 99.4% of 2,000 bodies). If a real body is hit by either, reopen
+ *     #8211 with the sample.
  *  3. SENTENCE (WARNING). In a spec body above the `---` divider, a sentence that restricts something and gives no
  *     reason in its paragraph or through a link to a ruling or a Why section is reported with the sentence (authority:
  *     the platform owner's rule of 2026-11-24, hrn:node:hadronmemory.com:hadron-dev-team-shared:decisions:

@@ -29,9 +29,9 @@ which have no shebang and are not meant to be started on their own.
 
 | Command | Does | Never does |
 |---|---|---|
-| `list` | Marks each open PR `ELIGIBLE` or `HELD` with every reason, and plans the next train (a P1 alone; otherwise P2, then P3, then P4, each by the arrival of its merge task, at most 6). A missing fact is a `HELD` reason. | Write anything. |
+| `list` | Marks each open PR `ELIGIBLE` or `HELD` with every reason, and plans the next train (a P1 alone; otherwise P2, then P3, then P4, each by the arrival of its merge task, at most 6). A missing fact is a `HELD` reason. Two tasks that froze one PR are `BUILD_TASK_AMBIGUOUS`, except a `CANCELLED` or `superseded` one (#7048) and a build that finished with another outcome when exactly one other candidate is open at the same frozen head and the finished one has no open completion child (#9948); `record` picks the build task by the same rule. | Write anything. |
 | `build` | Fetches `origin/main` (or uses `--base`), makes a new worktree under `$TMPDIR`, merges each PR head with `git merge --no-ff`, drops a PR for one of the `DROP` reasons (a conflict, a moved or unreadable head, not ready, already in the batch), writes the build receipt. A NOT_READY drop names every HELD code and its detail; a PR held only for `MERGEABILITY_UNKNOWN` is read again up to 3 times, 5 s apart, before it is dropped, and drops as HEAD_MOVED if its head moved meanwhile (#6651). | Push. `build --push` is refused. |
-| `test` | Installs, generates, typechecks and runs the full suite (slow tests included) in the batch worktree, inside the execution boundary (refused if it cannot be established), reruns failing files once, bisects a real failure on rebuilt subsets, writes the test result. | Push, or signal any process it did not start. |
+| `test` | Installs, generates, typechecks and runs the full suite (slow tests included) in the batch worktree, inside the execution boundary (refused if it cannot be established), reruns failing files once, bisects a real failure on rebuilt subsets, writes the test result. While the suite runs it prints its progress, and a run with no new result for 15 minutes is stopped and reported as stalled (see "Progress and a stalled suite" below). | Push, or signal any process it did not start. |
 | `push` | Default `--no-push`: reads and checks the build receipt and its mode flags, then the green result, then the head and clean tree; then runs the pre-push pass twice (readiness at the tested heads, the migration receipts, fresh `main` equal to the base, ancestry, the head and clean tree again, the window). So the head and clean tree are checked three times, the receipt and result once. It publishes nothing. It does not run the GitHub verification that follows a push, so a passing dry run does not show that the push or its verification will succeed. `--push`: pushes the tested head to `main` without force, then verifies it on GitHub and writes the push receipt. `--verify-only`: verifies a batch already on `main` and writes its receipt, with no push. | Force-push, hold a credential, or change the ruleset. |
 | `record` | After a verified push: one comment on each merged PR, one chat line for the batch, and the `task finish` commands printed for the operator to run. A rerun posts no duplicate, and a second `record` of the same batch on the same host refuses while one runs (hadron-server#6180; see "The record lock" below). It needs each PR's merge task still open, so it cannot be rerun once the printed `task finish` commands have run. | Finish the merge tasks itself. |
 
@@ -224,6 +224,37 @@ what is in it; `--force` deletes it with no further check.
        object or a bad ref); a failed fetch is the other. Fix that and ask again. Rebuild only on a 1.
 - **Remove only what you created.** The scripts never touch a worktree they did not make, and neither should the
   operator: another worker's worktree is theirs.
+
+## Progress and a stalled suite (hadron-server#6482)
+
+Until then a hung suite looked like a slow one: the result file is written at the end, and the suite's output came back
+only when the command exited (on 2026-12-14 a retry pass sat at 0% CPU for 37 minutes with nothing to read).
+
+- **Progress.** The Vitest reporter the runner already loads (`merge-train-unhandled-reporter.mjs`) writes
+  `<run directory>/vitest.json.progress` while the suite runs: the files the run set out to do, the files finished, the
+  test results so far and the files still open. `test` reads it every 5 seconds and prints one line to stderr when it
+  moves, for example `merge-train test: full suite: 12 of 80 files finished, 340 test results, last result <UTC time>`.
+  The pass is `full suite` or `failure rerun`. Stdout stays the one JSON result.
+- **Stalled.** The clock is the operator's, not the batch's: the time of the last change of the progress record. A run
+  with no change for `--stall-seconds` (default 900, that is 15 minutes; 60 to 86400) is stopped (`SIGTERM`, then `SIGKILL`
+  10 seconds later; the run is returned two seconds after that even if a descendant still holds its output pipes) and the result is `ERROR` with a reason such as `suite stalled (failure rerun): no new result for 900s,
+  so the run was stopped; 1 of 2 files finished, 5 test results; running: src/slow.test.ts; 3 more not started` (the running files first, then a count of the files not started). A stalled run is never
+  `PASS` and nothing the batch left behind is read; no pull request is blamed, dropped or rebuilt for it; `push`
+  refuses an `ERROR`. A stalled retry pass keeps its stall in the reason (`failure rerun did not complete: suite stalled ...`).
+  There is no way to turn the watchdog off.
+- **Before the reporter's first record** (a slow start) the run gets three times the stall time (twelve under `--test-slot`). A copy of the scripts whose reporter is older writes no record, so under it a suite longer than that is stopped: update the three scripts together. The slot wrapper may wait for a free slot (it has its own timeout, exit 75), which is why the allowance is longer; a slot run whose reporter never writes is still stopped, at that limit. Without a slot the clock starts with the command. The install,
+  generate and typecheck steps are not watched.
+- **Why 900 seconds (measured, #9002).** The clock runs between changes of the progress record, so the default has to beat the longest quiet gap in a healthy run, not the suite's length (about 26 minutes in trains 343 to 345). The figures come from the three trains' Vitest reports (about 3,500 files each, 12 workers, no stall); the gap is the difference between consecutive file `endTime`s. The reports were `/var/tmp/mt/state/reports/t343-run1.json` to `t345-run1.json` on the operator host, outside the repository: nothing in the train writes or prunes that directory, so they are not retained for you, and a repeat means running three trains again. The longest gap between two files finishing was 22 seconds (`periodGrantBoot5022.test.ts`, 21.7 to 22.3 s in each), then 15 s (`ticker-wake.test.ts`) and 11 s; a record also moves on each test result, so the real gap is no longer. 900 seconds is about 40 times the longest, which leaves room for a loaded host (the incident's load was about 100 on 32 cores). Lower it with `--stall-seconds` only after measuring again.
+- **After a stall, nothing is left behind (checked on the host, #9002).** Only the command `test` started is signalled. Under `--test-slot` that command is `test-slot`, whose one child is the `bwrap` that owns the batch's PID namespace (`--unshare-pid --die-with-parent`): `SIGTERM` is forwarded to it, and if `test-slot` itself is killed `bwrap` dies with it and the namespace with it. Checked with the real `bwrap`: a stand-in parent killed with `SIGKILL`, and one sent `SIGTERM`, each left no process behind. In the cases checked no Vitest worker outlived a stalled result, and the slot is released (only `test-slot` holds its lock). If a run is ever suspected of leaving workers, look for them with `pgrep -af vitest` on the host. That matches every Vitest on the host, other workers' runs included, so compare the PIDs against the suspect run's start time; and run from inside a `bwrap` PID namespace (a sandboxed worker's shell) it sees only that namespace, not the host's processes, so run it from the host itself. The check is a 20-line stand-in (a `bwrap` with the same arguments around two `sleep` children, its parent killed by `SIGKILL` and by `SIGTERM`); it is described in amalit-server#9031 and was repeated by the LOCAL seat with the real `test-slot` ([the LOCAL comment on #9031](https://github.com/amalitlab/amalit-server/pull/9031#issuecomment-8129463171), delta read at [8130093723](https://github.com/amalitlab/amalit-server/pull/9031#issuecomment-8130093723)).
+- **The boundary is unchanged (#5976).** The watchdog signals only the command it started (under the sandbox that is
+  bubblewrap, which owns the batch's PID namespace and dies with it) and no other process. The progress file lies in the
+  run directory the batch can already write; it is read through the same no-link, size-limited reader as the report
+  and checked for its exact shape, names from it are shown as printable text only, and the most a forged file can do
+  is keep its own run alive until the run ends or the host's other limits stop it. It can never make a result `PASS`.
+- **It takes effect only once the operator's checkout is updated (pull main).** The operator runs `test` from
+  their own checkout's `merge-train.mjs`, `merge-train-test.mjs` and `merge-train-unhandled-reporter.mjs`; merging this
+  changes none of them. Until that checkout is pulled, a hung suite is as silent as before.
+- **Not done here:** why the 2026-12-14 retry hung, the tests, the worker count and the suite's speed.
 
 ## The execution boundary (hadron-server#5976 item 4)
 

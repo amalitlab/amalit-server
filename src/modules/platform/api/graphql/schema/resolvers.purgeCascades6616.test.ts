@@ -207,6 +207,21 @@ const CASES: Case[] = [
     },
   },
   {
+    kind: 'CHATBOT_VALUE', table: 'chatbot_values', key: 'id',
+    // #6332 A1: a value about a person kept with the purged memory, and an App value narrowed to a channel that goes
+    // (a live memory's channel whose chat root is in the purged memory); one on a channel that stays is not counted.
+    plant: async (t, other) => {
+      const app = await appInOrg();
+      const gone = await chatIn(other.memoryId, t.systemMemoryId);
+      const kept = await chatIn(other.memoryId);
+      await db.chatbotValue.create({ data: {
+        appId: app.id, scope: 'APP', memoryId: t.systemMemoryId, userId: owner.id, shared: false, key: 'kept-with', value: { v: 1 }, writtenByKind: 'AGENT',
+      } });
+      await db.chatbotValue.create({ data: { appId: app.id, scope: 'CHANNEL', channelId: gone.id, key: 'narrowed', value: { v: 2 }, writtenByKind: 'AGENT' } });
+      await db.chatbotValue.create({ data: { appId: app.id, scope: 'CHANNEL', channelId: kept.id, key: 'stays', value: { v: 3 }, writtenByKind: 'AGENT' } });
+    },
+  },
+  {
     kind: 'REGISTER_ENTRY', table: 'register_entries', key: 'id',
     // A live Agent's entry and an entry naming no Agent on a removed channel (FIT delta 3; Andi's LOCAL F2), and the
     // purged Agent's own entry (counted today).
@@ -229,6 +244,20 @@ const CASES: Case[] = [
       // A worker's read state names no Agent (Andi's LOCAL F2).
       const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: other.agentId, name: 'Reader', slug: `reader-${++n}` } });
       await db.channelReadState.create({ data: { channelId: ch.id, workerId: worker.id } });
+    },
+  },
+  {
+    // #8885: a person's and a Worker's membership of a channel that goes; the same two on a channel that stays are not counted.
+    kind: 'CHANNEL_MEMBER', table: 'channel_members', key: 'id',
+    plant: async (t, other) => {
+      const app = await appInOrg();
+      const ch = await chatIn(t.systemMemoryId);
+      const kept = await chatIn(other.memoryId);
+      const person = await db.user.create({ data: { handle: `member-${++n}` } });
+      const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: other.agentId, name: 'Member', slug: `member-${++n}` } });
+      await db.channelMember.create({ data: { channelId: ch.id, userId: person.id } });
+      await db.channelMember.create({ data: { channelId: ch.id, workerId: worker.id } });
+      await db.channelMember.create({ data: { channelId: kept.id, userId: person.id } });
     },
   },
   {
@@ -321,6 +350,10 @@ const CASES: Case[] = [
   {
     kind: 'NODE_EDGE_MARK', table: 'node_edge_marks', key: 'node_id',
     plant: async (t) => { await db.nodeEdgeMark.create({ data: { nodeId: (await nodeIn(t.systemMemoryId, 'marked')).id, seq: 1 } }); },
+  },
+  {
+    kind: 'PRIVATE_QUESTION_HOLDER', table: 'private_question_holders', key: 'node_id',
+    plant: async (t) => { await db.privateQuestionHolder.create({ data: { nodeId: (await nodeIn(t.systemMemoryId, 'asked')).id, holderUserId: 'u-9739' } }); },
   },
   {
     kind: 'AGENT_MEMORY_ITEM', table: 'agent_memory_items', key: 'id',

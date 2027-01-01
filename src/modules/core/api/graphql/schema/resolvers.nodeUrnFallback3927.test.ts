@@ -14,7 +14,7 @@ import { emitNodeUrnV2, nodeUrnRoundTrips } from '../../../../../shared/lib/urnE
 import { portalUrlForUrn } from '../../../../../shared/lib/portalUrl.js';
 import { resolveNodeUrnField } from './resolvers.typeFields.js';
 import { coreTypeResolvers as typeResolvers } from './resolvers.types.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 const EVENT = 'node.urn.emission_fallback';
 const KEYS = ['emissionError', 'locShape', 'memoryId', 'memoryShape', 'nodeId', 'schemaVersion'];
@@ -58,12 +58,12 @@ afterEach(() => {
   else process.env.FRONTEND_URL = priorFrontendUrl;
 });
 
-const fallback = (memUrn: string, loc: string) => `hrn:node:${memUrn}:${loc}`;
+const fallback = (memUrn: string, loc: string) => `ama:node:${memUrn}:${loc}`;
 
 describe('ordinary emission', () => {
   it('ordinary memory + ordinary loc: canonical bytes, round trip, safe link, and NO diagnostic', async () => {
     const out = await resolveNodeUrnField({ loc: 'docs:a-1', memoryId: mems.ordinary! }, ctx());
-    expect(out).toBe('hrn:node:sentinelorg:sentinel-mem:docs:a-1');
+    expect(out).toBe('ama:node:sentinelorg:sentinel-mem:docs:a-1');
     expect(nodeUrnRoundTrips('sentinelorg:sentinel-mem', 'docs:a-1')).toBe(true);
     expect(portalUrlForUrn(out)).toBe(`https://portal.test/app/u/${out}`);
     expect(calls).toEqual([]);
@@ -74,18 +74,18 @@ describe('ordinary emission', () => {
     const a = await resolveNodeUrnField({ loc: 'x', memoryId: mems.ordinary! }, c);
     const b = await resolveNodeUrnField({ loc: 'y', memoryId: mems.ordinary! }, c);
     const p = await resolveNodeUrnField({ loc: 'x', memoryId: mems.ordinary!, memory: { urn: 'sentinelorg:sentinel-mem' } }, ctx());
-    expect([a, b, p]).toEqual(['hrn:node:sentinelorg:sentinel-mem:x', 'hrn:node:sentinelorg:sentinel-mem:y', 'hrn:node:sentinelorg:sentinel-mem:x']);
+    expect([a, b, p]).toEqual(['ama:node:sentinelorg:sentinel-mem:x', 'ama:node:sentinelorg:sentinel-mem:y', 'ama:node:sentinelorg:sentinel-mem:x']);
     expect(spy).toHaveBeenCalledTimes(1);
     expect(calls).toEqual([]);
   });
   it('a missing memory row keeps its own branch: same bytes, no new event', async () => {
     const out = await resolveNodeUrnField({ loc: 'a::b', memoryId: 'no-such-memory' }, ctx());
-    expect(out).toBe('hrn:node:unknown:a::b');
+    expect(out).toBe('ama:node:unknown:a::b');
     expect(calls).toEqual([]);
   });
   it('a compound memory with an ordinary loc still emits (canonical-looking) without a diagnostic, and does NOT round trip', async () => {
     const out = await resolveNodeUrnField({ loc: 'a', memoryId: mems.compound! }, ctx());
-    expect(out).toBe('hrn:node:sentinelorg:sentinel-mem:agent:app-user:abc:a');
+    expect(out).toBe('ama:node:sentinelorg:sentinel-mem:agent:app-user:abc:a');
     expect(nodeUrnRoundTrips('sentinelorg:sentinel-mem:agent:app-user:abc', 'a')).toBe(false);
     expect(calls).toEqual([]);
   });
@@ -205,7 +205,7 @@ describe('the sanitized fallback event', () => {
   it('a memory whose stored root is empty fails with a non-library error: emissionError OTHER, memoryShape INVALID', async () => {
     const m = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: ':sentinel-mem', name: 'empty-root', class: 'knowledge' } });
     const out = await resolveNodeUrnField({ loc: 'a:b', memoryId: m.id }, ctx());
-    expect(out).toBe('hrn:node::sentinel-mem:a:b');
+    expect(out).toBe('ama:node::sentinel-mem:a:b');
     expect(events().map((c) => c[1])).toEqual([{ schemaVersion: 1, memoryId: m.id, nodeId: null, memoryShape: 'INVALID', locShape: 'ORDINARY', emissionError: 'OTHER' }]);
   });
   it('classifyEmissionError maps only the library reasons; anything else, even null, is OTHER', async () => {

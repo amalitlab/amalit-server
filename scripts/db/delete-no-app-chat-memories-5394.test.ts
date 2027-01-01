@@ -98,18 +98,28 @@ describe('#5394 PR 2 deletion script', () => {
     for (const m of rows) expect(await deletedAt(m.id)).not.toBeNull();
   });
 
-  it("keeps deleteMemory's refusals: a memory hosting a live Channel is skipped with its code, the others are deleted, exit 4", async () => {
-    const hosting = await holding();
+  it("keeps deleteMemory's refusals: a memory holding a question log is skipped with its code, the others are deleted, exit 4", async () => {
+    const held = await holding();
     const plain = await holding();
-    const root = await db.node.create({ data: { memoryId: hosting.id, loc: 'chats:team', name: 'team', nodeType: 'chat' } });
-    await db.channel.create({ data: { memoryId: hosting.id, loc: 'chats:team', name: 'team', chatRootNodeId: root.id } });
+    await db.node.create({ data: { memoryId: held.id, loc: 'questions', name: 'questions', role: 'question.log' } });
     const { code, lines } = await run(['--apply']);
     expect(code).toBe(4);
-    expect(lines).toContain(`${TAG}.skipped id=${hosting.id} code=MEMORY_HOSTS_CHANNEL`);
+    expect(lines).toContain(`${TAG}.skipped id=${held.id} code=QUESTION_CONTAINED`);
     expect(lines).toContain(`${TAG}.deleted id=${plain.id}`);
     expect(lines.at(-1)).toBe(`${TAG} applied deleted=1 skipped=1`);
-    expect(await deletedAt(hosting.id)).toBeNull();
+    expect(await deletedAt(held.id)).toBeNull();
     expect(await deletedAt(plain.id)).not.toBeNull();
+  });
+
+  it('a memory hosting a live Channel is deleted with its Channel, as deleteMemory does since #8892', async () => {
+    const hosting = await holding();
+    const root = await db.node.create({ data: { memoryId: hosting.id, loc: 'chats:team', name: 'team', nodeType: 'chat' } });
+    const ch = await db.channel.create({ data: { memoryId: hosting.id, loc: 'chats:team', name: 'team', chatRootNodeId: root.id } });
+    const { code, lines } = await run(['--apply']);
+    expect(code).toBe(0);
+    expect(lines).toContain(`${TAG}.deleted id=${hosting.id}`);
+    expect(await deletedAt(hosting.id)).not.toBeNull();
+    expect((await db.channel.findUniqueOrThrow({ where: { id: ch.id } })).deletedAt).not.toBeNull();
   });
 
   it('re-judges the predicate under the row lock: a memory that left it after the read is skipped, never deleted', async () => {

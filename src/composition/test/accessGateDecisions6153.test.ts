@@ -48,8 +48,7 @@
  *
  * KNOWN, NOT JUDGED HERE. Cells recorded in the golden exactly as the code answers today that look like defects or where
  * GraphQL and MCP disagree. This file pins them; it does not decide them (cross-check exceptions KNOWN-2..4 and 6 below; KNOWN-1 was
- * closed by #6352 and KNOWN-5 by #6354;
- * KNOWN-7 is a manage cell, which no cross-check covers):
+ * closed by #6352 and KNOWN-5 by #6354; KNOWN-7 was closed by hadron-internal#131):
  *   KNOWN-1  CLOSED by hadron-server#6352 (cor:acl:010:01: a share applies on every transport). o1-reader × p:in-app1 (a
  *            `writer` MemoryShare) and × p:free:o1:reader-share (a `reader` one) were read and written by GraphQL and
  *            refused by MCP; MCP's row and write gates now ask the same predicate (granteeShareAccess) for a person acting
@@ -67,9 +66,6 @@
  *   KNOWN-6  run:app1:o1-contrib × p:in-app-gone, p:in-app1:no-sub: GraphQL's node gate reads, for a run, the owner's
  *            personal memory of ANOTHER App and of an Agent with no subscription (the user branch admits every userId match
  *            and filters only private rows through MCP for runs); MCP refuses both (App isolation, subscription).
- *   KNOWN-7  run:app1:o1-contrib × pv:free:o1, pv:in-app1: requireMemoryManageAccess answers M (owner check only, no
- *            isRunPrincipal) while #1719 R5a makes private categorically unavailable to every AppRun and every read and
- *            write column refuses. (No cross-check covers manage; the golden pins it.)
  *
  * ODDITIES, PINNED AND NOT JUDGED HERE. Cells that read oddly but are no disagreement a cross-check states, listed so a
  * reader of the golden does not take them for unnoticed:
@@ -80,7 +76,7 @@
  *
  * Regenerate the golden (only after a decision change was judged intended, never to make a red run green):
  *   ACCESS_GATE_GOLDEN_WRITE=1 pnpm test src/composition/test/accessGateDecisions6153.test.ts
- * Refused under CI.
+ * Refused under CI. The per-caller cases (#9151) are skipped on a regeneration run; run again without the variable to see them green.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -88,7 +84,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import {
-  buildTable, byCode, callers, cellKey, COLUMNS, diff, gctx, ids, memories, parse, render, seedWorld, users, type Column, type Row,
+  buildCallerRows, byCode, callers, cellKey, COLUMNS, diff, gctx, ids, memories, parse, render, seedWorld, users, type Column, type Row,
   type Table,
 } from './accessGateWorld6153.js';
 import { accessibleMemoryIdsAmong, getAccessibleMemoryIds, memoryAccessFilter } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
@@ -144,7 +140,7 @@ except(PERSONAL_FREE_MAP, 'mcp-list=point', ['o1-contrib', 'o1-contrib+app1', 'o
   ['p:free:o1:reader-share']);
 except('A selection focuses MCP DISCOVERY only: without an explicit reference canReadMemoryRow evaluates a strict owner\'s ' +
   'memory against the selected App (#1503, strictOwnerCallAppId), so a row of another App is refused (mRx admits it, ' +
-  'directMemoryOwner). The GraphQL node gate applies no selection to a direct user ("a selection never narrows", cor:acl:020:01)',
+  'directMemoryOwner). The GraphQL node gate applies no selection to a direct user ("a selection never narrows", cor:acl:020:03)',
   'gql-read=mcp-read', ['o1-contrib+app1'], ['p:in-app-gone']);
 except('KNOWN-6: the GraphQL node gate\'s user branch admits every personal/private row with userId = the caller ' +
   '(ownAndHoldings), and for a run principal filters only PRIVATE rows through MCP\'s gate; MCP refuses a run the owner\'s ' +
@@ -260,12 +256,63 @@ function crossCheck(table: Table): { unexplained: string[]; stale: string[] } {
 
 // ── The test ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-let table: Table;
+/**
+ * #9151: the table is built one caller at a time, each caller in its own `it` with its own budget, so a stall costs one case and a slow
+ * run shows which caller. A caller's rows are built once (`rowsFor`); the tests that judge the whole table (`fullTable`) build whatever
+ * no caller's `it` has built yet, so they also hold when run alone or filtered. The callers are listed from the golden at collection
+ * time (`callers` is filled by `seedWorld` at run time), and a test below holds that list equal to the world's callers.
+ */
+const goldenTable = parse(readFileSync(GOLDEN_PATH, 'utf8'));
+// Keys are `<caller> | <memory>`: a caller name holding ' | ' would split wrongly, and the guard case below would show it.
+const GOLDEN_CALLERS = [...new Set([...goldenTable.keys()].map((k) => k.split(' | ')[0]!))].sort(byCode);
+const rowsByCaller = new Map<string, Promise<Table>>();
+const rowsFor = (name: string): Promise<Table> => {
+  let rows = rowsByCaller.get(name);
+  if (!rows) {
+    const start = Date.now();
+    // The deadline is inside the cached promise (a test's own timeout only stops waiting for it): a caller whose build hangs rejects
+    // here once, naming the caller, and every later waiter (the whole-table cases) fails at once instead of waiting its own budget.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`caller ${name}: rows not built within ${CALLER_BUDGET_MS} ms`)), CALLER_BUDGET_MS);
+    });
+    rows = Promise.race([
+      buildCallerRows(name).then((t) => {
+        // One line per caller; the ms count from the first request for this caller, so it includes any wait on a build still queued behind another case.
+        console.log(`[accessGate6153] ${name}: ${t.size} rows, ${Date.now() - start} ms`);
+        return t;
+      }),
+      deadline,
+    ]).finally(() => clearTimeout(timer));
+    // A rejection nobody has awaited yet is not an unhandled one: every waiter below awaits it and fails with it.
+    rows.catch(() => {});
+    rowsByCaller.set(name, rows);
+  }
+  return rows;
+};
+async function fullTable(): Promise<Table> {
+  const table: Table = new Map();
+  for (const name of Object.keys(callers).sort(byCode)) for (const [key, row] of await rowsFor(name)) table.set(key, row);
+  return table;
+}
+const goldenRowsOf = (name: string): Table => new Map([...goldenTable].filter(([key]) => key.startsWith(`${name} | `)));
 
+/** The budget of one caller's case, and of a case that builds every caller not yet built (a test of the whole table run alone). */
+const CALLER_BUDGET_MS = 300_000;
+/**
+ * Before #9151 one hook built all 29 callers (about 125 s on an idle host, 250 to 350 s in CI's full shards, 338 s in run 52229805754)
+ * and its budget of 1200 s had to catch a hang. A caller now has its own case of CALLER_BUDGET_MS; the whole-table cases may build every
+ * caller, so they keep the 1200 s.
+ */
+const WHOLE_TABLE_BUDGET_MS = 1_200_000;
+
+// The world is seeded once, before any case; every case after it only reads (the cases below ask the gate, they write no row), so a
+// caller's rows do not depend on which case built them first or on `-t` filtering.
 beforeAll(async () => {
+  const start = Date.now();
   await seedWorld();
-  table = await buildTable();
-}, 600_000);
+  console.log(`[accessGate6153] setup: seedWorld ${Date.now() - start} ms`);
+}, 120_000);
 
 afterAll(async () => {
   await cleanDb(db);
@@ -278,14 +325,30 @@ describe('#6153 the memory access gate, every decision pinned', () => {
     }
   });
 
-  it('every cell matches the golden', () => {
-    const text = render(table);
-    if (process.env[GOLDEN_WRITE_ENV] === '1' && !process.env.CI) writeFileSync(GOLDEN_PATH, text);
-    const changed = diff(parse(readFileSync(GOLDEN_PATH, 'utf8')), table);
-    expect(changed, `${changed.length} cells changed:\n${changed.join('\n')}`).toEqual([]);
+  it('the golden lists exactly the world\'s callers and every caller\'s rows (no row dropped by the split)', () => {
+    expect(GOLDEN_CALLERS).toEqual(Object.keys(callers).sort(byCode));
+    for (const name of GOLDEN_CALLERS) expect(goldenRowsOf(name).size, name).toBe(Object.keys(memories).length);
+    expect(goldenTable.size).toBe(GOLDEN_CALLERS.length * Object.keys(memories).length);
   });
 
-  it('the stated invariants hold, with every exception named and explained', () => {
+  // One case per caller: a decision that changes for one caller turns that caller's case red, naming its cells.
+  // Skipped on a regeneration run, when the golden on disk is about to change under them (the whole-table case writes it).
+  describe.skipIf(process.env[GOLDEN_WRITE_ENV] === '1' && !process.env.CI).each(GOLDEN_CALLERS)('caller %s', (name) => {
+    it('every row matches the golden', async () => {
+      const changed = diff(goldenRowsOf(name), await rowsFor(name));
+      expect(changed, `${changed.length} cells changed:\n${changed.join('\n')}`).toEqual([]);
+    }, CALLER_BUDGET_MS + 30_000); // The inner deadline in `rowsFor` fires first, so a hang fails naming the caller; this only backstops it.
+  });
+
+  it('every cell matches the golden', async () => {
+    const table = await fullTable();
+    if (process.env[GOLDEN_WRITE_ENV] === '1' && !process.env.CI) writeFileSync(GOLDEN_PATH, render(table));
+    const changed = diff(parse(readFileSync(GOLDEN_PATH, 'utf8')), table);
+    expect(changed, `${changed.length} cells changed:\n${changed.join('\n')}`).toEqual([]);
+  }, WHOLE_TABLE_BUDGET_MS);
+
+  it('the stated invariants hold, with every exception named and explained', async () => {
+    const table = await fullTable();
     // 'outsider-no-read' judges every non-PUBLIC memory O1 owns, of every class: the list is the seeded rows', and a
     // memory added to the world under O1 changes it here.
     expect(o1NonPublicMemories()).toEqual([
@@ -297,7 +360,7 @@ describe('#6153 the memory access gate, every decision pinned', () => {
     const { unexplained, stale } = crossCheck(table);
     expect(unexplained, `unexplained:\n${unexplained.join('\n')}`).toEqual([]);
     expect(stale, `exceptions that no longer occur:\n${stale.join('\n')}`).toEqual([]);
-  });
+  }, WHOLE_TABLE_BUDGET_MS);
 
   it('#7109: asked about some ids, it answers the list filter restricted to them', async () => {
     const all = Object.values(memories).map((m) => m.id);

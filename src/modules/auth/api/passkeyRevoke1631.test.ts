@@ -39,7 +39,7 @@ beforeEach(async () => {
   vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_ID', 'gh-client');
   vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', 'gh-secret');
   vi.stubEnv('GITHUB_ORG', '');
-  ana = (await db.user.create({ data: { handle: 'rv-ana', githubId: 5151, roles: [] } })).id;
+  ana = (await db.user.create({ data: { handle: 'rv-ana', githubId: 5151, identityProvider: 'GITHUB', roles: [] } })).id;
   laptop = softPasskey(); laptopId = await insertSoftPasskey(db, ana, laptop, { label: 'Laptop' });
   phone = softPasskey(); phoneId = await insertSoftPasskey(db, ana, phone, { label: 'Phone' });
   vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
@@ -216,5 +216,38 @@ describe('the page', () => {
     await boot();
     expect((await realFetch(`${base}/passkeys/revoke`)).status).toBe(404);
     expect((await post('/passkeys/revoke/finish', {})).status).toBe(404);
+  });
+});
+
+describe('a provider sign-in that is not strong (amalit-server#9067)', () => {
+  /** The account's GitHub sign-in came only by an emailed link: it still signs in, but is not strong. */
+  async function githubByEmailedLinkOnly() {
+    await db.user.update({ where: { id: ana }, data: { identityProvider: 'EMAIL' } });
+    await db.$executeRaw`INSERT INTO provider_sign_in_records (user_id, provider, added_via) VALUES (${ana}, 'github', 'emailed_link')`;
+  }
+  const refused = { error: 'forbidden', code: 'SIGN_IN_NOT_STRONG', message: "This sign-in can't be used for this step. Use a passkey you already hold to continue, or contact support." };
+
+  it('removing a passkey: /passkeys/revoke/start answers the one typed refusal and spends nothing', async () => {
+    await githubByEmailedLinkOnly();
+    const browser = await githubLeg();
+    const { ceremonyId, ceremony } = await challenge();
+    const start = await post('/passkeys/revoke/start', { ceremonyId }, `${ceremony}; ${browser}`);
+    expect(start.status).toBe(403);
+    expect(await start.json()).toEqual(refused);
+    expect((await db.freshSignIn.findFirstOrThrow({ where: { userId: ana } })).consumedAt).toBeNull();
+    expect((await rec(laptopId)).revokedAt).toBeNull();
+  });
+
+  it('ending a waiting period: /passkeys/window/end and /passkeys/window/preview answer the same refusal', async () => {
+    await githubByEmailedLinkOnly();
+    await insertSoftPasskey(db, ana, softPasskey(), { firstWindow: true, registrationMethod: 'google', label: 'New' });
+    const browser = await githubLeg();
+    const end = await post('/passkeys/window/end', {}, browser);
+    expect(end.status).toBe(403);
+    expect(await end.json()).toEqual(refused);
+    const preview = await post('/passkeys/window/preview', {}, browser);
+    expect(preview.status).toBe(403);
+    expect(await preview.json()).toEqual(refused);
+    expect((await db.freshSignIn.findFirstOrThrow({ where: { userId: ana } })).consumedAt).toBeNull();
   });
 });

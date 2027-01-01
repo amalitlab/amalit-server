@@ -11,6 +11,7 @@ import { taskError, withReadableApp } from '../../../../proj/api/graphql/schema/
 import { loadAccountUsageCensus } from '../../../lib/accountUsage/load.js';
 import { listUsageAccounts } from '../../../lib/accountUsage/list.js';
 import { attributeAccountUse, labelledSince, MAX_WINDOW_MS, type AttributedUse } from '../../../lib/accountUsage/attribution.js';
+import { unlicensedDerivedWorkerIds } from '../../../../platform/lib/workerLicenceVisibility.js';
 import { resolveWorkerRefsInApp } from '../../../../platform/lib/entityRef/workerRef.js';
 import {
   addBurn, incompleteAccount, newestSnapshot, projectAccount, withWorkerCount, FIVE_HOUR_MINUTES, SEVEN_DAY_MINUTES,
@@ -201,10 +202,15 @@ export const accountUsageQueries = {
         workerId = (await resolveWorkerRefsInApp(c.db, app.id, [workerRef])).get(workerRef) ?? null;
         if (workerId === null) throw badInput('workerRef names no worker of this App.');
       }
-      const [uses, since] = await Promise.all([
+      // #8878 (plan 4.4, BLIND of #9144): a derived Worker the App's licence cannot use reads as no Worker of this App, and its use
+      // is no row of the report.
+      const hidden = await unlicensedDerivedWorkerIds(c.db as never, app.id);
+      if (workerId !== null && hidden.has(workerId)) throw badInput('workerRef names no worker of this App.');
+      const [allUses, since] = await Promise.all([
         attributeAccountUse(c.db, { appId: app.id, from, to, account, workerId }),
         labelledSince(c.db, app.id),
       ]);
+      const uses = hidden.size ? allUses.filter((u) => u.workerId === null || !hidden.has(u.workerId)) : allUses;
       // Names and titles of this App's own workers and tasks only (every id here came from this App's rows).
       const workerIds = [...new Set(uses.map((u) => u.workerId).filter((w): w is string => w !== null))];
       const taskIds = [...new Set(uses.map((u) => u.taskId).filter((t): t is string => t !== null))];

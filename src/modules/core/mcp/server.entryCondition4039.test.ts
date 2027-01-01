@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
+import { createTestableMcpServer } from '../../../composition/memoryOnly/testable.js';
 import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));

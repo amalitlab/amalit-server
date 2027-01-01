@@ -109,13 +109,12 @@ describe('#1329 the MCP refusal and the MCP read', () => {
     // below is the whole of it; a pair added or dropped fails here BY NAME instead of moving a bare count. #5669 aligned four
     // direct-owner reads. #6352 aligns three more: a signed-in grantee reads a MemoryShare over MCP (user/sharedV,
     // hybridA/sharedV), and a worker-bound session of the grantee gets no share arm on either surface (GraphQL's share fold
-    // asks MCP's refusal rule), so hybridASess/sharedV leaves too.
-    expect(surface.sort()).toEqual([
-      'hybridA/holdingB', 'hybridA/holdingC',
-      'hybridASess/holdingB', 'hybridASess/holdingC', 'hybridASess/personalA', 'hybridASess/personalB',
-      'hybridASess/personalC', 'hybridASess/privateB',
-      'user/holdingB', 'user/holdingC',
-    ]);
+    // asks MCP's refusal rule), so hybridASess/sharedV leaves too. hadron-internal#141 aligns the creator arm of a holding: an
+    // App-bound holding is reached through its App on both surfaces, so the six holdingB/holdingC pairs leave. #9041 (QGV = A)
+    // aligns three more: a user's session of App A no longer reads the person's own personal or private memory of another App
+    // on GraphQL (hybridASess/personalB, personalC, privateB), as the MCP read gate already refused it. hybridASess/personalA stays:
+    // it is the session's own App, and what MCP still refuses there is another rule: a bound session is no direct owner, so the owner's Agent subscription decides.
+    expect(surface.sort()).toEqual(['hybridASess/personalA']);
   }, 120_000);
 
   it('asks as an explicit reference, as amalit_get_node does: an own memory in another App they belong to', async () => {

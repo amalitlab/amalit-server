@@ -172,7 +172,7 @@ describe('#332 acceptance 1: every single-update gate applies per node, beside a
     const enc = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: 'upd332:enc2', name: 'enc2', class: 'knowledge', isEncrypted: true, vectorIndexEnabled: false } });
     const key = parseDataKey(Buffer.alloc(32, 9).toString('base64'));
     const n = await db.node.create({ data: { id: generateId(), memoryId: enc.id, loc: 'e:1', name: 'Title e:1', nodeType: 'note', ...encryptNodeFieldsWithKey({ content: 'Body' }, key) } as never });
-    sessionKeyCache.set('upd332-session', enc.id, key);
+    sessionKeyCache.set('upd332-session', enc.id, key, { memoryClass: 'private' });
     try {
       const out = await batch({ nodes: [n.id], patch: { nodeType: 'info' } }, { ...writer(), sessionId: 'upd332-session' } as Context);
       expect(out.results[0].status).toBe('UPDATED');

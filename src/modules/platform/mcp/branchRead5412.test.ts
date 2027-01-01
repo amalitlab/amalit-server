@@ -7,7 +7,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node as fixtureNode } from '../lib/grants/branchReadFixtures5982.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node as fixtureNode } from '../test/branchReadFixtures5982.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { EXPLICIT_REF, canReadMemory } from '../../core/mcp/access-control.js';

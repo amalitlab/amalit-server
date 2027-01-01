@@ -1,5 +1,5 @@
 import { isSessionSupersededError, respondSessionRefused } from '../modules/platform/lib/sessionSuperseded.js';
-import { assertRateReadiness, checkRateConfiguration } from '../modules/auth/lib/rateLimit/index.js';
+import { assertRateReadiness, checkRateConfiguration, startServerRateMemoryCounting } from '../modules/auth/lib/rateLimit/index.js';
 import { assertEventKeysLocal } from '../modules/proj/lib/agentTasks/eventKeyRebase.js';
 import { deliveryPendingPlugin } from '../modules/team/api/graphql/deliveryPendingPlugin.js';
 import { requestReadCachesPlugin } from './api/graphql/requestReadCachesPlugin.js';
@@ -22,13 +22,21 @@ import {
   hasCurrentPlatformAdminRole,
   resolveCredentialContextWithStatus,
 } from '../modules/auth/middleware/auth.js';
+import { respondAccountSuspended } from '../modules/auth/lib/registry/credentialSuspension.js';
 import { bindPresentedSession } from '../modules/platform/lib/requestSessionBinding.js';
 import { applyTrustProxy } from '../modules/auth/auth/trustedProxies.js';
 import { assertProductionSigningSecret } from '../modules/auth/auth/signingSecret.js';
 import { assertProductionAddresses } from '../shared/lib/ownAddresses.js';
+import { warnProviderCallbackOrigins } from '../modules/auth/lib/providerCallbackOrigins.js';
+import { assertProductionRegistryConfig } from '../shared/lib/registryConfig.js';
+import { assertRegistrySlotsFilled } from './lib/assertRegistrySlotsFilled.js';
+import { assertNoRegistryRowsWithoutSettings } from '../modules/fed/lib/registryBootCheck.js';
 import { assertRequiredNeedsFilled } from '../shared/lib/needs.js';
 import './hooks.js';
 import { impersonationReadOnlyPlugin } from '../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
+import { readOnlyKeyPlugin } from '../modules/auth/api/graphql/readOnlyKeyPlugin.js';
+import { readOnlyKeyError } from '../shared/lib/refusals.js';
+import { GraphQLError } from 'graphql';
 import { staleSessionHeaderPlugin } from '../modules/auth/api/graphql/staleSessionHeaderPlugin.js';
 import { signedOutRefDoorsPlugin } from '../modules/auth/api/graphql/signedOutRefDoorsPlugin.js';
 import { billingOnlyPlugin } from '../modules/auth/api/graphql/billingOnlyPlugin.js';
@@ -36,7 +44,7 @@ import { workerCredentialSurfacePlugin } from './workerCredentialSurface.js';
 import { taskWarningsPlugin } from '../modules/proj/api/graphql/taskWarningsPlugin.js';
 import type { Context } from './api/graphql/schema/resolvers.js';
 import { readGraphqlAdmissionConfig } from './api/graphql/admission.js';
-import { readUrnTextBudget, withUrnTextBudget } from '../shared/lib/urnTextBudget.js';
+import { readUrnTextBudget } from '../shared/lib/urnTextBudget.js';
 import { loadOwnerDefaultLimits } from '../modules/auth/lib/ownerLimits/defaults.js';
 import { loadOwnerDefaultMonthlyGrant } from '../modules/billing/lib/metering/periodGrant.js';
 import { nodeContentMaxBytes } from '../modules/core/lib/nodeContentLimit.js';
@@ -50,8 +58,7 @@ import { safeEqual } from '../shared/lib/constantTime.js';
 import { sourceNamesRepo } from '../tools/gh/lib/gitSource.js';
 import { controller } from './controller/controller.js';
 import { syncGraphFromGithub } from '../tools/gh/integrations/github/syncGraphFromGithub.js';
-import { bindRequestId } from '../shared/lib/requestContext.js';
-import { enterRequestWork, slowRequestMs } from '../shared/lib/telemetry/requestLine.js';
+import { slowRequestMs } from '../shared/lib/telemetry/requestLine.js';
 import { logDetail } from '../shared/lib/telemetry/jobLine.js';
 import { startProcessMinuteLine } from '../shared/lib/telemetry/processLine.js';
 import { requestTelemetryPlugin } from './api/graphql/requestTelemetryPlugin.js';
@@ -60,6 +67,7 @@ import { FULL_SERVER_FAULT_RESPONDERS } from './lib/internalFaultErrorHandler.js
 import { mountRequestFrame } from './frame/requestFrame.js';
 import { mountGraphqlEndpoint, sentryApolloPlugin, type GraphqlFrame, type GraphqlResolvers } from './frame/graphqlEndpoint.js';
 import { mountFaultTail } from './frame/faultTail.js';
+import { mountMcpRoutes } from './mcp/mcpRoutes.js';
 import { handleMcpRequest, handleMcpDelete, handleMcpSessionlessRequest, mcpServingMode, startMcpTransportSweepLoop } from './mcp/server.js';
 import { startSecretChangeSweepLoop } from '../modules/platform/jobs/sweepSecretChanges.js';
 import { startUsageGrowthReportLoop } from '../modules/analytics/jobs/usageGrowthReport.js';
@@ -76,7 +84,6 @@ import { stopEmbeddingWorkerOutcome } from '../modules/core/jobs/embedNodes.js';
 import { stopEmbeddingPublisherOutcome } from '../modules/core/services/embedding/enqueue.js';
 import { settleStep, type EmbeddingStopOutcomes } from '../shared/lib/shutdownSteps.js';
 import { startGitMirrorSubscriber } from '../tools/gh/integrations/github/nodeWrittenSubscriber.js';
-import { emptyActor, requestActorStorage } from '../shared/lib/requestActor.js';
 import { getBusClient } from '../shared/lib/bus/index.js';
 import { startAppRunBusListener, startAppRunSweepLoop } from '../modules/platform/jobs/appRuns.js';
 import { makeProdRunDeps } from '../modules/platform/jobs/appRunDeps.js';
@@ -124,11 +131,19 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   assertProductionSigningSecret();
   // #7110: nor does a production server that was not told its own addresses.
   assertProductionAddresses();
+  // #9450: a sign-in callback override on another origin than BASE_URL is warned, never refused.
+  warnProviderCallbackOrigins();
+  // amalit-server#8921: nor with half of the registry settings, or a value that is malformed.
+  assertProductionRegistryConfig();
   // #6153 (decision D2): a module's register may declare a slot the server cannot run without. `./hooks.js` fills the
   // registers when it is imported (above); a required slot nothing filled refuses the start here, naming the slot,
   // before any route, loop or database write. The registers of `core`, `auth` and the database client declare required
   // slots, and `./hooks.js` fills each of them, so this refuses only a composition that leaves one out.
   assertRequiredNeedsFilled();
+  // amalit-server#8921: the optional registry slots have island defaults, so a fill that did not run would say nothing.
+  assertRegistrySlotsFilled();
+  // amalit-server#8924: nor an island that holds receipts or open claims (it has joined; its settings are gone).
+  await assertNoRegistryRowsWithoutSettings(db);
   // AM Q13: absent leaves team record operations unavailable; an invalid
   // configured keyring refuses boot without echoing secret values.
   readTeamRecordKeys();
@@ -172,6 +187,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // Preserve trust-proxy boot validation before the first DB-writing readiness check (rate metadata seeding).
   // Both prerequisites still complete before this app can listen.
   await assertRateReadiness(db);
+  // #9622: the busy classes are counted in memory while LOG_ONLY; the stop writes what memory holds after the requests drain.
+  const stopRateMemory = await startServerRateMemoryCounting(db);
 
   // #557: a production deploy with no webhook secret refuses deliveries (the
   // route answers 503), so say so at BOOT rather than letting the operator
@@ -206,6 +223,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   moduleManifests.auth.routes.passkeyCeremony(app);
   // #1632 S2b-2 (cor:dmo:130:08): the signing ceremony page; mounted only when the signing switch is on (#1895).
   moduleManifests.core.routes.signingCeremony(app);
+  // amalit-server#8912: the bounded graph route (off by default, GRAPH_VIEW_ROUTE_ENABLED).
+  moduleManifests.core.routes.graphView(app);
   // #3649 slice C: the grant signing ceremony, on the same switch.
   mountGrantSigningCeremonyRoutes(app);
   mountGrantSelectionSigningCeremonyRoutes(app);
@@ -215,6 +234,11 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   moduleManifests.auth.routes.passkeySignIn(app);
   moduleManifests.auth.routes.freshSignIn(app);
   moduleManifests.auth.routes.session(app);
+  // amalit-server#8929: the registry's push of suspensions. No session and no cookie: the change tokens' signatures are the authentication.
+  moduleManifests.fed.routes.push(app);
+  // amalit-server#8932: the page that accepts a link from another server, and its two routes. No session and no cookie; mounted after
+  // auth's, at the plan's path under /auth/ (auth may not import fed).
+  moduleManifests.fed.routes.link(app);
 
   // ---------------------------------------------------------------------------
   // GraphQL
@@ -247,7 +271,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   const graphqlFrame: GraphqlFrame = {
     admission,
     urnTextBudget,
-    plugins: () => [sentryApolloPlugin, impersonationReadOnlyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, workerCredentialSurfacePlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission, FULL_ADMISSION_TABLES), memoryPressurePlugin(), requestTelemetryPlugin],
+    plugins: () => [sentryApolloPlugin, impersonationReadOnlyPlugin, readOnlyKeyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, workerCredentialSurfacePlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission, FULL_ADMISSION_TABLES), memoryPressurePlugin(), requestTelemetryPlugin],
     sessionStep: { bind: bindPresentedSession, isRefusal: isSessionSupersededError },
   };
   await mountGraphqlEndpoint(app, '/graphql', deploymentSchema(), graphqlFrame);
@@ -322,6 +346,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       // rather than a response (the #555 class), so the whole call stays inside it.
       const result = await recordSessionOutcome(db, async () => {
         const { auth } = await resolveCredentialContextWithStatus(req, db);
+        // #9906: the App key that reads private memory never writes; this route is a write (the GraphQL `recordSessionOutcome` is refused by `readOnlyKeyPlugin`).
+        if (auth.readOnlyKey) throw readOnlyKeyError();
         // Keep the shared operation's credential/surface refusals ahead of execution metadata disclosure.
         if (!oauthSurfaceRefusal(auth, 'account') && (auth.userId || auth.appId)) await bindPresentedSession(req, db, auth);
         return { db, ...auth } as Context;
@@ -337,6 +363,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       // A database fault is a 500, never "Session not found": reporting a connection-pool blip as a missing session
       // would send the caller chasing a session id that is perfectly fine.
       if (respondSessionRefused(res, err)) return;
+      if (respondAccountSuspended(res, err)) return; // amalit-server#9623
+      if (err instanceof GraphQLError && err.extensions?.code === 'READ_ONLY_KEY') { res.status(403).json({ error: err.message, code: 'READ_ONLY_KEY' }); return; } // #9906
       Sentry.captureException(err);
       respondInternalFault(res, 'sessions/outcome', err);
     }
@@ -442,6 +470,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       res.json({ ok: true });
     } catch (err) {
       if (respondSessionRefused(res, err)) return;
+      if (respondAccountSuspended(res, err)) return; // amalit-server#9623
       Sentry.captureException(err);
       respondInternalFault(res, 'reload', err);
     }
@@ -767,24 +796,14 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // MCP endpoint (Streamable HTTP transport)
   // ---------------------------------------------------------------------------
 
-  // #1610: each MCP request gets its own actor holder (see requestActor.ts).
+  // The three routes are the shared part's (`./mcp/mcpRoutes.ts`), which the memory-only server mounts too (#6899 PR 5).
   // #2605: MCP_SERVING_MODE=sessionless (off by default, read per request) serves every method through the
   // sessionless path; anything else is today's sessionful serving.
-  // #7097: POST and DELETE re-enter the work scope opened before the body parser; their request lines (one per tool
-  // call) are written when the response closes. GET opens none (see where the scopes open).
-  app.post('/mcp', bindRequestId, enterRequestWork, (_req, _res, next) => withUrnTextBudget(urnTextBudget, next), async (req, res) => {
-    const handle = mcpServingMode() === 'sessionless' ? handleMcpSessionlessRequest : handleMcpRequest;
-    await requestActorStorage.run(emptyActor(), () => handle(req, res));
-  });
-
-  app.get('/mcp', bindRequestId, async (req, res) => {
-    const handle = mcpServingMode() === 'sessionless' ? handleMcpSessionlessRequest : handleMcpRequest;
-    await requestActorStorage.run(emptyActor(), () => handle(req, res));
-  });
-
-  app.delete('/mcp', bindRequestId, enterRequestWork, async (req, res) => {
-    const handle = mcpServingMode() === 'sessionless' ? handleMcpSessionlessRequest : handleMcpDelete;
-    await requestActorStorage.run(emptyActor(), () => handle(req, res));
+  mountMcpRoutes(app, {
+    urnTextBudget,
+    handler: (method) => mcpServingMode() === 'sessionless'
+      ? handleMcpSessionlessRequest
+      : method === 'DELETE' ? handleMcpDelete : handleMcpRequest,
   });
 
   // OAuth dynamic client registration is not supported. MCP/LLM SDKs that
@@ -861,6 +880,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // #6899: auth's jobs (`modules/auth/jobs/authJobs.ts`), in their order, here, where the last of them stood. Each is
   // off in tests and behind its own switch, as it was here.
   await startModuleJobs('auth', moduleManifests.auth.jobs);
+  await startModuleJobs('fed', moduleManifests.fed.jobs);
 
   // Background job (#930, narrowed by #1114): end sessions past `expiresAt`,
   // stamping `autoExpiredAt`. Inactivity no longer ends anything — liveness is
@@ -955,6 +975,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   mountFaultTail(app, { responders: FULL_SERVER_FAULT_RESPONDERS });
 
   // #3845: per-part outcomes (not one folded boolean), so the stop in src/index.ts can name a failing step.
+  app.locals.stopRateMemory = stopRateMemory;
   app.locals.stopEmbeddingWorker = (): Promise<EmbeddingStopOutcomes> => Promise.all([
     settleStep(stopEmbeddingWorkerOutcome(db)), settleStep(stopEmbeddingPublisherOutcome()),
   ]).then(([worker, publisher]) => ({ worker, publisher }));

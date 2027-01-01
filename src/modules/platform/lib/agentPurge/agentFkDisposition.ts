@@ -44,6 +44,10 @@ export const AGENT_FK_DISPOSITIONS: Readonly<Record<string, AgentFkDisposition>>
   'AppRun.agentId': { onDelete: 'Cascade', blocks: { kind: 'APP_RUN', when: 'any row' } },
   'Memory.installOfAgentId': { onDelete: 'SetNull', blocks: { kind: 'INSTALL_MEMORY', when: 'any row' } },
 
+  // Left in place.
+  // #8827: the foreign key clears the main Agent, and the App has none; an installed Agent already refuses (APP_INSTALL).
+  'App.mainAgentId': { onDelete: 'SetNull', retained: { when: 'any row' } },
+
   // Refuse while live; otherwise removed or left in place.
   'AgentOrgGrant.agentId': {
     onDelete: 'Cascade',

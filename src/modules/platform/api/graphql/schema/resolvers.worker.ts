@@ -1,13 +1,16 @@
-import { endHeldGrants } from '../../../lib/grants/departure.js';
+import { importMarkerOf, lockInstallWorkers, requireNotLastOfInstall, retireWorkerEffects } from '../../../lib/installWorkers.js';
+import { callerOwnsWorkerMemory } from '../../../lib/auth/workingMemoryReach.js';
+import { adoptAppPointer } from '../../../lib/bootPrompt/appPointer.js';
 import { personalOrgAgentServeAllowed } from '../../../lib/auth/personalOrgAgentInstall.js';
 import { canReadSession } from '../../../lib/sessionSuperseded.js';
+import { isUnlicensedDerivedWorker, unlicensedDerivedWorkerIds } from '../../../lib/workerLicenceVisibility.js';
 import { requireWorkerReadAccess, locateTeamAgent, forbidden, appNotFound, resolveAppRefConcealed, isAppGateRefusal, type AppRow } from '../../../lib/auth/workerRead.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 export { requireWorkerReadAccess, locateTeamAgent, ROLES_BRANCH_PREFIX } from '../../../lib/auth/workerRead.js';
 import { listAppInstallations, resolveAppInstallation, resolveUnfilteredAppInstallation, lockAppInstallation } from '../../../lib/appInstallations.js';
 import { lockStaffingAct } from '../../../lib/auth/staffingAct.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
-import { requireInstructedAct, sameActPrincipal, type StaffActAdmission } from '../../../lib/auth/instructedAct.js';
+import { requireInstructedAct, sameActPrincipal, spendAdmittedGrant, type StaffActAdmission } from '../../../lib/auth/instructedAct.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { readActInstruction, admitAppManagement, lockInstructedActRows } from './resolvers.instruction.js';
 import { appendWorkerSignatureInstructionEvent, appendStaffingInstructionClaim, staffingActActor, staffingInstruction } from '../../../lib/agentTasks/events.js';
@@ -46,9 +49,9 @@ import { platformNeeds, type GeneratedTickersNeed } from '../../../needs.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { GraphQLError } from 'graphql';
 import { WORKER_SIGNATURE_DEFAULTS, normalizeWorkerSignature, withWorkerSignatures } from '../../../lib/workerSignature.js';
-import { safeEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
+import { safeEntityUrnV2, emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { assertWorkerNameNotConfusable, castNameCaseWarning, lockWorkerNames } from '../../../lib/workerName.js';
-import { Prisma, type AgentLifecycle } from '../../../../../generated/prisma/index.js';
+import { Prisma, type AgentLifecycle, type WorkerRunner } from '../../../../../generated/prisma/index.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import {
@@ -63,24 +66,28 @@ import { normalizeUrnForLookup, hasSchemePrefix, parseUrnV2 } from '../../../../
 import { RESERVED_WORKER_MENTION_TOKENS, mentionTokenOf } from '../../../lib/mentionToken.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
-import { nextFreeWorkerSlug } from '../../../lib/workerSlug.js';
+import { workerSlugFor } from '../../../lib/workerSlug.js';
+import { resolveWorkerIdByName } from '../../../lib/workerNameLookup.js';
 import {
   resolveWorkerRef as resolveWorkerRefId,
 } from '../../../lib/entityRef/workerRef.js';
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
+import { workerDisplayName } from '../../../lib/workerDisplayName.js';
 import {
   getMemoryEncryptionInfo,
   decryptNodeFields,
 } from '../../../../core/lib/nodeCrypto.js';
 import { applyPlatformVariables, applyRecordedVariables, type PlatformVariableValues } from '../../../lib/personaDescription.js';
 // Spec 049 Phase 6 — the register block, derived data through one composition point.
-import { collectRegisterRows, initializeCastChannelHeads, initializeChangedAgentChannelHeads, renderDerivedBlocks, resolveRegister, type RegisterPageShare } from '../../../lib/resolveRegister.js';
+import { initializeCastChannelHeads, renderDerivedBlocks, resolveRegister, type RegisterPageShare } from '../../../lib/resolveRegister.js';
 import {
   newestHandoff,
+  handoffsParentLocIn,
   handoffSessionId,
   continuityStatusOf,
 } from '../../../lib/workerHandoff.js';
-import { resolveMemoryRoot } from './chat-scope.js';
+import { resolveMemoryRoot, findOrCreateAppClassMemory } from './chat-scope.js';
+import { resolveWorkerWorkspace, liveSharedMemoryOf, usesSharedWorkspace, stateNoteLoc, workerSharedLocPrefix, type WorkerWorkspace } from '../../../lib/workerWorkspace.js';
 import { openSessionPlacement } from '../../../lib/sessionPlacement.js';
 import { loadWorkerCheckStatuses, type WorkerCheckStatus } from '../../../lib/workerCheckStatus.js';
 import { userUrn } from '../../../../auth/lib/userHandle.js';
@@ -121,6 +128,18 @@ import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js
  */
 const censusIncomplete = (workerId: string) => new GraphQLError('The reference check for this worker did not finish in time, so it was not deleted. Retry later, or retire the worker instead.', {
   extensions: { code: 'WORKER_CENSUS_INCOMPLETE', workerId },
+});
+
+/**
+ * #8655: `deleteWorker` runs SERIALIZABLE and Postgres aborts it (40001, 40P01) when a concurrent transaction changes a row it read or
+ * locks. That is not a reference: its own code, never `WORKER_IN_USE` ("retire it instead"). Cause-neutral on purpose: 40001 also
+ * follows a concurrent change of a reference, a grant or the worker, and the door does not know which; a retry re-judges everything
+ * (census, grant, authority), so it can end in `WORKER_IN_USE`, `FORBIDDEN` or success. `retryable` says the retry is SAFE (nothing was
+ * written), not that it will succeed (the convention of AUTH_STORE_BUSY and TEAM_READ_BUSY). No server-side retry: a retry re-judges a
+ * grant that may have been exhausted or revoked, and loops under a busy shared grant.
+ */
+const changedConcurrently = (workerId: string) => new GraphQLError('Something changed while this worker was being checked, so it was not deleted. A retry checks everything again; it may succeed or be refused.', {
+  extensions: { code: 'WORKER_CHANGED_CONCURRENTLY', retryable: true, workerId },
 });
 
 /**
@@ -297,7 +316,8 @@ type WorkerRow = {
   id: string;
   appId: string;
   agentId: string;
-  name: string;
+  /** #8827: NULL for a nameless Worker (from #6382 W3). */
+  name: string | null;
   slug: string;
   role: string | null;
   signature: string;
@@ -412,6 +432,10 @@ async function resolveProfileWorkerRef(ctx: Context, workerRef: string): Promise
     if (!isAppGateRefusal(e)) throw e;
     throw workerNotFound(workerRef);
   }
+  // #8878 (plan 4.4): a derived Worker whose licence the App cannot use is absent, like any Worker the caller may not know about.
+  // The read door only: the staff acts (retire, rename, release) resolve through `resolveReadableWorkerRef` and keep reaching it, so
+  // the App's managers can still end what the install made (Q17 decides what they SEE; W6a).
+  if (await isUnlicensedDerivedWorker(ctx.db, worker.id)) throw workerNotFound(workerRef);
   return worker;
 }
 
@@ -422,11 +446,10 @@ async function resolveProfileWorkerRef(ctx: Context, workerRef: string): Promise
  * review, Codex P2: the two diverge under locale-sensitive case folding —
  * dotted capital I and friends — so a JS-folded set can call a name free
  * that the very next cast refuses with WORKER_NAME_TAKEN, no race involved).
- * Returns input spellings → holding worker id; neither retirement nor a rename
- * frees a name, so retired workers and former names count: the read is of
- * `worker_names`, every name a worker of the App ever had (#1077). ONE definition — the preview and the teamRoles
- * free/taken column both consult it, so no verdict can disagree with the
- * constraint.
+ * Returns input spellings → holding worker id. #8884 (#6382 W10; QAFO = a, D-2026-12-11-005): only a LIVE worker's
+ * current name is taken, the rows `workers_app_name_uniq` (partial on `retired_at IS NULL`) indexes; a retired worker's
+ * name and a name given up in a rename are free. ONE definition — the preview and the teamRoles free/taken column both
+ * consult it, so no verdict can disagree with the constraint.
  */
 export async function takenWorkersByName(
   db: Pick<Context['db'], '$queryRaw'>,
@@ -435,64 +458,14 @@ export async function takenWorkersByName(
 ): Promise<Map<string, string>> {
   if (names.length === 0) return new Map();
   const rows = await db.$queryRaw<{ cname: string; wid: string }[]>`
-    SELECT c.name AS cname, w.worker_id AS wid
+    SELECT c.name AS cname, w.id AS wid
     FROM unnest(${names}::text[]) AS c(name)
-    JOIN worker_names w ON w.app_id = ${appId} AND lower(w.name) = lower(c.name)`;
+    JOIN workers w ON w.app_id = ${appId} AND lower(w.name) = lower(c.name) AND w.retired_at IS NULL`;
   return new Map(rows.map((r) => [r.cname, r.wid]));
 }
 
-/**
- * Resolve a worker NAME to its id within one App (#990) — the ergonomic handle
- * a human already knows ("Iris"), for surfaces that carry App context.
- *
- * Judged with the DATABASE's `lower()`, the exact expression
- * `workers_app_name_uniq` indexes — never ECMAScript `toLowerCase()`, whose
- * locale-sensitive folding diverges on dotted capital I and friends, so a
- * JS-folded lookup could miss the very row the constraint says owns the name
- * (the `takenWorkersByName` rule, #985 review).
- *
- * Ambiguity is impossible: the name is unique per App, case-insensitively. A
- * RETIRED worker resolves here — its name stays reserved (cor:agt:020:02), so
- * the honest answer for "Iris" is that row; the caller then refuses the
- * BINDING with the specific `WORKER_RETIRED`, which is far more useful than
- * "not found" for a name the user can see in the roster.
- *
- * Identity only. This function answers "does this App have an Iris?", which is
- * a fact about the roster — so every caller MUST apply the staff read gate
- * (`requireWorkerReadAccess`) BEFORE calling it, or it becomes an existence
- * oracle over another tenant's staff.
- */
-export async function resolveWorkerIdByName(
-  db: DbClient,
-  appId: string,
-  name: string,
-): Promise<string | null> {
-  const trimmed = name.trim();
-  if (trimmed === '') return null; // blank is absent (cor:agt:020:02)
-  // #4971: a NUL or lone surrogate names nothing (no stored name holds one); Postgres would reject it as a
-  // query parameter and the lookup would surface as a driver fault instead of the absent answer.
-  if (refHasUnstorableChars(trimmed)) return null;
-  const rows = await db.$queryRaw<{ id: string }[]>`
-    SELECT id FROM workers
-    WHERE app_id = ${appId} AND lower(name) = lower(${trimmed})
-    LIMIT 1`;
-  return rows[0]?.id ?? null;
-}
-
-/** #7063 — {@link resolveWorkerIdByName} for many names in one query: the worker of each name that has one, by the name as given. */
-export async function resolveWorkerIdsByName(
-  db: Context['db'],
-  appId: string,
-  names: readonly string[],
-): Promise<Map<string, string>> {
-  const usable = names.filter((n) => n.trim() !== '' && !refHasUnstorableChars(n.trim())); // as the single lookup
-  if (usable.length === 0) return new Map();
-  const rows = await db.$queryRaw<{ i: number; id: string }[]>`
-    SELECT n.i::int AS i, w.id
-    FROM unnest(${usable.map((n) => n.trim())}::text[]) WITH ORDINALITY AS n(name, i)
-    JOIN workers w ON w.app_id = ${appId} AND lower(w.name) = lower(n.name)`;
-  return new Map(rows.map((r) => [usable[r.i - 1], r.id]));
-}
+// #8884: the name lookups live in src/modules/platform/lib/workerNameLookup.ts, so the chat's mention filter shares them.
+export { resolveWorkerIdByName, resolveWorkerIdsByName } from '../../../lib/workerNameLookup.js';
 
 /** #1597: authorized, live-App NAME discovery for a bind with no App context.
  * Reuses the participation set and point gate (hrn:node:hadronmemory.com:specs:cor:agt:020:00).
@@ -522,11 +495,16 @@ export async function resolveWorkerBindCandidatesByName(ctx: Context, name: stri
   // indistinguishable from an absent name and nothing is capped or sampled.
   const trimmed = name.trim();
   if (trimmed === '' || apps.length === 0) return [];
+  // #8884: a name a worker gave up in a rename still leads to it (resolveWorkerIdByName), so the history narrows too.
   const matched = await ctx.db.$queryRaw<{ app_id: string }[]>`
     SELECT app_id FROM workers
     WHERE app_id = ANY(${apps.map((a) => a.id)}::text[])
       AND lower(name) = lower(${trimmed})
-      AND retired_at IS NULL`;
+      AND retired_at IS NULL
+    UNION
+    SELECT app_id FROM worker_names
+    WHERE app_id = ANY(${apps.map((a) => a.id)}::text[])
+      AND lower(name) = lower(${trimmed})`;
   const matchedAppIds = new Set(matched.map((r) => r.app_id));
   const candidates = [];
   for (const app of apps) {
@@ -610,7 +588,9 @@ export async function resolveWorkerIdByNameGated(
     if (!isAppGateRefusal(e)) throw e;
     return null;
   }
-  return resolveWorkerIdByName(ctx.db, appId, name);
+  const found = await resolveWorkerIdByName(ctx.db, appId, name);
+  // #8878 (plan 4.4): absent, like a Worker that is not there, when it is a derived Worker the App's licence cannot use.
+  return found !== null && (await isUnlicensedDerivedWorker(ctx.db, found)) ? null : found;
 }
 
 /**
@@ -715,7 +695,7 @@ const holdStale = (workerId: string, heldByUserId: string | null): GraphQLError 
  *  signal (cor:agt:020:02). */
 function nameTaken(name: string, appId: string): GraphQLError {
   return new GraphQLError(
-    `Worker name ${JSON.stringify(name)} is already taken in this App — a name binds to one casting forever, so pick another.`,
+    `Worker name ${JSON.stringify(name)} is already taken in this App by a live worker, so pick another.`,
     { extensions: { code: 'WORKER_NAME_TAKEN', name, appId } },
   );
 }
@@ -766,8 +746,11 @@ const MINT_RETRY_LIMIT = 3;
 export async function provisionWorkerMemory(
   ctx: Context,
   app: AppRow,
-  worker: { id: string; name: string; slug: string },
+  worker: { id: string; name: string | null; slug: string; agentId: string },
 ): Promise<string | null> {
+  // #8882 (#6382 W8): a Worker of the App's main Agent works in the App's shared memory (lib/workerWorkspace.ts); it is
+  // never given a memory of its own. Judged before anything is written.
+  if (await usesSharedWorkspace(ctx.db, { id: worker.id, appId: app.id, agentId: worker.agentId, memoryId: null })) return null;
   try {
     const appSlug = normalizeUrnForLookup(app.urn).split(':').pop() ?? app.urn;
     // #991: the STORED slug, not a re-derivation. Re-deriving would throw for a
@@ -803,7 +786,7 @@ export async function provisionWorkerMemory(
               // Owner XOR (`chk_memory_owner_xor`): follows the App's owner.
               ownerUserId: app.organizationId === null ? app.ownerUserId : null,
               urn,
-              name: `${app.name} — ${worker.name} — working memory`,
+              name: `${app.name} — ${workerDisplayName(worker, app.urn)} — working memory`,
               class: 'app',
               // 035-visibility-enum-cleanup: app-class visibility is NULL.
               visibility: null,
@@ -839,24 +822,85 @@ export async function provisionWorkerMemory(
 
 /**
  * #1620 (QHT A, cor:dmo:150:08): a bind fills `{{worker.memory}}` for the worker it binds, so a worker with no working
- * memory yet gets one when its session starts, before the prompt is filled. Failing to create it refuses the start
+ * memory yet gets one when its session starts, before the prompt is filled: its own, or for a Worker of the App's main
+ * Agent the App's shared memory, find-or-created (#8882, `ensureWorkerWorkspace`). A Worker gone by now returns here. Failing to create it refuses the start
  * (never an empty value). Runs before the bind's transaction: nothing is written for a session that is then refused
- * other than the worker's own memory, which the cast would have created anyway.
+ * other than the memory this step makes: the worker's own, which the cast would have created anyway, or, for a main-Agent
+ * Worker, the App's shared memory (find-or-created, shared by the App's other main-Agent Workers).
  */
 export async function ensureWorkerMemoryForBind(ctx: Context, workerId: string): Promise<void> {
-  const worker = await ctx.db.worker.findUnique({ where: { id: workerId }, select: { id: true, name: true, slug: true, appId: true, memoryId: true } });
-  if (!worker || worker.memoryId) return;
+  // #8882: a main-Agent Worker of an uninstalled App gets nothing here, so the bind's own refusal (APP_UNINSTALLED) is
+  // the answer, judged after this step as before. Every other Worker is provisioned as it always was.
+  const w = await ctx.db.worker.findUnique({ where: { id: workerId }, select: { id: true, appId: true, agentId: true, memoryId: true, app: { select: { uninstalledAt: true } } } });
+  // A Worker gone by now is the bind's own refusal to give, as on main.
+  if (!w) return;
+  if (w.app.uninstalledAt && (await usesSharedWorkspace(ctx.db, w))) return;
+  await ensureWorkerWorkspace(ctx, workerId);
+}
+
+/**
+ * #8882 (#6382 W8): the Worker's workspace (lib/workerWorkspace.ts), made if it has none: its own working memory, or, for
+ * a Worker of the App's main Agent with no memory of its own, the App's shared memory, find-or-created through the same
+ * lazy path the chat uses (`findOrCreateAppClassMemory`). A main-Agent Worker is never given a memory of its own here.
+ * Failing refuses with WORKER_MEMORY_UNAVAILABLE (never an empty value).
+ */
+export async function ensureWorkerWorkspace(ctx: Context, workerId: string): Promise<WorkerWorkspace> {
+  const worker = await ctx.db.worker.findUnique({
+    where: { id: workerId },
+    select: { id: true, name: true, slug: true, appId: true, agentId: true, memoryId: true },
+  });
+  if (!worker) throw workerMemoryUnavailable(workerId, false);
+  const existing = await resolveWorkerWorkspace(ctx.db, worker);
+  if (existing) return existing;
   const app = await ctx.db.app.findUniqueOrThrow({
     where: { id: worker.appId },
     select: { id: true, name: true, urn: true, organizationId: true, ownerUserId: true, uninstalledAt: true },
   });
-  if (await provisionWorkerMemory(ctx, app, worker)) return;
-  throw workerMemoryUnavailable(workerId);
+  if (await usesSharedWorkspace(ctx.db, worker)) {
+    // An uninstalled App's shared memory is not made here: the bind's own APP_UNINSTALLED refusal answers it.
+    if (app.uninstalledAt) throw workerMemoryUnavailable(workerId, true);
+    try {
+      const agent = await ctx.db.agent.findUniqueOrThrow({ where: { id: worker.agentId }, select: { urn: true, name: true } });
+      await findOrCreateAppClassMemory({
+        appId: app.id, appUrn: app.urn, appName: app.name,
+        agentId: worker.agentId, agentUrn: agent.urn, agentName: agent.name,
+        organizationId: app.organizationId, ownerUserId: app.ownerUserId,
+        // An App-key bind has no user; the column is audit only, as provisionWorkerMemory's `createdBy` is.
+        actingUserId: ctx.userId ?? null, db: ctx.db,
+      });
+    } catch (err) {
+      console.warn(`[workerWorkspace] the App's shared memory could not be made for worker ${worker.id}:`, err);
+    }
+    const memoryId = await liveSharedMemoryOf(ctx.db, app.id, worker.agentId);
+    if (memoryId) return { memoryId, locPrefix: workerSharedLocPrefix(worker.id) };
+    throw workerMemoryUnavailable(workerId, true);
+  }
+  const memoryId = await provisionWorkerMemory(ctx, app, worker);
+  if (memoryId) return { memoryId, locPrefix: '' };
+  throw workerMemoryUnavailable(workerId, false);
 }
 
-function workerMemoryUnavailable(workerId: string): GraphQLError {
+/**
+ * #8882: the workspace of a Worker row a field resolver was handed. A parent without the Worker's Agent or App (a
+ * narrow projection) is re-read by id.
+ */
+async function workspaceOfParent(
+  ctx: ContextBase,
+  worker: { id: string; appId?: string; agentId?: string; memoryId?: string | null },
+): Promise<WorkerWorkspace | null> {
+  if (worker.appId !== undefined && worker.agentId !== undefined && worker.memoryId !== undefined) {
+    return resolveWorkerWorkspace(ctx.db, { id: worker.id, appId: worker.appId, agentId: worker.agentId, memoryId: worker.memoryId });
+  }
+  const row = await ctx.db.worker.findUnique({ where: { id: worker.id }, select: { id: true, appId: true, agentId: true, memoryId: true } });
+  return row ? resolveWorkerWorkspace(ctx.db, row) : null;
+}
+
+/** `shared`: the Worker works in the App's shared memory (a main-Agent Worker with none of its own), so that is the one named. */
+function workerMemoryUnavailable(workerId: string, shared: boolean): GraphQLError {
   return new GraphQLError(
-    'This worker has no working memory and creating it failed, so the session was not started; try again.',
+    shared
+      ? 'This worker has no working memory of its own, and the App\'s shared memory, where a main-Agent Worker works, could not be made, so the session was not started; try again.'
+      : 'This worker has no working memory and making it failed, so the session was not started; try again.',
     { extensions: { code: 'WORKER_MEMORY_UNAVAILABLE', workerId } },
   );
 }
@@ -1086,7 +1130,7 @@ export const workerMutations = {
    * the register entirely); multiple castings of one agent per App are legal
    * (Iris and Henry, both `backend-engineer`). The agent must be installed in
    * the App AT CAST TIME; the Worker row survives a later uninstall
-   * (cor:agt:020:02 — the name binds forever).
+   * (cor:agt:020:02; a retired Worker's name is free again, #8884).
    *
    * Resolution (App gate, agent by ref or personaRole) is shared with
    * `castWorkerPreview` via `resolveCastTarget` (#964), so preview and cast
@@ -1118,7 +1162,7 @@ export const workerMutations = {
 
     /**
      * One name's cast attempt. Mints the #991 URN atom from the name being
-     * allocated: `nextFreeWorkerSlug` is advisory — `workers_app_slug_uniq`
+     * allocated: `workerSlugFor` (`nextFreeWorkerSlug`) is advisory — `workers_app_slug_uniq`
      * arbitrates — so a lost race retries against a freshly-read taken set.
      *
      * The retry budget is deliberately generous, because a SMALL cap would make
@@ -1173,7 +1217,10 @@ export const workerMutations = {
             if (freshApp.uninstalledAt) {
               throw new GraphQLError('Cannot cast a worker in an uninstalled App.', { extensions: { code: 'APP_UNINSTALLED', appId } });
             }
-            if (!(await lockAppInstallation(tx, appId, agent.id))) throw workerAgentNotInstalled(appId);
+            const castInstall = await lockAppInstallation(tx, appId, agent.id);
+            if (!castInstall) throw workerAgentNotInstalled(appId);
+            // #8876 (#6382 W3, plan 4.2): a cast makes a Worker of the pair, so it takes the pair lock too (QAFT = b).
+            await lockInstallWorkers(tx, appId, agent.id);
             const freshTarget = await resolveCastTarget(txCtx, args, agent.id);
             if (freshTarget.agent.id !== agent.id) throw castTargetChanged();
             if (freshTarget.reportingHeadId !== reportingHeadId) throw castTargetChanged();
@@ -1189,7 +1236,7 @@ export const workerMutations = {
             // applying the additional DAP naming-equivalence check.
             if ((await takenWorkersByName(tx, appId, [candidate])).has(candidate)) return NAME_TAKEN;
             await assertWorkerNameNotConfusable(tx, appId, candidate);
-            const slug = await nextFreeWorkerSlug(tx, appId, candidate);
+            const slug = await workerSlugFor(tx, appId, plannedWorkerId, candidate); // #8884: the one slug helper
             // #2906 / cor:agt:040:08: provision the missing same-org grants in THIS transaction. Placed after the
             // NAME_TAKEN return, which commits, so a refused name leaves none; any later throw rolls them back.
             await provisionCastGrants(tx, freshApp, agent.id, provisionGrantsFor, ctx.userId ?? null);
@@ -1197,7 +1244,7 @@ export const workerMutations = {
             admission = await admitWorkerStaffAct(txCtx, app, args.instruction, admission, true);
             const workerIds = [plannedWorkerId, ...(freshTarget.reportingHeadId ? [freshTarget.reportingHeadId] : [])].sort();
             await tx.$queryRaw`SELECT id FROM workers WHERE id = ANY(${workerIds}::text[]) ORDER BY id FOR UPDATE`;
-            const castWorkerRow = await tx.worker.create({
+            const castRow = await tx.worker.create({
               data: { ...WORKER_SIGNATURE_DEFAULTS,
                 id: plannedWorkerId,
                 appId,
@@ -1205,6 +1252,9 @@ export const workerMutations = {
                 name: candidate,
                 slug,
                 role: castRole,
+                // #8876 (plan 4.2, review blocker 2): direct or imported is read from the witnesses at this moment, never from
+                // how the Worker was made; the reconcile keeps it true afterwards.
+                viaImportOfAgentId: importMarkerOf(castInstall),
                 createdBy: ctx.userId ?? null,
                 // #1050 — casting does NOT hold. A name is held by the person
                 // who WORKS as it, and the canonical setup flow is a coordinator
@@ -1215,7 +1265,13 @@ export const workerMutations = {
               },
               select: { id: true, name: true, slug: true },
             });
-            await initializeCastChannelHeads(tx, castWorkerRow.id);
+            // #8827: a cast always names the Worker (the column may be NULL only for an install-made one, from W3).
+            if (castRow.name == null) throw new Error(`cast wrote worker ${castRow.id} with no name`);
+            // #8881 (QAHI = A): the new Worker takes the App's current pointer, source APP; the pair lock above orders it with an
+            // App-level write.
+            await adoptAppPointer(tx, appId, agent.id, [castRow.id]);
+            const castWorkerRow = { ...castRow, name: castRow.name };
+            await initializeCastChannelHeads(tx, castWorkerRow.id, ctx.userId ?? null);
             // #2766: the cast is recorded in its own transaction; a later refusal rolls it back with the worker.
             await appendWorkerCastEvent(tx, {
               appId, actor: staffingActActor(admission), instruction: staffingInstruction(admission), workerId: castWorkerRow.id, agentId: agent.id, role: castRole,
@@ -1290,30 +1346,30 @@ export const workerMutations = {
     } else {
       // #1050: there is no register to allocate from, so a nameless cast has
       // no name source and refuses rather than inventing one. A worker's name
-      // is its identity and permanent per App (cor:agt:020:02) — a
-      // server-derived name would be a permanent identifier nobody chose.
+      // is its identity per App while it is live (cor:agt:020:02), and its URN
+      // follows it — a server-derived name would be an identifier nobody chose.
       //
       // This is the path the register used to serve, and dropping it costs
       // nothing measurable: across both orgs every cast was effectively an
       // explicit name already (the ordered pool allocated nothing a --name
       // would not have, #1050 evidence).
       throw new GraphQLError(
-        'Pass a name for the worker — a name stays bound to its worker within the App (cor:agt:020:02), so it is chosen, never derived.',
+        'Pass a name for the worker — a name is the identity of its worker within the App while that worker is live (cor:agt:020:02), so it is chosen, never derived.',
         { extensions: { code: 'WORKER_NAME_REQUIRED', ...(workerRole ? { role: workerRole } : {}) } },
       );
     }
 
     // 5. Working memory — best-effort; a failure leaves memoryId null.
-    await provisionWorkerMemory(ctx, app, created);
+    await provisionWorkerMemory(ctx, app, { ...created, agentId: agent.id });
 
     return ctx.db.worker.findUniqueOrThrow({ where: { id: created.id } });
   },
 
   /**
-   * retireWorker — end the casting while reserving its name FOREVER
-   * (cor:agt:020:02): a retired worker stops authoring (team chat's
-   * worker-App pin checks retirement at post time) and refuses new session
-   * bindings; the row — and its name reservation — survive. Idempotent: the
+   * retireWorker — end the casting (cor:agt:020:02): a retired worker stops
+   * authoring (team chat's worker-App pin checks retirement at post time) and
+   * refuses new session bindings; the row, its slug and its URN survive, and its
+   * name is free again for another Worker (#8884). Idempotent: the
    * claim is guarded on `retiredAt: null`, so retiring twice (or racing
    * another retirer) returns the already-retired row unchanged.
    */
@@ -1341,42 +1397,25 @@ export const workerMutations = {
       async (txCtx) => { admission = await admitWorkerStaffAct(txCtx, app, instruction, initial); },
       async (tx, txCtx) => {
         await lockStaffingAct(tx, app, admission, ctx.sessionId, [worker.id]);
-        admission = await admitWorkerStaffAct(txCtx, app, instruction, admission, true);
+        // #6549 / QKD A: admitted, not yet spent: a use is spent only when THIS call retires the worker (below).
+        admission = await admitWorkerStaffAct(txCtx, app, instruction, admission, true, false);
+        // #8876 (#6382 W3, plan 4.2): an installed Agent's last Worker is retired only by an uninstall.
+        await requireNotLastOfInstall(tx, worker);
         const retiredAt = new Date();
         const retired = await tx.worker.updateMany({
           where: { id: worker.id, retiredAt: null },
-          data: { retiredAt, retiredBy: ctx.userId ?? null },
+          // #8876: a person's retirement, never revived by a reinstall (QAGK = a).
+          data: { retiredAt, retiredBy: ctx.userId ?? null, retiredReason: 'MANUAL', strandedAt: null },
         });
-        // #1726: a retired worker reports to nobody. Workers that report TO it
-        // keep their value; the roster flags them (`reportsToRetired`) rather
-        // than the platform silently clearing a structure someone set.
         if (retired.count > 0) {
-          // #3690 / ruling 0259 ("Retire ends grants too"): the grants this worker HOLDS end with it, in this transaction, after the
-          // worker row lock (lockStaffingAct, step 5): the grant row lock is the last one taken. Only when THIS call retired it.
-          await endHeldGrants(tx, 'worker', worker.id, 'WORKER_RETIRED');
-          await appendWorkerRetiredEvent(tx, { appId: worker.appId, actor: staffingActActor(admission), instruction: staffingInstruction(admission), workerId: worker.id });
-          await writeReportsTo(tx, { workerId: worker.id, appId: worker.appId, to: null, actor: staffingActActor(admission), setBy: 'retirement' });
-          // #1747 / cor:agt:080:02: a retired worker's ticker subscriptions end
-          // with it, reason WORKER_RETIRED (history kept, never deleted).
-          const actor = currentActor();
-          await tx.tickerSubscription.updateMany({
-            where: { workerId: worker.id, endedAt: null },
-            data: {
-              endedAt: new Date(), endedReason: 'WORKER_RETIRED',
-              endedBy: ctx.userId ?? null, endedByWorkerId: actor.workerId, endedByAgentId: actor.agentId,
-            },
+          await spendAdmittedGrant(tx, admission, app.id, ctx.sessionId, forbidden);
+          // #3690 / ruling 0259, #1726, #1747, #5899, #2024: the grants it holds (after the worker row lock, lockStaffingAct step
+          // 5: the grant row lock is the last one taken), the event, its reporting line, its ticker subscriptions and opt-outs and
+          // its generated tickers end with it. Shared with the uninstall's reconcile (#8876). Only when THIS call retired it.
+          await retireWorkerEffects(tx, {
+            workerId: worker.id, appId: worker.appId, actor: staffingActActor(admission), instruction: staffingInstruction(admission),
+            byUserId: ctx.userId ?? null, at: retiredAt, endGrants: true,
           });
-          // #5899: its own opt-outs end with it, history kept.
-          await tx.workerTickerExclusion.updateMany({
-            where: { workerId: worker.id, endedAt: null },
-            data: {
-              endedAt: new Date(), endedReason: 'WORKER_RETIRED',
-              endedBy: ctx.userId ?? null, endedByWorkerId: actor.workerId, endedByAgentId: actor.agentId,
-            },
-          });
-          // #2024 (S8): the tickers generated for this worker end with it (and the subscriptions others hold to
-          // them). Nothing else is touched.
-          await endGeneratedTickersForWorker(tx, { workerId: worker.id, deletedBy: ctx.userId ?? null, at: retiredAt });
           await reconcileStopCoverage(tx, worker.appId, new Date());
         } else {
           await appendStaffingInstructionClaim(tx, { appId: app.id, admission, operation: 'worker.retire', workerId: worker.id });
@@ -1392,6 +1431,10 @@ export const workerMutations = {
           // #2024 (S8): the App ticker lock after the graph and BEFORE any worker row, the order the cast and every
           // ticker write use (a ticker edit holds it while it reads its subscribers' workers).
           await lockAppTickers(tx, worker.appId);
+          // #8876: the install structure, then the pair lock, before any Worker row: the last-Worker judgement waits for a
+          // second retirer, an uninstall or an import removal of the same pair, and then sees its result.
+          await lockAppInstallation(tx, worker.appId, worker.agentId);
+          await lockInstallWorkers(tx, worker.appId, worker.agentId);
         },
       },
     );
@@ -1515,8 +1558,8 @@ export const workerMutations = {
    * - **The holder**, releasing their own name. No notice owed; they are the
    *   only party losing anything.
    * - **An App/org admin**, force-releasing somebody else's. This exists for
-   *   the case the holding model otherwise strands — a person leaves and their
-   *   names are held forever — and it is the ONE path by which a name changes
+   *   the case the holding model otherwise strands — a person leaves and
+   *   their names have nobody to release them — and it is the ONE path by which a name changes
    *   hands without its holder acting.
    *
    * That second path posts to the team chat, naming who released what and from
@@ -1527,8 +1570,8 @@ export const workerMutations = {
    * from recovering a departed colleague's names.
    *
    * Releasing does NOT retire the worker, free the name for a different
-   * casting, or touch its history: the name stays permanently allocated to
-   * this casting (cor:agt:020:02), and the handoff sequence and worklog travel
+   * casting, or touch its history: the name stays with this casting while
+   * it is live (cor:agt:020:02), and the handoff sequence and worklog travel
    * with the worker to whoever holds it next (Holger, 2026-08-19). Release is
    * about WHO holds it, never about what it is.
    */
@@ -1650,9 +1693,13 @@ export const workerMutations = {
     // — which is exactly what a client cannot achieve from outside, however
     // tightly it re-reads. Zero rows under an assertion therefore means the
     // hold moved in that window.
+    // hadron-internal#290 (QAOS = no): a non-holder who releases a name and does not own its working memory may not take it
+    // back until another person has held it. The record is written in the SAME statement as the release, on this path only: a
+    // holder's own release, and the owner's, write none (and clear a stale one).
+    const releasedBy = !isHolder && ctx.userId && !(await callerOwnsWorkerMemory(ctx.db, ctx, app)) ? ctx.userId : null;
     const released = await ctx.db.worker.updateMany({
       where: { id: worker.id, heldByUserId: worker.heldByUserId },
-      data: { heldByUserId: null, heldAt: null, updatedBy: ctx.userId ?? null },
+      data: { heldByUserId: null, heldAt: null, releasedByUserId: releasedBy, updatedBy: ctx.userId ?? null },
     });
     if (released.count === 0 && assertsHolder) {
       // Zero rows under an assertion means the hold moved between the read
@@ -1728,9 +1775,10 @@ export const workerMutations = {
           {
             appRef: app.id,
             body:
-              `The name **${plainly(worker.name)}** was released by ${plainly(nameOf(actor))}, ` +
+              `The name **${plainly(workerDisplayName(worker, app.urn))}** was released by ${plainly(nameOf(actor))}, ` +
               `and was held by ${plainly(nameOf(holder))}. ` +
-              'It is now unheld — the next person to bind it holds it. ' +
+              'It is now unheld — the next person to bind it holds it' +
+              (releasedBy ? ', other than whoever released it, unless they own its working memory. ' : '. ') +
               'Nothing about the worker itself changed: its history, worklog and handoffs stay with the name.',
             replyToSeq: null,
             sessionRef: null,
@@ -1828,12 +1876,15 @@ export const workerMutations = {
   /**
    * renameWorker — #1077 / hrn:node:hadronmemory.com:specs:cor:agt:020:02: a worker acquires another name. A correction for a
    * badly chosen one, always allowed whatever history the worker has (Holger, QJL); a client shows `workerHistoryCounts`
-   * first. Only `name` changes: the slug and so the URN stay, and posts and work records keep the name they were stamped
-   * with, as do tickers generated and the working memory named before.
+   * first. Posts and work records keep the name they were stamped with, as do tickers generated and the working memory
+   * named before (a memory is renamed by its own act).
    *
-   * The name given up stays this worker's: `worker_names` holds every name a worker had (written by the trigger on `workers`),
-   * so anyone else asking for it gets WORKER_NAME_TAKEN, and this worker may take it back. The refusal is that table's
-   * unique constraint; the reads before the write only order the typed refusals, as the cast does.
+   * #8884 (#6382 W10; QAFO = a, D-2026-12-11-005; QAFR): the slug is re-minted from the new name (`workerSlugFor`), so the
+   * URN changes and the old URN text resolves to nothing (no alias, a hard break); the platform finds a worker by its id
+   * everywhere it stores one. The name given up is free for another worker; until another takes it, it still leads to
+   * this one (`resolveWorkerIdByName`, mentions), and `worker_names` keeps it as history. A nameless worker (W3) gets its
+   * first name here, its id-shaped slug replaced. The refusal for a name a live worker holds is `workers_app_name_uniq`;
+   * the reads before the write only order the typed refusals, as the cast does.
    *
    * Who: the rule for editing a worker (cor:dmo:050:12, as updateWorker's signature edit): whoever manages the App, as
    * themselves, or their held worker with an instruction. Judged before the name, so a refused caller learns nothing of it.
@@ -1874,8 +1925,9 @@ export const workerMutations = {
         if (before.name === name) return before;
         const holder = (await takenWorkersByName(tx, app.id, [name])).get(name);
         if (holder !== undefined && holder !== worker.id) throw nameTaken(name, app.id);
-        // A name this worker already had was checked when it took it.
-        if (holder === undefined) await assertWorkerNameNotConfusable(tx, app.id, name, worker.id);
+        // #8884: judged against the current names of the other live workers, as the cast is; a name this worker gave up
+        // is free to it only while nothing confusable has been taken since.
+        await assertWorkerNameNotConfusable(tx, app.id, name, worker.id);
 
         const nameRowId = async (of: string) => {
           const [row] = await tx.$queryRaw<Array<{ id: string }>>`
@@ -1884,8 +1936,12 @@ export const workerMutations = {
           if (!row) throw new Error(`worker_names has no row for the name of worker ${worker.id}`);
           return row.id;
         };
-        const fromNameId = await nameRowId(before.name);
-        const renamed = await tx.worker.update({ where: { id: worker.id }, data: { name, updatedBy: ctx.userId ?? null } });
+        // #8884: first naming of a nameless Worker (W3 makes them) has no name to come from.
+        const fromNameId = before.name == null ? null : await nameRowId(before.name);
+        const slug = await workerSlugFor(tx, app.id, worker.id, name);
+        const renamed = await tx.worker.update({ where: { id: worker.id }, data: { name, slug, updatedBy: ctx.userId ?? null } });
+        // #8887 (plan B7): the first naming of a nameless Worker joins it to the App's default Channel, mark at the head.
+        if (before.name == null) await initializeCastChannelHeads(tx, worker.id, ctx.userId ?? null);
         await appendWorkerRenamedEvent(tx, {
           appId: app.id, workerId: worker.id, fromNameId, toNameId: await nameRowId(name),
           actor: admission.kind === 'instructed-worker' ? { userId: admission.userId, workerId: admission.workerId, agentId: admission.agentId } : eventActor(ctx.userId),
@@ -1922,8 +1978,8 @@ export const workerMutations = {
    * resolve from the session (src/lib/sessionPlacement.ts); every other reader sees the new row at once.
    *
    * Lock order: authority anchors, App ticker lock, caller/subject assignment locks in id order, deciding
-   * memberships FOR SHARE, old/new Agent rows FOR SHARE, caller/subject Worker rows FOR UPDATE in id order, then
-   * the session FOR SHARE. The final instruction/holder gate runs under these locks; the matcher and context
+   * memberships FOR SHARE, old/new Agent rows FOR SHARE, the new pair's install structure and pair lock (#8881), caller/subject
+   * Worker rows FOR UPDATE in id order, then the session FOR SHARE. The final instruction/holder gate runs under these locks; the matcher and context
    * reset use assignment → Agent → Worker too.
    */
   changeWorkerAgent: async (
@@ -1958,6 +2014,11 @@ export const workerMutations = {
       await tx.$queryRaw`SELECT id FROM agents WHERE id = ANY(${agentIds}::text[]) ORDER BY id FOR SHARE`;
       await lockInstructedActRows(tx, actWorkerIds, ctx.sessionId);
       admission = await admitAppManagement(txCtx, app, forbidden, args.instruction, admission);
+      // #8881: the Worker takes the new pair's current pointer below, so the move holds what an App-level write of that pair holds,
+      // in its order and before the Worker row: the install structure, then the pair lock. A refusal for an Agent not installed
+      // here stays where it was, after the Worker's own checks.
+      await lockAppInstallation(tx, app.id, toAgentId);
+      await lockInstallWorkers(tx, app.id, toAgentId);
       const [locked] = await tx.$queryRaw<Array<{ agent_id: string; role: string | null; retired_at: Date | null; name: string; boot_prompt_node_id: string | null }>>`
         SELECT agent_id, role, retired_at, name, boot_prompt_node_id FROM workers WHERE id = ${worker.id} FOR UPDATE`;
       if (!locked) throw workerNotFound(args.workerRef);
@@ -1986,13 +2047,15 @@ export const workerMutations = {
       const tickerRefusals = await platformNeeds.use('generatedTickers')();
       try {
         await endGeneratedTickersForWorker(tx, { workerId: worker.id, deletedBy: ctx.userId ?? null, at: new Date() });
-        const beforeRegister = await collectRegisterRows(tx, { workerId: worker.id });
         await tx.worker.update({
           where: { id: worker.id },
-          data: { agentId: agent.id, role: toRole, bootPromptNodeId: null, bootPromptUrn: null },
+          data: { agentId: agent.id, role: toRole, bootPromptNodeId: null, bootPromptUrn: null, bootPromptSource: null },
         });
-        // #6398: other readers use the new agent immediately, even while an old session remains pinned.
-        await initializeChangedAgentChannelHeads(tx, worker.id, new Set(beforeRegister?.rows.map(row => row.channelId) ?? []));
+        // #8881 (QAHI = A): its own pointer named the old pair's install memory and is cleared; it takes the new pair's current one.
+        await adoptAppPointer(tx, app.id, agent.id, [worker.id]);
+        // #8887, #6398: a moved Worker becomes a member of the Channels the rules give its new Agent (a new row at the head, an old one
+        // keeping its mark) and leaves those only its old Agent's rules gave it, so other readers use the new agent immediately.
+        await tx.$executeRaw`SELECT channel_member_resync_worker(${worker.id}, ${before.agentId}, ${ctx.userId ?? null})`;
         await instantiateAgentTickerTemplates(tx, {
           appId: app.id, agentId: agent.id, worker: { id: worker.id, name: locked.name }, createdBy: ctx.userId ?? null,
         });
@@ -2039,6 +2102,9 @@ export const workerMutations = {
           ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
         ], 'shared');
         await tx.$queryRaw`SELECT id FROM apps WHERE id = ${app.id} FOR SHARE`;
+        // #8876: the install structure and the pair lock before any Worker row, as retireWorker.
+        await lockAppInstallation(tx, app.id, worker.agentId);
+        await lockInstallWorkers(tx, app.id, worker.agentId);
         const txCtx = await liveTxContext(ctx, tx);
         let admission = await admitWorkerStaffAct(txCtx, app, instruction, initial);
         await lockStaffingAct(tx, app, admission, ctx.sessionId, [worker.id]);
@@ -2051,11 +2117,15 @@ export const workerMutations = {
           ON CONFLICT (subject_id) DO UPDATE SET version = worker_reference_fences.version + 1`;
         const current = await tx.worker.findUnique({ where: { id: worker.id } });
         if (!current) throw new GraphQLError('Worker not found.', { extensions: { code: 'WORKER_NOT_FOUND' } });
+        // #8876 (#6382 W3, plan 4.2): an installed Agent's last Worker is not deleted either; only an uninstall retires it.
+        await requireNotLastOfInstall(tx, current);
         if (await miscastHasReferences(tx, current)) throw refuse();
         await deletePristineGeneratedTickers(tx, worker.id);
         await tx.session.deleteMany({ where: { workerId: worker.id } });
         await tx.worker.delete({ where: { id: worker.id } });
-        if (current.memoryId) await tx.memory.delete({ where: { id: current.memoryId } });
+        // #8882: never a shared memory (one carrying `sharedMemoryOfAgentId`), even one a row names by hand: the
+        // column is never written with it (lib/workerWorkspace.ts), so such a row is a repair, and the memory stays.
+        if (current.memoryId) await tx.memory.deleteMany({ where: { id: current.memoryId, sharedMemoryOfAgentId: null } });
         // #2766: recorded last, so any refusal above leaves no event; the row is gone, the id stays in the history.
         await appendWorkerDeletedEvent(tx, { appId: current.appId, actor: staffingActActor(admission), instruction: staffingInstruction(admission), workerId: worker.id });
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: workerCensusTransactionTimeoutMs() });
@@ -2065,9 +2135,7 @@ export const workerMutations = {
       // Raw statements report 40001/40P01 as P2010; model writes use P2034.
       if (error instanceof Prisma.PrismaClientKnownRequestError &&
         (error.code === 'P2034' || (error.code === 'P2010' && ['40001', '40P01'].includes(String(error.meta?.code))))) {
-        throw new GraphQLError('Worker references changed concurrently. Retry the verified-unused repair, or retire instead.', {
-          extensions: { code: 'WORKER_IN_USE', workerId: worker.id },
-        });
+        throw changedConcurrently(worker.id);
       }
       throw error;
     }
@@ -2216,9 +2284,12 @@ export const workerQueries = {
     const { id: appId } = await resolveAppRefConcealed(ctx.db, appRef);
     const app = await ctx.db.app.findUniqueOrThrow({ where: { id: appId } });
     await requireWorkerReadAccess(ctx, app);
+    // #8878 (plan 4.4): the staff list leaves out a derived Worker whose licence the App cannot use, in the page and the total.
+    const hidden = [...(await unlicensedDerivedWorkerIds(ctx.db, appId))];
     const where = {
       appId,
       ...(includeRetired ? {} : { retiredAt: null }),
+      ...(hidden.length ? { id: { notIn: hidden } } : {}),
     };
     const [items, total] = await Promise.all([
       ctx.db.worker.findMany({
@@ -2307,7 +2378,7 @@ export const workerQueries = {
 
   /**
    * castWorkerPreview — #964: the dry-run for the one IRREVERSIBLE act in the
-   * team feature (a cast name is never freed, cor:agt:020:02). A QUERY, not a
+   * team feature (a cast name is taken until its Worker is retired or renamed, #8884, cor:agt:020:02). A QUERY, not a
    * dryRun flag: a Boolean argument cannot switch a GraphQL return type, and
    * "single implementation" is a server-code property — the resolution half
    * (`resolveCastTarget`: App gate, agent by ref or personaRole, typed
@@ -2357,7 +2428,7 @@ export const workerQueries = {
         // the preview's whole contract is to answer "what would the cast do",
         // so a nameless preview must fail exactly where the cast would.
         throw new GraphQLError(
-          'Pass a name for the worker — a name stays bound to its worker within the App (cor:agt:020:02), so it is chosen, never derived.',
+          'Pass a name for the worker — a name is the identity of its worker within the App while that worker is live (cor:agt:020:02), so it is chosen, never derived.',
           { extensions: { code: 'WORKER_NAME_REQUIRED', ...(workerRole ? { role: workerRole } : {}) } },
         );
       }
@@ -2617,8 +2688,10 @@ function pageMemoOf(ctx: Context, worker: object): WorkerPromptPageMemo | null {
 }
 
 /** The worker's own pointer columns when the row carries them (a page's row does), else undefined: the serve reads them. */
-function pointerColumnsOf(worker: { bootPromptNodeId?: string | null; bootPromptUrn?: string | null }) {
-  return worker.bootPromptNodeId === undefined ? undefined : { bootPromptNodeId: worker.bootPromptNodeId ?? null, bootPromptUrn: worker.bootPromptUrn ?? null };
+function pointerColumnsOf(worker: { bootPromptNodeId?: string | null; bootPromptUrn?: string | null; bootPromptSource?: string | null }) {
+  return worker.bootPromptNodeId === undefined ? undefined : {
+    bootPromptNodeId: worker.bootPromptNodeId ?? null, bootPromptUrn: worker.bootPromptUrn ?? null, bootPromptSource: worker.bootPromptSource,
+  };
 }
 
 /**
@@ -2635,7 +2708,7 @@ function pointerColumnsOf(worker: { bootPromptNodeId?: string | null; bootPrompt
  */
 export async function composeWorkerPrompt(
   ctx: Context,
-  worker: { id: string; appId: string; agentId: string; name: string; slug?: string; role: string | null; signature: string; trailer: string; reportsToWorkerId?: string | null; bootPromptNodeId?: string | null; bootPromptUrn?: string | null },
+  worker: { id: string; appId: string; agentId: string; name: string | null; slug?: string; role: string | null; signature: string; trailer: string; reportsToWorkerId?: string | null; bootPromptNodeId?: string | null; bootPromptUrn?: string | null },
   opts?: { llmModel?: string | null },
 ): Promise<{ text: string | null; renderedAt: Date; roleAgentUpdatedAt: Date | null; refusal?: string | null }> {
   // #2971: a row served by a `workers` page carries that page's memo; any other row composes alone, exactly as before.
@@ -2692,7 +2765,7 @@ export async function composeWorkerPrompt(
  * not rewrite a session's briefing), except the model and the template, which are current (#6359, below). Null for both
  * when any gate refuses; never a new refusal.
  */
-type RenderableWorker = { id: string; appId: string; agentId: string; name: string; slug?: string; role: string | null; signature: string; trailer: string; reportsToWorkerId?: string | null };
+type RenderableWorker = { id: string; appId: string; agentId: string; name: string | null; slug?: string; role: string | null; signature: string; trailer: string; reportsToWorkerId?: string | null };
 
 export async function renderWorkerLines(
   ctx: Context,
@@ -2824,7 +2897,7 @@ export async function serveBindInTransaction(
   const role = worker.role ?? agent.personaRole ?? '';
   const variables = await workerPlatformValues({ ...ctx, db: tx as never }, worker, agent, role, bind.llmModel);
   // #1620 (QHT A): the start created the memory before this transaction; a bind never serves an unfilled value.
-  if (variables['worker.memory'] === WORKER_MEMORY_UNSET) throw workerMemoryUnavailable(bind.workerId);
+  if (variables['worker.memory'] === WORKER_MEMORY_UNSET) throw workerMemoryUnavailable(bind.workerId, await usesSharedWorkspace(tx, worker));
   await recordServedPrompt(tx, { kind: 'BIND', sessionId: bind.sessionId, appId: bind.appId, agentId: bind.agentId, workerId: bind.workerId }, served, { ...variables });
 }
 
@@ -2836,7 +2909,7 @@ export async function serveBindInTransaction(
  */
 export async function workerPlatformValues(
   ctx: Context,
-  worker: { id: string; slug?: string; appId: string; name: string; signature: string; trailer: string; reportsToWorkerId?: string | null },
+  worker: { id: string; slug?: string; appId: string; name: string | null; signature: string; trailer: string; reportsToWorkerId?: string | null },
   agent: { name: string; urn: string; personaRole: string | null } | null,
   role: string,
   llmModel: string | null | undefined,
@@ -2854,9 +2927,12 @@ export async function workerPlatformValues(
   const urn = worker.slug ? await resolveWorkerUrnField({ appId: worker.appId, slug: worker.slug }, ctx) : null;
   // #1620: read from `Worker.memoryId`, never derived from the name. A bind creates the memory first
   // (`ensureWorkerMemoryForBind`); a READ of a worker with none writes nothing and leaves the token as written.
-  const memory = await ctx.db.worker.findUnique({ where: { id: worker.id }, select: { memory: { select: { urn: true } } } });
+  // #8882: a main-Agent Worker with no memory of its own fills the App's shared memory (lib/workerWorkspace.ts).
+  const workspace = await workspaceOfParent(ctx, { id: worker.id });
+  const memory = workspace ? { memory: await ctx.db.memory.findUnique({ where: { id: workspace.memoryId }, select: { urn: true } }) } : null;
   return withWorkerSignatures({
-    'worker.name': worker.name,
+    // #8827: a nameless Worker signs with its URN (D-2026-12-11-005).
+    'worker.name': worker.name ?? urn ?? worker.slug ?? worker.id,
     'worker.role': role,
     'agent.name': agent?.name ?? '',
     'worker.reportsTo.name': reportsTo?.name ?? '',
@@ -3232,6 +3308,18 @@ export const workerFieldResolvers = {
       ctx: Context,
       info?: { operation?: { operation?: string } },
     ) => resolveWorkerUrnField(worker, ctx, info),
+    /** #8876 (#6382 W3): null for a nameless Worker; `displayName` is what to show. */
+    name: (worker: { name: string | null }): string | null => worker.name,
+    /** #8827 (#6382 W1, D-2026-12-11-005): the name, or for a nameless Worker its URN. Ungated, as `urn` is. */
+    displayName: async (
+      worker: { appId: string; slug: string; name: string | null },
+      _: unknown,
+      ctx: Context,
+      info?: { operation?: { operation?: string } },
+    ): Promise<string> => worker.name ?? (await resolveWorkerUrnField(worker, ctx, info)) ?? worker.slug,
+    /** #8827 (#6382 W1): who runs the Worker. A parent row selected without it is read again, never assumed. */
+    runBy: async (worker: { id: string; runBy?: WorkerRunner | null }, _: unknown, ctx: Context): Promise<WorkerRunner> =>
+      worker.runBy ?? (await ctx.db.worker.findUniqueOrThrow({ where: { id: worker.id }, select: { runBy: true } })).runBy,
     /**
      * #1026 — the portal link that opens this worker, so a worker signing an
      * artifact under #1008 hands over a URL instead of assembling one.
@@ -3431,10 +3519,30 @@ export const workerFieldResolvers = {
     },
     /** Working-state field — worker read gate, masked to null (see maySeeWorkerInternals). */
     memoryId: async (
-      worker: { appId: string; memoryId: string | null },
+      worker: { id: string; appId: string; agentId?: string; memoryId: string | null },
       _: unknown,
       ctx: Context,
-    ) => ((await maySeeWorkerInternals(ctx, worker.appId)) ? worker.memoryId : null),
+    ) => {
+      if (!(await maySeeWorkerInternals(ctx, worker.appId))) return null;
+      // #8882: the working memory as resolved, the App's shared memory for a main-Agent Worker with none of its own.
+      return (await workspaceOfParent(ctx, worker))?.memoryId ?? null;
+    },
+    /**
+     * #8882 (#6382 W8): the node URN of the Worker's state note, whether or not the note exists yet: `state` in its own
+     * working memory, `workers:<worker-id>:state` in the App's shared memory for a main-Agent Worker. Behind the worker
+     * read gate and masked to null on deny, like `memoryId`; null when the Worker has no workspace yet.
+     */
+    stateNoteUrn: async (
+      worker: { id: string; appId: string; agentId?: string; memoryId: string | null },
+      _: unknown,
+      ctx: Context,
+    ) => {
+      if (!(await maySeeWorkerInternals(ctx, worker.appId))) return null;
+      const workspace = await workspaceOfParent(ctx, worker);
+      if (!workspace) return null;
+      const memory = await ctx.db.memory.findUnique({ where: { id: workspace.memoryId }, select: { urn: true } });
+      return memory ? emitNodeUrnV2(memory.urn, stateNoteLoc(workspace)) : null;
+    },
     /**
      * hadron-cli#487 — is a worker session open on this name RIGHT NOW.
      *
@@ -3657,7 +3765,7 @@ export const workerFieldResolvers = {
      * finished last is the one whose account is current.
      */
     continuity: async (
-      worker: { appId: string; id: string; memoryId: string | null },
+      worker: { appId: string; id: string; agentId?: string; memoryId: string | null },
       _: unknown,
       ctx: Context,
     ) => {
@@ -3681,12 +3789,14 @@ export const workerFieldResolvers = {
       // #1764 (Riana P1): a USER-owned working memory is read through its own gate (the owner, or the worker's holder),
       // not through App participation: a member of a user-owned App is a participant but not a reader of it. An
       // unreadable one is treated as having no handoff to show, so neither its content nor its existence is told.
-      const handoffReadable = !worker.memoryId ? false : await (async () => {
-        const mem = await ctx.db.memory.findUnique({ where: { id: worker.memoryId! }, select: { ownerUserId: true } });
-        return mem?.ownerUserId == null || (await isMemoryReadableCached(ctx, worker.memoryId!));
+      // #8882: in the Worker's workspace, so a main-Agent Worker reads its own sequence in the App's shared memory.
+      const workspace = await workspaceOfParent(ctx, worker);
+      const handoffReadable = !workspace ? false : await (async () => {
+        const mem = await ctx.db.memory.findUnique({ where: { id: workspace.memoryId }, select: { ownerUserId: true } });
+        return mem?.ownerUserId == null || (await isMemoryReadableCached(ctx, workspace.memoryId));
       })();
-      const handoffRow = worker.memoryId && handoffReadable
-        ? await newestHandoff(ctx.db, worker.memoryId)
+      const handoffRow = workspace && handoffReadable
+        ? await newestHandoff(ctx.db, workspace.memoryId, handoffsParentLocIn(workspace.locPrefix))
         : null;
       const status = continuityStatusOf({
         previousSessionId: previousSession?.id ?? null,

@@ -34,7 +34,7 @@
  */
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import { managesAgentDefinition, managesApp } from '../auth/appManagement.js';
+import { managesAgentDefinition, managesAppInOwnRight } from '../auth/appManagement.js';
 import { isBootPromptSourceRole } from '../bootPrompt.js';
 import { coverableAction, findCoveringGrants, spendGrant } from './cover.js';
 
@@ -105,7 +105,7 @@ export async function batchTargetScope(q: Q, workerId: string, node: BootPromptN
 }
 
 /**
- * Whether the person who signed the grant could make the edit themselves NOW: a live user who manages the App, and for the Agent's
+ * Whether the person who signed the grant could make the edit themselves NOW: a live user who manages the App in their own right (not by a platform role alone), and for the Agent's
  * system-memory source the Agent as well (V54). Judged on the spending transaction.
  */
 async function signerStillEligible(q: Q, issuerUserId: string | null, own: OwnNode): Promise<boolean> {
@@ -115,7 +115,8 @@ async function signerStillEligible(q: Q, issuerUserId: string | null, own: OwnNo
   // The grant's ISSUER is judged here, not a caller, so no worker credential (hadron-internal#190; #8140).
   const ctx = { workerCredential: null, db: q, userId: user.id, roles: user.roles };
   const app = await q.app.findFirst({ where: { id: own.appId, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
-  if (!app || !(await managesApp(ctx, app, 'grant-give'))) return false;
+  // hadron-internal#192: the signing rule (APP_MANAGER_OWN_RIGHT) for every scope: a platform role alone never admits (cor:dmo:050:13).
+  if (!app || !(await managesAppInOwnRight(ctx, app))) return false;
   if (own.scope !== 'AGENT_SYSTEM') return true;
   const agent = await q.agent.findFirst({ where: { id: own.agentId, deletedAt: null }, select: { organizationId: true, ownerUserId: true } });
   // #6715: the Agent's instructions, so never on a platform role alone (cor:dmo:050:13).

@@ -17,7 +17,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
-import { dropTestActions, insertGrant, seedWorld, type World } from '../../../../platform/lib/grants/grantFixtures3668.js';
+import { dropTestActions, insertGrant, seedWorld, type World } from '../../../../platform/test/grantFixtures3668.js';
 import { requestHostKeyUseStorage } from '../../../../../shared/lib/requestHostKeyUse.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { deploymentSchema } from '../../../../../composition/api/graphql/schema/deploymentSchema.js';

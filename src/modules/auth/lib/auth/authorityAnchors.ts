@@ -20,16 +20,54 @@ export class AuthoritySnapshotStale extends TransactionRetrySignal {
   }
 }
 
-type LockTx = Pick<Prisma.TransactionClient, '$executeRaw'>;
+type LockTx = Pick<Prisma.TransactionClient, '$executeRaw' | '$queryRaw'>;
 
-function orderedAnchors(anchors: readonly AuthorityAnchor[]): AuthorityAnchor[] {
-  const unique = new Map<string, AuthorityAnchor>();
-  for (const anchor of anchors) {
-    if (!anchor.id) throw new Error('Authority anchor id is required');
-    unique.set(`${anchor.kind}:${anchor.id}`, anchor);
+/** One lock to take: an anchor kind, its id, and, when the kind had several anchors, the resolved second half of its key (which orders it). */
+interface PlannedLock { kind: AuthorityAnchor['kind']; id: string; key2: number | null; exclusive: boolean }
+
+/**
+ * The one acquisition order (#1214, #7802 PR 2, plan revision 4 §5.2): kinds in their fixed order (agent, app, connection,
+ * invitation, memory, org, user; the seven domain constants differ, so two kinds never share a key), and within one kind the
+ * RESOLVED key, `hashtext(id)`, not the id. Two ids can hash alike and so be one lock: an id order could then take the same two
+ * keys in opposite orders in two transactions and deadlock. Ids that resolve to one key are taken once, exclusive when any of
+ * them is exclusive, so no transaction holds a key shared and then asks for it exclusively. A kind with one anchor needs no
+ * resolution, so the common path costs no extra round trip.
+ */
+async function plannedLocks(tx: LockTx, shared: readonly AuthorityAnchor[], exclusive: readonly AuthorityAnchor[]): Promise<PlannedLock[]> {
+  const unique = new Map<string, PlannedLock>();
+  for (const [list, isExclusive] of [[shared, false], [exclusive, true]] as const) {
+    for (const anchor of list) {
+      if (!anchor.id) throw new Error('Authority anchor id is required');
+      const k = `${anchor.kind}:${anchor.id}`;
+      unique.set(k, { kind: anchor.kind, id: anchor.id, key2: null, exclusive: isExclusive || (unique.get(k)?.exclusive ?? false) });
+    }
   }
-  return [...unique.values()].sort((a, b) =>
-    a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
+  const byKind = new Map<AuthorityAnchor['kind'], PlannedLock[]>();
+  for (const lock of unique.values()) byKind.set(lock.kind, [...(byKind.get(lock.kind) ?? []), lock]);
+  const toResolve = [...byKind.values()].filter((locks) => locks.length > 1).flat().map((l) => l.id);
+  const resolved = new Map<string, number>();
+  if (toResolve.length > 0) {
+    const rows = await tx.$queryRaw<Array<{ id: string; h: number }>>`
+      SELECT k.id, hashtext(k.id) AS h FROM jsonb_array_elements_text(${JSON.stringify([...new Set(toResolve)])}::jsonb) AS k(id)`;
+    for (const r of rows) resolved.set(r.id, Number(r.h));
+  }
+  const ordered: PlannedLock[] = [];
+  for (const kind of [...byKind.keys()].sort((a, b) => a.localeCompare(b))) {
+    const locks = byKind.get(kind)!;
+    if (locks.length === 1) { ordered.push(locks[0]); continue; }
+    const byKey = new Map<number, PlannedLock>();
+    for (const lock of locks) {
+      const key2 = resolved.get(lock.id);
+      if (key2 === undefined) throw new Error('Authority anchor key was not resolved');
+      const prev = byKey.get(key2);
+      // Ids that resolve to one key are one lock: taken once, by the smallest id (any of them names the same key), exclusive
+      // when any of them is.
+      const id = prev && prev.id.localeCompare(lock.id) < 0 ? prev.id : lock.id;
+      byKey.set(key2, { ...lock, id, key2, exclusive: lock.exclusive || (prev?.exclusive ?? false) });
+    }
+    ordered.push(...[...byKey.values()].sort((a, b) => (a.key2 as number) - (b.key2 as number)));
+  }
+  return ordered;
 }
 
 /**
@@ -40,13 +78,11 @@ export function authorityAnchorDomain(kind: AuthorityAnchor['kind']): string {
   return `authorization:${kind}`;
 }
 
-async function lockAnchor(tx: LockTx, anchor: AuthorityAnchor, mode: 'shared' | 'exclusive'): Promise<void> {
-  const domain = authorityAnchorDomain(anchor.kind);
-  if (mode === 'shared') {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${domain}), hashtext(${anchor.id}))`;
-  } else {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${domain}), hashtext(${anchor.id}))`;
-  }
+async function lockAnchor(tx: LockTx, lock: PlannedLock): Promise<void> {
+  // The statement is the one key scheme (`authorityAnchorDomain`) for every lock, resolved or not: the resolved key only orders.
+  const domain = authorityAnchorDomain(lock.kind);
+  if (lock.exclusive) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${domain}), hashtext(${lock.id}))`;
+  else await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext(${domain}), hashtext(${lock.id}))`;
 }
 
 /** Acquire every anchor in one order so multi-anchor operations cannot cycle. */
@@ -55,7 +91,8 @@ export async function lockAuthorityAnchors(
   anchors: readonly AuthorityAnchor[],
   mode: 'shared' | 'exclusive',
 ): Promise<void> {
-  for (const anchor of orderedAnchors(anchors)) await lockAnchor(tx, anchor, mode);
+  const locks = mode === 'exclusive' ? await plannedLocks(tx, [], anchors) : await plannedLocks(tx, anchors, []);
+  for (const lock of locks) await lockAnchor(tx, lock);
 }
 
 /**
@@ -72,8 +109,5 @@ export async function lockAuthorityAnchorsMixed(
   shared: readonly AuthorityAnchor[],
   exclusive: readonly AuthorityAnchor[],
 ): Promise<void> {
-  const exclusiveKeys = new Set(exclusive.map((a) => `${a.kind}:${a.id}`));
-  for (const anchor of orderedAnchors([...shared, ...exclusive])) {
-    await lockAnchor(tx, anchor, exclusiveKeys.has(`${anchor.kind}:${anchor.id}`) ? 'exclusive' : 'shared');
-  }
+  for (const lock of await plannedLocks(tx, shared, exclusive)) await lockAnchor(tx, lock);
 }

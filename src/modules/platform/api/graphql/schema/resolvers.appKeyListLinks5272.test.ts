@@ -1,5 +1,5 @@
 /**
- * #5272 (hrn:node:hadronmemory.com:specs:cor:api:120:03, App-key line, Proposed 2026-11-26): GraphQL `memories` for a pure
+ * #5272 (ama:node:hadronmemory.com:specs:cor:api:120:03, App-key line, Proposed 2026-11-26): GraphQL `memories` for a pure
  * App key lists, besides its installed Agents' memory items, every memory the key reads outside its App, judged at use by the
  * same judge as the reads. MCP `amalit_list_memories` lists them too (`buildAccessMap`), so the two list surfaces agree.
  *
@@ -16,7 +16,7 @@ import { getMemoryAccess } from '../../../../core/mcp/access-control.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../test/grantFixtures3668.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { grantReadReachFor } from '../../../lib/grants/readGrant.js';
 
@@ -56,7 +56,7 @@ const list = async (c: Context, args: MemoriesArgs = {}) => {
 const mcpList = async (appId: string) => {
   const text = await createTestableMcpServer(keyAuth(appId)).callToolText('amalit_list_memories', {});
   const rows = await db.memory.findMany({ select: { id: true, urn: true } });
-  return rows.filter(row => text.includes(`**hrn:mem:${row.urn.replace(/^hrn:mem:/, '')}**`)).map(row => row.id).sort();
+  return rows.filter(row => text.includes(`**ama:mem:${row.urn.replace(/^ama:mem:/, '')}**`)).map(row => row.id).sort();
 };
 const sorted = (...ids: string[]) => [...ids].sort();
 const setMembership = (userId: string, live: boolean) =>

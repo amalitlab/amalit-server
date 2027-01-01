@@ -219,7 +219,7 @@ describe('#8152: the wake scan searches only for the workers whose result the lo
     const stopped = await newWorkers(a.id, 2, 'stop', { lifecycleOverride: 'SHORT_LIVED' });
     await watch(a.id, ch.id, [...live, ...stopped]);
     await subscribe((await ticker(a.id)).id, [...live, ...stopped]);
-    sessionKeyCache.set(generateId(), ch.memoryId, generateDataKey());
+    sessionKeyCache.set(generateId(), ch.memoryId, generateDataKey(), { memoryClass: 'private' });
     const sealed = encryptNodeFields({ data: { mentions: ['zed'], authorWorkerId: null } as never }, { id: ch.memoryId, isEncrypted: true }).data as object;
     sessionKeyCache.clear();
     await db.memory.update({ where: { id: ch.memoryId }, data: { isEncrypted: true } });

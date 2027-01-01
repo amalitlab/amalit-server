@@ -13,12 +13,13 @@ import type { Prisma } from '../../../../generated/prisma/index.js';
 import type { AfterCommit } from '../../../auth/needs.js';
 import { purgeCollectedAssetObjects } from '../../../core/lib/asset/purge.js';
 import {
-  collectPersonMemoryAssetKeys, erasePersonConfigTemplates, erasePersonMemories, erasePersonMemoryLinks,
+  collectPersonMemoryAssetKeys, erasePersonConfigTemplates, erasePersonMemories, erasePersonMemoryLinks, personErasedMemoryIds,
 } from '../../../core/controller/operations/erasePersonMemories.js';
-import { dispatchChatToolTeardown, softDeleteChatToolConnections } from '../../lib/chatToolTeardown.js';
-import { deleteToolConnection } from '../../lib/emailClient.js';
+import { eraseChatbotValuesWithAccount } from '../../lib/chatbotValues/store.js';
+import { dispatchChatToolTeardown, recordMailboxTeardown, softDeleteChatToolConnections, type ChatToolTeardown } from '../../lib/chatToolTeardown.js';
 import { endHeldGrants } from '../../lib/grants/departure.js';
 import { deleteSecretsForOwner } from '../../lib/secrets.js';
+import { eraseChannelMembersOfUser } from '../../lib/channelMemberPerson.js';
 import { detachAppOwnerMemories } from './detachAppOwnerMemories.js';
 
 /**
@@ -35,6 +36,9 @@ export async function erasePersonOwnedData(tx: Prisma.TransactionClient, userId:
   const ownedApps = await tx.app.findMany({ where: { ownerUserId: userId }, select: { id: true } });
   await detachAppOwnerMemories(tx, ownedApps.map(app => app.id), userId);
   const assetKeys = await collectPersonMemoryAssetKeys(tx, userId);
+  // #6332 A4 (item 12, acceptance 14; cor:aut:020:03): the chatbot values of the person's Apps, of the memories erased with
+  // the account and of the chats in them go first and explicitly, whoever they are about, so no cascade below is left to do it.
+  await eraseChatbotValuesWithAccount(tx, { appIds: ownedApps.map((a) => a.id), memoryIds: await personErasedMemoryIds(tx, userId) });
 
   // AgentImport.importedAgent is ON DELETE RESTRICT — drop import edges
   // onto the target's agents first (the parent-side FK cascades).
@@ -106,26 +110,29 @@ export async function releasePersonHoldsAndSessions(tx: Prisma.TransactionClient
  * `auth`'s slot `erasePersonConnections`: provider mailbox/calendar/drive tokens; ConnectionGrants on these
  * connections cascade with them.
  *
- * @returns the provider-sidecar teardown: the tools hold their own copy of the OAuth credential and change
- *   subscriptions, so deleting the core ExchangeConnection rows alone would leave those live. Outside the transaction
- *   (external I/O must not ride a retried SERIALIZABLE body) and fire-and-forget per the deleteToolConnection
- *   contract: the DB effect is already durable, a dead sidecar must log, not fail.
+ * @returns the first teardown attempts on the provider tools: the tools hold their own copy of the OAuth credential and
+ *   change subscriptions, so deleting the core ExchangeConnection rows alone would leave those live. #6917
+ *   (hrn:node:hadronmemory.com:specs:cor:int:030:03 clauses 1-2): each teardown is RECORDED here, in the erasure's own
+ *   transaction, one intent per tool connection, so a retried or rolled-back body records nothing extra or nothing at all;
+ *   the attempt runs after the commit (external I/O must not ride a retried SERIALIZABLE body) and the sweep retries an
+ *   unconfirmed one to the cap.
  */
 export async function erasePersonConnections(tx: Prisma.TransactionClient, userId: string): Promise<AfterCommit> {
-  // Collect provider+toolConnectionId first — the caller tears the sidecar copies down post-commit.
   const toolConnections = await tx.exchangeConnection.findMany({
     where: { userId, toolConnectionId: { not: null } },
-    select: { provider: true, toolConnectionId: true },
-  }) as Array<{ provider: string; toolConnectionId: string }>;
+    select: { id: true, provider: true, toolConnectionId: true },
+  });
   await tx.exchangeConnection.deleteMany({ where: { userId } });
+  // Recorded after the delete, so no row of this person still counts as the live holder of its own tool connection.
+  const teardowns: ChatToolTeardown[] = [];
+  for (const c of toolConnections) {
+    const torn = await recordMailboxTeardown(tx, { connectionId: c.id, provider: c.provider, toolConnectionId: c.toolConnectionId });
+    if (torn) teardowns.push(torn);
+  }
   // Grants the target issued on connections that survive elsewhere
   // (defensive — connections are owner-keyed, so normally swept above).
   await tx.connectionGrant.deleteMany({ where: { grantedByUserId: userId } });
-  return () => {
-    for (const c of toolConnections) {
-      void deleteToolConnection(c.provider, c.toolConnectionId);
-    }
-  };
+  return () => dispatchChatToolTeardown(teardowns);
 }
 
 /** `auth`'s slot `erasePersonMemberships`: what links the person to memories, Apps and Agents that survive. */
@@ -133,6 +140,7 @@ export async function erasePersonMemberships(tx: Prisma.TransactionClient, userI
   await erasePersonMemoryLinks(tx, userId);
   await tx.appMember.deleteMany({ where: { userId } });
   await tx.agentSubscription.deleteMany({ where: { userId } });
+  await eraseChannelMembersOfUser(tx, userId); // #8885: the person's Channel memberships go with the account.
   await tx.dashboardWidget.deleteMany({ where: { userId } });
   await tx.dashboardWidgetPreset.deleteMany({ where: { userId } });
   await erasePersonConfigTemplates(tx, userId);

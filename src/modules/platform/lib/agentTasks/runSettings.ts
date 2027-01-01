@@ -293,3 +293,16 @@ export async function fillEmptyAppliedRunSettings(tx: Pick<Prisma.TransactionCli
       AND t.assignee_worker_id = s.worker_id AND t.status = 'started'
       AND t.applied_family IS NULL AND t.applied_model IS NULL AND t.applied_effort IS NULL`;
 }
+
+/**
+ * #9336 — {@link recordRunSettings} for a HOST's report: the model and family only, never the effort, which a host does
+ * not report. Same lock order: the caller holds the worker row FOR UPDATE.
+ */
+export async function recordModelReport(tx: Pick<Prisma.TransactionClient, '$executeRaw'>, sessionId: string): Promise<void> {
+  await tx.$executeRaw`
+    UPDATE workers w
+    SET last_used_family = COALESCE(s.family, w.last_used_family),
+        last_used_model = s.llm_model
+    FROM sessions s
+    WHERE s.id = ${sessionId} AND s.worker_id = w.id AND s.ended_at IS NULL AND s.deleted_at IS NULL AND s.llm_model IS NOT NULL`;
+}

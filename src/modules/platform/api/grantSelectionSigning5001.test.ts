@@ -19,13 +19,18 @@ import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../auth/tes
 import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { createGrantSelectionInTransaction } from '../lib/signing/grantSelectionRequests.js';
+import { grantTermsFromRow, grantTermsHash, GRANT_TERMS_V1 } from '../lib/grants/terms.js';
+import { ENDED_REASON, UNSIGNABLE_REASON, readGrant } from '../lib/signing/grantCeremony.js';
+import { newSigningRequestId } from '../../core/lib/signing/requests.js';
 import { createGrantSigningRequestInTransaction } from '../lib/signing/grantRequests.js';
 import { selectionProofChallenge } from '../lib/signing/grantSelectionCeremony.js';
 import { grantSelectionPayloadBytes, sortedSelectionItems } from '../lib/signing/grantSelectionPayload.js';
 import { signatureChallenge } from '../../auth/lib/signing/challenge.js';
 import { loadGrantSignatureStatuses } from '../lib/signing/grantStatus.js';
 import * as grantLocks from '../lib/signing/grantActivationLocks.js';
+import { judgedSpend } from '../lib/signing/grantCeremony.js';
 import { waitForLockWaitersBlockedBy, backendPid } from '../../../shared/test/lockWait.js';
+import { EXPIRY_MARGIN_SECONDS, EXPIRY_WAIT_BUDGET_MS } from '../../../shared/test/expiryWait.js';
 import { clearSignatureVerifyCache } from '../../auth/lib/signing/verify.js';
 import { grantSignatureRecordVerifies } from '../lib/signing/grantRecordVerify.js';
 
@@ -69,7 +74,7 @@ beforeEach(async () => {
   memoryId = graph.id;
   const app = await db.app.create({ data: { organizationId: orgId, name: 'sel-app', urn: `${org.urn}:sel-app` } });
   appId = app.id;
-  appUrn = `hrn:app:${app.urn}`;
+  appUrn = `ama:app:${app.urn}`;
   entryNodeId = (await createDbNode(db, { loc: 'flows:nightly', memoryId, name: 'Nightly', content: 'x' })).id;
   const agent = await db.agent.create({ data: { organizationId: orgId, name: 'sel-agent', urn: `${org.urn}:sel-agent` } });
   agentId = agent.id;
@@ -252,7 +257,7 @@ describe('P4: one touch activates every offered grant, each with its own record'
       const rec = await db.grantSignature.findMany({ where: { grantId: g } });
       expect(rec).toHaveLength(1);
       expect(rec[0]!.selectionSignatureId).toBe(touches[0]!.id);
-      expect(rec[0]!.payloadVersion).toBe('hadron-grant-selection-signature-v1');
+      expect(rec[0]!.payloadVersion).toBe('amalit-grant-selection-signature-v1');
     }
     expect(await counterOf(admin.id)).toBe(before + 1);
     expect(await selState(sel.id)).toBe('completed');
@@ -268,6 +273,38 @@ describe('P4: one touch activates every offered grant, each with its own record'
     expect((await post(sel.id, 'complete', body, p.cookie)).status).toBeGreaterThanOrEqual(400);
     expect(await db.grantSelectionSignature.count()).toBe(1);
     expect(await activateEvents(gs[0]!)).toBe(1);
+  });
+
+  // #8431 (BLIND F1): a selection opened before the flip keeps its hadron-* pins and completes over the hadron bytes.
+  it('a selection opened before the flip (hadron tag, hadron terms hashes) is still current and completes under its own tag', async () => {
+    const gs = [await scheduleGrant(), await scheduleGrant()].sort();
+    const selId = newSigningRequestId();
+    const tag = 'hadron-grant-selection-signature-v1';
+    await db.$executeRaw`WITH n AS (SELECT hadron_signing_now() AS t)
+      INSERT INTO grant_signing_selections (id, app_id, payload_version, requester_user_id, created_at, expires_at)
+      SELECT ${selId}, ${appId}, ${tag}, ${requester.id}, n.t, n.t + interval '1 hour' FROM n`;
+    let position = 0;
+    for (const g of gs) {
+      const row = (await readGrant(db as never, g, appId))!;
+      const termsHash = grantTermsHash(grantTermsFromRow({
+        appId: row.app_id, userId: row.user_id, agentId: row.agent_id, workerId: row.worker_id, granteeAppId: row.grantee_app_id,
+        action: row.action, values: row.action_values, startsAt: row.starts_at, expiresAt: row.expires_at, maxUses: row.max_uses, reason: row.reason,
+      }), GRANT_TERMS_V1);
+      await db.$executeRaw`WITH n AS (SELECT hadron_signing_now() AS t)
+        INSERT INTO grant_signing_requests (id, grant_id, version, terms_hash, payload_version, requester_user_id, created_at, expires_at, selection_id, position_in_selection)
+        SELECT ${newSigningRequestId()}, ${g}, ${row.version}, ${termsHash}, ${tag}, ${requester.id}, n.t, n.t + interval '1 hour', ${selId}, ${position} FROM n`;
+      position += 1;
+    }
+    const p = await prove(selId, admin);
+    expect(p.status).toBe(200);
+    expect(p.json.canSign).toBe(true);
+    expect(p.json.offered).toEqual(gs);
+    const r = await post(selId, 'complete', await signingBody(p, admin), p.cookie);
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { outcomes: unknown }).outcomes).toEqual(gs.map((grantId) => ({ grantId, outcome: 'ACTIVATED' })));
+    const recs = await db.grantSignature.findMany({ where: { grantId: { in: gs } } });
+    expect(recs).toHaveLength(2);
+    expect(recs.every((x) => x.payloadVersion === tag)).toBe(true);
   });
 });
 
@@ -322,7 +359,8 @@ describe('P6 + R8: the prover sees, and signs, only the grants they may issue an
     expect(p.json.canSign).toBe(true);
     expect(p.json.offered).toEqual([ok]);
     const view = p.json.view.items.find((i: { grantId: string }) => i.grantId === blocked);
-    expect(view).toMatchObject({ status: 'UNREADABLE', summary: null });
+    expect(view).toMatchObject({ status: 'UNREADABLE', summary: null, unsignableReason: UNSIGNABLE_REASON.UNREADABLE });
+    expect(p.json.view.items.find((i: { grantId: string }) => i.grantId === ok)?.unsignableReason).toBeNull();
     expect(p.text).not.toContain('secret-flow');
     expect(p.text).not.toContain(hidden);
     const r = await post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
@@ -331,6 +369,23 @@ describe('P6 + R8: the prover sees, and signs, only the grants they may issue an
     expect((await grantRow(blocked)).activated_at).toBeNull();
     const touch = (await db.grantSelectionSignature.findFirstOrThrow({ where: { selectionId: sel.id } })).items as Array<{ grantId: string }>;
     expect(touch.map((i) => i.grantId)).toEqual([ok]);
+  });
+
+  it('#9224 QA F1 (#8365 item 1, cor:acl:140:07): a node made unreadable between proof and completion is SIGNER_NOT_ELIGIBLE for that item; the others activate', async () => {
+    const node = (await createDbNode(db, { loc: `flows:later-hidden-${generateId().slice(0, 6)}`, memoryId, name: 'Later hidden', content: 'x' })).id;
+    const ok = await scheduleGrant();
+    const later = await scheduleGrant(node);
+    const sel = await openSelection([ok, later]);
+    const p = await prove(sel.id, admin);
+    expect([...p.json.offered].sort()).toEqual([ok, later].sort());
+    const { graph } = await createDbOrgAndGraph(db, { orgName: `sel-other-${generateId().slice(0, 6)}`, graphName: 'other' });
+    await db.node.update({ where: { id: node }, data: { memoryId: graph.id } });
+    const r = await post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
+    expect(r.status).toBe(200);
+    const outcomes = ((await r.json()) as { outcomes: Array<{ grantId: string; outcome: string }> }).outcomes;
+    expect(Object.fromEntries(outcomes.map((o) => [o.grantId, o.outcome]))).toEqual({ [ok]: 'ACTIVATED', [later]: 'SIGNER_NOT_ELIGIBLE' });
+    expect((await grantRow(later)).activated_at).toBeNull();
+    expect((await grantRow(ok)).activated_at).not.toBeNull();
   });
 });
 
@@ -362,7 +417,7 @@ describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', 
     expect(Object.fromEntries((await itemStates(sel.id)).map((i) => [i.grantId, i.state]))).toEqual({ [a]: 'open', [b]: 'stale', [c]: 'open' });
     const p = await prove(sel.id, admin);
     expect(p.json.offered).toEqual([a, c]);
-    expect(p.json.view.items.find((i: { grantId: string }) => i.grantId === b)).toMatchObject({ status: 'ENDED', endedState: 'STALE' });
+    expect(p.json.view.items.find((i: { grantId: string }) => i.grantId === b)).toMatchObject({ status: 'ENDED', endedState: 'STALE', unsignableReason: ENDED_REASON.STALE });
     const r = await post(sel.id, 'complete', await signingBody(p, admin), p.cookie);
     expect(r.status).toBe(200);
     expect(((await r.json()) as { outcomes: unknown }).outcomes).toEqual([{ grantId: a, outcome: 'ACTIVATED' }, { grantId: c, outcome: 'ACTIVATED' }]);
@@ -401,7 +456,7 @@ describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', 
   it('P8 (expiry): a grant that expires between proof and completion reads EXPIRED for it alone (no trigger ends an item for the passing of time)', async () => {
     const expiring = generateId();
     await db.$executeRawUnsafe(`INSERT INTO grants (id, app_id, worker_id, action, action_values, reason, max_uses, expires_at, created_at, updated_at)
-      VALUES ($1, $2, $3, 'schedule.create', $4::jsonb, $5, 3, ${now} + interval '4 seconds', ${now}, ${now})`, expiring, appId, workerId, JSON.stringify({ entryNode: entryNodeId }), REASON);
+      VALUES ($1, $2, $3, 'schedule.create', $4::jsonb, $5, 3, ${now} + interval '${EXPIRY_MARGIN_SECONDS} seconds', ${now}, ${now})`, expiring, appId, workerId, JSON.stringify({ entryNode: entryNodeId }), REASON);
     const staying = await scheduleGrant();
     const sel = await openSelection([expiring, staying]);
     const p = await prove(sel.id, admin);
@@ -416,9 +471,10 @@ describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', 
     expect(await outcomesOf(r)).toEqual({ [expiring]: 'EXPIRED', [staying]: 'ACTIVATED' });
     expect((await grantRow(expiring)).activated_at).toBeNull();
     expect(await activateEvents(expiring)).toBe(0);
-  }, 30_000);
+  }, EXPIRY_WAIT_BUDGET_MS);
 
-  it('R9: every offered grant failing refuses the whole call: nothing recorded, the ceremony unspent', async () => {
+  // #8365 item 2 (QAAP = B): the refusal judged the ceremony, so it spends it in a write that outlives the rollback.
+  it('R9: every offered grant failing refuses the whole call: nothing recorded, the ceremony spent (#8365)', async () => {
     const gs = [await scheduleGrant(), await scheduleGrant()];
     const sel = await openSelection(gs);
     const p = await prove(sel.id, admin);
@@ -429,24 +485,65 @@ describe('P7 + P8 + R9: items fail alone; all failing is a whole-call refusal', 
     expect(((await r.json()) as { error: string }).error).toBe('SIGNING_REQUEST_ENDED');
     expect(await db.grantSelectionSignature.count({ where: { selectionId: sel.id } })).toBe(0);
     expect(await counterOf(admin.id)).toBe(counter);
-    expect(await unconsumed(admin.id)).toBe(1);
+    expect(await unconsumed(admin.id)).toBe(0);
   });
 });
 
 describe('P11: a first passkey in its cooling-off window cannot sign a selection', () => {
-  it('refused PASSKEY_COOLING_OFF, nothing recorded, every grant pending and the selection open; signs once the window ends', async () => {
+  it('refused PASSKEY_COOLING_OFF, nothing recorded, every grant pending and the selection open; once the window ends the refused ceremony stays spent and a fresh proof signs (#8365)', async () => {
     const gs = [await scheduleGrant(), await scheduleGrant()];
     const sel = await openSelection(gs);
     const p = await prove(sel.id, fresh);
     expect(p.json.canSign).toBe(true);
     const counter = await counterOf(fresh.id);
-    const r = await post(sel.id, 'complete', await signingBody(p, fresh), p.cookie);
+    const body = await signingBody(p, fresh);
+    const r = await post(sel.id, 'complete', body, p.cookie);
     expect(r.status).toBe(409);
     expect(await r.json()).toEqual({ error: 'PASSKEY_COOLING_OFF' });
     await nothingWritten(sel.id, gs, fresh.id, counter);
+    // #8365 item 2 (QAAP = B): the refusal spent the ceremony, so neither the refused assertion nor a new one over it completes.
+    expect(await unconsumed(fresh.id)).toBe(0);
     await db.$executeRawUnsafe(`UPDATE passkey_credentials SET window_outcome = 'ended-early', window_ended_at = ${now} WHERE id = $1`, fresh.passkeyId);
-    const ok = await post(sel.id, 'complete', await signingBody(p, fresh), p.cookie);
+    expect((await post(sel.id, 'complete', body, p.cookie)).status).toBe(403);
+    expect((await post(sel.id, 'complete', await signingBody(p, fresh), p.cookie)).status).toBe(403);
+    for (const g of gs) expect((await grantRow(g)).activated_at).toBeNull();
+    const again = await prove(sel.id, fresh);
+    const ok = await post(sel.id, 'complete', await signingBody(again, fresh), again.cookie);
     expect(ok.status).toBe(200);
+  });
+
+  it('#8365: a whole-call SIGNER_NOT_ELIGIBLE spends the ceremony; restored eligibility does not revive the refused assertion, a fresh proof signs', async () => {
+    const gs = [await scheduleGrant(), await scheduleGrant()];
+    const sel = await openSelection(gs);
+    const p = await prove(sel.id, admin);
+    const body = await signingBody(p, admin);
+    await db.orgMember.updateMany({ where: { organizationId: orgId, userId: admin.id }, data: { role: 'CONTRIBUTOR' } });
+    const r = await post(sel.id, 'complete', body, p.cookie);
+    expect([r.status, ((await r.json()) as { error: string }).error]).toEqual([403, 'SIGNER_NOT_ELIGIBLE']);
+    expect(await unconsumed(admin.id)).toBe(0);
+    await db.orgMember.updateMany({ where: { organizationId: orgId, userId: admin.id }, data: { role: 'ADMIN' } });
+    const replay = await post(sel.id, 'complete', body, p.cookie);
+    expect([replay.status, ((await replay.json()) as { error: string }).error]).toEqual([403, 'forbidden']);
+    for (const g of gs) expect((await grantRow(g)).activated_at).toBeNull();
+    const again = await prove(sel.id, admin);
+    const ok = await post(sel.id, 'complete', await signingBody(again, admin), again.cookie);
+    expect(ok.status).toBe(200);
+  });
+
+  it('#9224 BLIND P2-1: a spend that fails never replaces the whole-call refusal; the ceremony stays live and the failure is logged', async () => {
+    const gs = [await scheduleGrant(), await scheduleGrant()];
+    const sel = await openSelection(gs);
+    const p = await prove(sel.id, admin);
+    const body = await signingBody(p, admin);
+    await db.orgMember.updateMany({ where: { organizationId: orgId, userId: admin.id }, data: { role: 'CONTRIBUTOR' } });
+    const write = vi.spyOn(judgedSpend, 'write').mockRejectedValueOnce(new Error('spend-write-canary'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const r = await post(sel.id, 'complete', body, p.cookie);
+    expect([r.status, ((await r.json()) as { error: string }).error]).toEqual([403, 'SIGNER_NOT_ELIGIBLE']);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('grant.signing.judged_ceremony_spend_failed');
+    expect(await unconsumed(admin.id)).toBe(1);
+    for (const g of gs) expect((await grantRow(g)).activated_at).toBeNull();
   });
 });
 
@@ -692,7 +789,7 @@ describe('P3 + P5 + P12: each record re-verifies alone, from the touch record\'s
       expect(st.integrityProblems, g).toBe(0);
       expect(st.state, g).toBe('CURRENT');
       expect(st.signatures).toHaveLength(1);
-      expect(st.signatures[0]!.payloadVersion).toBe('hadron-grant-selection-signature-v1');
+      expect(st.signatures[0]!.payloadVersion).toBe('amalit-grant-selection-signature-v1');
     }
   });
 
@@ -726,14 +823,16 @@ describe('P3 + P5 + P12: each record re-verifies alone, from the touch record\'s
     const cred = { credentialId: Buffer.from(rec.passkey.credentialId), publicKey: Buffer.from(rec.passkey.publicKey), counter: 0n };
     const items = (rec.selectionSignature!.items as Array<{ grantId: string; version: number; termsHash: string }>);
     const selection = { selectionId: sel.id, items };
-    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'hadron-grant-selection-signature-v1', selection }, cred, rec.rpId)).toBe(true);
+    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'amalit-grant-selection-signature-v1', selection }, cred, rec.rpId)).toBe(true);
+    // #8431: the record was signed under the amalit-* tag; the same bytes under the hadron-* tag are other bytes, so it does not verify.
+    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'hadron-grant-selection-signature-v1', selection }, cred, rec.rpId)).toBe(false);
     // No kept item list: it cannot be judged, and it is never judged as v1.
-    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'hadron-grant-selection-signature-v1' }, cred, rec.rpId)).toBe(false);
-    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'hadron-grant-signature-v1' }, cred, rec.rpId)).toBe(false);
+    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'amalit-grant-selection-signature-v1' }, cred, rec.rpId)).toBe(false);
+    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'amalit-grant-signature-v1' }, cred, rec.rpId)).toBe(false);
     // A one-grant record that names a selection is refused; the selection builder is never reached by a v1 version.
-    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'hadron-grant-signature-v1', selection }, cred, rec.rpId)).toBe(false);
+    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'amalit-grant-signature-v1', selection }, cred, rec.rpId)).toBe(false);
     // A kept list that does not hold the record's own pins is refused.
-    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'hadron-grant-selection-signature-v1', selection: { selectionId: sel.id, items: items.filter((i) => i.grantId !== gs[0]) } }, cred, rec.rpId)).toBe(false);
+    expect(await grantSignatureRecordVerifies({ ...base, payloadVersion: 'amalit-grant-selection-signature-v1', selection: { selectionId: sel.id, items: items.filter((i) => i.grantId !== gs[0]) } }, cred, rec.rpId)).toBe(false);
   });
 
   it('P12: an activated grant\'s terms cannot change (append-only), and a later end of one grant leaves every record verifying from what was signed', async () => {

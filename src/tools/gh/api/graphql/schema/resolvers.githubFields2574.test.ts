@@ -131,7 +131,7 @@ describe('#2574 the username stays a public search key (cor:acl:070:02, V28 keep
     const ctx = { db, userId: f.outsider.id, roles: ['READER'] } as Context;
     expect(await resolveRevisionEditor(ctx, [`github:${USERNAME.toUpperCase()}`])).toEqual({
       handle: f.target.handle,
-      urn: `hrn:user:${f.target.handle}`,
+      urn: `ama:user:${f.target.handle}`,
     });
   });
 

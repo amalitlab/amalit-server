@@ -50,7 +50,7 @@ export function registerEdgeTools(
       return textResult(
         `Edge saved: ${result.edgeUrn}${result.name ? ` (${result.name})` : ''}\n  ${result.sourceUrn} → ${result.targetUrn}`
           + sourceEdgeSetLine(result.sourceEdgeSetSeq)
-          + (result.reverseWarning ? `\n\nWarning [${result.reverseWarning.code}]: ${result.reverseWarning.text}\n  ${result.reverseWarning.edgeUrn}` : ''),
+          + (result.reverseWarning ? renderReverseEdgeAdvice([result.reverseWarning]) : ''),
       );
     },
   );

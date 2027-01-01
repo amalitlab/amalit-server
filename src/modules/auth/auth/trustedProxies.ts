@@ -20,6 +20,7 @@
  */
 import { BlockList, isIP } from 'node:net';
 import type { Express } from 'express';
+import { parseSharedFormAddresses } from '../lib/rateLimit/index.js';
 import { initCloudflareIps, type InitOptions } from './cloudflare-ips.js';
 
 export class TrustedProxiesError extends Error {
@@ -100,10 +101,12 @@ export function productionTrustProxy(cloudflare: { ipv4_cidrs: string[]; ipv6_ci
  */
 export async function applyTrustProxy(
   app: Pick<Express, 'set'>,
-  env: { NODE_ENV?: string; TRUSTED_PROXIES?: string } = process.env,
+  env: { NODE_ENV?: string; TRUSTED_PROXIES?: string; PUBLIC_FORM_SHARED_ADDRESSES?: string } = process.env,
   cloudflare: InitOptions = {},
 ): Promise<void> {
   const trusted = parseTrustedProxies(env.TRUSTED_PROXIES);
+  // A bad shared-address entry refuses boot in every environment, like a bad TRUSTED_PROXIES entry.
+  parseSharedFormAddresses(env.PUBLIC_FORM_SHARED_ADDRESSES);
   if (env.NODE_ENV !== 'production') {
     app.set('trust proxy', true);
     // #7197 blind F4: say so, or an operator who sets it on a non-production server expects it to narrow the trust.

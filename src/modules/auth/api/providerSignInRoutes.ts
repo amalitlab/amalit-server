@@ -40,11 +40,25 @@ import {
 } from '../auth/pendingLoginState.js';
 import { mintProviderNonce, nonceExpectation, refuseUnboundNonce } from '../auth/providerNonce.js';
 import { failLoginCallback, type LoginFailureReason } from '../auth/login-error.template.js';
-import { googleReauthenticatedSince } from '../auth/google.js';
+import { AccountSuspended, assertMayStartSignIn } from '../lib/registry/signInGate.js';
 import { isSignInProviderConfigured } from '../auth/signInProviders.js';
 import { isServerLocalPath } from '../auth/server-local-path.js';
-import { provisionGithubUser } from '../auth/userProvision.js';
-import { completeCeremonyLeg } from './freshSignInRoutes.js';
+import { RegistryUnavailable } from '../lib/registry/registryUnavailable.js';
+import { GithubAccountDeletedError, resolveGithubUser } from '../auth/userProvision.js';
+import { GOOGLE_UNLINKED_TEXT, completeCeremonyLeg } from './freshSignInRoutes.js';
+import { completeConnectCallback } from './signInLinkRoutes.js';
+
+/** Answers the friendly failure page (403) and returns true when the account is suspended and this server blocks; false otherwise. */
+async function answerIfSuspended(res: express.Response, provider: string, userId: string): Promise<boolean> {
+  try {
+    await assertMayStartSignIn(db, userId);
+    return false;
+  } catch (err) {
+    if (!(err instanceof AccountSuspended)) throw err;
+    failLoginCallback(res, provider, 'account_suspended', { status: 403 });
+    return true;
+  }
+}
 
 export function mountProviderSignInRoutes(app: Express): void {
   // #4675: the sign-in navigations may answer a refusal with the page; the API routes never do.
@@ -214,6 +228,11 @@ export function mountProviderSignInRoutes(app: Express): void {
       // #1631 PR1b: a passkey ceremony's sign-in leg. Look up by the GitHub id only: a username can be renamed
       // and re-registered by someone else, and the leg must never link or create (Ruth §10 condition 3).
       if (pending.ceremonyNonceHash) {
+        // amalit-server#9061: the same browser binding may belong to a connection; its callback is never a fresh sign-in.
+        if (await completeConnectCallback(req, res, {
+          provider: 'github', ceremonyNonceHash: pending.ceremonyNonceHash, subject: `${ghUser.id}:${ghUser.login}`,
+          label: ghUser.login,
+        })) return;
         await completeCeremonyLeg(req, res, {
           provider: 'github', ceremonyNonceHash: pending.ceremonyNonceHash,
           lookup: () => db.user.findFirst({ where: { githubId: ghUser.id, deletedAt: null }, select: { id: true } }),
@@ -221,35 +240,30 @@ export function mountProviderSignInRoutes(app: Express): void {
         return;
       }
 
-      // Upsert user — first check by githubUsername to handle seed data
-      // that may have a placeholder githubId
-      const existing = await db.user.findUnique({
-        where: { githubUsername: ghUser.login },
-      });
-      // Handle is NOT NULL (spec 047): a NEW GitHub user gets a legal,
-      // currently-free handle seeded from the login then the display name.
-      // Returning logins skip generation; the create path retries on a lost
-      // handle race, mirroring the Google/Apple paths.
-      const user = existing
-        ? await db.user.update({
-            where: { id: existing.id },
-            data: {
-              githubId: ghUser.id,
-              name: ghUser.name,
-              avatarUrl: ghUser.avatar_url,
-            },
-          })
-        : await provisionGithubUser(db, ghUser);
+      // #9058: the account is the one holding GitHub's numeric id; the username only claims a live row with no id
+      // yet, and a login another row holds is released (resolveGithubUser has the rules). Handle is NOT NULL
+      // (spec 047): a NEW GitHub user gets a legal, currently-free handle seeded from the login then the name.
+      let user;
+      try {
+        user = await resolveGithubUser(db, ghUser);
+      } catch (err) {
+        if (!(err instanceof GithubAccountDeletedError)) throw err;
+        failLoginCallback(res, 'github', 'account_deleted', { status: 403 });
+        return;
+      }
 
       // #627 / spec 048: no workspace is provisioned at signup (the auto-personal
       // org is retired). `isNew` is now purely an onboarding hint for the portal.
       const isNew = user.createdAt.getTime() >= startedAt;
 
       // Issue JWT
+      // amalit-server#8929: the sign-in is proven; a suspended account may not start one on a server that blocks.
+      if (await answerIfSuspended(res, 'github', user.id)) return;
       const login = await verifiedLoginEvidence(db, 'github');
       const jwt = await signJwt({
         login,
         sub: user.id,
+        ae: user.accessEpoch,
         githubUsername: user.githubUsername ?? undefined,
         roles: user.roles,
         githubId: ghUser.id,
@@ -310,8 +324,8 @@ export function mountProviderSignInRoutes(app: Express): void {
       callbackUrl.searchParams.set('code', handoffCode);
       res.redirect(callbackUrl.toString());
     } catch (err) {
-      Sentry.captureException(err);
-      failLoginCallback(res, 'github', phase, { status: 500, err });
+      if (!(err instanceof RegistryUnavailable)) Sentry.captureException(err); // an outage is expected, not a fault
+      failLoginCallback(res, 'github', phase, { status: err instanceof RegistryUnavailable ? 503 : 500, err });
     }
   });
 
@@ -403,15 +417,20 @@ export function mountProviderSignInRoutes(app: Express): void {
       const identity = await verifyGoogleIdToken(idToken, nonceExpected);
       phase = 'internal_error';
 
-      // #1631 PR1b: a passkey ceremony's sign-in leg. Google was asked to re-authenticate (max_age=0, R154), so an
-      // auth_time older than this leg refuses. Lookup by the Google id only: no email link, no creation.
+      // #1631 PR1b: a passkey ceremony's sign-in leg. #9920 (QATQ = A, cor:aut:040:09): Google cannot be asked to re-authenticate, so
+      // the leg sent the account chooser and the person's pick counts as fresh, as for GitHub and Apple; what stays is this leg's own
+      // state and nonce (checked above), its browser binding (at Confirm), single use and the 10 minutes. Lookup by the Google id
+      // only: no email link, no creation. A Google id no live account holds gets the page that says so (`unlinkedText`), the same
+      // for every such id, so the page tells the chooser nothing about any other account.
       if (pending.ceremonyNonceHash) {
-        const reauthenticated = googleReauthenticatedSince(identity.authTime, pending.startedAt);
+        // amalit-server#9061: the same browser binding may belong to a connection; its callback is never a fresh sign-in.
+        if (await completeConnectCallback(req, res, {
+          provider: 'google', ceremonyNonceHash: pending.ceremonyNonceHash, subject: identity.sub, label: identity.email,
+        })) return;
         await completeCeremonyLeg(req, res, {
           provider: 'google', ceremonyNonceHash: pending.ceremonyNonceHash,
-          lookup: async () => reauthenticated
-            ? db.user.findFirst({ where: { googleId: identity.sub, deletedAt: null }, select: { id: true } })
-            : null,
+          lookup: () => db.user.findFirst({ where: { googleId: identity.sub, deletedAt: null }, select: { id: true } }),
+          unlinkedText: GOOGLE_UNLINKED_TEXT,
         });
         return;
       }
@@ -424,10 +443,13 @@ export function mountProviderSignInRoutes(app: Express): void {
       const isNew = user.createdAt.getTime() >= startedAt;
 
       // Same claim shape POST /auth/session rebuilds from the user row.
+      // amalit-server#8929: the sign-in is proven; a suspended account may not start one on a server that blocks.
+      if (await answerIfSuspended(res, 'google', user.id)) return;
       const login = await verifiedLoginEvidence(db, 'google');
       const jwt = await signJwt({
         login,
         sub: user.id,
+        ae: user.accessEpoch,
         roles: user.roles,
         ...(user.email ? { email: user.email } : {}),
       });
@@ -462,8 +484,8 @@ export function mountProviderSignInRoutes(app: Express): void {
       callbackUrl.searchParams.set('code', handoffCode);
       res.redirect(callbackUrl.toString());
     } catch (err) {
-      Sentry.captureException(err);
-      failLoginCallback(res, 'google', phase, { status: 500, err });
+      if (!(err instanceof RegistryUnavailable)) Sentry.captureException(err); // an outage is expected, not a fault
+      failLoginCallback(res, 'google', phase, { status: err instanceof RegistryUnavailable ? 503 : 500, err });
     }
   });
 
@@ -574,6 +596,10 @@ export function mountProviderSignInRoutes(app: Express): void {
       // #1631 PR1b: a passkey ceremony's sign-in leg. Lookup by the Apple id only: no email link, no creation.
       // Apple offers no re-authentication request, so a silent Apple session is accepted (R154 known limit).
       if (pending.ceremonyNonceHash) {
+        // amalit-server#9061: as for Google.
+        if (await completeConnectCallback(req, res, {
+          provider: 'apple', ceremonyNonceHash: pending.ceremonyNonceHash, subject: identity.sub, label: identity.email,
+        })) return;
         await completeCeremonyLeg(req, res, {
           provider: 'apple', ceremonyNonceHash: pending.ceremonyNonceHash,
           lookup: () => db.user.findFirst({ where: { appleId: identity.sub, deletedAt: null }, select: { id: true } }),
@@ -592,10 +618,13 @@ export function mountProviderSignInRoutes(app: Express): void {
       const isNew = user.createdAt.getTime() >= startedAt;
 
       // Same claim shape POST /auth/session rebuilds from the user row.
+      // amalit-server#8929: the sign-in is proven; a suspended account may not start one on a server that blocks.
+      if (await answerIfSuspended(res, 'apple', user.id)) return;
       const login = await verifiedLoginEvidence(db, 'apple');
       const jwt = await signJwt({
         login,
         sub: user.id,
+        ae: user.accessEpoch,
         roles: user.roles,
         ...(user.email ? { email: user.email } : {}),
       });
@@ -630,8 +659,8 @@ export function mountProviderSignInRoutes(app: Express): void {
       callbackUrl.searchParams.set('code', handoffCode);
       res.redirect(callbackUrl.toString());
     } catch (err) {
-      Sentry.captureException(err);
-      failLoginCallback(res, 'apple', phase, { status: 500, err });
+      if (!(err instanceof RegistryUnavailable)) Sentry.captureException(err); // an outage is expected, not a fault
+      failLoginCallback(res, 'apple', phase, { status: err instanceof RegistryUnavailable ? 503 : 500, err });
     }
   });
 }

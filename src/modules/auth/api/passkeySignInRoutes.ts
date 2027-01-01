@@ -41,6 +41,7 @@ import { verifiedLoginEvidence } from '../auth/loginEvidence.js';
 import { issueLoginCode } from '../auth/authHandoff.js';
 import { signJwt } from '../auth/jwt.js';
 import { createSignIn } from '../auth/signIn.js';
+import { AccountSuspended, assertMayStartSignIn } from '../lib/registry/signInGate.js';
 import { ceremonyShell } from './ceremonyShell.js';
 import {
   completePending, createPendingEmailSignIn, loadLivePending, setPendingCeremony, sweepPendingEmailSignIns,
@@ -100,6 +101,8 @@ export type PendingPageState = 'assert' | 'enroll' | 'invalid';
 export async function pendingPageState(userId: string): Promise<PendingPageState> {
   if (await userHasUsablePasskey(userId)) return 'assert';
   // Passkeys exist but none can answer here (another RP ID): nothing to offer, and never a second first passkey.
+  // (amalit-server#9438: the registration gate no longer counts such a passkey, but this retained sign-in flow, which no sign-in path
+  // reaches (#4339), keeps its fixed refusal; changing what it offers is a decision for when it is switched back on.)
   return (await userHasUnrevokedPasskey(userId)) ? 'invalid' : 'enroll';
 }
 
@@ -263,6 +266,8 @@ export function mountPasskeySignInRoutes(app: Express, env: NodeJS.ProcessEnv = 
           ceremonyId, browserNonceHash: pending.browserHash, purpose: 'SIGN_IN', verified: verified.snapshot,
         });
         if (!decided || decided.ownerId !== user.id) throw new SignInRefused();
+        // amalit-server#8929: the assertion is proven; a suspended account may not start a sign-in on a server that blocks (the throw rolls the ceremony back).
+        await assertMayStartSignIn(tx, user.id);
         const signIn = await createSignIn(tx, { userId: user.id, method: 'email', passkeyId: decided.passkeyId });
         if (!(await completePending(tx, pending.id, signIn.id))) throw new SignInRefused();
         const login = await verifiedLoginEvidence(tx, 'email');
@@ -287,7 +292,7 @@ export function mountPasskeySignInRoutes(app: Express, env: NodeJS.ProcessEnv = 
       }
       const u = done.user;
       const jwt = await signJwt({
-        login: done.login, sid: done.signInId, sub: u.id,
+        login: done.login, sid: done.signInId, sub: u.id, ae: u.accessEpoch,
         roles: u.roles,
         ...(u.email ? { email: u.email } : {}),
       });
@@ -297,6 +302,9 @@ export function mountPasskeySignInRoutes(app: Express, env: NodeJS.ProcessEnv = 
         maxAge: exp ? exp * 1000 - Date.now() : 7 * 24 * 60 * 60 * 1000, path: '/',
       });
       res.status(200).set('Cache-Control', 'no-store').json({ next: done.returnTo });
-    } catch { refuse(res); }
+    } catch (err) {
+      if (err instanceof AccountSuspended) return void res.status(403).set('Cache-Control', 'no-store').json({ error: 'This account is suspended.', code: 'ACCOUNT_SUSPENDED' });
+      refuse(res);
+    }
   });
 }

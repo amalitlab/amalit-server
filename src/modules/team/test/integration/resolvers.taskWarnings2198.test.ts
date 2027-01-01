@@ -317,7 +317,7 @@ describe('the register: code → role task, through the right chains', () => {
     await node(teamMemoryId, 'tasks:finish', { isRunnable: true });
     const out = await asWorker(anne, teamAgentId, () => resolveRegisters(ctx(member.id), app.id, finishWarning()));
     expect(out.get('task.finish.open-children')).toEqual({
-      state: 'mapped', taskLoc: 'tasks:finish', taskUrn: `hrn:node:${teamMemoryUrn}:tasks:finish`,
+      state: 'mapped', taskLoc: 'tasks:finish', taskUrn: `ama:node:${teamMemoryUrn}:tasks:finish`,
     });
   });
 
@@ -335,7 +335,7 @@ describe('the register: code → role task, through the right chains', () => {
     const out = await asWorker(anne, child.id, () => resolveRegisters(ctx(admin.id), app.id, finishWarning()));
     const member_ = await asWorker(anne, child.id, () => resolveRegisters(ctx(member.id), app.id, finishWarning()));
     for (const r of [out, member_]) {
-      expect(r.get('task.finish.open-children')).toMatchObject({ state: 'mapped', taskUrn: `hrn:node:${childMemUrn}:tasks:finish` });
+      expect(r.get('task.finish.open-children')).toMatchObject({ state: 'mapped', taskUrn: `ama:node:${childMemUrn}:tasks:finish` });
     }
   });
 
@@ -641,9 +641,9 @@ describe('shaping and rendering', () => {
   it('MCP rendering lists the same warnings in the same order, with the mapped task when there is one', () => {
     const text = renderTaskWarnings([
       { warning: { code: 'task.create.no-source', text: 'T1' } },
-      { warning: { code: 'task.finish.open-children', text: 'T2', register: { state: 'mapped', taskLoc: 'l', taskUrn: 'hrn:node:x:l' } } },
+      { warning: { code: 'task.finish.open-children', text: 'T2', register: { state: 'mapped', taskLoc: 'l', taskUrn: 'ama:node:x:l' } } },
     ]);
-    expect(text).toBe('\n\nWarning [task.create.no-source]: T1\nWarning [task.finish.open-children]: T2 → hrn:node:x:l');
+    expect(text).toBe('\n\nWarning [task.create.no-source]: T1\nWarning [task.finish.open-children]: T2 → ama:node:x:l');
     expect(renderTaskWarnings(undefined)).toBe('');
   });
 });

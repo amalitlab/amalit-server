@@ -7,8 +7,8 @@ import { Client } from 'pg';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
-import { dbNowPlus, dropTestActions } from './grantFixtures3668.js';
-import { seedTriggerWorld, sessionOf, triggerGrant, useCount, useEvents, workerOf, type TriggerWorld } from './triggerGrantFixtures3483.js';
+import { dbNowPlus, dropTestActions } from '../../test/grantFixtures3668.js';
+import { seedTriggerWorld, sessionOf, triggerGrant, useCount, useEvents, workerOf, type TriggerWorld } from '../../test/triggerGrantFixtures3483.js';
 import {
   admitWorkerTrigger, findAdmittingGrant, HOST_LAUNCHED_MAY_SPEND_SINGLE_USE, sessionMayUseGrant, spendTriggerGrant,
   workerBoundActor, workerTriggerGrantEnforced,

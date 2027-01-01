@@ -9,6 +9,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { addInstallWorker } from '../../../../platform/test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 let ctx: Context;
@@ -24,6 +25,8 @@ beforeEach(async () => {
   agentId = (await M.createAgent({}, { orgRef: org.id, name: 'Role', personaRole: 'test-worker' }, ctx)).id;
   appId = (await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } })).id;
   await db.appAgent.create({ data: { appId, agentId } });
+  // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+  await addInstallWorker(db, appId, agentId);
   await M.createAgentTickerTemplate({}, { agentRef: agentId, input: { name: 'Base tick', cadenceSeconds: 600 } }, ctx);
 });
 

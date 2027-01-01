@@ -82,20 +82,28 @@ export function orgReadableWhere(orgId: string): Prisma.MemoryWhereInput {
   return { deletedAt: null, OR: [...orgReadableArms([orgId]), PUBLIC_READABLE_ARM] };
 }
 
+/** The narrowings of {@link getOrgReadableMemoryIds}, named so two id-shaped arguments cannot be passed in each other's place (#8669). */
+export interface OrgReadableMemoryOptions {
+  /**
+   * Scope the lookup to these ids (a single-memory authorization check, or #3326's list), so it stays an indexed read instead
+   * of enumerating the whole org-readable set. The predicate is unchanged, only narrowed: the result is those of the ids the
+   * user reads.
+   */
+  onlyMemoryId?: OnlyMemoryIds;
+  /**
+   * A scoped session's ONE shared organization (admin impersonation, cor:acl:100:03): the membership arms are held to it (see
+   * getMemberOrgIds, the same pattern). The PUBLIC clause is membership-independent and deliberately unchanged: public stays
+   * public.
+   */
+  restrictToOrgId?: string;
+  /** #6293: the request's membership memo, when the caller holds one. */
+  memo?: MembershipReads;
+}
+
 export async function getOrgReadableMemoryIds(
   db: DbClient,
   userId: string,
-  // When set, scope the memory lookup to this single id (a single-memory
-  // authorization check) so it stays an indexed point-read instead of
-  // enumerating the whole org-readable set. The predicate is unchanged, just
-  // narrowed — the result is `[onlyMemoryId]` or `[]`. #3326: a list narrows to those ids the same way.
-  onlyMemoryId?: OnlyMemoryIds,
-  // Admin impersonation: narrow the membership set to the session's ONE
-  // shared org (see getMemberOrgIds — same pattern). The PUBLIC clause is
-  // membership-independent and deliberately unchanged: public stays public.
-  restrictToOrgId?: string,
-  // #6293: the request's membership memo, when the caller holds one.
-  memo?: MembershipReads,
+  { onlyMemoryId, restrictToOrgId, memo }: OrgReadableMemoryOptions = {},
 ): Promise<string[]> {
   // Defensive: Prisma silently DROPS an `undefined` where-filter, so a
   // `userId === undefined` slipping through (upstream widening, a bad call

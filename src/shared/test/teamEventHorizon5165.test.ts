@@ -1,6 +1,6 @@
 /**
- * #5165: a horizon timeout names the transaction that held it; the passing path is unchanged. The horizon is
- * instance-wide, so nothing here may depend on the cluster being quiet: the wait's shape is pinned with a stub
+ * #5165: a horizon timeout names the transaction that held it; the passing path is unchanged. The horizon was
+ * instance-wide then (this database's since #8569), and nothing here may depend on the cluster being quiet: the wait's shape is pinned with a stub
  * client, and the one real-database test holds its own transaction open and asserts only what that guarantees.
  */
 import { describe, expect, it } from 'vitest';
@@ -14,8 +14,8 @@ function client(script: { done: boolean; holders?: Array<Record<string, unknown>
   const $queryRaw = (async (strings: TemplateStringsArray) => {
     const sql = strings.join('?');
     seen.push(sql);
+    if (sql.includes('AS done')) return [{ done: script.done }]; // the poll (#8569: its horizon is an interpolated fragment)
     if (sql.includes('pg_current_xact_id')) return [{ x: '100' }];
-    if (sql.includes('pg_snapshot_xmin')) return [{ done: script.done }];
     if (script.holders instanceof Error) throw script.holders;
     return script.holders ?? [];
   }) as never;

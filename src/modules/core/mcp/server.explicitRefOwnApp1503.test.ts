@@ -57,7 +57,7 @@ async function ownedAppAMemory(memoryClass: 'personal' | 'private') {
   await db.memory.update({ where: { id: mem.id }, data: { appId: appA.id, userMemoryOfAgentId: agent.id } });
   await db.agentSubscription.create({ data: { userId: owner.id, agentId: agent.id, activatedAt: new Date() } });
   const node = await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'sentinel', name: 'sentinel', content: 'cat sentinel' } });
-  return { mem, agent, node, urn: `hrn:node:${mem.urn}:sentinel`, memUrn: `hrn:mem:${mem.urn}` };
+  return { mem, agent, node, urn: `ama:node:${mem.urn}:sentinel`, memUrn: `ama:mem:${mem.urn}` };
 }
 
 const userSelecting = (userId: string, appId: string, extra: Partial<AuthContext> = {}): AuthContext => ({
@@ -139,7 +139,7 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
       loc: deriveEdgeLoc(runner.loc, 'depends-on', 'sentinel'), name: 'depends-on',
     } });
     const underB = createTestableMcpServer(userSelecting(owner.id, appB.id));
-    const ran = await underB.callToolText('amalit_run_action', { urn: `hrn:node:${open.urn}:tasks:run-me` });
+    const ran = await underB.callToolText('amalit_run_action', { urn: `ama:node:${open.urn}:tasks:run-me` });
     expect(ran).toContain('the runnable body');
     expect(ran).not.toContain('cat sentinel');
     // Positive control: naming the App-A node explicitly still works under App B.
@@ -190,7 +190,7 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
       authorshipKind: 'TASK', authoredByTask: task.id, authoredByRevision: 1, authoredAt: new Date(),
     } as never });
     const mcp = createTestableMcpServer(userSelecting(owner.id, appB.id));
-    const urn = `hrn:node:${memB.urn}:authored`;
+    const urn = `ama:node:${memB.urn}:authored`;
     expect(await mcp.callToolText('amalit_get_node', { urn })).toContain('Authored by task: restricted');
     expect(await mcp.callToolText('amalit_get_nodes', { refs: [urn] })).toContain('Authored by task: restricted');
   });
@@ -231,7 +231,7 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
     expect(await mcp.callToolText('amalit_list_memories', {})).toContain(mem.urn);
     expect(await mcp.callToolText('amalit_get_node', { urn })).toContain('cat sentinel');
     expect(await mcp.callToolText('amalit_set_active_memory', { memoryUrn: memUrn })).toContain(`Active memory set to: ${memUrn}`);
-    expect(await mcp.callToolText('amalit_create_node', { urn: `hrn:node:${mem.urn}:new`, name: 'new', content: 'new' })).toContain('Node saved:');
+    expect(await mcp.callToolText('amalit_create_node', { urn: `ama:node:${mem.urn}:new`, name: 'new', content: 'new' })).toContain('Node saved:');
     expect(await tryBothWrites(auth, urn, node.id)).toBe('update_node wrote');
   });
 

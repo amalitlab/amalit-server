@@ -86,7 +86,7 @@
 import { execFile as execFileCb, spawn, type ChildProcess } from 'child_process';
 import { promisify } from 'util';
 import { mirrorFailureMetadata, type MirrorFailureMetadata } from './mirrorFailureMetadata.js';
-import { assertMirrorLockHeld, leadsOwnGroup, registerLockScopeChild } from './mirrorLockScope.js';
+import { assertMirrorLockHeld, leadsOwnGroup, registerLockScopeChild, stopGitChild } from './mirrorLockScope.js';
 
 const execFile = promisify(execFileCb);
 
@@ -142,7 +142,21 @@ function spawnAvailable(): boolean {
   try { return typeof spawn === 'function'; } catch { return false; }
 }
 
+/** execFile's default `maxBuffer`, in bytes per stream. */
 const HELD_OUTPUT_LIMIT = 1024 * 1024;
+
+/**
+ * A deadline that stops the child ({@link stopGitChild}: its group under a hold, #8760) and lets the promise settle only
+ * after close (#2569). A git already reaped when the deadline passes is not signalled (#8762 (b)): the overrun is then a
+ * helper's, and the command fails ETIMEDOUT once our ends of the pipes are closed.
+ */
+function startDeadline(child: ChildProcess, timeout: number | undefined, fail: (error: unknown) => void): ReturnType<typeof setTimeout> | undefined {
+  if (timeout === undefined) return undefined;
+  return setTimeout(() => {
+    if (child.exitCode !== null || child.signalCode !== null) fail(Object.assign(new Error('deadline'), { code: 'ETIMEDOUT' }));
+    stopGitChild(child);
+  }, timeout);
+}
 
 /** execFile's buffered contract for a child that must lead its own process group. Failures carry only `code` and `signal`. */
 function bufferedHeldGit(args: string[], options: ExecGitOptions, onSpawn: ((pid: number) => void) | undefined): Promise<{ stdout: string; stderr: string }> {
@@ -151,28 +165,28 @@ function bufferedHeldGit(args: string[], options: ExecGitOptions, onSpawn: ((pid
       cwd: options.cwd, env: options.env,
       killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'], detached: true,
     });
-    registerLockScopeChild(child);
-    // The deadline stops the whole group (git and its helpers); the promise still settles only after close (#2569).
-    const deadline = options.timeout === undefined ? undefined : setTimeout(() => {
-      try { if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
-    }, options.timeout);
+    registerLockScopeChild(child, { leader: true });
     let failure: unknown;
+    const deadline = startDeadline(child, options.timeout, (error) => { failure ??= error; });
     child.on('error', error => { failure = error; });
     if (child.pid !== undefined) notifySpawn(onSpawn, child.pid);
-    let stdout = '', stderr = '';
-    const keep = (current: string, chunk: string): string => {
-      const next = current + chunk;
-      if (next.length > HELD_OUTPUT_LIMIT) { failure ??= new Error('maxBuffer'); child.kill('SIGKILL'); return current; }
-      return next;
+    // #8761: counted in bytes per stream, as execFile counts `maxBuffer` (Buffer.byteLength of each decoded chunk), so a
+    // non-ASCII output meets the same limit on both paths. Past it the group is stopped, as on the deadline (#8760).
+    const held = { stdout: { text: '', bytes: 0 }, stderr: { text: '', bytes: 0 } };
+    const keep = (stream: { text: string; bytes: number }, chunk: string): void => {
+      if (failure) return;
+      stream.bytes += Buffer.byteLength(chunk, 'utf8');
+      if (stream.bytes > HELD_OUTPUT_LIMIT) { failure = new Error('maxBuffer'); stopGitChild(child); return; }
+      stream.text += chunk;
     };
     child.stdout?.setEncoding('utf8');
     child.stderr?.setEncoding('utf8');
-    child.stdout?.on('data', (chunk: string) => { stdout = keep(stdout, chunk); });
-    child.stderr?.on('data', (chunk: string) => { stderr = keep(stderr, chunk); });
+    child.stdout?.on('data', (chunk: string) => { keep(held.stdout, chunk); });
+    child.stderr?.on('data', (chunk: string) => { keep(held.stderr, chunk); });
     child.on('close', (code, signal) => {
       clearTimeout(deadline);
       if (failure || code !== 0) reject(failure ?? { code, signal });
-      else resolve({ stdout, stderr });
+      else resolve({ stdout: held.stdout.text, stderr: held.stderr.text });
     });
   });
 }
@@ -204,18 +218,22 @@ export async function execGit(
     const bounded = options.timeout === undefined ? plain : { ...plain, killSignal: 'SIGKILL' as const };
     if (options.onStdout) {
       return await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+        const detached = leadsOwnGroup();
+        // #8760: not spawn's own `timeout`, which signals git alone: the deadline stops the group git leads under a hold.
         const child = spawn('git', [...GIT_TRANSPORT_GUARD, ...args], {
-          cwd: options.cwd, env: options.env, timeout: options.timeout,
-          killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'], detached: leadsOwnGroup(),
+          cwd: options.cwd, env: options.env,
+          killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'], detached,
         });
-        registerLockScopeChild(child);
+        registerLockScopeChild(child, { leader: detached });
         let failure: unknown;
+        const deadline = startDeadline(child, options.timeout, (error) => { failure ??= error; });
         // A failed spawn may have no stdio and emits error on the next tick.
         // Install lifecycle handlers before inspecting or touching the streams.
         child.on('error', error => { failure = error; });
         if (child.pid !== undefined) notifySpawn(onSpawn, child.pid);
         // Settle only after close/reap, including a consumer or spawn failure.
         child.on('close', (code, signal) => {
+          clearTimeout(deadline);
           if (failure || code !== 0) reject(failure ?? { code, signal });
           else resolve({ stdout: '', stderr: '' });
         });
@@ -229,7 +247,7 @@ export async function execGit(
         child.stdout.on('data', (chunk: string) => {
           if (failure) return;
           try { options.onStdout!(chunk); }
-          catch (error) { failure = error; child.kill('SIGKILL'); }
+          catch (error) { failure = error; stopGitChild(child); }
         });
         // Never retain unbounded or credential-bearing diagnostics. Failures
         // cross the same fixed GitCommandError boundary as buffered commands.

@@ -2,12 +2,14 @@ import { readSentByApp } from './appKeyChatTurn.js';
 import { chatNotFoundError } from '../../../lib/chatNotFound.js';
 import { readChatEngineStates } from '../../../lib/chatRootEngineState.js';
 import { readChatCounters } from '../../../lib/chatRootCounters.js';
+import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { chatChosenByAgentWhere, legacyChatHomeAgents } from '../../../lib/chatHomeAgent.js';
 import { participantAppWhere } from '../../../lib/auth/appParticipation.js';
 import { translateSessionExpired } from '../../../lib/channels.js';
 // chatQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import {
   decryptNodeFields,
+  decryptNodeFieldsWithKey,
   getMemoryEncryptionInfo,
 } from '../../../../core/lib/nodeCrypto.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
@@ -25,6 +27,7 @@ import { pageTake } from '../../../../../shared/api/graphql/pageBounds.js';
 import { chatServedPromptsById } from './resolvers.servedPrompt.js';
 import { safeEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
+import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 
 /**
@@ -66,15 +69,31 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
   // enforced at the query layer (no application-side post-filter).
   const readableMemoryIds: string[] = [];
 
-  const personalMemory = await ctx.db.memory.findFirst({
-    where: {
-      userMemoryOfAgentId: resolvedAgentId,
-      createdBy: ctx.userId,
-      deletedAt: null,
-    },
-    select: { id: true },
+  // An App member holding (internal#5) is the caller's own holding in that App; every other memory of this Agent is main's
+  // rule, in three arms:
+  //  - a personal or private memory the caller owns (`userId`);
+  //  - the no-App knowledge memory the caller created, as the shared read gate admits it (class knowledge, no App, the
+  //    creator, and not a run principal);
+  //  - the session memory the caller created (class app, no owner).
+  const personalMemories = await ctx.db.memory.findMany({
+    where: { deletedAt: null, OR: [
+      { userId: ctx.userId, appMemberHolding: true, ...(ctx.appId ? { appId: ctx.appId } : {}) },
+      { appMemberHolding: false, userMemoryOfAgentId: resolvedAgentId, OR: [
+        { class: { in: ['personal', 'private'] as never }, userId: ctx.userId },
+        ...(isRunPrincipal(ctx) ? [] : [{ class: 'knowledge' as const, appId: null, createdBy: ctx.userId }]),
+        { class: 'app' as const, userId: null, ownerUserId: null, createdBy: ctx.userId },
+      ] },
+    ] }, select: { id: true },
   });
-  if (personalMemory) readableMemoryIds.push(personalMemory.id);
+  // Which encrypted holdings list, and which titles decrypt, depends on the process-local `sessionKeyCache` (keyed by memory,
+  // not by credential): the owner's unlocked session on this server is what opens it. That is the model of every encrypted
+  // read here, only the owner reaches this listing, and no tenant boundary is involved (blind1 F4, stated as intended).
+  // An encrypted holding with no key cached for this caller lists nothing (its chat roots are opaque), and it is kept out
+  // of the query itself so paging and totals never count it.
+  const keylessHoldings = (await ctx.db.memory.findMany({
+    where: { userId: ctx.userId, appMemberHolding: true, isEncrypted: true, deletedAt: null }, select: { id: true },
+  })).map(m => m.id).filter(id => !sessionKeyCache.getByMemoryId(id));
+  readableMemoryIds.push(...personalMemories.map(m => m.id).filter(id => !keylessHoldings.includes(id)));
 
   // #3464 slice C (amendment 3): WHICH chats of these homes belong to this Agent is the turn's own choice
   // (`chatChosenByAgentWhere`), not "the App installs the Agent": an App that no longer installs it keeps its history
@@ -124,9 +143,14 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
   // was refused above, so no support-session bound.
   const namedHomeMemory: Prisma.MemoryWhereInput = {
     deletedAt: null,
+    ...(keylessHoldings.length ? { id: { notIn: keylessHoldings } } : {}),
     OR: [
       groupMemberMemoryWhere(ctx.userId),
-      { class: { in: ['personal', 'private'] as never }, userId: ctx.userId },
+      {
+        class: { in: ['personal', 'private'] as never }, userId: ctx.userId,
+        // internal#5: a member holding is the caller's in ONE App; under a selected App another App's holding is not listed.
+        ...(ctx.appId ? { OR: [{ appMemberHolding: false }, { appId: ctx.appId }] } : {}),
+      },
     ],
   };
 
@@ -202,7 +226,7 @@ async function toChatRows(ctx: Context, tops: ChatRootRow[]) {
   // rows were already selected through the caller's chat scope, so this discloses nothing the row did not.
   const homes = new Map((await ctx.db.memory.findMany({
     where: { id: { in: [...new Set(tops.map((t) => t.memoryId))] } },
-    select: { id: true, class: true, urn: true },
+    select: { id: true, class: true, urn: true, isEncrypted: true },
   })).map((m) => [m.id, m]));
   // First-message lookup, scoped to the visible page only (was: every
   // candidate chat). Parallelized via Promise.all.
@@ -222,6 +246,12 @@ async function toChatRows(ctx: Context, tops: ChatRootRow[]) {
         orderBy: [{ seq: 'asc' as const }, { createdAt: 'asc' as const }, { loc: 'asc' as const }],
         select: { content: true },
       });
+      // An encrypted home's first message is plaintext only under the session's key; without one the chat keeps no title.
+      // The flag comes from the page's one home read above (amalit-server#8859 A3), not a read per chat.
+      if (firstMsg && homes.get(top.memoryId)!.isEncrypted) {
+        const key = sessionKeyCache.getByMemoryId(top.memoryId);
+        return [top.loc, key ? decryptNodeFieldsWithKey(firstMsg, key).content ?? null : null] as const;
+      }
       return [top.loc, firstMsg?.content ?? null] as const;
     }),
   );

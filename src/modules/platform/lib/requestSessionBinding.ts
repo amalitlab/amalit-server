@@ -11,7 +11,8 @@
 import { GraphQLError } from 'graphql';
 import type { Request } from 'express';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { publishActor, publishUser } from '../../../shared/lib/requestActor.js';
+import { publishActor } from '../../../shared/lib/requestActor.js';
+import { publishRequestCaller } from '../../core/lib/auth/requestCaller.js';
 import {
   resolveCredentialContextWithStatus, type AuthContext, type CredentialStatus,
 } from '../../auth/middleware/auth.js';
@@ -44,7 +45,8 @@ export async function bindPresentedSession(req: Request, db: PrismaClient, ctx: 
   else if (sessionId) await bindSession(db, ctx, sessionId);
   // #2176: the validated user behind this request's writes, from the SAME resolved context
   // `editorFromAuth` reads for the revision, never from anything the client asserts.
-  publishUser(ctx.userId ?? null);
+  // #6909: and, after the binding above, the caller a held personal key may be served to.
+  publishRequestCaller(ctx);
 }
 
 /** #1880 (S3): a worker session's credential named another session. Typed and never dropped; says nothing about that session. */
@@ -159,12 +161,14 @@ export async function bindNamedSession(
 ): Promise<string | null> {
   if (resolution !== 'id' && resolution !== 'none') throw new Error('bindNamedSession: resolution must be "id" or "none"');
   const binding = resolution === 'none' ? null : await validateNamedSession(db, ctx, name);
-  publishUser(ctx.userId ?? null);
   if (!binding) {
     ctx.sessionBindingRefused = true;
+    // #6909: published after the binding's outcome is on the context, so a refused binding serves no personal key.
+    publishRequestCaller(ctx);
     return null;
   }
   ctx.sessionId = binding.sessionId;
+  publishRequestCaller(ctx);
   publishActor(binding.actor);
   return binding.sessionId;
 }

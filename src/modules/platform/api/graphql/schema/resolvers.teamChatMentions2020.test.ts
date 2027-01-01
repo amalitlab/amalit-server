@@ -28,7 +28,7 @@ vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(a
 const Q = resolvers.Query as any;
 const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra }) as Context;
 
-type W = { id: string; name: string; holder: string; session: string };
+type W = { id: string; name: string | null; holder: string; session: string };
 
 let org: { id: string; urn: string };
 let manager: { id: string };
@@ -216,7 +216,7 @@ describe('the gates the read had stay as they were', () => {
 describe('an encrypted team chat', () => {
   async function encrypt(): Promise<void> {
     const key = generateDataKey();
-    sessionKeyCache.set('mr-2020', memory.id, key);
+    sessionKeyCache.set('mr-2020', memory.id, key, { memoryClass: 'private' });
     await db.memory.update({ where: { id: memory.id }, data: { isEncrypted: true } });
     for (const m of await db.node.findMany({ where: { memoryId: memory.id, nodeType: 'chat-message' } })) {
       const enc = encryptNodeFieldsWithKey({ content: m.content ?? null, data: (m.data ?? null) as unknown }, key);
@@ -337,9 +337,18 @@ describe('S3 filter audience and transport boundaries', () => {
     // A retired head whose report is still attached keeps working.
     await db.worker.update({where: {id: rook.id}, data: {retiredAt: new Date()}});
     expect(await read(rook.id)).toMatchObject({items: [], total: 0});
-    await db.worker.update({where: {id: rook.id}, data: {retiredAt: null}});
+    await db.worker.update({where: {id: rook.id}, data: {retiredAt: null, retiredReason: null}}); // #8876: the reason goes with it (CHECK)
     // Mutual exclusivity and the metadata-forbidden refusal keep their order ahead of the head check.
     await expect(Q.teamChatMessages({}, {appRef: app.id, teamHeadRef: liam.id, untagged: true, limit: 0}, ctx(holderA.id))).rejects.toMatchObject({extensions: {code: 'BAD_USER_INPUT'}});
+  });
+  it('a derived Worker the App\'s licence cannot use is no team head (#8878, BLIND of #9144)', async () => {
+    vi.stubEnv('TEAM_TAGS_ENABLED', 'true');
+    const { writeReportsTo } = await import('../../../lib/workerReportsTo.js');
+    const imported = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'Imported', urn: `${org.urn}:imported`, visibility: 'ORGANIZATION' } });
+    const ghost = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId: imported.id, name: 'Ghost', slug: 'ghost', viaImportOfAgentId: agent.id }, select: { id: true } });
+    await db.$transaction(tx => writeReportsTo(tx, { appId: app.id, workerId: liam.id, to: ghost.id, actor: { userId: manager.id, workerId: null, agentId: null }, setBy: 'app-manager' }));
+    // It has a live report, so it would be a head; the licence read filter makes it read like an id that names no worker.
+    await expect(Q.teamChatMessages({}, { appRef: app.id, teamHeadRef: ghost.id, limit: 0 }, ctx(holderA.id))).rejects.toMatchObject({ extensions: { code: 'TEAM_CHAT_TEAM_HEAD_INVALID' } });
   });
   describe('teamHeadRef scope and history (#2592 review pins)', () => {
     const readAs = (ref: string, who = holderA) => Q.teamChatMessages({}, {appRef: app.id, teamHeadRef: ref, limit: 0}, ctx(who.id));
@@ -384,7 +393,7 @@ describe('S3 filter audience and transport boundaries', () => {
     });
     async function sealStampHistory(target: { id: string } = memory, cacheSessionId = 'mr-2595') {
       const key = generateDataKey();
-      sessionKeyCache.set(cacheSessionId, target.id, key);
+      sessionKeyCache.set(cacheSessionId, target.id, key, { memoryClass: 'private' });
       await db.memory.update({where: {id: target.id}, data: {isEncrypted: true}});
       for (const row of await db.node.findMany({where: {memoryId: target.id, nodeType: 'chat-message'}})) {
         const sealed = encryptNodeFieldsWithKey({content: row.content, data: row.data}, key);
@@ -694,18 +703,18 @@ describe('S3 graph snapshot concurrency', () => {
   it('waits for a graph writer and stamps the committed nearest team rather than its stale input', async () => {
     vi.stubEnv('TEAM_TAGS_ENABLED','true');
     const { writeReportsTo } = await import('../../../lib/workerReportsTo.js');
-    const { waitForLockWaiters } = await import('../../../../../shared/test/lockWait.js');
+    const { backendPid, waitForLockWaitersBlockedBy } = await import('../../../../../shared/test/lockWait.js');
     let unlock!: () => void;
-    let ready!: () => void;
-    const held = new Promise<void>(resolve => {ready=resolve;});
+    let ready!: (pid: number) => void;
+    const held = new Promise<number>(resolve => {ready=resolve;});
     const gate = new Promise<void>(resolve => {unlock=resolve;});
     const writer = db.$transaction(async tx => {
       await writeReportsTo(tx,{appId:app.id,workerId:liam.id,to:rook.id,actor:{userId:manager.id,workerId:null,agentId:null},setBy:'app-manager'});
-      ready(); await gate;
+      ready(await backendPid(tx)); await gate;
     },{timeout:20000});
-    await held;
+    const holderPid = await held;
     const posting = workerSays(liam,'snapshot after reparent');
-    try { await waitForLockWaiters(db,1,3000); } finally {unlock();}
+    try { await waitForLockWaitersBlockedBy(db, holderPid, 1, 3000); } finally {unlock();}
     await writer;
     const message = await posting;
     expect(message.teamTags).toEqual([{headId:rook.id,label:'@team.rook'}]);
@@ -719,19 +728,19 @@ describe('S3 graph snapshot concurrency', () => {
 it('S3 refuses atomically if App uninstall wins before the early graph bracket', async () => {
   vi.stubEnv('TEAM_TAGS_ENABLED','true');
   const { lockAuthorityAnchors } = await import('../../../../auth/lib/auth/authorityAnchors.js');
-  const { waitForLockWaiters } = await import('../../../../../shared/test/lockWait.js');
+  const { backendPid, waitForLockWaitersBlockedBy } = await import('../../../../../shared/test/lockWait.js');
   let release!: () => void;
-  let ready!: () => void;
-  const held = new Promise<void>(resolve=>{ready=resolve;});
+  let ready!: (pid: number) => void;
+  const held = new Promise<number>(resolve=>{ready=resolve;});
   const gate = new Promise<void>(resolve=>{release=resolve;});
   const writer = db.$transaction(async tx=>{
     await lockAuthorityAnchors(tx,[{kind:'app',id:app.id}],'exclusive');
     await tx.app.update({where:{id:app.id},data:{uninstalledAt:new Date()}});
-    ready(); await gate;
+    ready(await backendPid(tx)); await gate;
   },{timeout:20000});
-  await held;
+  const holderPid = await held;
   const outcome = humanSays(manager.id,'must not append').then(value=>({value,error:null}),error=>({value:null,error}));
-  try {await waitForLockWaiters(db,1,3000);} finally {release();}
+  try {await waitForLockWaitersBlockedBy(db, holderPid, 1, 3000);} finally {release();}
   await writer;
   expect((await outcome).error).toMatchObject({extensions:{code:'APP_UNINSTALLED'}});
   expect(await db.node.count({where:{messageChannelId:channel.id,nodeType:'chat-message'}})).toBe(0);

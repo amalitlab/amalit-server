@@ -257,6 +257,17 @@ async function disabledTriggers(c: Client): Promise<string[]> {
   ).rows.map((r) => r.name);
 }
 
+/** The stamp keys are ours and encrypted, and never kept (stamp_signing_keys is 'none', pinned in the test), so every
+ * stamp made with them goes as a whole (chk_node_signature_stamp). The columns are the plan's STAMP_GROUP (#8268).
+ * Exported for keep-organizations.test.ts only (#8606 item 3): under 'none' `removeTheRest` has already cleared every
+ * stamp by the time `apply` runs this, so only a direct call shows that it clears all five columns. */
+export async function clearEveryStamp(c: Client): Promise<void> {
+  await c.query(
+    `UPDATE ${STAMP_GROUP.table} SET ${STAMP_GROUP.columns.map((col) => `${col} = NULL`).join(', ')}
+      WHERE ${STAMP_GROUP.key} IS NOT NULL`,
+  );
+}
+
 /** Kept rows: nothing personal on a stub, nothing encrypted, nothing that runs or reaches outside. */
 async function switchOffKeptRows(c: Client, input: KeepInput): Promise<void> {
   const FULL = 'SELECT id FROM pg_temp.keep_full_users';
@@ -286,12 +297,7 @@ async function switchOffKeptRows(c: Client, input: KeepInput): Promise<void> {
     WHERE id IN (SELECT id FROM pg_temp.keep_memories)
       AND num_nonnulls(source, source_token_encrypted, source_token_expires_at, read_branch, write_branch) > 0`);
   await c.query(`UPDATE ai_service_configs SET api_key_encrypted = NULL, api_key_preview = NULL`);
-  // The stamp keys are ours and encrypted, and never kept (stamp_signing_keys is 'none', pinned in the test), so every
-  // stamp made with them goes as a whole (chk_node_signature_stamp). The columns are the plan's STAMP_GROUP (#8268).
-  await c.query(
-    `UPDATE ${STAMP_GROUP.table} SET ${STAMP_GROUP.columns.map((col) => `${col} = NULL`).join(', ')}
-      WHERE ${STAMP_GROUP.key} IS NOT NULL`,
-  );
+  await clearEveryStamp(c);
 
   await c.query(`UPDATE agent_schedules SET enabled = false, next_run_at = NULL`);
   await c.query(`UPDATE app_runs SET status = 'CANCELLED', finished_at = now() WHERE status IN ('PENDING', 'RUNNING')`);
@@ -323,6 +329,8 @@ const STUB_KEEPS = [
   'updated_by',
   'deleted_at',
   'deleted_by',
+  // #9637: the End access number only goes up; set back, a token signed before an End access would work again.
+  'access_epoch',
 ];
 async function stubColumns(c: Client): Promise<string[]> {
   const { rows } = await c.query(

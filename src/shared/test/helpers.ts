@@ -297,7 +297,18 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // #3835: no leftover writer may overlap this TRUNCATE (quiesce, then lock `nodes` first).
   // #3997: secret_events and secret_owner_tombstones are FK-free and append-only by trigger (a row DELETE is refused), so test cleanup truncates them.
   // #6321: pii_access_records is the same. #6737: pii_access_app_owners is FK-free too.
-  await truncateAfterQuiescence(truncateRowsSql(['node_signatures', 'stamp_signing_keys', 'signing_requests', 'passkey_credentials', 'worker_reference_fences', 'user_deletion_audits', 'agent_clone_audits', 'agent_purge_audits', 'user_api_key_deletions', 'secret_events', 'secret_owner_tombstones', 'pii_access_records', 'pii_access_app_owners'], { cascade: true }));
+  await truncateAfterQuiescence(truncateRowsSql(['node_signatures', 'stamp_signing_keys', 'signing_requests', 'passkey_credentials', 'worker_reference_fences', 'user_deletion_audits', 'user_access_end_audits', 'agent_clone_audits', 'agent_purge_audits', 'user_api_key_deletions', 'secret_events', 'secret_owner_tombstones', 'pii_access_records', 'pii_access_app_owners'], { cascade: true }));
+  // amalit-server#8922 — `fed`'s registry tables. Only the receipts, refused links and link targets have a foreign key
+  // that would take them; the rest must be emptied here.
+  await db.registryRefusedLink.deleteMany();
+  await db.registryLinkTarget.deleteMany();
+  await db.registryAdminAction.deleteMany();
+  await db.registryReceipt.deleteMany();
+  await db.registryClaim.deleteMany();
+  await db.registryPendingLink.deleteMany();
+  await db.registryUsedLinkId.deleteMany();
+  await db.registryState.deleteMany();
+  await db.registryGoneName.deleteMany();
   // Pending first-party login states (FK-free; keyed on the OAuth state).
   await db.pendingLoginState.deleteMany();
   // #1079 — the URN alias map. Deliberately FK-FREE: it must outlive the row it
@@ -313,6 +324,10 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   await db.secretRootCheck.deleteMany();
   // #1667 — the public-link audit is FK-free (it outlives the asset), so nothing cascades it away.
   await db.assetPublicLinkAudit.deleteMany();
+  // internal#5 — the member split's run record keeps its own copy of the owner and the App ids, so nothing cascades it away.
+  await db.appMemberSplitRun.deleteMany();
+  // #9155 — the remote-images audit is FK-free (it outlives the memory), so nothing cascades it away.
+  await db.memoryRemoteImagesAudit.deleteMany();
   // 036-ai-service-config: configs FK every owner level (incl.
   // hadron_server, which nothing below deletes) — clear them first.
   await db.aiServiceConfig.deleteMany();
@@ -348,6 +363,7 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   await db.agentWebhook.deleteMany();
   await db.rateLimitBucket.deleteMany();
   await db.rateLimitPolicyAudit.deleteMany();
+  await db.appQuestionDeciderAudit.deleteMany(); // #9576: FK-free, so deleting its App leaves it
   await db.rateLimitPolicy.deleteMany();
   await db.rateLimitManifest.deleteMany();
   await db.quotaCounter.deleteMany();
@@ -578,6 +594,24 @@ export async function createDbAppMember(
 ) {
   return db.appMember.create({
     data: { appId, userId, role },
+  });
+}
+
+/** An organization role: the `Role` enum without `BILLING`, a platform role that an organization member never holds. */
+export type OrgMemberRole = Exclude<Role, 'BILLING'>;
+
+/**
+ * Insert a live OrgMember row (hadron-internal#263: the one fixture line `db.orgMember.create({ data: { organizationId, userId,
+ * role } })` that the owner-role pins repeated). `role` is required, so a caller names the role it means and a typo does not compile.
+ */
+export async function createDbOrgMember(
+  db: PrismaClient,
+  organizationId: string,
+  userId: string,
+  role: OrgMemberRole,
+) {
+  return db.orgMember.create({
+    data: { organizationId, userId, role },
   });
 }
 

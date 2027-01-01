@@ -34,6 +34,7 @@
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { orgRoleAtLeast } from '../../../auth/lib/auth/orgRole.js';
 import { liveMembershipsOf, type MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
+import { credentialAppId } from '../../../auth/lib/auth/runPrincipal.js';
 
 /**
  * The ids of every live App this user PARTICIPATES in.
@@ -146,7 +147,7 @@ export type TeamSpaceCandidate = {
  */
 export async function userOwnedTeamSpaceIdsForMember(
   db: Pick<PrismaClient, 'app' | 'appMember' | 'worker' | '$queryRaw'>,
-  principal: { userId?: string | null; impersonation?: unknown },
+  principal: { userId?: string | null; impersonation?: unknown; appId?: string | null; appKeyId?: string | null; clientId?: string | null },
   rows: readonly TeamSpaceCandidate[],
   /**
    * For a WRITE decided inside the writer's transaction: re-read the member and the App with `FOR SHARE` and keep
@@ -160,7 +161,8 @@ export async function userOwnedTeamSpaceIdsForMember(
   const out = new Set<string>();
   const userId = principal.userId;
   if (!userId || principal.impersonation) return out;
-  const candidates = rows.filter((r) => r.class === 'app' && r.appId !== null && r.ownerUserId !== null &&
+  const scopedTo = credentialAppId(principal); // hadron-internal#287
+  const candidates = rows.filter((r) => r.class === 'app' && r.appId !== null && (!scopedTo || r.appId === scopedTo) && r.ownerUserId !== null &&
     r.ownerUserId !== userId && r.userMemoryOfAgentId === null);
   if (candidates.length === 0) return out;
   const apps = await db.app.findMany({
@@ -196,7 +198,7 @@ export async function userOwnedTeamSpaceIdsForMember(
 /** {@link userOwnedTeamSpaceIdsForMember} for one row — the point gates' form. */
 export async function isUserOwnedTeamSpaceMember(
   db: Pick<PrismaClient, 'app' | 'appMember' | 'worker' | '$queryRaw'>,
-  principal: { userId?: string | null; impersonation?: unknown },
+  principal: Parameters<typeof userOwnedTeamSpaceIdsForMember>[1],
   memory: TeamSpaceCandidate,
   opts: { hold?: boolean } = {},
 ): Promise<boolean> {

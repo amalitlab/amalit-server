@@ -102,6 +102,32 @@ export const STALL_WINDOW_DEFAULTS: StallWindows = {
   waitingMaxMinutes: 1440,
 };
 
+/**
+ * #9338 (cor:agt:060:06, Holger QAOA): the App's optional wait before a queued task goes up a model tier. Not a stall window
+ * (it may be 0 and no alarm is due after it), so it is not in {@link StallWindows}; it shares the couldn't-be-assigned alarm's
+ * clock ({@link escalationWaitEnds}) and always ends before that alarm.
+ */
+export const ESCALATION_WAIT_MAX_MINUTES = 10_080;
+/** The room the wait leaves before the alarm: the 60-second matcher loop and one missed pass (#9338, gate delta 2). */
+export const ESCALATION_WAIT_ROOM_MINUTES = 2;
+
+/** The longest wait an alarm window of `assignmentMinutes` admits; never below 0 (a window of 1 or 2 minutes leaves none). */
+export function maxEscalationWaitMinutes(assignmentMinutes: number): number {
+  return Math.max(0, assignmentMinutes - ESCALATION_WAIT_ROOM_MINUTES);
+}
+
+/**
+ * The wait the matcher applies: the stored one (null is 0) limited by the alarm window as it stands NOW. The setter refuses a
+ * pair that breaks the bound, but the matcher reads the schedule without a lock, so a row that breaks it anyway (two
+ * concurrent writers, a hand edit) still assigns the task before its alarm. Pure.
+ */
+export function effectiveEscalationWaitMinutes(
+  row: { escalationWaitMinutes?: number | null; assignmentMinutes?: number | null } | null | undefined,
+): number {
+  const stored = row?.escalationWaitMinutes ?? 0;
+  return Math.min(stored, maxEscalationWaitMinutes(row?.assignmentMinutes ?? STALL_WINDOW_DEFAULTS.assignmentMinutes));
+}
+
 const RULE_WINDOW: Record<StallRule, keyof StallWindows> = {
   'not-started': 'notStartedMinutes',
   'no-progress': 'noProgressMinutes',
@@ -398,6 +424,32 @@ async function loadStopIntervals(db: Db, workerIds: string[], taskIds: string[])
   for (const r of cov) intervals.set(r.workerId, [...(intervals.get(r.workerId) ?? []), { start: r.start, end: r.end }]);
   for (const h of held) holds.set(h.taskId, [...(holds.get(h.taskId) ?? []), { start: h.startedAt, end: h.endedAt }]);
   return { intervals, holds };
+}
+
+/**
+ * #9338: when each queued task's escalation wait ends, on the couldn't-be-assigned alarm's own clock: counted from the task's
+ * latest queue entry (its `assignment.queued` event, else its creation), floored by its release and the last evaluator gap
+ * exactly as that alarm's episode start is, and not counting the task's stop holds (`countedDueAt`). So a stop hold of 5
+ * minutes moves the end by the same 5 minutes it moves the alarm's, and the wait, `waitMinutes` at most the alarm window less
+ * two (`effectiveEscalationWaitMinutes`), always ends before the alarm. One read per kind of input, never one per task.
+ */
+export async function loadEscalationWaitEnds(
+  db: Db, appId: string, tasks: { id: string; createdAt: Date; releasedAt?: Date | null }[], waitMinutes: number,
+): Promise<Map<string, Date>> {
+  const ends = new Map<string, Date>();
+  if (tasks.length === 0) return ends;
+  const ids = tasks.map((t) => t.id);
+  const [queued, { holds }, gapEndedAt] = await Promise.all([
+    db.agentTeamEvent.groupBy({ by: ['taskId'], where: { appId, taskId: { in: ids }, type: 'assignment.queued' }, _max: { createdAt: true } }),
+    loadStopIntervals(db, [], ids),
+    loadLastGapEnd(db),
+  ]);
+  const queuedBy = new Map(queued.map((q) => [q.taskId, q._max.createdAt]));
+  for (const t of tasks) {
+    const start = latest(queuedBy.get(t.id) ?? t.createdAt, t.releasedAt, gapEndedAt) as Date;
+    ends.set(t.id, countedDueAt(start, waitMinutes * MINUTE, holds.get(t.id) ?? []));
+  }
+  return ends;
 }
 
 function latest(...dates: (Date | null | undefined)[]): Date | null {

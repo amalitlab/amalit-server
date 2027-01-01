@@ -1,6 +1,6 @@
 /**
  * #8365 item 3 (hrn:node:hadronmemory.com:specs:cor:acl:140:07, :04): the one-grant signing completion, over the real
- * HTTP transport against a real database and a software passkey. (Items 1 and 2 are not cleared; not here.)
+ * HTTP transport against a real database and a software passkey. Items 1 and 2 (QAAH = A, QAAP = B) are the last blocks.
  *
  *  #8417 (QAAV = A, QAAX = all) extends this file: the decline pins and the other rows the issuer rule reads (the last blocks).
  *
@@ -26,6 +26,7 @@ import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { createGrantSigningRequestInTransaction } from '../lib/signing/grantRequests.js';
 import * as grantLocks from '../lib/signing/grantActivationLocks.js';
+import { judgedSpend } from '../lib/signing/grantCeremony.js';
 import { lockAppManagerMemberships } from '../lib/auth/appManagement.js';
 import { lockAuthorityAnchors } from '../../auth/lib/auth/authorityAnchors.js';
 import { leaveApp } from '../controller/operations/leaveApp.js';
@@ -638,5 +639,202 @@ describe('#8417: lockAppManagerMemberships on an organization-less App owned by 
       await tx;
       await removed.catch(() => undefined);
     } finally { release(); await b.c.query('ROLLBACK').catch(() => undefined); await b.c.end(); }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// #8365 items 1 and 2 (QAAH = A, QAAP = B; gate issuecomment-8162398246). Red first.
+// ---------------------------------------------------------------------------------------------------------------------
+
+const V2 = 'amalit-grant-signature-v2';
+const ceremonySpent = (id: string) => db.$queryRawUnsafe<Array<{ consumed_at: Date | null }>>('SELECT consumed_at FROM passkey_ceremonies WHERE id = $1', id)
+  .then((r) => r[0]?.consumed_at !== null && r[0]?.consumed_at !== undefined);
+const requestState = (id: string) => db.grantSigningRequest.findUniqueOrThrow({ where: { id } }).then((r) => r.state);
+
+/** A boot-prompt source edit (APP_MANAGER) naming one node in a knowledge memory of the App's org, which the owner can read. */
+async function nodeGrant(): Promise<{ grantId: string; nodeId: string }> {
+  const mem = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: `gc-org:src-${generateId()}`, name: 'src', class: 'knowledge' } });
+  const node = await createDbNode(db, { loc: 'prompts:source', memoryId: mem.id });
+  const grantId = generateId();
+  await db.$executeRawUnsafe(`INSERT INTO grants (id, app_id, worker_id, action, action_values, reason, max_uses, created_at, updated_at)
+    VALUES ($1, $2, $3, 'bootprompt.source.edit', $4::jsonb, 'fix the source', 1, (clock_timestamp() AT TIME ZONE 'UTC'), (clock_timestamp() AT TIME ZONE 'UTC'))`,
+  grantId, appId, workerId, JSON.stringify({ sourceNode: node.id }));
+  return { grantId, nodeId: node.id };
+}
+
+/** Moves the node into a memory of another organization, which the owner cannot read. */
+async function makeUnreadable(nodeId: string): Promise<void> {
+  const { graph } = await createDbOrgAndGraph(db, { orgName: `gc-other-${generateId().slice(0, 6)}`, graphName: 'other' });
+  await db.node.update({ where: { id: nodeId }, data: { memoryId: graph.id } });
+}
+
+describe('#8365 item 1 (QAAH = A, cor:acl:140:07): completion re-judges that the signer can read the summary', () => {
+  it('a node made unreadable between proof and completion: SIGNER_NOT_ELIGIBLE, nothing recorded, the grant pending, the request open', async () => {
+    const { grantId, nodeId } = await nodeGrant();
+    const req = await openRequest(grantId);
+    const p = await prove(req.id, owner);
+    expect(p.json.canSign).toBe(true);
+    await makeUnreadable(nodeId);
+    const r = await post(req.id, 'complete', signingBody(p, owner), p.cookie);
+    expect([r.status, ((await r.json()) as { error: string }).error]).toEqual([403, 'SIGNER_NOT_ELIGIBLE']);
+    expect(await activatedAt(grantId)).toBeNull();
+    expect(await db.grantSignature.count({ where: { grantId } })).toBe(0);
+    expect(await requestState(req.id)).toBe('open');
+  });
+});
+
+describe('#8365 item 2 (QAAP = B, cor:acl:140:09 v2): each attempt signs its own nonce', () => {
+  /**
+   * A request pinned to `tag`, inserted as an image that pins it writes one (a request is never updated: its guard). #9224 split
+   * (Xabat, issuecomment-8165185861): #9224 accepted v2 and kept pinning amalit v1; the follow-up flips new requests to v2, so a v1 row is the previous image's.
+   */
+  async function requestPinned(g: string, tag: string, id: string): Promise<{ id: string }> {
+    const { grantTermsFromRow, grantTermsHashForPayload } = await import('../lib/grants/terms.js');
+    const [row] = await db.$queryRawUnsafe<Array<Record<string, unknown>>>('SELECT * FROM grants WHERE id = $1', g);
+    const terms = grantTermsHashForPayload(grantTermsFromRow({
+      appId: row!.app_id as string, userId: null, agentId: null, workerId: row!.worker_id as string, granteeAppId: null,
+      action: row!.action as string, values: row!.action_values, startsAt: null, expiresAt: null, maxUses: row!.max_uses as number, reason: row!.reason as string,
+    }), tag);
+    await db.$executeRawUnsafe(`WITH n AS (SELECT hadron_signing_now() AS t)
+      INSERT INTO grant_signing_requests (id, grant_id, version, terms_hash, payload_version, requester_user_id, created_at, expires_at)
+      SELECT $1, $2, 1, $3, $4, $5, n.t, n.t + interval '1 hour' FROM n`, id, g, terms, tag, requester.id);
+    return { id };
+  }
+
+  it('a v2 request (as the follow-up image pins it) completes; the record keeps the attempt (the signing ceremony\'s id) and re-verifies from what it keeps', async () => {
+    const g = await insertGrant();
+    const req = await requestPinned(g, V2, 'V2pinnedRequest0000001');
+    const p = await prove(req.id, owner);
+    const r = await post(req.id, 'complete', signingBody(p, owner), p.cookie);
+    expect(r.status).toBe(200);
+    const [rec] = await db.$queryRawUnsafe<Array<Record<string, unknown>>>('SELECT * FROM grant_signatures WHERE grant_id = $1', g);
+    expect(rec!.payload_version).toBe(V2);
+    expect(rec!.attempt_nonce).toBe(p.json.signing.ceremonyId);
+    const { grantSignatureRecordVerifies } = await import('../lib/signing/grantRecordVerify.js');
+    const cred = await db.passkeyCredential.findUniqueOrThrow({ where: { id: owner.passkeyId } });
+    const kept = {
+      id: rec!.id as string, payloadVersion: V2, grantId: g, recordVersion: rec!.version as number, termsHash: rec!.terms_hash as string,
+      requestId: req.id, attempt: rec!.attempt_nonce as string,
+      authenticatorData: Buffer.from(rec!.authenticator_data as Uint8Array), clientDataJson: Buffer.from(rec!.client_data_json as Uint8Array), signature: Buffer.from(rec!.signature as Uint8Array),
+    };
+    const verifier = { credentialId: Buffer.from(cred.credentialId), publicKey: Buffer.from(cred.publicKey), counter: 0n };
+    expect(await grantSignatureRecordVerifies(kept, verifier, RP)).toBe(true);
+    // Another attempt's nonce: the same assertion does not verify.
+    expect(await grantSignatureRecordVerifies({ ...kept, id: `${kept.id}-x`, attempt: 'A'.repeat(43) }, verifier, RP)).toBe(false);
+    // #9224 SECURITY P3-2: the status read re-verifies the v2 record from what it keeps, its attempt included.
+    const { loadGrantSignatureStatuses } = await import('../lib/signing/grantStatus.js');
+    const status = (await loadGrantSignatureStatuses(db, [g])).get(g)!;
+    expect(status.integrityProblems).toBe(0);
+    expect(status.signatures.map((v) => v.payloadVersion)).toEqual([V2]);
+  });
+
+  it('#9224 LOCAL (b), SECURITY P3-3: /challenge answers the live ceremony whose stored challenge is this request\'s attempt, not a newer one of the same browser', async () => {
+    const g = await insertGrant();
+    const req = await requestPinned(g, V2, 'V2pinnedRequest0000002');
+    const p = await prove(req.id, owner);
+    const mine = p.json.signing.ceremonyId as string;
+    // A newer live GRANT_SIGN ceremony under the same browser nonce whose challenge is some other attempt's.
+    await db.$executeRawUnsafe(`INSERT INTO passkey_ceremonies (id, purpose, browser_nonce_hash, challenge_hash, expires_at, user_id, kind, created_at)
+      SELECT $2, purpose, browser_nonce_hash, $3, expires_at, user_id, kind, created_at + interval '1 second' FROM passkey_ceremonies WHERE id = $1`,
+      mine, 'B'.repeat(43), 'c'.repeat(64));
+    const again = await post(req.id, 'challenge', {}, p.cookie);
+    expect(again.status).toBe(200);
+    const body = await again.json() as { ceremonyId: string; challenge: string };
+    expect(body.ceremonyId).toBe(mine);
+    expect(body.challenge).toBe(p.json.signing.challenge);
+    const ok = await post(req.id, 'complete', signingBody(p, owner), p.cookie);
+    expect(ok.status).toBe(200);
+  });
+
+  it('the flip: a new request pins v2 and completes on v2 bytes; its record keeps this attempt\'s nonce', async () => {
+    const g = await insertGrant();
+    const req = await openRequest(g);
+    expect(req.payloadVersion).toBe(V2);
+    const p = await prove(req.id, owner);
+    const r = await post(req.id, 'complete', signingBody(p, owner), p.cookie);
+    expect(r.status).toBe(200);
+    const [rec] = await db.$queryRawUnsafe<Array<Record<string, unknown>>>('SELECT payload_version, attempt_nonce FROM grant_signatures WHERE grant_id = $1', g);
+    expect(rec).toEqual({ payload_version: V2, attempt_nonce: p.json.signing.ceremonyId });
+  });
+
+  it('mid-flight: an amalit v1 request the previous image opened still completes on v1 bytes after the flip; its record keeps no attempt', async () => {
+    const g = await insertGrant();
+    const req = await requestPinned(g, 'amalit-grant-signature-v1', 'V1midFlightRequest0001');
+    const p = await prove(req.id, owner);
+    const r = await post(req.id, 'complete', signingBody(p, owner), p.cookie);
+    expect(r.status).toBe(200);
+    const [rec] = await db.$queryRawUnsafe<Array<Record<string, unknown>>>('SELECT payload_version, attempt_nonce FROM grant_signatures WHERE grant_id = $1', g);
+    expect(rec).toEqual({ payload_version: 'amalit-grant-signature-v1', attempt_nonce: null });
+  });
+
+  it('PASSKEY_COOLING_OFF spends the ceremony: the same assertion cannot complete once the window ends; a fresh proof signs on the same request', async () => {
+    const fresh = await person('gc-fresh', 'CONTRIBUTOR', { firstWindow: true });
+    await db.appMember.create({ data: { appId, userId: fresh.id, role: 'owner' } });
+    const g = await insertGrant();
+    const req = await openRequest(g);
+    const p = await prove(req.id, fresh);
+    const body = signingBody(p, fresh);
+    const refused = await post(req.id, 'complete', body, p.cookie);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: 'PASSKEY_COOLING_OFF' });
+    expect(await ceremonySpent(p.json.signing.ceremonyId)).toBe(true);
+    await db.$executeRawUnsafe(`UPDATE passkey_credentials SET window_outcome = 'ended-early', window_ended_at = (clock_timestamp() AT TIME ZONE 'UTC') WHERE id = $1`, fresh.passkeyId);
+    const replay = await post(req.id, 'complete', body, p.cookie);
+    expect(replay.status).toBe(403);
+    expect(await activatedAt(g)).toBeNull();
+    expect(await requestState(req.id)).toBe('open');
+    const again = await prove(req.id, fresh, 3);
+    expect(again.json.signing.ceremonyId).not.toBe(p.json.signing.ceremonyId);
+    const ok = await post(req.id, 'complete', signingBody(again, fresh, 4), again.cookie);
+    expect(ok.status).toBe(200);
+    expect(await activatedAt(g)).not.toBeNull();
+  });
+
+  it('#9224 BLIND P2-1: a spend that fails never replaces the typed refusal; the ceremony stays live and the failure is logged', async () => {
+    const fresh = await person('gc-spendfail', 'CONTRIBUTOR', { firstWindow: true });
+    await db.appMember.create({ data: { appId, userId: fresh.id, role: 'owner' } });
+    const g = await insertGrant();
+    const req = await openRequest(g);
+    const p = await prove(req.id, fresh);
+    const write = vi.spyOn(judgedSpend, 'write').mockRejectedValueOnce(new Error('spend-write-canary'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const refused = await post(req.id, 'complete', signingBody(p, fresh), p.cookie);
+    expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([409, 'PASSKEY_COOLING_OFF']);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('grant.signing.judged_ceremony_spend_failed');
+    expect(await ceremonySpent(p.json.signing.ceremonyId)).toBe(false);
+    expect(await activatedAt(g)).toBeNull();
+    expect(await requestState(req.id)).toBe('open');
+  });
+
+  it('SIGNER_NOT_ELIGIBLE spends the ceremony: restored access does not revive the refused assertion; a fresh proof signs', async () => {
+    const { grantId, nodeId } = await nodeGrant();
+    const req = await openRequest(grantId);
+    const p = await prove(req.id, owner);
+    const body = signingBody(p, owner);
+    const original = (await db.node.findUniqueOrThrow({ where: { id: nodeId } })).memoryId;
+    await makeUnreadable(nodeId);
+    const refused = await post(req.id, 'complete', body, p.cookie);
+    expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([403, 'SIGNER_NOT_ELIGIBLE']);
+    expect(await ceremonySpent(p.json.signing.ceremonyId)).toBe(true);
+    await db.node.update({ where: { id: nodeId }, data: { memoryId: original } });
+    const replay = await post(req.id, 'complete', body, p.cookie);
+    expect(replay.status).toBe(403);
+    expect(await activatedAt(grantId)).toBeNull();
+    const again = await prove(req.id, owner, 3);
+    const ok = await post(req.id, 'complete', signingBody(again, owner, 4), again.cookie);
+    expect(ok.status).toBe(200);
+  });
+
+  it('a refusal before the ceremony is judged (another browser\'s nonce) spends nothing', async () => {
+    const g = await insertGrant();
+    const req = await openRequest(g);
+    const p = await prove(req.id, owner);
+    const other = await post(req.id, 'proof/challenge', {});
+    const foreignCookie = (other.headers.get('set-cookie') ?? '').split(';')[0];
+    const r = await post(req.id, 'complete', signingBody(p, owner), foreignCookie);
+    expect(r.status).toBe(403);
+    expect(await ceremonySpent(p.json.signing.ceremonyId)).toBe(false);
+    expect((await post(req.id, 'complete', signingBody(p, owner, 3), p.cookie)).status).toBe(200);
   });
 });

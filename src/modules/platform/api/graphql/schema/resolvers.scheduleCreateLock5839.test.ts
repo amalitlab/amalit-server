@@ -49,6 +49,8 @@ describe('#5839 F2: a schedule create serializes with a purge on the Agent row',
     const held = new Promise<void>((r) => { release = r; });
     let locked!: () => void;
     const lockTaken = new Promise<void>((r) => { locked = r; });
+    // #8875: the uninstall here is a raw row delete. A real uninstall locks the App row before it deletes (and its exclusive anchor waits for this door's shared one), and the uninstall trigger would now take that lock inside the delete, behind the waiter's FOR SHARE. With the App's main Agent cleared first, the trigger writes nothing and the race stays the one this test pins.
+    await db.app.update({ where: { id: appId }, data: { mainAgentId: null } });
     const holder = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM agents WHERE id = ${agentId} FOR UPDATE`;
       locked();

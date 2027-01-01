@@ -929,6 +929,138 @@ describe('#6867 the check holds the tests of auth and core that import the compo
   }, SPAWNING_CASE_TIMEOUT_MS);
 });
 
+// ── #9491 (A1 of #9490): the memory-only composition is free for the tests of auth and core ──────────────────────────
+
+/** COMPOSITION_TREE plus a memory-only server, one composition file it uses, and core tests that reach them. */
+const MEMORY_ONLY_TREE: Record<string, string> = {
+  ...COMPOSITION_TREE,
+  'src/modules/auth/lib/user.ts': 'export const user = 1;\n',
+  'src/composition/lib/serve.ts': "import { db } from '../../shared/lib/db.js';\nexport const serve = db;\n",
+  'src/composition/memoryOnly/server.ts':
+    "import { node } from '../../modules/core/lib/node.js';\nimport { user } from '../../modules/auth/lib/user.js';\nimport { serve } from '../lib/serve.js';\nexport const memoryOnly = [node, user, serve];\n",
+  'src/composition/memoryOnly/test/fixture.ts': "import { memoryOnly } from '../server.js';\nexport const startMemoryOnly = () => memoryOnly;\n",
+  'src/modules/core/lib/memoryOnly.test.ts': "import { memoryOnly } from '../../../composition/memoryOnly/server.js';\nexport const t = memoryOnly;\n",
+  'src/modules/core/lib/closure.test.ts': "import { serve } from '../../../composition/lib/serve.js';\nexport const t = serve;\n",
+  'src/modules/auth/lib/memoryOnlyFixture.test.ts': "import { startMemoryOnly } from '../../../composition/memoryOnly/test/fixture.js';\nexport const t = startMemoryOnly;\n",
+  'src/modules/core/lib/both.test.ts':
+    "import { memoryOnly } from '../../../composition/memoryOnly/server.js';\nimport { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';\nexport const t = [memoryOnly, resolvers];\n",
+};
+
+describe('#9491 the memory-only composition is free for the tests of auth and core', () => {
+  it('counts no row for a test that reaches only the memory-only server and the composition files it is made of', () => {
+    const root = fixture(MEMORY_ONLY_TREE);
+    try {
+      const rows = compositionRows(root);
+      expect(rows['test-composition\tsrc/modules/core/lib/memoryOnly.test.ts']).toBeUndefined();
+      expect(rows['test-composition\tsrc/modules/core/lib/closure.test.ts']).toBeUndefined();
+      expect(rows['test-composition\tsrc/modules/auth/lib/memoryOnlyFixture.test.ts']).toBeUndefined();
+      // the positive control in the same tree: exactly direct, fixture and both count (#9507 blind F5)
+      expect(Object.keys(rows)).toEqual([
+        'test-composition\tsrc/modules/core/lib/both.test.ts',
+        'test-composition\tsrc/modules/core/lib/direct.test.ts',
+        'test-composition\tsrc/modules/core/lib/fixture.test.ts',
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('still counts a test that also reaches a composition file outside the memory-only closure, and names only that file', () => {
+    const root = fixture(MEMORY_ONLY_TREE);
+    try {
+      expect(compositionRows(root)['test-composition\tsrc/modules/core/lib/both.test.ts']).toBe(1);
+      expect(countTree(root).why.get('test-composition\tsrc/modules/core/lib/both.test.ts')).toEqual(['src/composition/api/graphql/schema/resolvers.ts']);
+      expect(countTree(root).testComposition).toEqual({ held: { auth: 0, core: 3 }, reported: {} });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('frees nothing for a test of a folder the check does not hold: a platform test of the memory-only server is reported, with no row (#9507 F4)', () => {
+    const root = fixture({ ...MEMORY_ONLY_TREE, 'src/modules/platform/lib/app.test.ts': "import { memoryOnly } from '../../../composition/memoryOnly/server.js';\nexport const t = memoryOnly;\n" });
+    try {
+      expect(compositionRows(root)['test-composition\tsrc/modules/platform/lib/app.test.ts']).toBeUndefined();
+      expect(countTree(root).testComposition.reported).toEqual({ platform: 1 });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('fails, naming the edge, when the memory-only closure reaches a module above core, directly or through a composition file', () => {
+    for (const [file, text, edge] of [
+      // every import form the parser reads is an edge of the closure too (#9507 blind F1)
+      ['src/composition/memoryOnly/server.ts', "export * from '../../modules/platform/lib/app.js';\n", 'src/composition/memoryOnly/server.ts -> src/modules/platform/lib/app.ts'],
+      ['src/composition/memoryOnly/server.ts', "export { app } from '../../modules/platform/lib/app.js';\n", 'src/composition/memoryOnly/server.ts -> src/modules/platform/lib/app.ts'],
+      ['src/composition/memoryOnly/server.ts', "import '../../modules/platform/lib/app.js';\nexport const memoryOnly = 1;\n", 'src/composition/memoryOnly/server.ts -> src/modules/platform/lib/app.ts'],
+      ['src/composition/memoryOnly/server.ts', "import type { App } from '../../modules/platform/lib/app.js';\nexport type M = App;\n", 'src/composition/memoryOnly/server.ts -> src/modules/platform/lib/app.ts'],
+      ['src/composition/lib/serve.ts', "export const serve = require('../../modules/platform/lib/app.js');\n", 'src/composition/lib/serve.ts -> src/modules/platform/lib/app.ts'],
+      ['src/composition/lib/serve.ts', "import { team } from '../../modules/team/index.js';\nexport const serve = team;\n", 'src/composition/lib/serve.ts -> src/modules/team/index.ts'],
+      ['src/composition/memoryOnly/server.ts', "import { app } from '../../modules/platform/lib/app.js';\nexport const memoryOnly = app;\n", 'src/composition/memoryOnly/server.ts -> src/modules/platform/lib/app.ts'],
+      ['src/composition/lib/serve.ts', "export const serve = async () => (await import('../../modules/platform/lib/app.js')).app;\n", 'src/composition/lib/serve.ts -> src/modules/platform/lib/app.ts'],
+    ]) {
+      const root = fixture({ ...MEMORY_ONLY_TREE, 'src/modules/platform/lib/app.ts': 'export const app = 1;\nexport type App = 1;\n', 'src/modules/team/index.ts': 'export const team = 1;\n', [file]: text });
+      try {
+        expect(() => countTree(root)).toThrow(edge);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('the CLI exits 2 on an escape, naming the edge, under every flag, and writes no baseline (#9507 blind F7)', () => {
+    const root = fixture({
+      ...MEMORY_ONLY_TREE,
+      'src/modules/platform/lib/app.ts': 'export const app = 1;\n',
+      'src/composition/memoryOnly/server.ts': "import { app } from '../../modules/platform/lib/app.js';\nexport const memoryOnly = app;\n",
+    });
+    try {
+      put(root, 'scripts/modules/boundary-baseline.tsv', 'kind\tfile\tcount\n');
+      const before = baselineOf(root);
+      for (const args of [[], ['--lower'], ['--rebuild'], ['--json']]) {
+        const r = run(root, ...args);
+        expect(r.status, args.join()).toBe(2);
+        expect(r.stderr).toContain("check-boundaries: the memory-only server's import closure reaches a module above core");
+        expect(r.stderr).toContain('  src/composition/memoryOnly/server.ts -> src/modules/platform/lib/app.ts\n');
+        expect(r.stdout, args.join()).toBe('');
+        expect(baselineOf(root), args.join()).toBe(before);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, SPAWNING_CASE_TIMEOUT_MS);
+
+  // #9507 blind M1: the refusal does not depend on reach, and that is the guarantee: a file the walk cannot read is
+  // refused before any walk, so it cannot carry an edge the closure misses, imported or not.
+  it('refuses a folderless .ts or a .tsx under src/ before any walk, whether the memory-only server imports it or not (#9507 blind N1, M1)', () => {
+    for (const [file, spec] of [
+      ['src/stray.ts', '../../stray.js'],
+      ['src/modules/core/lib/view.tsx', '../../modules/core/lib/view.js'],
+    ]) {
+      for (const imported of [true, false]) {
+        const root = fixture({
+          ...MEMORY_ONLY_TREE,
+          [file]: "import { app } from './modules/platform/lib/app.js';\nexport const view = app;\n",
+          'src/modules/platform/lib/app.ts': 'export const app = 1;\n',
+          ...(imported ? { 'src/composition/memoryOnly/server.ts': `import { view } from '${spec}';\nexport const memoryOnly = view;\n` } : {}),
+        });
+        try {
+          let message = '';
+          try {
+            countTree(root);
+          } catch (err) {
+            message = (err as Error).message;
+          }
+          expect(message, `${file} imported=${imported}`).toContain('src/ holds files this check does not read');
+          expect(message, `${file} imported=${imported}`).toContain(`  ${file}\n`);
+          expect(message, `${file} imported=${imported}`).not.toContain('import closure');
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      }
+    }
+  });
+});
+
 // #7690: `spawnSync` blocks the event loop, so a case's own limit cannot interrupt a child that hangs: every call here must
 // carry its own `timeout`, and the per-case limit is named as in report-transactions.test.ts.
 describe('this file bounds its children (#7690)', () => {

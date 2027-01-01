@@ -1,6 +1,6 @@
 /**
  * #8231 (cor:dmo:130:01, cor:acl:140:07, :09; Holger QYE B): every verifier accepts the `amalit-*` form of the four signing
- * tags next to the `hadron-*` form; nothing signs `amalit-*` yet. Pinned both ways per tag, plus the third tag refused.
+ * tags next to the `hadron-*` form (#8431 then flipped what new requests pin to `amalit-*`). Pinned both ways per tag, plus the third tag refused.
  *
  * Expected bytes come from `amalitTags8231.fixture.json` (`scripts/generate-amalit-tag-fixture.py`, Python hashlib), never
  * from the builders under test. The stored `hadron-*` fixtures stay as they are and their own tests keep proving them.
@@ -53,16 +53,17 @@ const credentialOf = (k: ReturnType<typeof softPasskey>) => ({ credentialId: k.c
 beforeEach(() => clearSignatureVerifyCache());
 
 describe('the exact strings, and what new rows still pin', () => {
-  it('names the four amalit tags literally and keeps signing on hadron-* (QYE B)', () => {
+  it('names the four amalit tags literally; new requests pin them since #8431 (QYE B)', () => {
     expect(fixture.tags).toEqual({
       'hadron-signature-v3': 'amalit-signature-v3', 'hadron-grant-signature-v1': 'amalit-grant-signature-v1',
       'hadron-grant-selection-signature-v1': 'amalit-grant-selection-signature-v1', 'hadron-grant-terms-v1': 'amalit-grant-terms-v1',
     });
     expect([SIGNATURE_PAYLOAD_V3_AMALIT, GRANT_SIGNATURE_PAYLOAD_V1_AMALIT, GRANT_SELECTION_PAYLOAD_V1_AMALIT, GRANT_TERMS_V1_AMALIT])
       .toEqual(['amalit-signature-v3', 'amalit-grant-signature-v1', 'amalit-grant-selection-signature-v1', 'amalit-grant-terms-v1']);
-    expect(CURRENT_SIGNATURE_PAYLOAD_VERSION).toBe('hadron-signature-v3');
-    expect(CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION).toBe('hadron-grant-signature-v1');
-    expect(CURRENT_GRANT_SELECTION_PAYLOAD_VERSION).toBe('hadron-grant-selection-signature-v1');
+    expect(CURRENT_SIGNATURE_PAYLOAD_VERSION).toBe('amalit-signature-v3');
+    // #8365 item 2 (QAAP = B): new one-grant requests pin v2, the attempt-nonce version; v1 stays accepted (grantPayloadV2_8365.test.ts).
+    expect(CURRENT_GRANT_SIGNATURE_PAYLOAD_VERSION).toBe('amalit-grant-signature-v2');
+    expect(CURRENT_GRANT_SELECTION_PAYLOAD_VERSION).toBe('amalit-grant-selection-signature-v1');
   });
 });
 
@@ -94,7 +95,9 @@ describe('the builders write the amalit bytes the fixture pins, and the hadron b
       expect(grantTermsHashForPayload(termsOf(c.terms), 'hadron-grant-signature-v1')).toBe(grantTermsHash(termsOf(c.terms), GRANT_TERMS_V1));
       expect(grantTermsHashForPayload(termsOf(c.terms), 'hadron-grant-signature-v1')).not.toBe(c.termsHash);
       expect(grantTermsHashForPayload(termsOf(c.terms), 'amalit-grant-signature-v1')).not.toBe(grantTermsHash(termsOf(c.terms), GRANT_TERMS_V1));
-      expect(termsTagForPayload('amalit-grant-signature-v2')).toBeNull();
+      // #8365: v2 adds the attempt line; its terms document is v1's under the amalit prefix.
+      expect(termsTagForPayload('amalit-grant-signature-v2')).toBe(GRANT_TERMS_V1_AMALIT);
+      expect(termsTagForPayload('amalit-grant-signature-v3')).toBeNull();
       expect(termsTagForPayload('amalit-anything')).toBeNull();
       // The written-out strings in terms.ts equal the accepted lists of the two payload builders (LOCAL/BLIND P3-12).
       for (const v of [...ACCEPTED_GRANT_SIGNATURE_PAYLOAD_VERSIONS, ...ACCEPTED_GRANT_SELECTION_PAYLOAD_VERSIONS]) {
@@ -127,11 +130,12 @@ describe('a third tag is refused, by every builder', () => {
   const sel = { selectionId: 'AAAAAAAAAAAAAAAAAAAAAA', items: [{ grantId: grant.grantId, recordVersion: 1, termsHash: grant.termsHash }] };
   const others = [
     'amalit-signature-v1', 'amalit-signature-v2', 'amalit-signature-v4', 'hadron-signature-v1', 'hadron-signature-v2', 'AMALIT-signature-v3',
-    ' amalit-signature-v3', 'amalit-signature-v3\n', 'amalit-automation-signature-v1', 'hadron-automation-signature-v1', 'amalit-grant-signature-v0', 'amalit-grant-signature-v2',
+    ' amalit-signature-v3', 'amalit-signature-v3\n', 'amalit-automation-signature-v1', 'hadron-automation-signature-v1', 'amalit-grant-signature-v0', 'amalit-grant-signature-v3',
     'amalit-grant-terms-v1', 'hadron-approval-v1', 'amalit-approval-v1', '',
   ];
   it('node', () => {
-    for (const v of [...others, GRANT_SIGNATURE_PAYLOAD_V1, GRANT_SIGNATURE_PAYLOAD_V1_AMALIT, GRANT_SELECTION_PAYLOAD_V1_AMALIT]) {
+    // #8365: the one-grant v2 tag is accepted by the grant builder only.
+    for (const v of [...others, 'amalit-grant-signature-v2', GRANT_SIGNATURE_PAYLOAD_V1, GRANT_SIGNATURE_PAYLOAD_V1_AMALIT, GRANT_SELECTION_PAYLOAD_V1_AMALIT]) {
       expect(() => signaturePayloadBytes(v, node), v).toThrow(UnsupportedSignaturePayloadError);
     }
   });
@@ -141,7 +145,7 @@ describe('a third tag is refused, by every builder', () => {
     }
   });
   it('selection', () => {
-    for (const v of [...others, SIGNATURE_PAYLOAD_V3, SIGNATURE_PAYLOAD_V3_AMALIT, GRANT_SIGNATURE_PAYLOAD_V1, GRANT_SIGNATURE_PAYLOAD_V1_AMALIT]) {
+    for (const v of [...others, 'amalit-grant-signature-v2', SIGNATURE_PAYLOAD_V3, SIGNATURE_PAYLOAD_V3_AMALIT, GRANT_SIGNATURE_PAYLOAD_V1, GRANT_SIGNATURE_PAYLOAD_V1_AMALIT]) {
       expect(() => grantSelectionPayloadBytes(v, sel), v).toThrow(UnsupportedSignaturePayloadError);
     }
   });

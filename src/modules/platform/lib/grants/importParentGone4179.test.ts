@@ -16,7 +16,7 @@ import { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { DB_NOW, dropTestActions, grantInsertSql, grantValues, insertGrantUnguarded, raw, seedWorld, type World } from './grantFixtures3668.js';
+import { DB_NOW, dropTestActions, grantInsertSql, grantValues, insertGrantUnguarded, raw, seedWorld, type World } from '../../test/grantFixtures3668.js';
 
 const HOUR_AGO = raw(`${DB_NOW} - interval '1 hour'`);
 

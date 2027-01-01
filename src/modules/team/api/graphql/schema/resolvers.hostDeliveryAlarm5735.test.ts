@@ -20,7 +20,7 @@ import { getMemoryEncryptionInfo } from '../../../../core/lib/nodeCrypto.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { taskStallTick } from '../../../../proj/jobs/taskStallEvaluator.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { evaluateHostDelivery, recordHostDeliveryAck } from '../../../lib/agentTasks/hostDelivery.js';
 import { evaluateDarkWorkers, unackedWakeAges } from '../../../lib/agentTasks/darkWorker.js';
 import { wakeDueOwners } from '../../../../proj/lib/agentTasks/stall.js';
@@ -559,18 +559,18 @@ describe('guards inside the passes (acceptance 9)', () => {
     await say(['Kit']);
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    let locked!: () => void;
-    const holding = new Promise<void>((r) => { locked = r; });
+    let locked!: (pid: number) => void;
+    const holding = new Promise<number>((r) => { locked = r; });
     // The acknowledging transaction: it holds the App's wake-budget lock and has not yet committed.
     const acking = db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wakebudget:' + app.id}, 0))`;
-      locked();
+      locked(await backendPid(tx));
       await gate;
       await recordHostDeliveryAck(tx, app.id, 'orca1', after(10));
     }, { timeout: 120_000 });
-    await holding;
+    const holderPid = await holding;
     const pass = evaluateHostDelivery(db, after(11)); // its first read sees no acknowledgement
-    await waitForLockWaiters(db, 1, 60_000);
+    await waitForLockWaitersBlockedBy(db, holderPid, 1, 60_000);
     release();
     await acking;
     expect(await pass).toEqual([]);

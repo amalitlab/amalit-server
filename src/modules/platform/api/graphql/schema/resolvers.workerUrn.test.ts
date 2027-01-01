@@ -1,6 +1,6 @@
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 /**
- * #991 — the Worker URN: `hrn:worker:<root>:<app-slug>:<slug>`.
+ * #991 — the Worker URN: `ama:worker:<root>:<app-slug>:<slug>`.
  *
  * The contract lines under test:
  *   - the slug is DERIVED at cast time and never refuses a cast (it iterates),
@@ -23,6 +23,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { workerSlugBase } from '../../../lib/workerSlug.js';
 import { resolveWorkerRef } from '../../../lib/entityRef/workerRef.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -100,8 +101,8 @@ describe('#991 — slug minting', () => {
     const urn1 = await W.urn(mj1, {}, ctx(admin.id));
     const urn2 = await W.urn(mj2, {}, ctx(admin.id));
     expect(urn1).not.toBe(urn2);
-    expect(urn1).toBe(`hrn:worker:${org.urn}:${appSlug}:mary-jane`);
-    expect(urn2).toBe(`hrn:worker:${org.urn}:${appSlug}:mary-jane-2`);
+    expect(urn1).toBe(`ama:worker:${org.urn}:${appSlug}:mary-jane`);
+    expect(urn2).toBe(`ama:worker:${org.urn}:${appSlug}:mary-jane-2`);
   });
 
   it('never refuses a cast over a slug collision — only over the NAME', async () => {
@@ -121,11 +122,13 @@ describe('#991 — slug minting', () => {
     const w = await cast('!!!');
     expect(w.slug).toBe('worker');
     expect(await W.urn(w, {}, ctx(admin.id))).toBe(
-      `hrn:worker:${org.urn}:${appSlug}:worker`,
+      `ama:worker:${org.urn}:${appSlug}:worker`,
     );
   });
 
   it('reserves the slug through retirement — the URN keeps resolving', async () => {
+    // #8876: the install's own Worker, so retiring the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+    await addInstallWorker(db, app.id, roleAgent.id);
     const w = await cast('Iris');
     const urn = await W.urn(w, {}, ctx(admin.id));
     await M.retireWorker({}, { workerRef: w.id }, ctx(admin.id));
@@ -167,13 +170,13 @@ describe('#991 — the URN as a ref', () => {
   it('refuses a URN naming a worker in another App, and a malformed one, identically', async () => {
     const w = await cast('Iris');
     await expect(
-      resolveWorkerRef(db, `hrn:worker:${org.urn}:no-such-app:iris`),
+      resolveWorkerRef(db, `ama:worker:${org.urn}:no-such-app:iris`),
     ).rejects.toThrow();
-    await expect(resolveWorkerRef(db, `hrn:worker:${org.urn}:${appSlug}:nope`)).rejects.toThrow();
+    await expect(resolveWorkerRef(db, `ama:worker:${org.urn}:${appSlug}:nope`)).rejects.toThrow();
     // Wrong arity — the fixed 2-segment shape.
-    await expect(resolveWorkerRef(db, `hrn:worker:${org.urn}:${appSlug}`)).rejects.toThrow();
+    await expect(resolveWorkerRef(db, `ama:worker:${org.urn}:${appSlug}`)).rejects.toThrow();
     // Wrong type word.
-    await expect(resolveWorkerRef(db, `hrn:apprun:${org.urn}:${appSlug}:iris`)).rejects.toThrow();
+    await expect(resolveWorkerRef(db, `ama:apprun:${org.urn}:${appSlug}:iris`)).rejects.toThrow();
     expect(w.id).toBeTruthy();
   });
 });
@@ -195,7 +198,7 @@ describe('#991 — resolveUrn dispatch', () => {
     expect(await Q.resolveUrn({}, { urn }, anonymous)).toBeNull();
     // Indistinguishable from a worker that does not exist at all.
     expect(
-      await Q.resolveUrn({}, { urn: `hrn:worker:${org.urn}:${appSlug}:ghost` }, anonymous),
+      await Q.resolveUrn({}, { urn: `ama:worker:${org.urn}:${appSlug}:ghost` }, anonymous),
     ).toBeNull();
     // A signed-in outsider resolves the link (the profile tier).
     expect(await Q.resolveUrn({}, { urn }, ctx(outsider.id))).toMatchObject({ kind: 'worker', id: w.id });
@@ -203,6 +206,8 @@ describe('#991 — resolveUrn dispatch', () => {
   });
 
   it('resolves a RETIRED worker (history must keep resolving)', async () => {
+    // #8876: the install's own Worker, so retiring the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+    await addInstallWorker(db, app.id, roleAgent.id);
     const w = await cast('Iris');
     const urn = await W.urn(w, {}, ctx(admin.id));
     await M.retireWorker({}, { workerRef: w.id }, ctx(admin.id));
@@ -241,7 +246,7 @@ describe('#991 — sessions(workerRef:) is a filter, never a widener', () => {
 
   it('returns nothing for a well-formed ref that names no worker', async () => {
     expect(
-      await Q.sessions({}, { workerRef: `hrn:worker:${org.urn}:${appSlug}:ghost` }, ctx(admin.id)),
+      await Q.sessions({}, { workerRef: `ama:worker:${org.urn}:${appSlug}:ghost` }, ctx(admin.id)),
     ).toEqual([]);
   });
 });

@@ -12,7 +12,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { amalitListGrants } from '../../../../composition/lib/runner/tools/index.js';
 import { runContext } from '../../jobs/appRunDeps.js';
 import { PLATFORM_ACTIONS, RUN_UNREACHED_ACTIONS, upsertPlatformActions, type ActionDefinition } from './actions.js';
-import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from './grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from '../../test/grantFixtures3668.js';
 import { listGrantsForWorker } from './read.js';
 
 let w: World;

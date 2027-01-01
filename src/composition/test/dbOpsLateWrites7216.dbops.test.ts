@@ -21,12 +21,14 @@ import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
-import { lockWaitersBehind } from '../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../shared/test/lockWait.js';
 import { REQUESTS, ask, seedWorld, server, type Caller, type World } from './dbOpsBudget7101.fixture.js';
 
 const SLOW_MS = 600_000;
 /** Longer than any settle wait the fixture has used (150 ms), short enough to keep the file quick. */
 const HOLD_MS = 1_000;
+/** How long the hold waits for the write under test to queue behind it before it fails the pin (#8792). */
+const WAIT_DEADLINE_MS = 30_000;
 
 let world: World;
 
@@ -43,27 +45,39 @@ async function stepOf(request: string, caller: Caller, step: string) {
 }
 
 /**
- * Takes `lockSql` in a transaction of its own connection and returns once it is held; the transaction commits HOLD_MS later.
- * `released` settles then. (Wrapped in an object: an async function that returned the promise itself would be awaited
- * through, and the lock would be gone before the ask began.)
+ * Takes `lockSql` in a transaction of its own connection and returns once it is held; the transaction commits HOLD_MS after the write
+ * under test is first seen waiting behind it. `released` settles then. (Wrapped in an object: an async
+ * function that returned the promise itself would be awaited through, and the lock would be gone before the ask began.)
+ *
+ * #8792: whether the write waited is DECIDED by a poll behind this backend's pid, with a deadline that fails loudly, not by one
+ * look after a fixed sleep: on a loaded runner the ask can reach its lock later than HOLD_MS after the hold began, and a single
+ * look then saw nobody. HOLD_MS is only how long the write then keeps waiting (the point of the pin: slower than any settle wait), never the
+ * deciding factor. A hold that blocks nobody within the deadline still fails.
  */
 async function hold(lockSql: string, params: unknown[] = []): Promise<{ released: Promise<void> }> {
   const pg = new Client({ connectionString: process.env.DATABASE_URL });
+  let pid: number;
   try {
     await pg.connect();
     await pg.query('BEGIN');
     await pg.query(lockSql, params);
+    pid = await backendPid(pg);
   } catch (err) {
     await pg.end().catch(() => undefined);
     throw err;
   }
   const released = (async () => {
     try {
-      await new Promise((r) => setTimeout(r, HOLD_MS));
       // The positive control: some other backend is waiting on this transaction's lock, so the write under test was held by it.
       // #8117: behind this backend directly or queued behind another waiter (the waits-for closure).
-      const { rows: [{ pid }] } = await pg.query<{ pid: number }>('SELECT pg_backend_pid()::int AS pid');
-      if ((await lockWaitersBehind(pg, pid)).size < 1) throw new Error('the hold blocked nobody: the write under test never waited on the lock');
+      try {
+        await waitForLockWaitersBlockedBy(pg, pid, 1, WAIT_DEADLINE_MS);
+      } catch (err) {
+        throw new Error(`the hold blocked nobody: the write under test never waited on the lock (${(err as Error).message})`);
+      }
+      // The floor runs from the moment the write was first SEEN waiting, so a write that queues late still waits longer than any
+      // settle wait (the pin's meaning), however long the runner took to get it there.
+      await new Promise((r) => setTimeout(r, HOLD_MS));
       await pg.query('COMMIT');
     } finally {
       await pg.end().catch(() => undefined);
@@ -75,11 +89,16 @@ async function hold(lockSql: string, params: unknown[] = []): Promise<{ released
 }
 
 /** The step's count without a hold (after a warm-up ask), then with `lockSql` held while it runs: the two must agree. */
-async function countsWithAndWithoutHold(request: string, caller: Caller, step: string, lockSql: string, params: () => Promise<unknown[]>, beforeAsk: () => Promise<void> = async () => undefined) {
+async function countsWithAndWithoutHold(request: string, caller: Caller, step: string, lockSql: string, params: () => Promise<unknown[]>, beforeAsk: () => Promise<void> = async () => undefined, arm: () => Promise<void> = async () => undefined) {
   const s = await stepOf(request, caller, step);
   const go = async () => { await beforeAsk(); return (await ask(world.keys[caller], s.query, s.variables, world.sessions[caller])).ops; };
+  // #9725: a key's use is stamped only past its window, so a pin on the stamp arms it (makes the stored time stale) before each ask,
+  // and before the hold is taken: the hold is the lock the armed write queues on, so the arming write itself cannot run under it.
+  await arm();
   await go();
+  await arm();
   const free = await go();
+  await arm();
   const { released } = await hold(lockSql, await params());
   let held: number;
   try {
@@ -94,14 +113,16 @@ describe('#7216 a request counts the work it does not await', () => {
   it("counts the key's lastUsedAt stamp when its commit is slow", async () => {
     const key = await db.userApiKey.findFirstOrThrow({ where: { user: { handle: 'u7101-member' } }, select: { id: true } });
     const { free, held } = await countsWithAndWithoutHold('task list', 'member', 'AgentTaskList',
-      'SELECT 1 FROM user_api_keys WHERE id = $1 FOR UPDATE', async () => [key.id]);
+      'SELECT 1 FROM user_api_keys WHERE id = $1 FOR UPDATE', async () => [key.id], undefined,
+      async () => { await db.userApiKey.update({ where: { id: key.id }, data: { lastUsedAt: null } }); });
     expect(held).toBe(free);
   }, SLOW_MS);
 
   it("counts the App key's lastUsedAt stamp when its commit is slow", async () => {
     const key = await db.appKey.findFirstOrThrow({ where: { appId: world.appId, label: 'orca1' }, select: { id: true } });
     const { free, held } = await countsWithAndWithoutHold('delivery-batch read', 'host-key', 'DeliveryBatches',
-      'SELECT 1 FROM app_keys WHERE id = $1 FOR NO KEY UPDATE', async () => [key.id]);
+      'SELECT 1 FROM app_keys WHERE id = $1 FOR NO KEY UPDATE', async () => [key.id], undefined,
+      async () => { await db.appKey.update({ where: { id: key.id }, data: { lastUsedAt: null } }); });
     expect(held).toBe(free);
   }, SLOW_MS);
 

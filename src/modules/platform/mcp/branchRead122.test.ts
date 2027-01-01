@@ -7,7 +7,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant } from '../lib/grants/branchReadFixtures5982.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant } from '../test/branchReadFixtures5982.js';
 import { EXPLICIT_REF, canReadMemory, getMemoryAccess } from '../../core/mcp/access-control.js';
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../core/mcp/branchRead.js';
 

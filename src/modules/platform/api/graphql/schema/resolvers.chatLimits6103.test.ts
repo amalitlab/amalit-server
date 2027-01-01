@@ -261,6 +261,9 @@ describe('#6103 seven limits', () => {
   });
   it('trims history and passes lower turn and judge budgets and deadlines', async () => {
     await fakeTurn(); await fakeJudge();
+    // #6521: a controlled clock, so a loaded host cannot spend the 1 s request deadline and fail this with an unrelated DEADLINE_EXCEEDED.
+    const deps = await seam();
+    const realNow = deps.now; deps.now = () => 1000; restore.push(() => { deps.now = realNow; });
     const chatId = await startChat(admin.id);
     await turn(ctxFor(admin.id), chatId, 'older', 'old');
     await M.updateAgent({}, { ref: agent.id, chatTurnLimits: { historyMessages: 1, historyChars: 3, outputTokens: 50, judgeOutputTokens: 20, modelCallMs: 2000, requestMs: 1000 } }, ctxFor(admin.id, ['ADMIN']));
@@ -268,12 +271,10 @@ describe('#6103 seven limits', () => {
     expect(turnCalls[1].messages).toHaveLength(1);
     expect(turnCalls[1].messages[0].content).toBe('new');
     expect(turnCalls[1].maxTokens).toBe(50);
-    expect(turnCalls[1].timeoutMs).toBeGreaterThan(0);
-    expect(turnCalls[1].timeoutMs).toBeLessThanOrEqual(1000);
+    expect(turnCalls[1].timeoutMs).toBe(1000); // the lower of modelCallMs 2000 and the 1000 ms left of requestMs, the clock standing still
     await judge(ctxFor(admin.id), chatId, t.assistantMessageId, 'ok', 'judge-limits');
     expect(judgeCalls[0].maxTokens).toBe(20);
-    expect(judgeCalls[0].timeoutMs).toBeGreaterThan(0);
-    expect(judgeCalls[0].timeoutMs).toBeLessThanOrEqual(1000);
+    expect(judgeCalls[0].timeoutMs).toBe(1000);
   });
   it('applies live limits and the chosen config ceiling to a welcome turn', async () => {
     const chosen = await db.aiServiceConfig.create({ data: { name: 'welcome-limits', appId: app.id, provider: 'openai', model: 'chosen-model', apiKeyEncrypted: encryptToken(KEY), params: { maxTokens: 7 } } });
@@ -364,6 +365,35 @@ describe('#6103 isolated limit controls', () => {
   });
 });
 
+describe('#6521 refused chat-limit writes leave the stored settings as they were', () => {
+  const writers = [
+    ['agent', () => M.updateAgent, () => agent.id, () => db.agent.findUniqueOrThrow({ where: { id: agent.id } })],
+    ['app', () => M.updateApp, () => app.id, () => db.app.findUniqueOrThrow({ where: { id: app.id } })],
+  ] as const;
+  it.each(writers)('an unauthorized %s writer is refused with the gate\'s answer and the stored settings and row are unchanged', async (kind, method, ref, read) => {
+    await method()({}, { ref: ref(), chatTurnLimits: { inputChars: 4, outputTokens: 7 } }, ctxFor(admin.id, ['ADMIN']));
+    const before = await read();
+    // A member who may read but not write is Forbidden; a stranger is told nothing exists (no disclosure of the ref).
+    const gate = [
+      [alice.id, { message: 'Forbidden', extensions: { code: 'FORBIDDEN' } }],
+      [outsider.id, { message: `${kind === 'agent' ? 'AGENT' : 'APP'}_NOT_FOUND: nothing found for the given ref.` }],
+    ] as const;
+    for (const [who, expected] of gate) {
+      const out = await refusal(() => method()({}, { ref: ref(), chatTurnLimits: { inputChars: 2 } }, ctxFor(who)));
+      expect(out, `user ${who}`).toMatchObject(expected);
+      expect(await read()).toEqual(before);
+    }
+  });
+  it.each(writers)('a rejected %s write (unknown key, non-number, above the maximum, wrong shape) changes nothing', async (_kind, method, ref, read) => {
+    await method()({}, { ref: ref(), chatTurnLimits: { inputChars: 4, outputTokens: 7 } }, ctxFor(admin.id, ['ADMIN']));
+    const before = await read();
+    for (const value of [{ extra: 1 }, { criterionChars: 1 }, { inputChars: '2' }, { inputChars: 8001 }, { inputChars: 2, outputTokens: 0 }, [], 'text']) {
+      expect(await refusal(() => method()({}, { ref: ref(), chatTurnLimits: value }, ctxFor(admin.id, ['ADMIN']))), JSON.stringify(value)).toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+      expect(await read(), JSON.stringify(value)).toEqual(before);
+    }
+  });
+});
+
 describe('#6103 GraphQL surface', () => {
   it('exposes maxima and round-trips both settings through the real schema', async () => {
     const { ApolloServer } = await import('@apollo/server');
@@ -380,6 +410,9 @@ describe('#6103 GraphQL surface', () => {
       const q = await api.executeOperation({ query: 'query { chatTurnLimitMaximums }' }, { contextValue: ctxFor(admin.id) });
       if (q.body.kind !== 'single') throw new Error('unexpected response');
       expect(q.body.singleResult.errors).toBeUndefined();
+      const { CHAT_LIMIT_MAXIMUMS } = await import('../../../lib/chatTurnLimits.js');
+      expect(Object.keys(CHAT_LIMIT_MAXIMUMS)).toHaveLength(7); // #6521: all seven, none added or dropped unnoticed
+      expect(q.body.singleResult.data?.chatTurnLimitMaximums).toEqual(CHAT_LIMIT_MAXIMUMS);
       expect(q.body.singleResult.data?.chatTurnLimitMaximums).toMatchObject({ inputChars: 8000, outputTokens: 2048 });
     } finally { await api.stop(); }
   });

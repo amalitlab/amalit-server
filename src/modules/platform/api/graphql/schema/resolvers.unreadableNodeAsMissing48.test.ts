@@ -19,7 +19,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
 import { activeMemoryWriteGrant } from '../../../test/appGrants5404.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
-import { seedBranchRig, alicesMemory, activeGrant, rig, node as mkNode } from '../../../lib/grants/branchReadFixtures5982.js';
+import { seedBranchRig, alicesMemory, activeGrant, rig, node as mkNode } from '../../../test/branchReadFixtures5982.js';
 
 vi.setConfig({ testTimeout: 120_000 });
 

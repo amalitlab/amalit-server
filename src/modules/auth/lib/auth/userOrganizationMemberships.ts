@@ -29,6 +29,7 @@
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { ORG_OWN_INCLUDE } from '../../api/graphql/schema/orgInclude.js';
 import type { AuthRequest } from './authRequest.js';
+import { isClosedOrganization } from './closedOrganization.js';
 import { LIVE_ORG_MEMBERSHIP } from './liveOrgMembership.js';
 
 type OrganizationRow = Prisma.OrganizationGetPayload<object>;
@@ -102,6 +103,9 @@ const membershipsOf = perTickBatcher<UserMembershipRow[]>(async (ctx, userIds) =
  * an empty list, and `OrgMember.role` judges each role). Nothing is read unless a client selects `members`.
  */
 export function attachOrganizationMembers<T extends { id: string }>(ctx: AuthRequest, row: T): T & { members: () => Promise<MemberRow[]> } {
+  // #8619: a closed projection (cor:acl:110:02 S3) means the door's gate refused this caller, so attaching a roster to it is a
+  // door bug. It fails loudly here instead of relying on `Organization.members` to answer the closed row with an empty list.
+  if (isClosedOrganization(row)) throw new Error('attachOrganizationMembers: a roster attached to an organization closed to this caller (#8619).');
   return { ...row, members: () => membersOf(ctx, row.id) };
 }
 

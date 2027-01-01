@@ -86,13 +86,16 @@ async function importTask(p: Person, ctx: Context) {
   let memoryRef = p.memory.id;
   const uid = (ctx as { userId?: string }).userId;
   if (uid && uid !== p.user.id) {
-    const own = await db.memory.create({ data: { name: `clips ${uid}`, urn: `imp${generateId().slice(0, 8)}:clips`, class: 'knowledge', ownerUserId: uid } });
+    // Made once per caller: a second import by the same caller (a baseline for a missing entry) reuses it.
+    const own = await db.memory.findFirst({ where: { name: `clips ${uid}`, ownerUserId: uid } })
+      ?? await db.memory.create({ data: { name: `clips ${uid}`, urn: `imp${generateId().slice(0, 8)}:clips`, class: 'knowledge', ownerUserId: uid } });
     memoryRef = own.id;
   }
   return M.importNode({}, { input: {
     memoryRef, loc: `clips:${generateId()}`, content: '# Imported', contentType: 'text/markdown', taskRef: p.entryId, appRef: p.app.id,
   } }, ctx);
 }
+const MISSING = 'NODE_NOT_FOUND: nothing found for the given ref.';
 const code = (e: unknown) => (e as { extensions?: { code?: string } }).extensions?.code;
 const mint = (p: Person, extra: Partial<Parameters<typeof mintAppRun>[1]> = {}) => mintAppRun(db, {
   owner: { userId: p.user.id }, appId: p.app.id, agentId: p.agent.id, triggerKind: 'MANUAL', entryNodeUrn: p.entryUrn, publish: false, ...extra,
@@ -141,13 +144,25 @@ describe('#5077 acceptance 2: nobody else launches on a person\'s App (FORBIDDEN
     ['the owner as a run principal', async a => as(a.user.id, { clientId: `run:${generateId()}` })],
     ['a user who only SELECTED the App (a user principal with appId set)', async a => as((await userWith('sel5077')).id, { appId: a.app.id })],
   ];
+  // hadron-internal#223 (QAEY, cor:api:140:03): these callers cannot read the entry either, and they get no run, so the two
+  // doors that take a node ref answer them as for a missing node. triggerAppRun still reports its launch door first.
+  const cannotReadEntry = new Set(['a subscriber of the App\'s Agent', 'a platform admin', 'a user who only SELECTED the App (a user principal with appId set)']);
   for (const [label, ctxOf] of callers) {
-    it(`${label}: triggerAppRun, runTask(appRef:) and importNode(taskRef:) are FORBIDDEN`, async () => {
+    it(`${label}: triggerAppRun, runTask(appRef:) and importNode(taskRef:) are refused`, async () => {
       const a = await person('pd5077');
       const ctx = await ctxOf(a);
       for (const door of [trigger, runTask, importTask]) {
         const err = await door(a, ctx).then(() => null, (e: unknown) => e);
-        expect(code(err), `${label} via ${door === trigger ? 'triggerAppRun' : door === runTask ? 'runTask' : 'importNode'}`).toBe('FORBIDDEN');
+        const via = `${label} via ${door === trigger ? 'triggerAppRun' : door === runTask ? 'runTask' : 'importNode'}`;
+        if (door === trigger || !cannotReadEntry.has(label)) expect(code(err), via).toBe('FORBIDDEN');
+        else {
+          expect((err as Error).message, via).toBe(MISSING);
+          // The same answer by code as well as by message: what this caller gets for an entry that does not exist at all.
+          const none = await (door === runTask ? runTask({ ...a, entryUrn: 'hrn:node:nobody5077:nomemory:entry' }, ctx) : importTask({ ...a, entryId: generateId() }, ctx))
+            .then(() => null, (e: unknown) => e);
+          expect(code(err), via).toBe(code(none));
+          expect((err as Error).message, via).toBe((none as Error).message);
+        }
       }
       expect(await db.appRun.count()).toBe(0);
     });
@@ -195,9 +210,49 @@ describe('#5077 MCP passes a refused session binding through to the run gates (R
 });
 
 describe('#5077 acceptance 3: another person\'s memory at the door', () => {
-  it('A\'s App with the entry in B\'s memory is ENTRY_NOT_IN_ORG before any write, and importNode writes no node', async () => {
+  /** A runnable entry B shared with A, so A reads it and the door's own refusal is what A gets (hadron-internal#223). */
+  async function sharedByB(a: Person, b: Person): Promise<{ entryId: string; entryUrn: string }> {
+    const memory = await db.memory.create({ data: { name: 'pub', urn: `${b.handle}:pub`, class: 'personal', ownerUserId: b.user.id, userId: b.user.id } });
+    await db.memoryShare.create({ data: { memoryId: memory.id, granteeId: a.user.id, grantorId: b.user.id, role: 'reader' } });
+    const node = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'entry', name: 'E', isRunnable: true, nodeType: 'task', content: 'ok' } });
+    return { entryId: node.id, entryUrn: `hrn:node:${b.handle}:pub:entry` };
+  }
+
+  it('B\'s entry that A cannot read answers as a missing one at all three doors', async () => {
     const a = await person('pd5077');
     const b = await person('pe5077');
+    for (const door of [() => trigger(a, as(a.user.id), { entryNodeUrn: b.entryUrn }), () => runTask({ ...a, entryUrn: b.entryUrn }, as(a.user.id)), () => importTask({ ...a, entryId: b.entryId }, as(a.user.id))]) {
+      expect(((await door().catch((e: unknown) => e)) as Error).message).toBe(MISSING);
+    }
+    expect(await db.appRun.count()).toBe(0);
+  });
+
+  // Switch off, the door refuses the owner with BAD_USER_INPUT ("Manual runs are not supported ..."): a refusal that gives no run, so
+  // the preflight counts only the owner's own read, as for FORBIDDEN. Switch on, the owner has a run and the run's read counts.
+  for (const switchOn of [false, true]) it(`the owner of a person's App, switch ${switchOn ? 'on' : 'off'}: an entry they cannot read and one that does not exist get one answer, code and message, at all three doors`, async () => {
+    if (!switchOn) delete process.env[ON];
+    const a = await person('pd5077');
+    const b = await person('pe5077');
+    const doors: Array<[string, (entryUrn: string, entryId: string) => Promise<unknown>]> = [
+      ['triggerAppRun', (entryNodeUrn) => trigger(a, as(a.user.id), { entryNodeUrn })],
+      ['runTask', (entryUrn) => runTask({ ...a, entryUrn }, as(a.user.id))],
+      ['importNode', (_u, entryId) => importTask({ ...a, entryId }, as(a.user.id))],
+    ];
+    for (const [door, launch] of doors) {
+      const unreadable = await launch(b.entryUrn, b.entryId).then(() => null, (e: unknown) => e) as Error;
+      const none = await launch('hrn:node:nobody5077:nomemory:entry', generateId()).then(() => null, (e: unknown) => e) as Error;
+      expect(unreadable, door).not.toBeNull();
+      expect(none, door).not.toBeNull();
+      expect(unreadable.message, door).toBe(none.message);
+      expect(code(unreadable), door).toBe(code(none));
+    }
+    expect(await db.appRun.count()).toBe(0);
+  });
+
+  it('A\'s App with the entry in B\'s memory is ENTRY_NOT_IN_ORG before any write, and importNode writes no node', async () => {
+    const a = await person('pd5077');
+    const b = { ...(await person('pe5077')) };
+    Object.assign(b, await sharedByB(a, b));
     expect(code(await trigger(a, as(a.user.id), { entryNodeUrn: b.entryUrn }).catch((e: unknown) => e))).toBe('ENTRY_NOT_IN_ORG');
     const nodesBefore = await db.node.count();
     expect(code(await M.importNode({}, { input: {
@@ -209,7 +264,8 @@ describe('#5077 acceptance 3: another person\'s memory at the door', () => {
 
   it('importNode(url:, taskRef:) across persons refuses before it fetches anything (the door\'s check, not mint\'s)', async () => {
     const a = await person('pd5077');
-    const b = await person('pe5077');
+    const b = { ...(await person('pe5077')) };
+    Object.assign(b, await sharedByB(a, b));
     expect(code(await M.importNode({}, { input: {
       memoryRef: a.memory.id, loc: 'clips:y', url: 'https://example.test/', taskRef: b.entryId, appRef: a.app.id,
     } }, as(a.user.id)).catch((e: unknown) => e))).toBe('ENTRY_NOT_IN_ORG');

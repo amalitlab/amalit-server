@@ -114,6 +114,9 @@ beforeEach(async () => {
   f = { holder, org, app };
   const agent = await M.createAgent({}, { orgRef: org.id, name: 'Role', personaRole: 'server-engineer' }, ctx());
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+  // #8882: this file pins a Worker with its own working memory, so the App has no main Agent (a main Agent's Workers work
+  // in the App's shared memory; src/modules/team/test/mainAgentSharedMemory8882.test.ts).
+  await db.app.update({ where: { id: app.id }, data: { mainAgentId: null } });
   const caller = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Caller', slug: 'caller', heldByUserId: holder.id } });
   const target = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Miscast' }, ctx());
   f = { ...f, agent, caller, target };

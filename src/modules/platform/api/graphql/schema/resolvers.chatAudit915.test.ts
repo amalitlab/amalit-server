@@ -1,5 +1,11 @@
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-/** #915 / cor:dmo:010:01: request-user audit is separate from Worker lineage and platform prose. */
+/**
+ * #915 / cor:dmo:010:01: request-user audit is separate from Worker lineage and platform prose.
+ *
+ * amalit-server#6332 A2: a turn's extracted values no longer go to the `data` node (acceptance 1), so the node's stamps are
+ * never a turn's: the extraction cases below pin that a turn leaves the node and its stamps as they were. The audit of a
+ * saved value (who first saved it, who last did) is pinned on the value rows in `resolvers.chatbotValueTurnWrite6332.test.ts`.
+ */
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -44,7 +50,7 @@ async function host(encrypted = false) {
     organizationId: orgId, appId, class: 'app', name: 'Audit host', urn: `audit915:host-${generateId()}`,
     createdBy: alice.id, isEncrypted: encrypted, vectorIndexEnabled: false,
   } });
-  if (encrypted) sessionKeyCache.set(`fixture-${memory.id}`, memory.id, generateDataKey());
+  if (encrypted) sessionKeyCache.set(`fixture-${memory.id}`, memory.id, generateDataKey(), { memoryClass: 'private' });
   const chatId = `chats:audit-${generateId()}`;
   const enc = encryptNodeFields({ content: null, data: { scope: 'shared', userId: alice.id, messageCount: 0, stageName: 'scope', conversationName: 'audit' } }, memory);
   await db.node.create({ data: { memoryId: memory.id, loc: 'chats', name: 'Chats', nodeType: 'info' } });
@@ -66,25 +72,17 @@ async function seedData(h: Host, createdBy: string | null, updatedBy: string | n
 describe('bounded chat audit stamps #915', () => {
   for (const encrypted of [false, true]) {
     const label = encrypted ? 'encrypted' : 'plaintext';
-    it(`${label}: first extraction records the submitting user, not the chat/host creator`, async () => {
+    it(`${label}: a turn that extracts writes no data node`, async () => {
       const h = await host(encrypted);
       await extract(h, ctx(bob.id));
-      const row = await dataOf(h);
-      expect(row.createdBy).toBe(bob.id);
+      expect(await db.node.findFirst({ where: { memoryId: h.memory.id, loc: 'data' } })).toBeNull();
       expect((await db.node.findUniqueOrThrow({ where: { id: h.chat.id } })).createdBy).toBe(alice.id);
-      if (encrypted) expect(row.data).toHaveProperty('__enc');
-      decryptNodeFields(row, h.memory);
-      expect(JSON.stringify(row.data)).toContain('submitted-value');
     });
-    it(`${label}: extraction merge stamps the updater and preserves the creator`, async () => {
+    it(`${label}: a turn that extracts leaves a seeded data node and its stamps as they were`, async () => {
       const h = await host(encrypted);
-      await seedData(h, alice.id);
+      const seeded = await seedData(h, alice.id);
       await extract(h, ctx(bob.id), 'merged-value');
-      const row = await dataOf(h);
-      expect(row).toMatchObject({ createdBy: alice.id, updatedBy: bob.id });
-      if (encrypted) expect(row.data).toHaveProperty('__enc');
-      decryptNodeFields(row, h.memory);
-      expect(row.data).toMatchObject({ field: 'merged-value' });
+      expect(await dataOf(h)).toEqual(seeded);
     });
     it(`${label}: a supplied summary records its submitter, not the host owner`, async () => {
       const h = await host(encrypted);
@@ -117,37 +115,23 @@ describe('bounded chat audit stamps #915', () => {
       await summarize(hosts[index], ctx(user.id));
     })));
     for (const [index, user] of [alice, bob].entries()) {
-      for (const row of [await dataOf(hosts[index]), await summaryOf(hosts[index])]) {
-        expect(row).toMatchObject({ createdBy: user.id, createdByWorkerId: actors[index].workerId, createdByAgentId: actors[index].agentId });
-      }
+      expect(await summaryOf(hosts[index])).toMatchObject({ createdBy: user.id, createdByWorkerId: actors[index].workerId, createdByAgentId: actors[index].agentId });
+      expect(await db.node.findFirst({ where: { memoryId: hosts[index].memory.id, loc: 'data' } })).toBeNull();
     }
   });
-  it('interleaved merges retain each original creator and stamp the corresponding user/Worker editor', async () => {
-    const hosts = await Promise.all([host(), host()]);
-    for (const h of hosts) await seedData(h, alice.id);
+  it('interleaved turns, by users, Workers and the no-user path, leave seeded data nodes and their stamps as they were', async () => {
+    const hosts = await Promise.all([host(), host(), host()]);
+    const seeded = [await seedData(hosts[0], alice.id), await seedData(hosts[1], null), await seedData(hosts[2], alice.id, bob.id)];
     await Promise.all([alice, bob].map((user, index) => runAsActor(actors[index], () => extract(hosts[index], ctx(user.id)))));
-    for (const [index, user] of [alice, bob].entries()) {
-      expect(await dataOf(hosts[index])).toMatchObject({ createdBy: alice.id, updatedBy: user.id, updatedByWorkerId: actors[index].workerId, updatedByAgentId: actors[index].agentId });
-    }
-  });
-  it('does not backfill a legacy unknown creator when a known user merges data', async () => {
-    const h = await host();
-    await seedData(h, null);
-    await extract(h, ctx(bob.id));
-    expect(await dataOf(h)).toMatchObject({ createdBy: null, updatedBy: bob.id });
+    await extract(hosts[2], systemCtx());
+    for (const [index, h] of hosts.entries()) expect(await dataOf(h)).toEqual(seeded[index]);
   });
   it('an existing permitted no-user App/system request creates no invented human author', async () => {
     const h = await host();
     await extract(h, systemCtx());
     await summarize(h, systemCtx());
-    expect((await dataOf(h)).createdBy).toBeNull();
+    expect(await db.node.findFirst({ where: { memoryId: h.memory.id, loc: 'data' } })).toBeNull();
     expect((await summaryOf(h)).createdBy).toBeNull();
-  });
-  it('a no-user merge clears an earlier human updater without inventing the chat creator', async () => {
-    const h = await host();
-    await seedData(h, alice.id, bob.id);
-    await extract(h, systemCtx());
-    expect(await dataOf(h)).toMatchObject({ createdBy: alice.id, updatedBy: null });
   });
   it('keeps platform-authored assistant words human-unstamped while usage records the triggering user', async () => {
     const h = await host();

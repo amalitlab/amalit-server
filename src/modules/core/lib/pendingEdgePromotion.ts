@@ -1,6 +1,6 @@
 import type { PendingEdge, Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { db as defaultDb } from '../../../shared/integrations/db/client.js';
-import { derivedEdgeLocForUpsert } from './edgeLocLookup.js';
+import { archiveDeletedEdgeAt, derivedEdgeLocForUpsert } from './edgeLocLookup.js';
 import { lockEdgeEndpointMemories } from './edgeEndpointLock.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { isAuthoredLoc } from './edgeLoc.js';
@@ -368,6 +368,7 @@ export async function promotePendingEdgeForTarget(
             name: currentPending.name,
             type: currentPending.type,
           });
+          await archiveDeletedEdgeAt(tx, currentSource.memoryId, pEdgeLoc); // #6749
           const promotedEdge = await tx.edge.upsert({
             where: { loc_memoryId: { loc: pEdgeLoc, memoryId: currentSource.memoryId } },
             create: {

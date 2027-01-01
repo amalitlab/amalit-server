@@ -2,7 +2,7 @@
 // destination-App workers are supplied. All returned values are post-time facts.
 import { GraphQLError } from 'graphql';
 import { mentionTokenOf } from './mentionToken.js';
-export type TeamWorker = { id: string; name: string; reportsToWorkerId: string | null; retiredAt: Date | null };
+export type TeamWorker = { id: string; name: string | null; reportsToWorkerId: string | null; retiredAt: Date | null };
 export type TeamTagSnapshot = { headId: string; label: string };
 export type TeamSnapshot = { teamTagsVersion: 1; teamTags: TeamTagSnapshot[]; teamHeadIds: string[]; teamBroadcastWorkerIds: string[] };
 /** One deployment mode gates reservation, routing/stamping and alias retirement. */
@@ -37,9 +37,11 @@ export function buildTeamSnapshot(workers: readonly TeamWorker[], authorWorkerId
     if (heads.has(w.id)) return w.id;
     return w.reportsToWorkerId && byId.has(w.reportsToWorkerId) ? w.reportsToWorkerId : null;
   };
+  // #8827: a nameless Worker has no token, so it is never tagged (it can still head a team for broadcasts).
+  const tokenOf = new Map(live.map(w => [w.id, mentionTokenOf(w.name)]));
   const tagged = new Set<string>();
   const recipients = new Set<string>();
-  const addTag = (id: string | null) => { if (id && mentionTokenOf(byId.get(id)!.name)) tagged.add(id); };
+  const addTag = (id: string | null) => { if (id && tokenOf.get(id)) tagged.add(id); };
   addTag(nearest(authorWorkerId));
   for (const mention of mentions) {
     if (mention === 'team.all' || (mention.startsWith('team.') && mention.endsWith('.all'))) {
@@ -47,7 +49,7 @@ export function buildTeamSnapshot(workers: readonly TeamWorker[], authorWorkerId
       if (mention === 'team.all') head = nearest(authorWorkerId);
       else {
         const token = mention.slice(5, -4);
-        const matches = live.filter(w => heads.has(w.id) && mentionTokenOf(w.name) === token);
+        const matches = live.filter(w => heads.has(w.id) && tokenOf.get(w.id) === token);
         head = matches.length === 1 ? matches[0]!.id : null;
       }
       if (!head) throw teamHeadInvalid();
@@ -61,11 +63,11 @@ export function buildTeamSnapshot(workers: readonly TeamWorker[], authorWorkerId
       }
     } else {
       // Lossy ordinary mention tokens may address several workers; union their teams.
-      for (const w of live) if (mentionTokenOf(w.name) === mention) addTag(nearest(w.id));
+      for (const w of live) if (tokenOf.get(w.id) === mention) addTag(nearest(w.id));
     }
   }
   const teamHeadIds = [...tagged].sort();
   return { teamTagsVersion: 1, teamHeadIds,
-    teamTags: teamHeadIds.map(headId => ({ headId, label: `@team.${mentionTokenOf(byId.get(headId)!.name)!}` })),
+    teamTags: teamHeadIds.flatMap(headId => { const token = tokenOf.get(headId); return token ? [{ headId, label: `@team.${token}` }] : []; }),
     teamBroadcastWorkerIds: [...recipients].sort() };
 }

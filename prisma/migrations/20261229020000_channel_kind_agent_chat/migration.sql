@@ -1,0 +1,12 @@
+-- #8890 (#6382 C6a, plan 5.1): a chatbot chat is a Channel of its own kind. `CHAT` stays the team channel; `AGENT_CHAT` is a
+-- chat that `startChat` opens (and a chat a turn adopts), so the two surfaces can take one kind each.
+-- Expand-safe for the deploy: one added value, written only by this image (the previous image never writes it, and the
+-- added label alone is harmless to it). NOT safe to roll back past once a row holds it: the previous image's Prisma client
+-- throws `Value 'AGENT_CHAT' not found in enum 'ChannelKind'` on any query that reads such a row, and its protected-loc guard
+-- reads Channel rows on every node write in their memory
+-- (hrn:node:hadronmemory.com:hadron-server:findings:older-prisma-client-throws-on-unknown-enum-value). The rollback step,
+-- which needs its own register row, removes the chat Channels first (their members cascade; the previous image keeps every
+-- chat's state in `chat_root_engine_states` and its counter in `chat_root_counters`, which this image still writes):
+--   DELETE FROM channels WHERE kind = 'AGENT_CHAT';
+-- Standalone ADD VALUE, referenced by nothing in this transaction; IF NOT EXISTS keeps `migrate deploy` idempotent.
+ALTER TYPE "ChannelKind" ADD VALUE IF NOT EXISTS 'AGENT_CHAT';

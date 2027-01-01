@@ -18,6 +18,28 @@ export function engineKeysNotFoldedOnto(target: { nodeType: string | null; loc: 
   return target.nodeType === 'record' && /^chats:[^:]+$/.test(target.loc) ? ENGINE_KEYS : [];
 }
 const MOVED = ['routeHistory', 'goalStack', 'lastOffTrackReason', 'lastOffTrackAt'] as const;
+/**
+ * #8890 (#6382 C6a, plan 5.2 and B1): a chat's script state lives on its seated Worker's member row
+ * (`channel_members.script_state`), sealed under the memory key as the engine row is. The engine row
+ * (`chat_root_engine_states`) is written in the same statement order, with the same sealed value, until the contract slice
+ * drops it (C8), so a rollback finds it current; readers take the member row first and the engine row only for a chat whose
+ * member carries no state yet (one a turn has not written since it was adopted, or a copy that has no members).
+ */
+const SEATED_MEMBER = (rootId: string): Prisma.ChannelMemberWhereInput => ({
+  channel: { chatRootNodeId: rootId, kind: 'AGENT_CHAT' }, workerId: { not: null }, removedAt: null,
+});
+async function memberStates(db: Pick<Prisma.TransactionClient, 'channelMember'>, rootIds: readonly string[]): Promise<Map<string, unknown>> {
+  const rows = await db.channelMember.findMany({
+    where: { channel: { chatRootNodeId: { in: [...rootIds] }, kind: 'AGENT_CHAT' }, workerId: { not: null }, removedAt: null },
+    select: { scriptState: true, channel: { select: { chatRootNodeId: true } } },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+  });
+  const byRoot = new Map<string, unknown>();
+  // A member with no state (SQL or JSON null; Prisma reads both as null) yields to the next. Filtered here, not in the query:
+  // `Prisma.AnyNull` is a value import of the generated client, which the cold test setup must not load (#8004).
+  for (const row of rows) if (row.scriptState !== null && !byRoot.has(row.channel.chatRootNodeId)) byRoot.set(row.channel.chatRootNodeId, row.scriptState);
+  return byRoot;
+}
 const invalid = () => new GraphQLError('Chat state is unavailable.', { extensions: { code: 'CHAT_STATE_INVALID' } });
 /** Calendar validation without Date.parse rollover or database timezone conversion. */
 function validEngineTime(value: unknown): boolean {
@@ -83,11 +105,15 @@ function plaintext(state: unknown, info: MemoryEncryptionInfo): Record<string, u
 export async function readChatEngineStates(db: PrismaClient, roots: readonly { id: string; memoryId: string; data: unknown }[]): Promise<Map<string, Record<string, unknown>>> {
   const result = new Map<string, Record<string, unknown>>();
   if (!roots.length) return result;
-  const [rows, memories] = await Promise.all([
+  const [rows, members, memories] = await Promise.all([
     db.chatRootEngineState.findMany({ where: { chatRootNodeId: { in: roots.map(r => r.id) } } }),
+    memberStates(db, roots.map(r => r.id)),
     db.memory.findMany({ where: { id: { in: [...new Set(roots.map(r => r.memoryId))] } }, select: { id: true, isEncrypted: true } }),
   ]);
-  const byId = new Map(rows.map(r => [r.chatRootNodeId, r])), byMemory = new Map(memories.map(m => [m.id, m]));
+  // #8890: the member row first, the engine row for a chat whose member carries no state.
+  const byId = new Map(rows.map(r => [r.chatRootNodeId, r] as [string, { state: unknown }]));
+  for (const [rootId, state] of members) byId.set(rootId, { state });
+  const byMemory = new Map(memories.map(m => [m.id, m]));
   for (const root of roots) {
     const info = byMemory.get(root.memoryId);
     // Preserve myChats' existing encrypted-row null names, even for an unlocked memory.
@@ -106,7 +132,8 @@ export async function readChatEngineStates(db: PrismaClient, roots: readonly { i
 /** #3557 R1: the pre-lock names a turn routes on. The row wins (decrypted with the already-authorized key); the root's
  * own data is a fallback ONLY for a root with no row. Pure read: it neither seeds nor scrubs. */
 export async function readTurnNames(db: PrismaClient, root: { id: string }, info: MemoryEncryptionInfo, legacyData: unknown): Promise<{ conversationName?: string; stageName?: string }> {
-  const row = await db.chatRootEngineState.findUnique({ where: { chatRootNodeId: root.id } });
+  const member = (await memberStates(db, [root.id])).get(root.id);
+  const row = member !== undefined ? { state: member } : await db.chatRootEngineState.findUnique({ where: { chatRootNodeId: root.id } });
   const source = row ? plaintext(row.state, info) : chatDataObject(legacyData);
   return { conversationName: source.conversationName as string | undefined, stageName: source.stageName as string | undefined };
 }
@@ -119,6 +146,9 @@ export async function lockedChatEngineState(tx: Prisma.TransactionClient, rootId
     await tx.chatRootEngineState.createMany({ data: [{ chatRootNodeId: rootId, state: stored as Prisma.InputJsonValue }], skipDuplicates: true });
     row = await tx.chatRootEngineState.findUniqueOrThrow({ where: { chatRootNodeId: rootId } });
   }
+  // #8890: the seated Worker's member row wins once it carries state; the engine row is its twin (B1).
+  const member = (await memberStates(tx, [rootId])).get(rootId);
+  if (member !== undefined) row = { ...row, state: member as Prisma.JsonValue };
   const state = plaintext(row.state, info);
   // Migration preserves malformed legacy fields. A partial row must not turn
   // such a name into the legacy no-stage case; a valid live row still wins.
@@ -146,6 +176,8 @@ export async function writeChatEngineState(tx: Prisma.TransactionClient, rootId:
   const state = engineState(data);
   const stored = encryptNodeFields({ data: state }, info).data;
   await tx.chatRootEngineState.update({ where: { chatRootNodeId: rootId }, data: { state: stored as Prisma.InputJsonValue } });
+  // #8890: the seated Worker's member row carries the same sealed value (B1: both homes until C8).
+  await tx.channelMember.updateMany({ where: SEATED_MEMBER(rootId), data: { scriptState: stored as Prisma.InputJsonValue } });
 }
 
 export type ChatEngineConversion = 'unchanged' | 'converted' | 'blocked';
@@ -160,14 +192,27 @@ export type ChatEngineConversion = 'unchanged' | 'converted' | 'blocked';
  * Database and key failures still throw: they are real failures, not per-row skips.
  */
 export async function encryptChatEngineStateWithKey(tx: Prisma.TransactionClient, rootId: string, key: import('../../../shared/lib/crypto.js').EncryptionKey): Promise<ChatEngineConversion> {
+  // #8890: the engine row and every member row that carries the chat's script state are sealed alike; a blocked one of
+  // either holds the root back, and nothing of that root is rewritten (each is judged before any is written).
   const row = await tx.chatRootEngineState.findUnique({ where: { chatRootNodeId: rootId } });
-  if (!row || isAuthenticatedDataEnvelope(row.state, key)) return 'unchanged';
-  if (row.state && typeof row.state === 'object' && Object.hasOwn(row.state, '__enc')) return 'blocked';
+  // A member with no state carries none to seal (filtered here, as in `memberStates`: no value import of the client).
+  const members = (await tx.channelMember.findMany({
+    where: { channel: { chatRootNodeId: rootId } }, select: { id: true, scriptState: true },
+  })).filter((m) => m.scriptState !== null);
+  const pending: Array<{ state: unknown; write: (stored: Prisma.InputJsonValue) => Promise<unknown> }> = [];
+  for (const held of [
+    ...(row ? [{ state: row.state as unknown, write: (stored: Prisma.InputJsonValue) => tx.chatRootEngineState.update({ where: { chatRootNodeId: rootId }, data: { state: stored } }) }] : []),
+    ...members.map((m) => ({ state: m.scriptState as unknown, write: (stored: Prisma.InputJsonValue) => tx.channelMember.update({ where: { id: m.id }, data: { scriptState: stored } }) })),
+  ]) {
+    if (isAuthenticatedDataEnvelope(held.state, key)) continue;
+    if (held.state && typeof held.state === 'object' && Object.hasOwn(held.state, '__enc')) return 'blocked';
+    pending.push(held);
+  }
+  if (!pending.length) return 'unchanged';
   // Conversion is a confidentiality operation, not an engine execution/read.
   // Preserve all stored JSON (including malformed shapes and JSON null) verbatim;
   // strict semantic validation remains at the turn boundary after decryption.
-  const stored = { __enc: encryptString(JSON.stringify(row.state), key) };
-  await tx.chatRootEngineState.update({ where: { chatRootNodeId: rootId }, data: { state: stored as Prisma.InputJsonValue } });
+  for (const held of pending) await held.write({ __enc: encryptString(JSON.stringify(held.state), key) } as Prisma.InputJsonValue);
   return 'converted';
 }
 

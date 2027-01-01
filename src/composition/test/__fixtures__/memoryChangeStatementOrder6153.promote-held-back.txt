@@ -6,6 +6,10 @@ User.findFirst {"where":{"deletedAt":null,"externalAppId":"<APP>","externalId":"
 Agent.findUniqueOrThrow {"where":{"id":"<AGENT>"}}
 Organization.findUniqueOrThrow {"select":{"urn":true},"where":{"id":"<ORG>"}}
 BEGIN
+$executeRaw {"sql":"SELECT pg_advisory_xact_lock(hashtext('app-member-holding-user'), hashtext(?))","values":["<APP_USER>"]}
+$executeRaw {"sql":"SELECT pg_advisory_xact_lock(hashtext('app-member-holding'), hashtext(?))","values":["[\"<APP>\",\"<APP_USER>\"]"]}
+Memory.findFirst {"select":{"id":true},"where":{"appId":"<APP>","appMemberHolding":true,"deletedAt":null,"userId":"<APP_USER>"}}
+Memory.findFirst {"select":{"id":true},"where":{"appId":{"not":null},"appMemberHolding":false,"class":{"in":["personal","private"]},"deletedAt":null,"userId":"<APP_USER>","userMemoryOfAgentId":{"not":null}}}
 $queryRaw {"sql":"SELECT handle, principal_id FROM users WHERE id = ? AND deleted_at IS NULL FOR SHARE","values":["<APP_USER>"]}
 $queryRaw {"sql":"SELECT id FROM memories WHERE id = ? FOR UPDATE","values":["<MEMORY>"]}
 Memory.findUniqueOrThrow {"where":{"id":"<MEMORY>"}}
@@ -33,13 +37,16 @@ ChatRootEngineState.findMany {"orderBy":{"chatRootNodeId":"asc"},"select":{"chat
 $queryRaw {"sql":"SELECT id FROM nodes WHERE id=? FOR UPDATE","values":["<ROOT>"]}
 Node.findUnique {"select":{"memoryId":true},"where":{"id":"<ROOT>"}}
 ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<ROOT>"}}
+ChannelMember.findMany {"select":{"id":true,"scriptState":true},"where":{"channel":{"chatRootNodeId":"<ROOT>"}}}
 ChatRootEngineState.update {"data":{"state":{"__enc":"<opaque>"}},"where":{"chatRootNodeId":"<ROOT>"}}
 $queryRaw {"sql":"SELECT id FROM nodes WHERE id=? FOR UPDATE","values":["<BLOCKED>"]}
 Node.findUnique {"select":{"memoryId":true},"where":{"id":"<BLOCKED>"}}
 ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<BLOCKED>"}}
+ChannelMember.findMany {"select":{"id":true,"scriptState":true},"where":{"channel":{"chatRootNodeId":"<BLOCKED>"}}}
 $queryRaw {"sql":"SELECT id FROM nodes WHERE id=? FOR UPDATE","values":["<TOMB>"]}
 Node.findUnique {"select":{"memoryId":true},"where":{"id":"<TOMB>"}}
 ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<TOMB>"}}
+ChannelMember.findMany {"select":{"id":true,"scriptState":true},"where":{"channel":{"chatRootNodeId":"<TOMB>"}}}
 ChatRootEngineState.update {"data":{"state":{"__enc":"<opaque>"}},"where":{"chatRootNodeId":"<TOMB>"}}
 ChatTurn.findMany {"distinct":["chatRootNodeId"],"select":{"chatRootNodeId":true},"where":{"chatRoot":{"memoryId":"<MEMORY>"}}}
 ChatTurn.findMany {"select":{"id":true,"result":true},"where":{"chatRootNodeId":"<ROOT>"}}

@@ -41,6 +41,11 @@ import { pushMemoryToGit } from './pushMemoryToGit.js';
 import { disableMirrorWriteCapture } from '../../../../shared/test/disableMirrorWriteCapture.js';
 disableMirrorWriteCapture(); // #5469: these suites seed their own obligation rows
 
+// #9669: every case (and beforeEach) does real git work (init/push in three temp dirs) plus cleanDb and two inserts.
+// Measured at main fc1c42b30a: the case that timed out took 245 ms, the slowest 455 ms, the rest 171-455 ms; a loaded CI
+// shard still missed the 5000 ms default. 30 s is about 60x the slowest measured case; no assertion depends on the budget.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
 const IDENT = { GIT_AUTHOR_NAME: 'fixture', GIT_AUTHOR_EMAIL: 'fixture@example.test', GIT_COMMITTER_NAME: 'fixture', GIT_COMMITTER_EMAIL: 'fixture@example.test' };
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, ...IDENT }, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 let memoryId: string;
@@ -91,7 +96,7 @@ for (const route of ['incremental', 'bulk'] as const) {
     } else await incremental(a);
     expect(existsSync(legacyPath())).toBe(true);
     expect(readFileSync(legacyPath(), 'utf8')).toBe(before);
-    expect(readNodeFileId(legacyPath())).toBe(child.id);
+    expect(readNodeFileId(legacyPath(), checkout())).toBe(child.id);
     expect(rmSync).not.toHaveBeenCalledWith(legacyPath(), { force: true });
   });
 
@@ -171,7 +176,7 @@ for (const route of ['move', 'retry'] as const) {
   expect(git(env.bare, 'show', 'refs/heads/main:a.md')).toContain('updated by ' + route);
   expect(existsSync(legacyPath())).toBe(true);
   expect(readFileSync(legacyPath(), 'utf8')).toBe(before);
-  expect(readNodeFileId(legacyPath())).toBe(child.id);
+  expect(readNodeFileId(legacyPath(), checkout())).toBe(child.id);
   expect(rmSync).not.toHaveBeenCalledWith(legacyPath(), { force: true });
  });
 }
@@ -216,7 +221,7 @@ for (const route of ['move', 'retry'] as const) {
     expect(await db.gitMirrorObligation.count({ where: { memoryId, nodeId: a.id, kind: 'WRITE' } })).toBe(0);
    }
    expect(readFileSync(join(checkout(), 'a.md'), 'utf8')).toContain(content);
-   expect(readNodeFileId(join(checkout(), 'a.md'))).toBe(a.id);
+   expect(readNodeFileId(join(checkout(), 'a.md'), checkout())).toBe(a.id);
    expect(git(env.bare, 'show', 'refs/heads/main:a.md')).toContain(content);
    expect(existsSync(legacyPath())).toBe(false);
    expect(git(checkout(), 'ls-tree', '--name-only', 'HEAD', 'a/README.md')).toBe('');
@@ -241,5 +246,5 @@ it('3517 writer requires a typed decision but preserves JavaScript omission and 
  const javascriptCall = writeNodeFile as unknown as (path: string, node: typeof payload) => boolean;
  expect(javascriptCall(checkout(), payload)).toBe(true);
  expect(existsSync(legacyPath())).toBe(false);
- expect(readNodeFileId(join(checkout(), 'a.md'))).toBe(a.id);
+ expect(readNodeFileId(join(checkout(), 'a.md'), checkout())).toBe(a.id);
 });

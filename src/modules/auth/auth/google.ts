@@ -18,21 +18,21 @@ import {
 } from 'jose';
 import { enforceIdTokenNonce, type NonceExpectation } from './providerNonce.js';
 import { db } from '../../../shared/integrations/db/client.js';
-import { generateUniqueHandle, isHandleTaken } from '../lib/userHandle.js';
+import { isHandleTaken } from '../lib/userHandle.js';
+import { reserveGeneratedHandle, withClaimedRoot } from '../lib/registry/claimedRoot.js';
 import { ensureUserPrincipal, RootNameTakenError } from '../lib/principal/mintPrincipal.js';
 import { flagProviderEmailMismatch } from './providerEmailMismatch.js';
+import { recordSignIn } from '../lib/signIns/records.js';
 
 /** Identity claims extracted from a verified Google ID token. */
 export interface GoogleIdentity {
   /** Google account id (OIDC `sub`) — the stable key, stored as User.googleId. */
   sub: string;
   email: string | null;
-  /** Google's assertion that it verified `email`. Gates account linking. */
+  /** Google's assertion that it verified `email`. The new account keeps `email` only when true. */
   emailVerified: boolean;
   name: string | null;
   picture: string | null;
-  /** OIDC `auth_time` in epoch seconds, when Google sent it (it does when `max_age` was requested). */
-  authTime: number | null;
 }
 
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -45,15 +45,19 @@ export function isGoogleConfigured(): boolean {
 }
 
 /**
- * Build the Google authorization redirect URL for the given state-CSRF token. `reauthenticate` (#1631 PR1b, R154)
- * asks Google for a fresh authentication with `max_age=0`; the callback must then check `auth_time`. `selectAccount`
- * (#6772, after "Switch account" on the OAuth consent page) asks Google for its account chooser
- * (`prompt=select_account`).
+ * Build the Google authorization redirect URL for the given state-CSRF token. `selectAccount` (#6772, after "Switch account"
+ * on the OAuth consent page; #9920, the passkey-step sign-in leg) asks Google for its account chooser (`prompt=select_account`).
+ *
+ * There is no re-authentication option: Google does not support re-authentication requests, and documents neither `max_age` nor
+ * `auth_time` for one (https://developers.google.com/identity/siwg/security-bundle, amalit-server#9920). `auth_time` comes only
+ * through the `claims` parameter, for a verified app, and then says when the person last signed in to Google, which is often days
+ * ago and which Google offers no way to renew. So the leg counts the person's choice of a Google account as fresh, as for GitHub
+ * and Apple (`cor:aut:040:09`, Holger's answer to QATQ).
  */
 export function buildGoogleAuthUrl(
   state: string,
   nonce: string,
-  opts: { reauthenticate?: boolean; selectAccount?: boolean } = {},
+  opts: { selectAccount?: boolean } = {},
 ): string {
   const params = new URLSearchParams({
     client_id: process.env.GOOGLE_CLIENT_ID!,
@@ -64,7 +68,6 @@ export function buildGoogleAuthUrl(
     // #2204: echoed back inside the signed ID token; the callback compares its hash.
     nonce,
   });
-  if (opts.reauthenticate) params.set('max_age', '0');
   if (opts.selectAccount) params.set('prompt', 'select_account');
   return `${GOOGLE_AUTH_URL}?${params}`;
 }
@@ -133,40 +136,21 @@ export async function verifyGoogleIdToken(
     emailVerified: payload.email_verified === true,
     name: typeof payload.name === 'string' ? payload.name : null,
     picture: typeof payload.picture === 'string' ? payload.picture : null,
-    authTime: typeof payload.auth_time === 'number' && Number.isFinite(payload.auth_time) ? payload.auth_time : null,
   };
 }
 
-/** Tolerated clock difference between Google and this server when comparing `auth_time` (seconds). */
-export const GOOGLE_AUTH_TIME_SKEW_SECONDS = 60;
-
 /**
- * #1631 PR1b (R154): did Google re-authenticate the person for THIS leg? True only when `auth_time` is present and
- * no earlier than the moment the leg's state was minted, less a small clock skew. A missing `auth_time` fails
- * closed: we asked with `max_age=0`, so its absence means the request was not honoured.
- */
-export function googleReauthenticatedSince(authTime: number | null, startedAt: Date): boolean {
-  return authTime !== null && authTime * 1000 >= startedAt.getTime() - GOOGLE_AUTH_TIME_SKEW_SECONDS * 1000;
-}
-
-/**
- * Find-or-link-or-create the platform User for a verified Google identity
- * (#581 match order):
+ * Find-or-create the platform User for a verified Google identity:
  *
- *   (a) existing user by googleId → login;
- *   (b) else existing user by email, ONLY when Google verified it AND the
- *       row is not already linked to a different Google account → link
- *       (set googleId, keep the existing identityProvider);
- *   (c) else create a fresh user (identityProvider GOOGLE).
+ *   (a) existing user by googleId → login (one linked by email before amalit-server#9062 included);
+ *   (b) else a fresh user (identityProvider GOOGLE). An email address never connects a Google sign-in to an existing
+ *       account: Google's check shows the person had the address once, not that they have it now. A person connects one
+ *       from account settings.
  *
- * Linking on an unverified email is an account-takeover vector, so (b) is
- * gated on `emailVerified`; for the same reason (c) stores the email only
- * when verified — an attacker-controlled unverified address must not become
- * a magic-link/invite identity. No handle is derived (Google has no
- * username; mirrors the email flow — the user picks one in setup).
- * Profile fields only fill gaps on (a)/(b): Google is the secondary
- * provider on a linked account, so it must not overwrite an existing
- * name/avatar.
+ * The fresh account carries the email only when Google verified it (an attacker-controlled unverified address must not
+ * become a magic-link/invite identity) and no other account holds it. No handle is derived (Google has no username;
+ * mirrors the email flow — the user picks one in setup). Profile fields only fill gaps on (a): Google may be the
+ * secondary provider of the account, so it must not overwrite an existing name/avatar.
  */
 export async function resolveGoogleUser(identity: GoogleIdentity) {
   const bySub = await db.user.findUnique({ where: { googleId: identity.sub } });
@@ -181,30 +165,8 @@ export async function resolveGoogleUser(identity: GoogleIdentity) {
     });
   }
 
-  if (identity.email && identity.emailVerified) {
-    const byEmail = await db.user.findUnique({ where: { email: identity.email } });
-    // Link ONLY when the row has no Google identity yet. A different existing
-    // googleId means a DIFFERENT Google account once owned this email (e.g. a
-    // Workspace admin recreated a deleted account with the same address —
-    // same email, new `sub`). Overwriting would hand the old row to the new
-    // account; Google's guidance is that `sub` is the identity, email is not.
-    // Fall through to (c), which creates a fresh, email-less user (the email
-    // stays on — and unique to — the originally linked row).
-    if (byEmail && byEmail.googleId === null) {
-      return db.user.update({
-        where: { id: byEmail.id },
-        data: {
-          googleId: identity.sub,
-          name: byEmail.name ?? identity.name,
-          avatarUrl: byEmail.avatarUrl ?? identity.picture,
-        },
-      });
-    }
-    if (byEmail) {
-      return createFreshUser({ ...identity, email: null });
-    }
-  }
-
+  // amalit-server#9062 (hrn:node:hadronmemory.com:specs:cor:aut:030:01): a matching email address never connects a
+  // sign-in.
   return createFreshUser(identity);
 }
 
@@ -219,16 +181,19 @@ async function createFreshUser(identity: GoogleIdentity) {
   // Two attempts so a lost handle race regenerates rather than failing signup;
   // the DB `lower(handle)` unique index stays the real guard.
   for (let attempt = 0; attempt < 2; attempt++) {
-    const handle = await generateUniqueHandle(db, {
-      seeds: [identity.name, identity.email?.split('@')[0]],
-    });
+    // amalit-server#8924: the handle is reserved at the registry too (a handle it calls taken or invalid is replaced by the next
+    // candidate), and the transaction below confirms the claim as its last step. On an island both are no-ops.
+    const seeds = [identity.name, identity.email?.split('@')[0]];
+    const claim = await reserveGeneratedHandle(db, { seeds });
+    let handle = claim.name; // the name the transaction used last (a re-reservation may replace it)
     try {
       // #692: create the user and mint its pool principal in ONE transaction.
-      return await db.$transaction(async (tx) => {
+      return await withClaimedRoot(db, claim, async (tx, claimed) => {
+        handle = claimed.name;
         const user = await tx.user.create({
           data: {
             googleId: identity.sub,
-            handle,
+            handle: claimed.name,
             identityProvider: 'GOOGLE',
             email: identity.emailVerified ? identity.email : null,
             name: identity.name,
@@ -236,9 +201,10 @@ async function createFreshUser(identity: GoogleIdentity) {
             roles: ['READER'],
           },
         });
-        await ensureUserPrincipal(tx, user);
-        return user;
-      });
+        const principalId = await ensureUserPrincipal(tx, user);
+        await recordSignIn(tx, { userId: user.id, provider: 'google', via: 'signup' });
+        return { value: user, minted: principalId ? { kind: 'user' as const, userId: user.id, principalId } : null };
+      }, { regenerate: () => reserveGeneratedHandle(db, { seeds }) });
     } catch (err: any) {
       // The handle got taken in the pool between the probe and the mint (a
       // rare race) — regenerate and retry.
@@ -247,6 +213,10 @@ async function createFreshUser(identity: GoogleIdentity) {
         // Provider-id race: the concurrent winner already created this account.
         const winner = await db.user.findUnique({ where: { googleId: identity.sub } });
         if (winner) return winner;
+        // An address another account holds stays there (the column is unique): create this account without it.
+        if (identity.email && await db.user.findUnique({ where: { email: identity.email }, select: { id: true } })) {
+          return createFreshUser({ ...identity, email: null });
+        }
         // Only a genuine handle collision is retryable — regenerate against the
         // now-updated table. Any other unique conflict rethrows (not masked).
         if (await isHandleTaken(db, handle)) continue;

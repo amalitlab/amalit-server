@@ -140,7 +140,7 @@ describe('#2045 gate (R23): the manager as themselves, never a worker session', 
     const set = await write(ctxOf(f.admin.id), f.targets[field], node.id);
     expect(set).toMatchObject({ nodeId: node.id, deleted: false });
     expect(await stored(f, field)).toEqual({ bootPromptNodeId: node.id, bootPromptUrn: set!.urn });
-    expect(set!.urn).toMatch(/^hrn:node:/);
+    expect(set!.urn).toMatch(/^ama:node:/);
     expect(await write(ctxOf(f.admin.id), f.targets[field], null)).toBeNull();
     expect(await stored(f, field)).toEqual({ bootPromptNodeId: null, bootPromptUrn: null });
   });
@@ -323,7 +323,7 @@ describe('#2045 the pair CHECK refuses a half-set pointer on every owner table',
         : db.worker.update({ where: { id: f.worker.id }, data });
     const table = field === 'AGENT' ? 'agents' : field === 'APP_AGENT' ? 'app_agents' : 'workers';
     await expect(half({ bootPromptNodeId: f.nodes.agent.id })).rejects.toThrow(new RegExp(`chk_${table}_boot_prompt_pointer_pair`));
-    await expect(half({ bootPromptUrn: 'hrn:node:x:y' })).rejects.toThrow(new RegExp(`chk_${table}_boot_prompt_pointer_pair`));
+    await expect(half({ bootPromptUrn: 'ama:node:x:y' })).rejects.toThrow(new RegExp(`chk_${table}_boot_prompt_pointer_pair`));
   });
 });
 
@@ -386,10 +386,14 @@ describe('#2045 surfaces and code inventory', () => {
     const S9 = ['BOOT_PROMPT_COMPILE_NOT_PERMITTED', 'BOOT_PROMPT_TARGET_RETIRED', 'BOOT_PROMPT_NO_SOURCE', 'BOOT_PROMPT_SOURCE_INVALID',
       'BOOT_PROMPT_INCLUDE_UNAVAILABLE', 'BOOT_PROMPT_INCLUDE_RETIRED', 'BOOT_PROMPT_INCLUDE_REVISION_UNAVAILABLE', 'BOOT_PROMPT_INCLUDE_CYCLE',
       'BOOT_PROMPT_INCLUDE_TOO_DEEP', 'BOOT_PROMPT_INCLUDE_SOURCE_DISALLOWED', 'BOOT_PROMPT_GRANT_REQUIRED', 'BOOT_PROMPT_INCLUDE_MALFORMED',
-      'BOOT_PROMPT_COMPILE_LIMIT_EXCEEDED'];
+      'BOOT_PROMPT_COMPILE_LIMIT_EXCEEDED',
+      // amalit-server#9015 (QAIS = A; cor:dmo:150:03, Proposed): an included literal node holding template syntax.
+      'BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE'];
     // #2973 PR2: the organisation signing switch's own codes (not serve refusals): a stale preview token, and an unset token signer.
     const SWITCH = ['BOOT_PROMPT_SIGNING_PREVIEW_STALE', 'BOOT_PROMPT_SIGNING_NOT_CONFIGURED'];
-    const allowed = new Set([...S6, ...S9, ...SERVE, ...SWITCH, ...BOOT_PROMPT_POINTER_CODES]);
+    // amalit-server#9117: the part-change read's list maximum, its own code.
+    const PART_CHANGES = ['BOOT_PROMPT_CHANGES_LIST_TOO_LARGE'];
+    const allowed = new Set([...S6, ...S9, ...SERVE, ...SWITCH, ...PART_CHANGES, ...BOOT_PROMPT_POINTER_CODES]);
     const src = fileURLToPath(new URL('../../..', import.meta.url));
     const found = new Set<string>();
     const walk = (dir: string) => {

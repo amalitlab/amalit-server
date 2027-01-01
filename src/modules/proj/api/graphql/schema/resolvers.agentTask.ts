@@ -11,6 +11,8 @@ import { resolveActionAnswer } from '../../../../platform/lib/needsCalls.js';
 import { runMayReadTeam } from '../../../../platform/lib/auth/runTeamRead.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
+import { admitOperationRate } from '../../../../auth/lib/rateLimit/index.js';
+import { transportRateIdentity } from '../../../../auth/lib/rateLimit/identity.js';
 import { finishFindings, countFindings, type TaskFinding } from '../../../../platform/lib/agentTasks/findings.js';
 import { finishRoleTaskRefs } from '../../../lib/agentTasks/roleTaskRefs.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -119,7 +121,8 @@ import {
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
-import { type Context, withoutRequestCaches, pageArgs, pageEnvelope, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, withoutRequestCaches, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { createHash } from 'node:crypto';
 import { listPage, listPageArgs, type ListWindow } from '../../../../../shared/lib/listPage.js';
@@ -182,6 +185,7 @@ import { isUniqueViolationOn } from '../../../../auth/auth/userProvision.js';
 import { emitTaskWarnings, readAssigneeFacts, type TaskWarningCode } from './resolvers.taskWarnings.js';
 import type { GraphQLResolveInfo } from 'graphql';
 import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
+import { thisDatabaseEventHorizon } from '../../../../../shared/integrations/db/eventHorizon.js';
 
 // ── Limits ────────────────────────────────────────────────────────────────
 
@@ -580,7 +584,7 @@ async function bareHandleApp(ctx: ContextBase, ref: string): Promise<string | nu
     // Decided by HOW MANY Apps the caller belongs to and nothing else: never by whether any task has this number
     // (otherwise the refusal would say where a task exists).
     throw taskError('TASK_HANDLE_QUALIFY',
-      'You belong to more than one App, so a bare handle is ambiguous. Qualify it: hrn:agenttask:<app-urn>:at<number>.', { taskId: ref });
+      'You belong to more than one App, so a bare handle is ambiguous. Qualify it: ama:agenttask:<app-urn>:at<number>.', { taskId: ref });
   }
   return apps[0] ?? null;
 }
@@ -1095,6 +1099,9 @@ async function checkFinishByAtDbClock(tx: Prisma.TransactionClient, finishBy: Da
 }
 
 // ── Audit stamping (#1610 actor shape) ────────────────────────────────────
+
+/** #9339: the worker whose create call a match-now attempt answers: the calling worker, none for a person (`assignment.matched`'s `answeredWorkerId`). */
+const answeredWorkerOf = (actor: { kind: string; workerId?: string }): string | null => (actor.kind === 'worker' && actor.workerId ? actor.workerId : null);
 
 function createdStamp(ctx: ContextBase) {
   const a = currentActor();
@@ -1990,6 +1997,9 @@ async function cloneTask({ taskRef: taskId, input }: { taskRef: string; input?: 
     propertiesCopied: !named('properties'),
     requirements: named('requirements') ? undefined : ((src.requirements as Prisma.JsonValue | null) ?? null),
   };
+  // #9635 (follow-up of #9609): a clone is a create, so a root clone (no parent) is charged one unit in WRITES and a sub-task clone
+  // none, as `createAgentTask`. Asked after every check that refuses the call above, so a refused clone is not charged.
+  await admitTeamWrite(ctx, p.parentTaskId === null ? 1 : 0);
   const made = await inTaskWriteTx(ctx, p.app, p.actor, p.refused, async (tx, txCtx, app) => {
     // #4856 (LOCAL delta F1): the override's authority is judged under the transaction's authority anchors and the
     // reportsTo graph lock, on the source's owner as it stands now, so a demotion or a chain change that lands after
@@ -2004,6 +2014,21 @@ async function cloneTask({ taskRef: taskId, input }: { taskRef: string; input?: 
   const created = await afterTaskCreate(ctx, info, made.id, p.warn, made.row.assigneeWorkerId != null);
   if (p.actor.kind === 'worker' && ctx.sessionId) await touchSessionIfLive(ctx.db as never, ctx.sessionId, p.actor.workerId);
   return created;
+}
+
+/**
+ * #9605 (slice 1 of #1793; ruling 0167, Holger 2026-11-05): the team writes that had no per-call volume bound are admitted by
+ * the shared limiter in the WRITES class, keyed per principal (these are not the chat limits of cor:agt:020:14). `units` is
+ * what the call spends: one for recordAppAction and for a root task, never charged for a sub-task. The mode is the class's
+ * own: LOG_ONLY counts and never refuses, and an unreadable policy serves the write (the 2026-10-31 condition on #1793).
+ * Called after the caller's own gate and its validation have passed (the App gate, the code and payload checks, the task
+ * preparation), so a call refused there is not charged. It is called BEFORE the write transaction, as the App secret writes admit
+ * before theirs: a refusal raised inside that transaction (a lock, a blocker, a position of a batch) has been charged, one unit
+ * for a call, one per root task for a batch. ENFORCING and the numbers are not set here.
+ */
+async function admitTeamWrite(ctx: Context, units: number): Promise<void> {
+  if (units < 1) return;
+  await admitOperationRate(ctx, ctx.db, 'WRITES', ctx.limiterIdentity ?? transportRateIdentity(ctx), units);
 }
 
 export const agentTaskMutations = {
@@ -2025,6 +2050,7 @@ export const agentTaskMutations = {
     if (Buffer.byteLength(serialized, 'utf8') > 4096) throw badInput('payload must be a JSON object of at most 4096 bytes.');
     const value = JSON.parse(serialized) as Prisma.InputJsonObject;
     assertNoReservedJsonKey({ payload: value }); // #5733: after the App gate, before the event is written
+    await admitTeamWrite(ctx, 1); // #9605: WRITES, once the App gate and the call's own validation have passed, before the write
     const eventId = await inTaskWriteTx(ctx, app, actor, () => appNotFound(args.appRef), async (tx, txCtx, fresh) => {
       requireAppActionCode(fresh.urn, args.code);
       let taskId: string | null = null;
@@ -2184,6 +2210,7 @@ export const agentTaskMutations = {
       : await prepareTaskCreate(ctx, input);
     // #3323: the direction arm a create may need (naming its priority, blockers or properties for another owner).
     p.actor = withInstruction(p.actor, instruction);
+    await admitTeamWrite(ctx, p.parentTaskId === null ? 1 : 0); // #9605: a root task is charged, a sub-task is not
     const made = await inTaskWriteTx(ctx, p.app, p.actor, p.refused, async (tx, txCtx, app) => {
       const created = await applyTaskCreate(tx, txCtx, app, p);
       await recordInstructedManagerAct(tx, app.id, p.actor, 'task.create', { taskId: created.id });
@@ -2192,7 +2219,7 @@ export const agentTaskMutations = {
     // #1707 (cor:agt:060:06): a queued task is matched now, after its create
     // committed; the returned task shows the assignee when one was free.
     // #3816 (V22): a failed match's candidates ride this answer only; they are never stored.
-    const skipped = input.match ? await matchTaskNow(ctx.db, made.id, new Date()) : null;
+    const skipped = input.match ? await matchTaskNow(ctx.db, made.id, new Date(), { answeredWorkerId: answeredWorkerOf(p.actor) }) : null;
     if (!input.match && made.queued) await matchAfterChange(ctx.db, p.app.id);
     const created = await afterTaskCreate(ctx, info, made.id, p.warn, made.row.assigneeWorkerId != null);
     // #2694 (cor:agt:020:11 r3): creating a task is the one task write outside `mutateTask`; same rule as there.
@@ -2245,6 +2272,9 @@ export const agentTaskMutations = {
       }
     }
     if (prepared.length === 0) throw refusedBeforeWrite;
+    // #9605: each root task of the call is one unit, as a single createAgentTask is, so a batch is no way round the limit. A
+    // task that names a parent is a sub-task and is free; no task of a call is the parent of another (positions only block).
+    await admitTeamWrite(ctx, prepared.filter(p => p.parentTaskId === null).length);
     const distinct = distinctAssignees === true;
     const workerPool = new Set<string>();
     const matchedFamilies = new Map<string, string>();
@@ -2299,7 +2329,7 @@ export const agentTaskMutations = {
         }
         for (const [i, p] of prepared.entries()) {
           if (!p.input.match) continue;
-          const outcome = await matchTaskNowInTx(tx, out[i]!.id, new Date(), excluded, workerPool);
+          const outcome = await matchTaskNowInTx(tx, out[i]!.id, new Date(), excluded, workerPool, { answeredWorkerId: answeredWorkerOf(prepared[i]!.actor) });
           if ('reason' in outcome) throw taskError('TASK_MATCH_FAILED', 'A task of this distinct batch could not be matched.', { position: i + 1, reason: outcome.reason });
           excluded.add(outcome.workerId);
           matchedFamilies.set(out[i]!.id, outcome.family);
@@ -2314,7 +2344,7 @@ export const agentTaskMutations = {
     for (const [i, m] of made.entries()) {
       if (distinct || !prepared[i]!.input.match) continue;
       try {
-        await matchTaskNow(ctx.db, m.id, new Date());
+        await matchTaskNow(ctx.db, m.id, new Date(), { answeredWorkerId: answeredWorkerOf(prepared[i]!.actor) });
       } catch (error) {
         // A committed sibling still owns its one attempt even when an earlier attempt throws.
         // Do not clear the throwing task's reservation: that could cause an automatic retry.
@@ -3782,6 +3812,39 @@ export const agentTaskQueries = {
     }, true),
 
   /**
+   * #9341 (#2213 S5, cor:api:120:04): `agentTaskTree` as a page, reading a tree of any size to the end. The same gate
+   * (`withReadableTask`, null for a missing or unreadable root and for the AT0 bucket), each task once, the root first.
+   * The order is its own, in SQL, so a page boundary is stable: depth, then `created_at`, then `id` in code-unit order
+   * (`COLLATE "C"`). It equals the old field's order for a tree of at most TASK_TREE_MAX tasks; above that the old field's
+   * rows are arbitrary (its LIMIT has no ORDER BY). The `depth < 64` guard against a loop stays: a create below
+   * MAX_HANDLE_DEPTH levels is refused, so it cuts nothing real. The count and the rows are one statement.
+   */
+  agentTaskTreePage: async (_: unknown, a: { root: string; limit?: number | null; offset?: number | null }, ctx: Context) =>
+    withReadableTask(ctx, a.root, async (c, readable) => {
+    if (readable.task.handle === PROJECT_ZERO_HANDLE) return null;
+    const { take, skip } = pageArgs(a);
+    const rows = await c.db.$queryRaw<{ total: number; id: string | null }[]>`
+      WITH RECURSIVE tree AS (
+        SELECT id, 0 AS depth, created_at FROM agent_tasks WHERE id = ${readable.task.id}
+        UNION ALL
+        SELECT t.id, tree.depth + 1, t.created_at FROM agent_tasks t
+        JOIN tree ON t.parent_task_id = tree.id
+        WHERE t.app_id = ${readable.app.id} AND tree.depth < 64
+      )
+      SELECT c.total, p.id FROM (SELECT count(*)::int AS total FROM tree) c
+      LEFT JOIN LATERAL (SELECT id, depth, created_at FROM tree ORDER BY depth, created_at, id COLLATE "C" LIMIT ${take} OFFSET ${skip}) p ON true
+      ORDER BY p.depth, p.created_at, p.id COLLATE "C"`;
+    const total = rows[0]?.total ?? 0;
+    const ids = rows.flatMap((r) => (r.id === null ? [] : [r.id]));
+    const found = ids.length
+      ? await c.db.agentTask.findMany({ omit: { resultFindings: true }, where: { id: { in: ids }, appId: readable.app.id } })
+      : [];
+    const byId = new Map(found.map((t) => [t.id, t]));
+    // The SQL order is kept: the ids are already in it.
+    return pageEnvelope(ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])), total, skip);
+    }, true, (page) => page?.items.length ?? 0),
+
+  /**
    * An App's team event stream (cor:agt:050:11, :21). #4098: oldest-first pages use the sealed
    * (tx_id,created_at,id) order from #4089; after remains an event id. A poll may lag behind an older
    * open transaction, but cannot skip its late commit or a later transaction's backdated stamp.
@@ -3826,9 +3889,11 @@ export const agentTaskQueries = {
    * Commit-safe order (Glen's blind P2 on #4089): `created_at` is stamped when a row is written, not when it commits, so
    * paging by it lets a reader pass a change whose transaction is still open, and never see it. The order is
    * `(tx_id, created_at, id)`, where `tx_id` is the writing transaction's id (set by the database), and only changes
-   * whose transaction id is below this read's snapshot xmin are served: every transaction that could still add a row
-   * has an id at or above xmin, so nothing can later appear behind a served cursor. A change is served once its
-   * transaction and every older one have ended (xmin is cluster-wide); it may lag, it is never skipped. Rows from
+   * whose transaction id is below this read's horizon are served (`thisDatabaseEventHorizon`, #8569: the snapshot's
+   * oldest transaction that could still write this database): every transaction that could still add a row has an id
+   * at or above it, so nothing can later appear behind a served cursor. A change is served once its transaction and
+   * every older one of this database have ended; a transaction proven to be in another database no longer holds it
+   * (#8569), anything unknown still does. It may lag, it is never skipped. Rows from
    * before the column hold '0' and keep their (created_at, id) order. `tx_id` is never null: nothing writes it, and the
    * column default fills every insert.
    *
@@ -3877,7 +3942,7 @@ export const agentTaskQueries = {
           ) r ON true
           WHERE e.app_id = ${app.id}
             AND e.type IN (${Prisma.join(types)})
-            AND e.tx_id < pg_snapshot_xmin(pg_current_snapshot())
+            AND e.tx_id < ${thisDatabaseEventHorizon()}
             ${args.after != null ? Prisma.sql`AND (e.tx_id, e.created_at, e.id) > (SELECT tx_id, created_at, id FROM agent_team_events WHERE id = ${args.after})` : Prisma.empty}
         ) x
         WHERE x."externalId" IS NOT NULL
@@ -3981,13 +4046,16 @@ export async function logStalledHorizon(db: Context['db'], appId: string): Promi
   const startedAt = now;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
+    // #9320: the age is double precision, not int4: an int4 holds 24.8 days of milliseconds and fails with 22003
+    // past that. It is not bigint either, because Prisma returns a BigInt and JSON.stringify throws on one.
+    // heldBack stays an int.
     const [row] = await Promise.race([
       db.$queryRaw<{ heldBack: number; oldestAgeMs: number | null }[]>`
         SELECT count(*)::int AS "heldBack",
                CASE WHEN min(created_at) IS NULL THEN NULL
-                    ELSE round(extract(epoch FROM ((clock_timestamp() AT TIME ZONE 'UTC') - min(created_at))) * 1000)::int END AS "oldestAgeMs"
+                    ELSE round(extract(epoch FROM ((clock_timestamp() AT TIME ZONE 'UTC') - min(created_at))) * 1000)::double precision END AS "oldestAgeMs"
         FROM agent_team_events
-        WHERE app_id = ${appId} AND tx_id >= pg_snapshot_xmin(pg_current_snapshot())`,
+        WHERE app_id = ${appId} AND tx_id >= ${thisDatabaseEventHorizon()}`,
       // Baylor F2: bounded — the probe's promise settles at 5 s even if its statement never returns (the
       // pool connection heals when the statement eventually does; the bookkeeping does not wait for it).
       new Promise<never>((_, reject) => {
@@ -4112,7 +4180,7 @@ export async function readTeamEvents(c: ContextBase, app: { id: string }, args: 
   // #3934: an alarm is in effect only while unacknowledged and without a stored escalation end.
   const inEffect: Prisma.AgentTeamEventWhereInput = args.alarmsInEffect ? { escalationEnd: { is: null } } : {};
   // #4098: every oldest-first page, including the first, advances in the same commit-safe key as #4089.
-  // tx_id below snapshot xmin is sealed: no transaction can later add a row behind a served cursor. A later
+  // tx_id below the horizon (thisDatabaseEventHorizon, #8569) is sealed: no transaction can later add a row behind a served cursor. A later
   // transaction with a backdated caller stamp still sorts later by tx_id. Within a sealed transaction, every
   // event is already visible, so (created_at,id) safely breaks ties. Historic tx_id=0 rows retain their old order.
   // The forward statement applies every filter and projects the row in ONE snapshot, including the mutable alarm
@@ -4131,7 +4199,7 @@ export async function readTeamEvents(c: ContextBase, app: { id: string }, args: 
       e.acknowledged_at AS "acknowledgedAt", e.payload, e.created_at AS "createdAt", e.episode_start AS "episodeStart"
     FROM agent_team_events e
     WHERE e.app_id = ${app.id}
-      AND e.tx_id < pg_snapshot_xmin(pg_current_snapshot())
+      AND e.tx_id < ${thisDatabaseEventHorizon()}
       ${afterKey ? Prisma.sql`AND (e.tx_id,e.created_at,e.id) > (${afterKey.txId}::xid8, ${afterKey.createdAt}::timestamp, ${afterKey.id})` : Prisma.empty}
       ${since ? Prisma.sql`AND e.created_at > ${since.toISOString()}::timestamp` : Prisma.empty}
       ${args.types?.length ? Prisma.sql`AND e.type IN (${Prisma.join(args.types)})` : Prisma.empty}

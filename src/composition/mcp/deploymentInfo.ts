@@ -1,5 +1,6 @@
 import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
 import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.js';
+import { loadServerVersion } from './versionNotes.js';
 
 /**
  * Server-identity / deployment-info surface — answers "which hadron-server
@@ -19,10 +20,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
  * (amalit_server_info / amalit_set_active_memory success message); also
  * surfaced over GraphQL via Query.serverInfo.
  *
- * Bump when the MCP/API surface changes in a way callers should be
+ * Moves when the MCP/API surface changes in a way callers should be
  * able to detect: new tool/query added, tool removed or renamed, response-
  * shape break, semantics change that would surprise a previously-
- * working caller.
+ * working caller. A change that does so ADDS one note file under
+ * `version-notes/` (see versionNotes.ts); nobody edits the number.
  *
  * Intentionally NOT tied to `package.json`'s version — that tracks the
  * repo's release identity (deploy / npm-publish cadence), and the two
@@ -136,8 +138,14 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 //  Naming rule (#4357 P3-B, in the words of cor:api:140:01 and the ref-param-naming
 //  convention): `ref` when the field names one entity and it is obvious which,
 //  `<entity>Ref` otherwise, so `deleteMemory(ref)` beside `encryptMemory(memoryRef)`
-//  is within the rule. For codegen users (P3-D): `userRef: ID!` takes an id, an
-//  email, a handle or an hrn:user URN.
+//  is within the rule.
+//  Migrating a client: an argument named `id` is now `ref`, and one named `…Id` is now `<entity>Ref` (`orgId` →
+//  `orgRef`, `memoryId` → `memoryRef`, `userId` → `userRef`), on the mutations listed above.
+//  For codegen users (P3-D): on the org-member mutations (`addOrgMember`, `updateOrgMember`, `removeOrgMember`) and the
+//  memory-member mutations (`addMemoryMember`, `updateMemoryMemberRole`, `removeMemoryMember`) `userRef: ID!` takes an id,
+//  an email, a handle or an hrn:user URN, so the `ID` scalar there carries email and handle values, not only ids.
+//  `removeAppMember`, `ensureAppMember` and `revokeAgentSubscription` take an id, a handle or an hrn:user URN and refuse an
+//  email with URN_NOT_QUALIFIED. On the S6 fields `orgRef` also takes a slug.
 // `replaceSubtree.memoryId` is DELIBERATELY unchanged (legacy `String!`): the
 // field exists only so legacy callers reach REPLACE_SUBTREE_RETIRED instead
 // of an unknown-argument error (#4219 blind P2-A).
@@ -766,7 +774,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // member of the App gets no row, and an impersonated session gets nothing through the owner or member arms. The filtered list decides
 // in its `where`, so `total` counts the same rows. No migration, no MCP change.
 // 0.142.0 — ADDITIVE (GraphQL) (#8433): `ResumeSessionInput.force: Boolean`, and the refusal code SESSION_DRIVEN_ELSEWHERE (extensions `drivenFrom`, `lastSeenAt`) of `resumeSession` on an OPEN session that is live and was last driven from another host than `input.host` (the last resume that sent a host, else the session's host), unless `force`. BEHAVIOUR CHANGE: a resume claim redeemed from another host on such a session is refused too, and the claim stays UNSPENT, so the retry with `force` redeems it. `Session.host` and `transcriptPath` are never overwritten; one nullable unexposed column (`sessions.last_driven_from_host`), expand-safe. Rotation and `startSession` unchanged. MCP: description only. Needs amalit-cli#4475 (`--force` on `session resume`) released before or with the deploy.
-export const HADRON_SERVER_VERSION = '0.142.0';
+// 0.143.0 and after: each change adds one file `version-notes/<pr number>.md` and the number is derived from how many there
+// are (#8581, src/composition/mcp/versionNotes.ts). Nothing is written in this log from here on, and no PR states its number.
+/**
+ * The server version, `0.<142 + the number of note files in version-notes/>.0` (#8581). Computed once at module load; the
+ * only place it is set. Never a literal: `server.serverInfo.test.ts` pins its value against the note count.
+ */
+export const HADRON_SERVER_VERSION = loadServerVersion();
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

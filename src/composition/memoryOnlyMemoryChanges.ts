@@ -19,6 +19,9 @@ export const memoryOnlyEncryptedOnPromotion: CoreNeeds['memoryEncryptedOnPromoti
 /** No row of a module above beside the node: nothing converted, nothing held back. */
 export const memoryOnlyNodeEncrypted: CoreNeeds['memoryNodeEncrypted'] = async () => ({ heldBack: false, converted: false });
 
+/** No chatbot value without `platform`: nothing sealed, nothing held back. */
+export const memoryOnlyRowsEncrypted: CoreNeeds['memoryRowsEncrypted'] = async () => 0;
+
 /** Never asked (nothing is ever held back here). Were it asked, it would return, and `core` would throw its own error. */
 export const memoryOnlyEncryptionHeldBack: CoreNeeds['memoryEncryptionHeldBack'] = () => {};
 
@@ -27,3 +30,15 @@ export const memoryOnlyBeforeVisibilityChange: CoreNeeds['beforeMemoryVisibility
 
 /** Nothing to re-check and nothing to revoke. */
 export const memoryOnlyVisibilityChanged: CoreNeeds['memoryVisibilityChanged'] = async () => {};
+
+/**
+ * #8892: `channelsOfMemory` on a server with no module above `core`. It has no Channel writer (Channels are
+ * `platform`'s), so every memory has none: nothing to delete, move or copy, and no member to refuse.
+ */
+export const memoryOnlyChannelsOfMemory: ReturnType<CoreNeeds['channelsOfMemory']> = {
+  softDeleteAll: async () => [],
+  live: async () => [],
+  personMemberOtherThan: async () => null,
+  rehome: async () => {},
+  copyForClone: async () => 0,
+};

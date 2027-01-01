@@ -1,9 +1,9 @@
 /**
  * #2755 — the dark-worker alarm (cor:agt:100:06, Proposed; the deferred "alarm on OVERDUE" of cor:agt:100:03).
  *
- * A worker goes dark when its check status is OVERDUE, or when a wake due to it has gone unacknowledged for longer
- * than the App's `darkAlarmWindowSeconds`. Then the platform raises ONE task-less alarm for it per episode, across
- * both reasons, and tells its reporting line, nearest first. The stall evaluator's pass calls `evaluateDarkWorkers`.
+ * A worker goes dark when its check status is OVERDUE, when a wake due to it has gone unacknowledged for longer
+ * than the App's `darkAlarmWindowSeconds`, or (#9208) when its terminal has been reported locked for longer than that.
+ * Then the platform raises ONE task-less alarm for it per episode, across all three reasons, and tells its reporting line, nearest first. The stall evaluator's pass calls `evaluateDarkWorkers`.
  *
  * EPISODES. The alarm stream is append-only (a trigger), so the end of an episode cannot be written on the alarm:
  * it lives in `dark_worker_episodes`, whose partial unique index admits one OPEN row per worker. An episode opens on
@@ -25,33 +25,63 @@
  * ACTIVE SESSION (#2813, Proposed with the rule): the unacknowledged-wake trigger is also exempt for a worker whose live
  * session shows activity inside the window (`activeInsideWindow`). The deliverer types a wake only into an idle composer,
  * so a worker in one long turn ages its wake past the window while working; "doesn't respond" reads as "shows no
- * activity". The OVERDUE trigger is not touched. ACCEPTED LIMIT: a worker that stays continuously active while its
+ * activity". Activity does not touch the OVERDUE trigger. ACCEPTED LIMIT: a worker that stays continuously active while its
  * deliverer never types its wake is not alarmed by this trigger; that is a stuck delivery (cor:agt:050:26, not built,
  * hadron-server#2021), which this alarm does not claim to cover.
+ *
+ * TERMINAL LOCKED (#9208, Proposed with the rule): the host sweep's reports show a lock that counts (`countsAsLock`) from
+ * `terminal_locked_since` to the latest report, more than a window apart, and that report is still current. The time is
+ * measured BETWEEN reports, so a sweep that stops cannot age one report into an alarm; time before `resumedAt` is exempt, as
+ * for a wake. ACCEPTED LIMIT: a sweep slower than `TERMINAL_LOCK_CURRENT_MS` never shows a continuous lock.
+ *
+ * WAITING (#8598, Proposed): the OVERDUE trigger is exempt for a worker that is only waiting (`waitingOnly`): it has an
+ * open task, every open task is blocked or carries a waiting mark in effect, and no wake delivered to it goes unanswered.
+ * A worker that was reached and did not respond is alarmed whatever its tasks (R158, ruling 0185), so this exempts only
+ * the settings timer's OVERDUE. The unacknowledged-wake trigger is not touched.
  */
 
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { loadLastEventBySession, recentlyTouchedFilter, sessionActivityAt, toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { loadWorkerCheckStatuses, type WorkerCheckStatus } from '../../../platform/lib/workerCheckStatus.js';
+import { loadWorkerCheckStatuses, OVERDUE_SLACK_MS, type WorkerCheckStatus } from '../../../platform/lib/workerCheckStatus.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { computeDueWakes, type DueWakeOut } from '../tickers/dueWakes.js';
 import { LEAD_CADENCE_EVENT_TYPE, LEGACY_LEAD_CADENCE_EVENT_TYPE, RELAUNCH_STUCK_EVENT_TYPE, type AlarmChain } from '../../../platform/lib/agentTasks/events.js';
 import { darkAlarmChain } from '../../../platform/lib/agentTasks/alarmChain.js';
+import { waitingInEffect } from '../../../proj/lib/agentTasks/stall.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
 import { isWorkerHeld, markHeldDarkEpisodes, releaseHeldDarkEpisodes } from './hostDelivery.js';
+import { countsAsLock, isCurrentReport, type StoredWorkerTerminal } from '../workerTerminal.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 // #3539: `darkAlarmChain` moved to a leaf so postLimit does not reach this module; the old name stays exported from here.
 export { darkAlarmChain };
 
 export const DARK_WORKER_EVENT_TYPE = 'alarm.dark-worker';
-export type DarkReason = 'overdue' | 'wake-unacked';
+export type DarkReason = 'overdue' | 'wake-unacked' | 'terminal-locked';
 
 /** The PENDING reasons that exempt a worker from every trigger (`NO_TASK` is not one of them). */
 export const EXEMPT_PENDING = new Set(['TEAM_PAUSED', 'PAUSED', 'STOPPED']);
 
-type DarkWorker = { workerId: string; reason: DarkReason; status: WorkerCheckStatus; oldestWakeAgeSeconds: number | null };
+type TerminalLock = { terminalReason: string; lockedSince: string };
+
+type DarkWorker = { workerId: string; reason: DarkReason; status: WorkerCheckStatus; oldestWakeAgeSeconds: number | null; lock?: TerminalLock };
+
+/** #9208: the lock of each worker whose current report has shown one that counts for longer than the window. */
+async function terminalLocks(db: DbClient, resumedAtOf: Map<string, Date | null>, windowSeconds: number, now: Date): Promise<Map<string, TerminalLock>> {
+  const out = new Map<string, TerminalLock>();
+  const rows = await db.worker.findMany({
+    where: { id: { in: [...resumedAtOf.keys()] }, terminalLockedSince: { not: null } },
+    select: { id: true, terminal: true, terminalLockedSince: true },
+  });
+  for (const w of rows) {
+    const t = w.terminal as StoredWorkerTerminal | null;
+    if (!t?.reason || !w.terminalLockedSince || !countsAsLock(t) || !isCurrentReport(t, now)) continue;
+    const from = Math.max(w.terminalLockedSince.getTime(), resumedAtOf.get(w.id)?.getTime() ?? -Infinity);
+    if (Date.parse(t.reportedAt) - from > windowSeconds * 1000) out.set(w.id, { terminalReason: t.reason, lockedSince: new Date(from).toISOString() });
+  }
+  return out;
+}
 
 /**
  * #7092: whether any of these workers has an open session (not ended, not deleted). Where none has, none has a live one,
@@ -88,17 +118,51 @@ async function darkWorkersOf(
   }
   if (eligible.size === 0) return out;
   const wakeAges = await unackedWakeAges(db, app, new Map([...eligible].map(([id, s]) => [id, s.resumedAt])), app.deliveryDarkAlarmWindowSeconds, now);
+  const waiting = await waitingOnly(db, app.id, new Map([...eligible].filter(([, s]) => s.status === 'OVERDUE' && !s.overdueByDeliveredWake)), now);
+  const overdue = (id: string, s: WorkerCheckStatus) => s.status === 'OVERDUE' && !waiting.has(id);
   // Only a worker that would be dark by the wake alone needs its activity read; OVERDUE is decided without it.
   const active = await activeInsideWindow(
     db,
-    [...eligible].filter(([id, s]) => s.status !== 'OVERDUE' && wakeAges.has(id)).map(([id]) => id),
+    [...eligible].filter(([id, s]) => !overdue(id, s) && wakeAges.has(id)).map(([id]) => id),
     app.deliveryDarkAlarmWindowSeconds,
     now,
   );
+  const locks = await terminalLocks(db, new Map([...eligible].map(([id, s]) => [id, s.resumedAt])), app.deliveryDarkAlarmWindowSeconds, now);
   for (const [workerId, status] of eligible) {
     const oldestWakeAgeSeconds = wakeAges.get(workerId) ?? null;
-    if (status.status === 'OVERDUE') out.set(workerId, { workerId, reason: 'overdue', status, oldestWakeAgeSeconds });
+    if (overdue(workerId, status)) out.set(workerId, { workerId, reason: 'overdue', status, oldestWakeAgeSeconds });
     else if (oldestWakeAgeSeconds !== null && !active.has(workerId)) out.set(workerId, { workerId, reason: 'wake-unacked', status, oldestWakeAgeSeconds });
+    else if (locks.has(workerId)) out.set(workerId, { workerId, reason: 'terminal-locked', status, oldestWakeAgeSeconds, lock: locks.get(workerId) });
+  }
+  return out;
+}
+
+/**
+ * #8598: the workers among these timer-OVERDUE ones that are only waiting. Each has at least one open task, every open
+ * task is blocked or has a waiting mark in effect, and no wake delivered to it (a `WorkerWakeAck`) since its clock was
+ * last restarted is older than the slack with no answer at or after it: a channel check, or (#8679,
+ * cor:agt:100:03) a post through the worker's own live session (`channel_read_states.last_responded_at`; a person's post as the
+ * worker is not one). A worker with no open task is not waiting.
+ */
+async function waitingOnly(db: DbClient, appId: string, statuses: Map<string, WorkerCheckStatus>, now: Date): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (statuses.size === 0) return out;
+  const tasks = await db.agentTask.findMany({
+    where: { appId, assigneeWorkerId: { in: [...statuses.keys()] }, status: { in: ['pending', 'started'] } },
+    select: { assigneeWorkerId: true, blocked: true, waitingReason: true, waitingUntil: true },
+  });
+  for (const [workerId, status] of statuses) {
+    const open = tasks.filter((t) => t.assigneeWorkerId === workerId);
+    if (open.length === 0 || !open.every((t) => t.blocked || waitingInEffect(t, now))) continue;
+    // #8679: a check, or a post through the worker's own live session (`last_responded_at`, written only for that post), answers.
+    // #8890: a team Channel's check or post; a chatbot chat's seat answers no team wake.
+    const check = await db.channelMember.aggregate({ where: { workerId, channel: { kind: 'CHAT' } }, _max: { lastCheckedAt: true, lastRespondedAt: true } });
+    const since = new Date(Math.max(check._max.lastCheckedAt?.getTime() ?? 0, check._max.lastRespondedAt?.getTime() ?? 0, status.resumedAt?.getTime() ?? 0));
+    const unanswered = await db.workerWakeAck.findFirst({
+      where: { workerId, ackedAt: { gt: since, lt: new Date(now.getTime() - OVERDUE_SLACK_MS) } },
+      select: { wakeKey: true },
+    });
+    if (!unanswered) out.add(workerId);
   }
   return out;
 }
@@ -198,6 +262,7 @@ async function raise(db: PrismaClient, app: { id: string; organizationId: string
         windowMinutes: windowMs / 60_000,
         lastCheckedAt: dark.status.lastCheckedAt ? dark.status.lastCheckedAt.toISOString() : null,
         oldestWakeAgeSeconds: dark.oldestWakeAgeSeconds,
+        ...dark.lock,
       };
       await tx.$executeRaw`
         INSERT INTO agent_team_events (id, app_id, type, task_id, subject_worker_id, severity, chain, payload, created_at, episode_start)
@@ -280,7 +345,7 @@ export async function evaluateDarkWorkers(db: PrismaClient, now = new Date()): P
 
 /** The evidence a dark-worker alarm carries beyond its reason: shown only to a reader of the worker's internals. */
 const EVIDENCE_KEYS: Record<string, readonly string[]> = {
-  'alarm.dark-worker': ['lastCheckedAt', 'oldestWakeAgeSeconds'],
+  'alarm.dark-worker': ['lastCheckedAt', 'oldestWakeAgeSeconds', 'terminalReason', 'lockedSince'],
   // #5735: when the host last acknowledged, how many workers wait and for how long; the episode start can equal the first.
   'alarm.host-delivery': ['episodeStart', 'lastAcknowledgedAt', 'overdueWorkerCount', 'oldestWakeAgeSeconds'],
   // #2763: when the lead last assigned and how many workers under it were free describe the team's internals.

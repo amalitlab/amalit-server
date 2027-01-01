@@ -20,7 +20,7 @@ import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideAuthNeeds } from '../hooks.js';
 import { endDepartedMemberGrants, memberDepartureReason } from '../../modules/platform/lib/grants/departure.js';
 import { Prisma as Sql } from '../../generated/prisma/index.js';
-import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld } from '../../modules/platform/lib/grants/grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld } from '../../modules/platform/test/grantFixtures3668.js';
 
 type Removal = (parent: unknown, args: { orgRef: string; userRef: string }, ctx: Context) => Promise<unknown>;
 const removeOrgMember = (resolvers.Mutation as unknown as { removeOrgMember: Removal }).removeOrgMember;

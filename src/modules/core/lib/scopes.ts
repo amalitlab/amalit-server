@@ -28,6 +28,7 @@
 import { GraphQLError } from 'graphql';
 import type { Prisma, Scope } from '../../../generated/prisma/index.js';
 import type { Context, ContextBase } from '../api/graphql/schema/resolvers.helpers.js';
+import { credentialOrganizationBound } from './auth/credentialReach.js';
 import {
   getAccessibleMemoryIds,
   isOrgMemberOrAdmin,
@@ -175,7 +176,13 @@ export async function canReadScope(ctx: ContextBase, scope: ScopeOwnerColumns): 
       brings(reach.brings, scope)
     );
   }
-  if (scope.organizationId) return isOrgMemberOrAdmin(ctx, scope.organizationId);
+  if (scope.organizationId) {
+    // hadron-internal#213 (cor:dmo:050:12): a worker session's credential reads only the organization that owns its App's
+    // scopes (none for a person's App), and the holder must still be a member; every other caller is unchanged.
+    const bound = await credentialOrganizationBound(ctx.db, ctx);
+    if (bound !== undefined && bound !== scope.organizationId) return false;
+    return isOrgMemberOrAdmin(ctx, scope.organizationId);
+  }
   const column = ownerColumnOf(scope);
   const kind = column ? scopeKindOf(column) : undefined;
   return !!column && !!kind && kind.scope!.reads({ ctx, id: scope[column]! });
@@ -261,7 +268,11 @@ export async function readableScopesWhere(
   // scopes and what each kind lists for one (spec 047 strict ownership: never
   // another person's App or Agent — the same carve-out the memory gate makes).
   const platformAdmin = isPlatformAdmin(ctx) && !ctx.impersonation;
-  const arms: Prisma.ScopeWhereInput[] = [platformAdmin ? { organizationId: { not: null } } : { organizationId: { in: memberOrgIds } }];
+  // hadron-internal#213: a worker session's credential keeps, of the organization arm (the administrator's too), the one
+  // organization that owns its App; none for a person's App.
+  const bound = await credentialOrganizationBound(ctx.db, ctx);
+  const orgArm: Prisma.ScopeWhereInput = platformAdmin ? { organizationId: { not: null } } : { organizationId: { in: memberOrgIds } };
+  const arms: Prisma.ScopeWhereInput[] = [bound === undefined ? orgArm : bound === null ? { id: { in: [] } } : { AND: [orgArm, { organizationId: bound }] }];
   for (const kind of scopeOwnerKinds()) {
     const where = await kind.scope!.readableWhere({ ctx, memberOrgIds, platformAdmin });
     if (where) arms.push(where);

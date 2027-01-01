@@ -45,7 +45,7 @@ import {
   EDGE_TYPE_MAX_LENGTH,
   normalizeRoutingEdgeWrite,
 } from '../../../../modules/core/lib/edgeType.js';
-import { derivedEdgeLocForUpsert } from '../../../../modules/core/lib/edgeLocLookup.js';
+import { archiveDeletedEdgeAt, derivedEdgeLocForUpsert } from '../../../../modules/core/lib/edgeLocLookup.js';
 import { validateEdgeCondition } from '../../../../modules/core/lib/edge-conditions/validator.js';
 import { entryConditionOf, validateEntryCondition } from '../../../../modules/core/lib/edge-conditions/entryCondition.js';
 import { countCrossMemoryEdgesForNodeDelete } from '../../../../modules/core/lib/crossMemoryEdgeDelete.js';
@@ -63,7 +63,7 @@ import { validateGitBranch } from '../../lib/gitRef.js';
 import { withMirrorCheckoutLock } from './mirrorCheckoutLock.js';
 import { RESTORE_DEADLINE_MS } from './originRestoreDeadline.js';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
-import { checkoutFailureText, isCheckoutFilesystemFailure } from './checkoutFailureText.js';
+import { checkoutFailureText, reportCheckoutFailure } from './checkoutFailureText.js';
 import { lockMemoryStructures } from '../../../../modules/core/lib/memoryStructureLock.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCount, reconcilePendingEdgeCounts } from '../../../../modules/core/lib/pendingEdgePromotion.js';
 import { ENCRYPTED_GIT_SYNC_MESSAGE, ENCRYPTED_GIT_SYNC_UNAVAILABLE } from './encryptedGitSync.js';
@@ -1761,6 +1761,8 @@ const syncGraphFromGithubAsSystem = async (
           if (!conditionValidation.ok) {
             throw new GitSyncRefusalError(`Git sync edge loc "${edgeLoc}" has an invalid condition: ${conditionValidation.error.message}`);
           }
+          // #6749: a soft-deleted edge on this address gives it up; the live edge is created here (cor:int:010:01).
+          await archiveDeletedEdgeAt(tx, graph.id, edgeLoc);
           const savedEdge = await tx.edge.upsert({
             where: { loc_memoryId: { loc: edgeLoc, memoryId: graph.id } },
             create: {
@@ -1854,6 +1856,7 @@ const syncGraphFromGithubAsSystem = async (
                 name: p.name,
                 type: p.type,
               });
+              await archiveDeletedEdgeAt(tx, pSrc.memoryId, pLoc); // #6749
               const promotedEdge = await tx.edge.upsert({
                 where: { loc_memoryId: { loc: pLoc, memoryId: pSrc.memoryId } },
                 create: {
@@ -1914,7 +1917,7 @@ const syncGraphFromGithubAsSystem = async (
           where: { id: graph.id },
           data: {
             lastSyncedAt: recordedAt, syncStatus: 'OK', syncError: null,
-            lastSyncReport: committedSyncReport(reportEntries, recordedAt, skippedInvalidLoc.length, refusedSources),
+            lastSyncReport: committedSyncReport(reportEntries, { now: recordedAt, invalidSourceCount: skippedInvalidLoc.length, hasOtherUnsupportedSkips: refusedSources }),
             ...(correctionCheckCompleted ? { readBranchCorrected: true } : {}),
           },
         });
@@ -2016,8 +2019,7 @@ const syncGraphFromGithubAsSystem = async (
       data: { syncStatus: 'ERROR', syncError: failureText,
         lastSyncReport: failedSyncReport(error instanceof InvalidNodeNameError || error instanceof GitSyncUnreadableFileError ? 'BAD_USER_INPUT' : 'SYNC_FAILED') },
     }).catch(() => {});
-    console.error(`Failed to sync memory "${graph.name}":`, isCheckoutFilesystemFailure(error)
-      ? mirrorFailureMetadata(error, 'tree', 'TREE_WRITE') : error);
+    if (!reportCheckoutFailure(error, { phase: 'sync', failureClass: 'SYNC_FAILED' }, { filesystem: `Failed to sync memory ${graph.id}: checkout IO failed`, other: `Failed to sync memory ${graph.id}: operation failed` })) console.error(`Failed to sync memory "${graph.name}":`, error);
     return {
       error: failureText,
       ...(error instanceof InvalidNodeNameError || error instanceof GitSyncUnreadableFileError

@@ -3,6 +3,7 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { absentAsWorkerRefusal, assertNoWorkerSessionAgentManagement, refuseRefusedSessionBinding, type AgentManagementOp } from '../../../../platform/lib/auth/agentManagementWorkerSession.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { cleanName } from './resolvers.ticker.js';
 import { requireAgentAccess, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveReadableAgentRef } from '../../../../platform/lib/auth/readableAgentRef.js';
@@ -91,6 +92,22 @@ export const agentTickerSubscriptionQueries = {
   agentTickerSubscriptions: async (_: unknown, { agentRef }: { agentRef: string }, ctx: Context) => {
     const agent = await resolveReadableAgentRef(ctx, agentRef);
     return ctx.db.agentTickerSubscription.findMany({ where: { agentId: agent.id }, orderBy: { normalizedName: 'asc' } });
+  },
+
+  /**
+   * #9341 (#2213 S5, cor:api:120:04): `agentTickerSubscriptions` as a page. The same read gate (`resolveReadableAgentRef`, an
+   * unreadable Agent answers as absent) and the same rows in the same order (the name folded, unique per Agent), with the real
+   * total, counted and read in one snapshot.
+   */
+  agentTickerSubscriptionsPage: async (_: unknown, a: { agentRef: string; limit?: number | null; offset?: number | null }, ctx: Context) => {
+    const agent = await resolveReadableAgentRef(ctx, a.agentRef);
+    const { take, skip } = pageArgs(a);
+    const where = { agentId: agent.id };
+    const [total, items] = await ctx.db.$transaction([
+      ctx.db.agentTickerSubscription.count({ where }),
+      ctx.db.agentTickerSubscription.findMany({ where, orderBy: { normalizedName: 'asc' }, take, skip }),
+    ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    return pageEnvelope(items, total, skip);
   },
 };
 export const agentTickerSubscriptionMutations = {

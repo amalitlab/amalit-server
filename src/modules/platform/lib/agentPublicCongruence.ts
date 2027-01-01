@@ -31,6 +31,7 @@ import { activeAgentInstallLicenseIds } from './appAgent.js';
 import type { MemoryVisibilityChange } from '../../core/needs.js';
 
 import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
+import { AGENT_LINK_MEMORY_LIVE } from '../../core/lib/agentLinkMemoryLive.js';
 
 const badInput = (message: string) =>
   new GraphQLError(message, { extensions: { code: 'BAD_USER_INPUT' } });
@@ -68,7 +69,10 @@ export async function nonPublicLinkedMemories(
 ): Promise<{ id: string; name: string }[]> {
   return db.memory.findMany({
     where: {
-      deletedAt: null,
+      // #9075: the same live predicate as the Agent's memory list (AGENT_LINK_MEMORY_LIVE: not deleted and not owned by a
+      // soft-deleted organization), so publishing is never refused over a link that list hides; and the same as the
+      // read-write check in `assertAgentPublicAllowed`, which keeps the two guards agreeing on which links count.
+      ...AGENT_LINK_MEMORY_LIVE,
       class: { notIn: ['personal', 'private'] }, // per-user owner-only: excluded
       appId: null, // app-scoped: App-internal even if PUBLIC (#653) — excluded
       ownerUserId: null, // spec-047 user-owned: strict-owner even if PUBLIC
@@ -107,7 +111,7 @@ export async function assertAgentPublicAllowed(db: Db, agentId: string): Promise
       deletedAt: null,
       role: 'read-write',
       memory: {
-        deletedAt: null,
+        ...AGENT_LINK_MEMORY_LIVE, // #9075: with nonPublicLinkedMemories below; the Agent's memory list hides what this leaves out
         class: { notIn: ['personal', 'private'] },
         appId: null,
         ownerUserId: null,
@@ -164,6 +168,8 @@ export async function assertMemoryVisibilityChangeAllowed(
   if (memory.organizationId != null) sameTenant.push({ organizationId: memory.organizationId });
   if (memory.ownerUserId != null) sameTenant.push({ ownerUserId: memory.ownerUserId });
   if (sameTenant.length === 0) return;
+  // #9075, left on purpose: this guard is about the ONE memory given (`memory.id`) losing PUBLIC and returns no memory, so the
+  // link filter AGENT_LINK_MEMORY_LIVE does not apply: the memory's own organization is not what it asks.
   const publicAgent = await db.agent.findFirst({
     where: {
       deletedAt: null,
@@ -253,6 +259,9 @@ export async function revokeLinksForeignToTenant(
   // its foreign links (read ones included) was ever justified.
   const writableOnly =
     memory.visibility === 'PUBLIC' && !isExcludedFromCoveredSet(memory) && memory.ownerUserId == null;
+  // #9075, NEVER filtered on AGENT_LINK_MEMORY_LIVE: this REVOKES the links another tenant may no longer hold. A link it skipped
+  // (its memory's organization is soft-deleted) would stay live and give access again if the organization were restored.
+  // Revocations and locks see every live link row on purpose (cor:dmo:010:05, cor:api:140:03).
   const links = await db.agentMemoryItem.findMany({
     where: {
       memoryId: memory.id,

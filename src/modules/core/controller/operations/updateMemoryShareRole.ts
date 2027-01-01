@@ -16,6 +16,7 @@
 
 import { Prisma, type MemoryShareRole, type MemoryShare } from '../../../../generated/prisma/index.js';
 import { requireFutureShareEnd } from '../../lib/memoryShareEnd.js';
+import { refuseShareOnEncryptedMemory } from './createMemoryShare.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export class MemoryShareNotFoundError extends Error {
@@ -40,6 +41,8 @@ export async function updateMemoryShareRole(
   },
 ): Promise<MemoryShare> {
   try {
+    // #6909: never on an encrypted memory, under the caller's memory row lock (see createMemoryShare).
+    await refuseShareOnEncryptedMemory(db, args.memoryId);
     // #6561: judged at the write, inside the caller's transaction and after its row-lock wait (see createMemoryShare).
     await requireFutureShareEnd(db, args.endsAt);
     return await db.memoryShare.update({

@@ -43,7 +43,8 @@ import { lockAppManagerMemberships, managesApp } from '../../../lib/auth/appMana
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { appendCredentialInstructionEvent } from '../../../lib/agentTasks/events.js';
-import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
+import { isConcealedAppRefAmbiguity, resolveAppRef } from '../../../lib/entityRef/appRef.js';
+import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { getGrantForManager, getGrantForWorker, listGrantsForManager } from '../../../lib/grants/read.js';
 import { endGrant, GrantManageRefusal, type GrantEnder, type LockedGrant } from '../../../lib/grants/manage.js';
@@ -77,12 +78,27 @@ export function agentOwnRequest(row: Pick<LockedGrant, 'requestedByRunId' | 'req
   return row.requestedByRunId !== null || row.requestedByAgentId !== null;
 }
 
-/** An App by id or URN, or null when it is missing, malformed or soft-deleted (all one answer). Never an uninstalled-App distinction. */
-export async function resolveLiveApp(ctx: ContextBase, appRef: string): Promise<TaskApp | null> {
+/**
+ * An App by id or URN, or null when it is missing, malformed or soft-deleted (all one answer). Never an uninstalled-App distinction.
+ *
+ * #8369 (QAAL A; cor:urn:030:02, ruling 0221): a legacy URN that several live Apps claim is the ambiguity refusal (the one
+ * `AmbiguousLegacyUrnError`, no claimant named or counted) for a caller `mayUse` admits at ANY claimant, and the missing answer
+ * (null) for a caller it admits at none; it never resolves to the one claimant the caller may use. Without `mayUse` an ambiguous
+ * reference stays the missing answer, as before: a door opts in with the predicate it applies to one resolved App.
+ */
+export async function resolveLiveApp(ctx: ContextBase, appRef: string, mayUse?: (app: TaskApp) => Promise<boolean>): Promise<TaskApp | null> {
   let id: string;
   try {
     ({ id } = await resolveAppRef(ctx.db, appRef));
   } catch (e) {
+    if (mayUse && e instanceof AmbiguousLegacyUrnError) {
+      const mayUseId = async (appId: string): Promise<boolean> => {
+        const claimant = await loadApp(ctx, appId);
+        return claimant !== null && !claimant.deletedAt && (await mayUse(claimant));
+      };
+      if (!(await isConcealedAppRefAmbiguity(e, mayUseId))) throw e;
+      return null;
+    }
     if (isAppRefResolutionFailure(e)) return null;
     throw e;
   }
@@ -94,12 +110,20 @@ export async function resolveLiveApp(ctx: ContextBase, appRef: string): Promise<
  * The person and the App, when this request is a person acting as themselves who manages the App; null otherwise (the caller turns
  * that into its own concealing answer). Used by the list, and, before its locks, by the manager arm of create.
  */
-export async function resolveGrantManager(ctx: ContextBase, appRef: string | null | undefined): Promise<{ userId: string; app: TaskApp } | null> {
+export async function resolveGrantManager(
+  ctx: ContextBase,
+  appRef: string | null | undefined,
+  options: { refuseAmbiguity?: boolean } = {},
+): Promise<{ userId: string; app: TaskApp } | null> {
   if (!appRef) return null;
   const userId = await resolveGrantPerson(ctx);
   if (!userId) return null;
-  const app = await resolveLiveApp(ctx, appRef);
-  if (!app || !(await managesApp(ctx, app, 'manage'))) return null;
+  // #8369: a door that opts in (appGrants, the manager arm of createGrant) refuses an ambiguous legacy URN for a caller who
+  // manages at least one claimant. The other callers of this function keep the missing answer.
+  // ONE manager judgment, asked of each claimant and of the resolved App alike: no second admitting call (platformAdminActDoors1734).
+  const manages = (candidate: TaskApp) => managesApp(ctx, candidate, 'manage');
+  const app = await resolveLiveApp(ctx, appRef, options.refuseAmbiguity ? manages : undefined);
+  if (!app || !(await manages(app))) return null;
   return { userId, app };
 }
 
@@ -182,7 +206,7 @@ async function inOutsideManagerTx<T>(ctx: Context, app: TaskApp, write: (tx: Pri
 
 export const grantManageQueries = {
   appGrants: async (_p: unknown, { appRef, limit, offset }: { appRef: string; limit?: number | null; offset?: number | null }, ctx: Context) => {
-    const manager = await resolveGrantManager(ctx, appRef);
+    const manager = await resolveGrantManager(ctx, appRef, { refuseAmbiguity: true });
     if (!manager) return { items: [], total: 0 };
     // A use note is 'content' (#1734, cor:dmo:050:12): the platform role alone lists a person's App's grants but not their notes.
     const readsNotes = await managesApp(ctx, manager.app, 'content');

@@ -10,6 +10,7 @@ import { GraphQLError } from 'graphql';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 // Spec 049 Phase 3b — a trigger's scopeRef, gated and resolved in the App's context.
 import { resolveScopeForTrigger } from '../../../../core/lib/scopes.js';
+import { memoryAtStoredAddress } from '../../../../core/lib/entityRef/storedMemoryAddress.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { bootPromptRefusal } from '../../../lib/bootPrompt/refusal.js';
 import {
@@ -33,6 +34,13 @@ import {
   legacyMemoryUrnToCanonical,
 } from '../../../../../shared/lib/urn.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
+import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { refusalText } from '../../../../../shared/lib/refEcho.js';
+import { PERSON_ONLY_ROUTE } from '../../../lib/personOnlyRoute.js';
+import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
+import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
+import { canLoadFlowNode } from '../../../lib/runner/loadFlowNode.js';
+import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { resolveAppRunRef, composeAppRunUrn } from '../../../lib/entityRef/appRunRef.js';
 import { AppRunNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
@@ -53,7 +61,7 @@ import { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.j
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { sessionCredentialReachesApp } from '../../../lib/auth/sessionCredentialReach.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
-import { type OwnerRef, isOwnedBy, personalAppRunsEnabled } from '../../../../auth/lib/owner.js';
+import { type OwnerRef, isOwnedBy, personalAppRunsEnabled, orgIdOf } from '../../../../auth/lib/owner.js';
 
 /** Orderable columns on the appRuns list (#833). Mirrors the SDL enum. */
 export type AppRunSortField = 'createdAt' | 'startedAt' | 'finishedAt' | 'status' | 'duration';
@@ -332,7 +340,7 @@ function resolveRunAsSelf(ctx: ContextBase, runAsSelf: boolean | null | undefine
   }
   // #1880: such a run IS the person, and outlives the session; a worker session's credential never becomes its holder.
   if (ctx.workerCredential) {
-    throw new GraphQLError("A worker session's credential may not start a run as its holder. A person does this with their own credential.", {
+    throw new GraphQLError(`A worker session's credential may not start a run as its holder. ${PERSON_ONLY_ROUTE}`, {
       extensions: { code: 'FORBIDDEN' },
     });
   }
@@ -571,6 +579,47 @@ async function requireManualRunAccess(ctx: Context, appRef: string) {
 }
 
 /**
+ * cor:api:140:03 at the manual-launch doors, with the one exception Holger ruled for them (QAEY, answer A,
+ * hadron-internal#223): an entry the launched run can read still launches, though its caller cannot read it. When
+ * neither can, the door answers `notFound()`, its own missing-node answer. A caller the launch door refuses has no run,
+ * so only their own read counts. Call it before anything is judged on the node or written.
+ */
+export async function assertLaunchEntryVisible(
+  ctx: Context,
+  input: { appRef: string; entryNodeUrn: string; runAsSelf?: boolean | null },
+  notFound: () => Error,
+): Promise<void> {
+  try {
+    await resolveNodeRefForCaller(ctx, input.entryNodeUrn);
+    return;
+  } catch (e) {
+    if (!(e instanceof NodeNotFoundError)) throw e;
+  }
+  if (!(await launchedRunCanLoad(ctx, input))) throw notFound();
+}
+
+/** The launch refusals that mean "this caller gets no run here"; anything else propagates. */
+const NO_RUN_CODES = new Set(['FORBIDDEN', 'NOT_FOUND', 'BAD_USER_INPUT', 'UNAUTHENTICATED']);
+
+async function launchedRunCanLoad(
+  ctx: Context,
+  input: { appRef: string; entryNodeUrn: string; runAsSelf?: boolean | null },
+): Promise<boolean> {
+  let app: { id: string; owner: OwnerRef };
+  let userId: string | null;
+  try {
+    app = await requireManualRunAccess(ctx, input.appRef);
+    userId = resolveRunAsSelf(ctx, input.runAsSelf);
+  } catch (e) {
+    if (isAppRefResolutionFailure(e) || isAuthorizationDenial(e)
+      || (e instanceof GraphQLError && NO_RUN_CODES.has(String(e.extensions?.code)))) return false;
+    throw e;
+  }
+  const principal = runAuthContext({ id: 'preflight', appId: app.id, userId, organizationId: orgIdOf(app.owner) ?? null });
+  return canLoadFlowNode(ctx.db, input.entryNodeUrn, app.owner, principal);
+}
+
+/**
  * Validate that this caller may launch a MANUAL run for `entryNodeUrn` under
  * `appRef`, WITHOUT minting it: the interactive gate (#530), the App's liveness,
  * runAsSelf feasibility, and the same-org entry-node boundary (#531). Returns
@@ -606,10 +655,12 @@ export async function assertManualRunAllowed(
   // memory the same way appRunDeps.loadEntry does (raw + canonical URN forms).
   const { memoryUrn } = splitNodeUrn(input.entryNodeUrn);
   const normalized = normalizeUrnForLookup(memoryUrn);
+  // #9897: an entry address kept from before a rename names its memory through the alias map (the live address first); the owner check below is
+  // made on the memory it leads to, so a renamed memory of another owner is refused here as a live one is, not left to the run.
   const entryMem = await ctx.db.memory.findFirst({
     where: { OR: [{ urn: normalized }, { urn: legacyMemoryUrnToCanonical(normalized) }] },
     select: { organizationId: true, ownerUserId: true },
-  });
+  }) ?? await memoryAtStoredAddress(ctx.db, memoryUrn);
   // #5077 (F3a-2): a person's App takes its entry from a memory that person owns (`isOwnedBy`: two persons' memories both
   // have a null organization, so never `!==` on it), refused with mint's own ENTRY_NOT_IN_ORG before any write. An
   // organization's App keeps main's comparison and refusal.
@@ -806,6 +857,8 @@ export const appRunMutations = {
       });
     }
     assertNoReservedJsonKey({ eventData: input.eventData, policy: input.policy }); // #5733: after the admin gate, before any write
+    // #8856: a stored eventData's top-level `__` keys are the platform's, as on a manual run; `__proto__` is judged first.
+    assertNoReservedRunKey('eventData', input.eventData);
     // Spec 049 Phase 3b: the trigger's scope — readable by the caller and owned
     // by this App's context; snapshotted onto each run at mint.
     const scopeId = input.scopeRef?.trim() ? await resolveScopeForTrigger(ctx, app.id, input.scopeRef) : null;
@@ -949,6 +1002,8 @@ export const appRunMutations = {
         }
         // #5733: judged inside the transaction after the gates were re-run, before the consent capture and the update.
         assertNoReservedJsonKey({ eventData: input.eventData, policy: input.policy });
+        // #8856: only an eventData the update sends is judged; a row stored before this check keeps its keys and fires.
+        assertNoReservedRunKey('eventData', input.eventData);
         // Spec 049: a ref sets the scope, an empty string clears it (⇒ `app`),
         // omitted leaves it — the agentRef convention above.
         const scopeId =
@@ -1032,7 +1087,14 @@ export const appRunMutations = {
       };
     },
     ctx: Context,
-  ) => triggerManualRun(ctx, input),
+  ) => {
+    // The launch door first, as before, so a caller it refuses is answered without any node lookup.
+    await requireManualRunAccess(ctx, input.appRef);
+    assertFullyQualifiedUrn(input.entryNodeUrn, 'node');
+    await assertLaunchEntryVisible(ctx, input, () =>
+      new GraphQLError(refusalText(new NodeNotFoundError(input.entryNodeUrn)), { extensions: { code: 'NOT_FOUND' } }));
+    return triggerManualRun(ctx, input);
+  },
 
   /** The kill switch's manual handle (cor:agt:010:02). */
   cancelAppRun: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
@@ -1125,6 +1187,7 @@ export const appRunMutations = {
     }
     // #5733: after the admin gate, before the transaction writes anything.
     assertNoReservedJsonKey({ argsSchema: input.argsSchema, eventData: input.eventData, policy: input.policy });
+    assertNoReservedRunKey('eventData', input.eventData); // #8856, as on a schedule
     const webhook = await withAuthorizedTx(
       ctx,
       [{ kind: 'org', id: app.organizationId }, { kind: 'app', id: app.id },

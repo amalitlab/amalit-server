@@ -5,7 +5,7 @@
  * handing a human a link had to CONSTRUCT one from the URN — guessing which of
  * the several accepted URN spellings the `/app/u/<urn>` route actually
  * resolves. The tools accept the legacy `::` forms and prose is written in
- * them, so the guess was routinely wrong (and an `hrn:` href renders as a link
+ * them, so the guess was routinely wrong (and an `ama:` href renders as a link
  * that resolves to nothing, so neither side sees a failure).
  *
  * What this file pins:
@@ -30,8 +30,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
+import { resolvers, type Context } from '../../../composition/memoryOnly/resolvers.js';
+import { createTestableMcpServer } from '../../../composition/memoryOnly/testable.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
 
@@ -101,7 +101,7 @@ describe('amalit_get_node — URL line', () => {
     const text = await getNode(`${ORG}::${MEM}::services:academy`);
 
     const urn = urnLine(text);
-    expect(urn).toBe(`hrn:node:${ORG}:${MEM}:services:academy`);
+    expect(urn).toBe(`ama:node:${ORG}:${MEM}:services:academy`);
     expect(urlLine(text)).toBe(`${PORTAL}/app/u/${urn}`);
   });
 
@@ -118,8 +118,8 @@ describe('amalit_get_node — URL line', () => {
     await addNode('legacy-in', { content: 'Body.' });
     // The `::` spelling the issue describes: accepted on input, but NOT what
     // the portal route resolves — so it must not survive into the link.
-    const text = await getNode(`hrn:node:${ORG}::${MEM}::legacy-in`);
-    expect(urlLine(text)).toBe(`${PORTAL}/app/u/hrn:node:${ORG}:${MEM}:legacy-in`);
+    const text = await getNode(`ama:node:${ORG}::${MEM}::legacy-in`);
+    expect(urlLine(text)).toBe(`${PORTAL}/app/u/ama:node:${ORG}:${MEM}:legacy-in`);
     expect(urlLine(text)).not.toContain('::');
   });
 
@@ -127,7 +127,7 @@ describe('amalit_get_node — URL line', () => {
     await addNode('scoped', { content: 'Body.', abstract: 'Summary.' });
     for (const contentScope of ['content', 'abstract', 'all'] as const) {
       const text = await getNode(`${ORG}::${MEM}::scoped`, { contentScope });
-      expect(urlLine(text)).toBe(`${PORTAL}/app/u/hrn:node:${ORG}:${MEM}:scoped`);
+      expect(urlLine(text)).toBe(`${PORTAL}/app/u/ama:node:${ORG}:${MEM}:scoped`);
     }
   });
 
@@ -137,7 +137,7 @@ describe('amalit_get_node — URL line', () => {
     const text = await getNode(`${ORG}::${MEM}::nolink`);
     expect(urlLine(text)).toBeNull();
     // …and the rest of the projection is untouched.
-    expect(text).toContain(`hrn:node:${ORG}:${MEM}:nolink`);
+    expect(text).toContain(`ama:node:${ORG}:${MEM}:nolink`);
     expect(text).toContain('Body.');
   });
 
@@ -199,8 +199,8 @@ describe('amalit_get_node — corrupt stored loc', () => {
     const text = await getNode(`${ORG}::${MEM}::subject`);
     expect(text).toContain('Body.');
     // The healthy subject keeps its own URN and link…
-    expect(urnLine(text)).toBe(`hrn:node:${ORG}:${MEM}:subject`);
-    expect(urlLine(text)).toBe(`${PORTAL}/app/u/hrn:node:${ORG}:${MEM}:subject`);
+    expect(urnLine(text)).toBe(`ama:node:${ORG}:${MEM}:subject`);
+    expect(urlLine(text)).toBe(`${PORTAL}/app/u/ama:node:${ORG}:${MEM}:subject`);
     // …and the corrupt neighbour still appears, best-effort.
     expect(text).toContain('broken-neighbour');
   });
@@ -221,7 +221,7 @@ describe('amalit_get_node — corrupt stored loc', () => {
     // now it decomposes, so a silent parent projection would answer a question
     // the caller did not ask (hadron-server#994's harm, on a read surface).
     await rawNode('frag-subject', 'frag-node');
-    const text = await getNode(`hrn:node:${ORG}:${MEM}:frag-subject#data`);
+    const text = await getNode(`ama:node:${ORG}:${MEM}:frag-subject#data`);
     expect(text).toContain('frag-node');
     expect(text).toContain('#data');
     expect(text.toLowerCase()).toContain('showing the node itself');
@@ -261,7 +261,7 @@ describe('amalit_get_nodes — per-node parity (cor:api:040:01)', () => {
     });
 
     for (const loc of ['batch:a', 'batch:b']) {
-      expect(batch).toContain(`URL: ${PORTAL}/app/u/hrn:node:${ORG}:${MEM}:${loc}`);
+      expect(batch).toContain(`URL: ${PORTAL}/app/u/ama:node:${ORG}:${MEM}:${loc}`);
     }
     expect(batch.match(/^URL: /gm)?.length).toBe(2);
   });
@@ -293,7 +293,7 @@ describe('amalit_get_nodes — per-node parity (cor:api:040:01)', () => {
     await rawNode('frag:lit#data', 'literal-row');
     const srv = createTestableMcpServer(adminAuth());
     const text = await srv.callToolText('amalit_get_node', {
-      urn: `hrn:node:${ORG}:${MEM}:frag:lit#data`,
+      urn: `ama:node:${ORG}:${MEM}:frag:lit#data`,
     });
     expect(text).toContain('literal-row');
     expect(text).not.toContain('PARENT.');
@@ -311,7 +311,7 @@ describe('amalit_get_nodes — per-node parity (cor:api:040:01)', () => {
     });
     const srv = createTestableMcpServer(adminAuth());
     const batch = await srv.callToolText('amalit_get_nodes', {
-      refs: [row.id, `hrn:node:${ORG}:${MEM}:frag:order#data`],
+      refs: [row.id, `ama:node:${ORG}:${MEM}:frag:order#data`],
     });
     expect(batch.toLowerCase()).toContain('showing the node itself');
   });
@@ -324,10 +324,10 @@ describe('amalit_get_nodes — per-node parity (cor:api:040:01)', () => {
     await addNode('frag:batch', { content: 'F.' });
     const srv = createTestableMcpServer(adminAuth());
     const single = await srv.callToolText('amalit_get_node', {
-      urn: `hrn:node:${ORG}:${MEM}:frag:batch#data`,
+      urn: `ama:node:${ORG}:${MEM}:frag:batch#data`,
     });
     const batch = await srv.callToolText('amalit_get_nodes', {
-      refs: [`hrn:node:${ORG}:${MEM}:frag:batch#data`],
+      refs: [`ama:node:${ORG}:${MEM}:frag:batch#data`],
     });
     for (const text of [single, batch]) {
       expect(text).toContain('#data');
@@ -349,7 +349,7 @@ describe('amalit_get_next_node — URL line', () => {
       parent: `${ORG}::${MEM}::chapters`,
     });
     expect(urlLine(text)).toBe(`${PORTAL}/app/u/${urnLine(text)}`);
-    expect(urlLine(text)).toBe(`${PORTAL}/app/u/hrn:node:${ORG}:${MEM}:chapters:one`);
+    expect(urlLine(text)).toBe(`${PORTAL}/app/u/ama:node:${ORG}:${MEM}:chapters:one`);
   });
 });
 
@@ -375,7 +375,7 @@ describe('amalit_find_nodes — URL per hit', () => {
 
   it('emits an indented URL under each hit in the default view', async () => {
     const text = await find({});
-    expect(text).toContain(`  URL: ${PORTAL}/app/u/hrn:node:${ORG}:${MEM}:srv:acy:090`);
+    expect(text).toContain(`  URL: ${PORTAL}/app/u/ama:node:${ORG}:${MEM}:srv:acy:090`);
   });
 
   it('does NOT emit it in brief mode (brief stays terse)', async () => {
@@ -408,7 +408,7 @@ describe('#1088 — whole-node operations refuse a fragment', () => {
     await addNode('doomed', { content: 'Still here.' });
     const srv = createTestableMcpServer(adminAuth());
     const out = await srv.callToolText('amalit_delete_node', {
-      urn: `hrn:node:${ORG}:${MEM}:doomed#data`,
+      urn: `ama:node:${ORG}:${MEM}:doomed#data`,
     });
     expect(out).toContain('#data');
     const row = await db.node.findFirst({ where: { loc: 'doomed', memoryId: fx.memory.id } });
@@ -420,7 +420,7 @@ describe('#1088 — whole-node operations refuse a fragment', () => {
     await addNode('target', { content: 'Original.' });
     const srv = createTestableMcpServer(adminAuth());
     const out = await srv.callToolText('amalit_update_node', {
-      urn: `hrn:node:${ORG}:${MEM}:target#data`,
+      urn: `ama:node:${ORG}:${MEM}:target#data`,
       content: 'Overwritten.',
     });
     expect(out).toContain('#data');
@@ -434,15 +434,15 @@ describe('#1088 — whole-node operations refuse a fragment', () => {
     await addNode('mover', { content: 'M.' });
     const srv = createTestableMcpServer(adminAuth());
     const fromFrag = await srv.callToolText('amalit_move_node', {
-      urn: `hrn:node:${ORG}:${MEM}:mover#data`,
-      targetUrn: `hrn:node:${ORG}:${MEM}:moved`,
+      urn: `ama:node:${ORG}:${MEM}:mover#data`,
+      targetUrn: `ama:node:${ORG}:${MEM}:moved`,
     });
     expect(fromFrag).toContain('#data');
     // The destination end matters just as much: a fragment there would move
     // the node to the parent's loc and silently drop what the caller wrote.
     const toFrag = await srv.callToolText('amalit_move_node', {
-      urn: `hrn:node:${ORG}:${MEM}:mover`,
-      targetUrn: `hrn:node:${ORG}:${MEM}:moved#data`,
+      urn: `ama:node:${ORG}:${MEM}:mover`,
+      targetUrn: `ama:node:${ORG}:${MEM}:moved#data`,
     });
     expect(toFrag).toContain('#data');
     expect(
@@ -453,7 +453,7 @@ describe('#1088 — whole-node operations refuse a fragment', () => {
   it('create_node refuses rather than writing to the parent loc', async () => {
     const srv = createTestableMcpServer(adminAuth());
     const out = await srv.callToolText('amalit_create_node', {
-      urn: `hrn:node:${ORG}:${MEM}:fresh#data`,
+      urn: `ama:node:${ORG}:${MEM}:fresh#data`,
       name: 'fresh',
     });
     expect(out).toContain('#data');

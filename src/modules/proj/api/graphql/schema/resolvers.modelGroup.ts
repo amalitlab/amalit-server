@@ -12,7 +12,8 @@
 // only removes the override, and the Agent's group shows through again.
 
 import { GraphQLError } from 'graphql';
-import type { Prisma } from '../../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../../generated/prisma/index.js';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import {
   MODEL_GROUPS_PER_OWNER_MAX,
   effectiveModelGroups,
@@ -124,10 +125,38 @@ export const modelGroupQueries = {
     return rows.map(view);
   },
 
+  /**
+   * #9341 (#2213 S5, cor:api:120:04): `agentModelGroups` as a page. The same gate (read, then ADMIN) and the same rows in name
+   * order (unique per Agent; the row id last), with the real total, counted and read in one snapshot.
+   */
+  agentModelGroupsPage: async (_: unknown, a: { agentRef: string; limit?: number | null; offset?: number | null }, ctx: Context) => {
+    const agent = await resolveReadableAgentRef(ctx, a.agentRef);
+    await requireAgentAccess(ctx, agent, 'ADMIN');
+    const { take, skip } = pageArgs(a);
+    const where = { agentId: agent.id };
+    const [total, rows] = await ctx.db.$transaction([
+      ctx.db.modelGroup.count({ where }),
+      ctx.db.modelGroup.findMany({ where, orderBy: [{ name: 'asc' }, { id: 'asc' }], take, skip }),
+    ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+    return pageEnvelope(rows.map(view), total, skip);
+  },
+
   /** The groups in force in an App, each with where it comes from. A participant of the App reads them. */
   effectiveModelGroups: async (_: unknown, { appRef }: { appRef: string }, ctx: Context) => {
     const { app } = await resolveParticipatedApp(ctx, appRef);
     return effectiveModelGroups(ctx.db, app.id, await teamAgentIdOrNull(ctx, app.id));
+  },
+
+  /**
+   * #9341 (#2213 S5, cor:api:120:04): `effectiveModelGroups` as a page: the same gate and refusals, the same rows in name order, with
+   * the real total. The effective set (the Team Agent's groups with the App's overrides applied, at most 50 per owner) is put
+   * together in memory as the list's is: the page bounds the answer, not the work.
+   */
+  effectiveModelGroupsPage: async (_: unknown, a: { appRef: string; limit?: number | null; offset?: number | null }, ctx: Context) => {
+    const { app } = await resolveParticipatedApp(ctx, a.appRef);
+    const all = await effectiveModelGroups(ctx.db, app.id, await teamAgentIdOrNull(ctx, app.id));
+    const { take, skip } = pageArgs(a);
+    return pageEnvelope(all.slice(skip, skip + take), all.length, skip);
   },
 };
 

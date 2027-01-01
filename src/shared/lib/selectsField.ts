@@ -64,3 +64,33 @@ export function selectsFieldBelow(info: GraphQLResolveInfo | undefined | null, n
   // A field with no selection set has nothing below it to judge: yes, as selectsField answers.
   return info.fieldNodes.some((f) => (f.selectionSet ? walk(f.selectionSet) : true));
 }
+
+/**
+ * amalit-server#8942 — does this resolver's selection ask for NOTHING but fields from `allowed`, directly on the value it
+ * returns? A YES lets the resolver read a narrow row (no heavy column, no relation), so every doubt answers NO: no `info` (an
+ * internal caller reads the whole row), a field with no selection set, a fragment spread it cannot resolve, and any field
+ * outside `allowed` (an aliased one too, judged by its own name; `@skip` and `@include` are not read, so a skipped field still
+ * counts). Inline and named fragments are followed. Only scalar fields belong in `allowed`: a field of `allowed` that has a
+ * selection set below it answers NO.
+ */
+export function selectsOnlyFields(info: GraphQLResolveInfo | undefined | null, allowed: ReadonlySet<string>): boolean {
+  if (!info?.fieldNodes?.length) return false;
+  const seen = new Set<string>();
+  const walk = (set: SelectionSetNode): boolean => {
+    for (const sel of set.selections) {
+      if (sel.kind === 'Field') {
+        if (!allowed.has(sel.name.value) || sel.selectionSet) return false;
+      } else if (sel.kind === 'InlineFragment') {
+        if (!walk(sel.selectionSet)) return false;
+      } else {
+        const frag = info.fragments?.[sel.name.value];
+        if (!frag) return false;
+        if (seen.has(sel.name.value)) continue;
+        seen.add(sel.name.value);
+        if (!walk(frag.selectionSet)) return false;
+      }
+    }
+    return true;
+  };
+  return info.fieldNodes.every((f) => (f.selectionSet ? walk(f.selectionSet) : false));
+}

@@ -13,7 +13,7 @@ const thrown = (fn: () => unknown): unknown => { try { fn(); } catch (e) { retur
 
 describe('#4475 composeGrantUrn refusal classes', () => {
   it('composes the canonical form for a simple <root>:<slug> App urn', () => {
-    expect(composeGrantUrn('acme.test:app', ID)).toBe(`hrn:grant:acme.test:app:${ID}`);
+    expect(composeGrantUrn('acme.test:app', ID)).toBe(`ama:grant:acme.test:app:${ID}`);
   });
 
   it('a urn with no colon is a UrnParseError', () => {
@@ -31,7 +31,7 @@ describe('#4475 Grant.urn narrows its catch', () => {
   const urn = grantFieldResolvers.Grant.urn;
 
   it('is the composed URN for a composable App urn', () => {
-    expect(urn({ appUrn: 'acme.test:app', id: ID })).toBe(`hrn:grant:acme.test:app:${ID}`);
+    expect(urn({ appUrn: 'acme.test:app', id: ID })).toBe(`ama:grant:acme.test:app:${ID}`);
   });
 
   it.each(['nocolon', 'root:a:b', ':x', 'x:'])('a typed compose refusal (%s) is null, never a throw', (appUrn) => {

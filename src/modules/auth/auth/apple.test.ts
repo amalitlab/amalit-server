@@ -332,15 +332,26 @@ describe('resolveAppleUser', () => {
     }
   });
 
-  it('(b) links an existing user by verified email, keeping provider and name', async () => {
+  // amalit-server#9062 (cor:aut:030:01, QAJN): a matching email address never connects a sign-in.
+  it('(b) does NOT link an existing account by verified email: a new account without the email', async () => {
     const existing = await db.user.create({
       data: { email: 'ada@example.com', identityProvider: 'EMAIL', name: 'Ada', roles: ['READER'] },
     });
-    const user = await resolveAppleUser(identity, 'Ada Lovelace');
-    expect(user.id).toBe(existing.id);
+    const user = await resolveAppleUser(identity, null);
+    expect(user.id).not.toBe(existing.id);
     expect(user.appleId).toBe(identity.sub);
-    expect(user.identityProvider).toBe('EMAIL');
-    expect(user.name).toBe('Ada'); // fill-only, never overwrite
+    expect(user.email).toBeNull();
+    expect(await db.user.findUniqueOrThrow({ where: { id: existing.id } })).toEqual(existing);
+    // It now signs in to its own account.
+    expect((await resolveAppleUser(identity, null)).id).toBe(user.id);
+  });
+
+  it('(a) still signs in an account that was linked by email earlier', async () => {
+    const linked = await db.user.create({
+      data: { appleId: identity.sub, email: 'ada@example.com', identityProvider: 'EMAIL', roles: ['READER'] },
+    });
+    expect((await resolveAppleUser(identity, null)).id).toBe(linked.id);
+    expect(await db.user.count()).toBe(1);
   });
 
   it('(b-refusal) does NOT link when email_verified is false', async () => {

@@ -37,7 +37,7 @@ import { isAppParticipant } from './auth/appParticipantRead.js';
 import { composeWorkerUrn } from '../../../shared/lib/entityRef/workerUrn.js';
 import { normalizeUrnForLookup } from '../../../shared/lib/urn.js';
 import { emitEntityUrnV2 } from '../../../shared/lib/urnEmit.js';
-import { readStatesFor } from './channelReadState.js';
+import { markWorkerOf, readStatesFor } from './channelReadState.js';
 import { openSessionPlacement } from './sessionPlacement.js';
 import { collapseLineBreaks } from '../../../shared/lib/collapseLineBreaks.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
@@ -182,6 +182,37 @@ async function attendeeAccessActor(
   return { actor, unavailableReason: null };
 }
 
+/**
+ * #8887 (#6382 C3b): the register view is built from MEMBER rows: a Worker is shown the Channels it is a member of, and no others. A
+ * member row is shown as the live rule that made it when one still covers the Worker on that Channel (its role, description and install
+ * flag, the rank `resolveRegister` always used: App over organization, then Worker over Agent over everyone, then the earliest), else as an
+ * entry made from the member row itself (a Worker added by a cast, or whose rule is gone). Until C8 both homes are written, so the two agree.
+ * `notify` NONE is a post-only row, MENTIONS is mention-only, and a row that cannot post is watch-only.
+ */
+type MemberRow = { id: string; channelId: string; workerId: string; notify: 'ALL' | 'MENTIONS' | 'NONE'; canPost: boolean; addedBy: string | null; createdAt: Date; updatedAt: Date };
+type Principal = { appId: string; organizationId: string | null; agentId: string; workerId: string | null };
+
+function entryOfMember(m: MemberRow, who: Principal): EntryRow {
+  return {
+    id: m.id,
+    organizationId: null,
+    appId: who.appId,
+    channelId: m.channelId,
+    attendeeWorkerId: who.workerId,
+    attendeeAgentId: who.workerId ? null : who.agentId,
+    role: !m.canPost ? 'WATCH' : m.notify === 'NONE' ? 'POST' : 'BOTH',
+    mentionOnly: m.notify === 'MENTIONS',
+    description: null,
+    installDefault: false,
+    createdAt: m.createdAt,
+    createdBy: m.addedBy,
+    updatedAt: m.updatedAt,
+    updatedBy: null,
+    deletedAt: null,
+    deletedBy: null,
+  };
+}
+
 /** Precedence: App › org; within an owner Worker › Agent › everyone. Lower is stronger. */
 function rank(e: EntryRow): number {
   const owner = e.appId ? 0 : 10;
@@ -189,80 +220,83 @@ function rank(e: EntryRow): number {
   return owner + specificity;
 }
 
+const covers = (e: EntryRow, who: Principal): boolean =>
+  (e.appId === who.appId || (e.organizationId !== null && e.organizationId === who.organizationId))
+  && ((e.attendeeWorkerId === null && e.attendeeAgentId === null)
+    || (e.attendeeAgentId !== null && e.attendeeAgentId === who.agentId)
+    || (e.attendeeWorkerId !== null && e.attendeeWorkerId === who.workerId));
+
+/** A member row is counted when it is an active, current membership that does something (a row that neither wakes nor posts is none). */
+const LIVE_MEMBER = { removedAt: null, active: true, OR: [{ canPost: true }, { notify: { not: 'NONE' as const } }] };
+const MEMBER_SELECT = { id: true, channelId: true, workerId: true, notify: true, canPost: true, addedBy: true, createdAt: true, updatedAt: true } as const;
+
+/** One entry row per member row: the winning live rule when one covers the principal on that Channel, else the member row itself. */
+function viewRows(members: MemberRow[], who: Principal, rules: EntryRow[]): EntryRow[] {
+  const winners = new Map<string, EntryRow>();
+  for (const r of rules) {
+    if (!covers(r, who)) continue;
+    const held = winners.get(r.channelId);
+    if (!held || rank(r) < rank(held)) winners.set(r.channelId, r);
+  }
+  // What the member row holds (notify, can post) is what is shown; the rule adds only what the row does not hold (its owner, description, install flag).
+  return members.map((m) => {
+    const own = entryOfMember(m, who);
+    const w = winners.get(m.channelId);
+    return w ? { ...w, role: own.role, mentionOnly: own.mentionOnly } : own;
+  });
+}
+
+const liveRulesOn = (db: Prisma.TransactionClient, channelIds: string[], appIds: string[], orgIds: string[]) =>
+  channelIds.length === 0 ? Promise.resolve([] as EntryRow[]) : db.registerEntry.findMany({
+    where: { deletedAt: null, channelId: { in: channelIds }, OR: [{ appId: { in: appIds } }, ...(orgIds.length ? [{ organizationId: { in: orgIds } }] : [])] },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+  });
+
 /**
- * The rows that apply to an attendee, collapsed to one per Channel (App › org,
- * Worker › Agent › everyone). Rows only — no gates, no watermarks; what the
- * run snapshot stores and `resolveRegister` builds its view from.
+ * The Channels an attendee is a member of, one row per Channel, in the entry shape. Rows only: no gates, no watermarks; what the run
+ * snapshot stores and `resolveRegister` builds its view from. An Agent-in-App attendee reads the member rows of that Agent's first
+ * Worker in the App (the home of its read cursor, #8886).
  */
 export async function collectRegisterRows(db: Prisma.TransactionClient, attendee: RegisterAttendee, actingSessionId?: string | null): Promise<{ columns: NonNullable<Awaited<ReturnType<typeof attendeeColumns>>>; rows: EntryRow[] } | null> {
   const columns = await attendeeColumns(db, attendee, actingSessionId);
   if (!columns) return null;
-  const arms: Prisma.RegisterEntryWhereInput[] = [
-    // Named the Agent in this App (App-owned), or the Agent anywhere in the org (org-owned).
-    { appId: columns.appId, attendeeAgentId: columns.agentId },
-    // Everyone in this App.
-    { appId: columns.appId, attendeeWorkerId: null, attendeeAgentId: null },
-  ];
-  if (columns.workerId) arms.push({ attendeeWorkerId: columns.workerId });
-  if (columns.organizationId) {
-    arms.push({ organizationId: columns.organizationId, attendeeAgentId: columns.agentId });
-    arms.push({ organizationId: columns.organizationId, attendeeWorkerId: null, attendeeAgentId: null });
-  }
-  const rows = await db.registerEntry.findMany({
-    where: { deletedAt: null, OR: arms },
+  const memberWorkerId = await markWorkerOf(db, attendee);
+  if (memberWorkerId === null) return { columns, rows: [] };
+  const members = await db.channelMember.findMany({
+    where: { workerId: memberWorkerId, ...LIVE_MEMBER },
+    select: MEMBER_SELECT,
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
-  return { columns, rows: collapseByChannel(rows) };
-}
-
-/** One row per Channel: the strongest by {@link rank}, the earliest of equals. `rows` are in (createdAt, id) order. */
-function collapseByChannel(rows: EntryRow[]): EntryRow[] {
-  const byChannel = new Map<string, EntryRow>();
-  for (const r of rows) {
-    const held = byChannel.get(r.channelId);
-    if (!held || rank(r) < rank(held)) byChannel.set(r.channelId, r);
-  }
-  return [...byChannel.values()];
+  const who: Principal = { appId: columns.appId, organizationId: columns.organizationId ?? null, agentId: columns.agentId, workerId: columns.workerId ?? null };
+  const rules = await liveRulesOn(db, members.map((m) => m.channelId), [who.appId], who.organizationId ? [who.organizationId] : []);
+  return { columns, rows: viewRows(members.map((m) => ({ ...m, workerId: m.workerId! })), who, rules) };
 }
 
 /**
- * #7092: {@link collectRegisterRows} for many Workers, by Worker id, in two statements however many there are. A wake
- * read asks for every worker of an App, and one query each was most of its cost in the server process. Each Worker's
- * rows are those the single read gives it (the same arms, the same collapse); a Worker that does not exist is absent.
- * The live Agent only: the single read's acting session is not taken.
+ * #7092: {@link collectRegisterRows} for many Workers, by Worker id, in a few statements however many there are. A wake
+ * read asks for every worker of an App, and one query each was most of its cost in the server process. A Worker that does not
+ * exist is absent. The live Agent only: the single read's acting session is not taken.
  */
 export async function collectWorkersRegisterRows(db: Prisma.TransactionClient, workerIds: string[]): Promise<Map<string, EntryRow[]>> {
   if (workerIds.length === 0) return new Map();
-  const workers = await db.worker.findMany({
-    where: { id: { in: workerIds } },
-    select: { id: true, agentId: true, appId: true, app: { select: { organizationId: true } } },
-  });
+  const workers = await db.worker.findMany({ where: { id: { in: workerIds } }, select: { id: true, appId: true, agentId: true } });
   if (workers.length === 0) return new Map();
-  const distinct = (values: Array<string | null>): string[] => [...new Set(values.filter((v): v is string => v !== null))];
-  const appIds = distinct(workers.map((w) => w.appId));
-  const agentIds = distinct(workers.map((w) => w.agentId));
-  const organizationIds = distinct(workers.map((w) => w.app.organizationId));
-  // Every row that could apply to one of them; which one it applies to is decided per Worker below.
-  const rows = await db.registerEntry.findMany({
-    where: {
-      deletedAt: null,
-      OR: [
-        { attendeeWorkerId: { in: workers.map((w) => w.id) } },
-        ...[{ appId: { in: appIds } }, ...(organizationIds.length ? [{ organizationId: { in: organizationIds } }] : [])].flatMap((owner) => [
-          { ...owner, attendeeAgentId: { in: agentIds } },
-          { ...owner, attendeeWorkerId: null, attendeeAgentId: null },
-        ]),
-      ],
-    },
+  const apps = await db.app.findMany({ where: { id: { in: [...new Set(workers.map((w) => w.appId))] } }, select: { id: true, organizationId: true } });
+  const orgOf = new Map(apps.map((a) => [a.id, a.organizationId] as const));
+  const members = await db.channelMember.findMany({
+    where: { workerId: { in: workers.map((w) => w.id) }, ...LIVE_MEMBER },
+    select: MEMBER_SELECT,
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
-  return new Map(workers.map((w) => {
-    const owned = (r: EntryRow): boolean => r.appId === w.appId || (w.app.organizationId !== null && r.organizationId === w.app.organizationId);
-    const applies = (r: EntryRow): boolean =>
-      r.attendeeWorkerId === w.id
-      || (owned(r) && (r.attendeeAgentId === w.agentId || (r.attendeeWorkerId === null && r.attendeeAgentId === null)));
-    return [w.id, collapseByChannel(rows.filter(applies))] as const;
-  }));
+  const rules = await liveRulesOn(db, [...new Set(members.map((m) => m.channelId))], [...orgOf.keys()], [...new Set([...orgOf.values()].filter((o): o is string => !!o))]);
+  return new Map(workers.map((w) => [
+    w.id,
+    viewRows(
+      members.filter((m) => m.workerId === w.id).map((m) => ({ ...m, workerId: w.id })),
+      { appId: w.appId, organizationId: orgOf.get(w.appId) ?? null, agentId: w.agentId, workerId: w.id },
+      rules,
+    ),
+  ] as const));
 }
 
 /**
@@ -272,7 +306,7 @@ export async function collectWorkersRegisterRows(db: Prisma.TransactionClient, w
  * covers whatever the caller does after (for a register entry, the `registerEntry.create` and the commit); it is not short by itself.
  * The channel ids bind as one array parameter, whatever their number.
  */
-async function seedWorkerChannelHeads(db: Prisma.TransactionClient, pairs: Array<{ workerId: string; channelId: string }>): Promise<void> {
+export async function seedWorkerChannelHeads(db: Prisma.TransactionClient, pairs: Array<{ workerId: string; channelId: string }>): Promise<void> {
   const channels = [...new Set(pairs.map(p => p.channelId))].sort();
   if (!channels.length) return;
   await db.$queryRaw`SELECT id FROM channels WHERE id = ANY(${channels}::text[]) ORDER BY id FOR UPDATE`;
@@ -285,20 +319,26 @@ async function seedWorkerChannelHeads(db: Prisma.TransactionClient, pairs: Array
     ON CONFLICT (worker_id, channel_id) WHERE worker_id IS NOT NULL DO NOTHING`;
 }
 
-/** Initialize the channels a newly cast worker already attends in its cast transaction. */
-export async function initializeCastChannelHeads(db: Prisma.TransactionClient, workerId: string): Promise<void> {
-  const register = await collectRegisterRows(db, { workerId });
-  if (register) await seedWorkerChannelHeads(db, register.rows.map(row => ({ workerId, channelId: row.channelId })));
-}
-
-/** After an agent change, seed only channels the worker did not already attend. */
-export async function initializeChangedAgentChannelHeads(
-  db: Prisma.TransactionClient, workerId: string, previousChannelIds: ReadonlySet<string>,
-): Promise<void> {
-  const register = await collectRegisterRows(db, { workerId });
-  if (register) await seedWorkerChannelHeads(db, register.rows
-    .filter(row => !previousChannelIds.has(row.channelId))
-    .map(row => ({ workerId, channelId: row.channelId })));
+/**
+ * #8887 (#6382 C3b, plan B7): casting a Worker, and first naming an install-made nameless one, makes it a member of the App's default
+ * Channel with its mark at the head, under the Channel's row lock, in the caller's transaction. Nothing else adds it: an install adds
+ * no one, a nameless Worker joins nothing, and the rules a Worker's Agent has are not read (they were, until the step). The member
+ * starts with the Agent's declared defaults (`Agent.registerDefaults.mentionOnly`, as the install row had). The read-state backup
+ * (`channel_read_states`, dual-written until C8) gets the head first, so a rollback finds the same position.
+ */
+export async function initializeCastChannelHeads(db: Prisma.TransactionClient, workerId: string, actorUserId: string | null = null): Promise<void> {
+  const w = await db.worker.findUnique({
+    where: { id: workerId },
+    select: { name: true, retiredAt: true, app: { select: { defaultChannelId: true } }, agent: { select: { registerDefaults: true } } },
+  });
+  const channelId = w?.app.defaultChannelId;
+  if (!w || w.name === null || w.retiredAt || !channelId) return;
+  const live = await db.channel.findFirst({ where: { id: channelId, deletedAt: null }, select: { id: true } });
+  if (!live) return;
+  await seedWorkerChannelHeads(db, [{ workerId, channelId }]);
+  const raw = w.agent.registerDefaults;
+  const mentionOnly = !!raw && typeof raw === 'object' && !Array.isArray(raw) && (raw as Record<string, unknown>).mentionOnly === true;
+  await db.$executeRaw`SELECT channel_member_add(${workerId}, ${channelId}, ${mentionOnly ? 'MENTIONS' : 'ALL'}::"ChannelNotify", true, true, false, ${actorUserId})`;
 }
 
 /** Before inserting a register row, initialize workers for whom this is their first applicable row on the channel. */

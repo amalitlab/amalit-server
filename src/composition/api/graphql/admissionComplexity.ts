@@ -79,6 +79,8 @@ const PAGE_ARG = /^(first|last|limit|top|take|pageSize|count)$/;
  * with a pin that its resolver really clamps through `pageTake`.
  */
 export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
+  // #8931: pageArgs (default 20, cap 200) over the directory copy's joined servers.
+  'AccountLinkOptions.servers',
   // #2662: pageArgs (default20, cap200); immutable result is bounded at100 findings.
   'AgentTaskResult.findings',
   'AgentTask.findingDispositions',
@@ -86,6 +88,7 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   // #3210: these resolvers use the same pageArgs/pageTake cap.
   'Query.sessionsPage',
   'Query.nodeRevisionsPage',
+  'Query.nodeEdgeRemovalsPage', // #8609: pageArgs, default 20, cap 200.
   'Query.usageEventsPage',
   // #3232: both gained a cursor argument `after`; it is not a size argument (`PAGE_ARG` above), and the resolvers still size
   // through `pageTake` (the cursor decode in `listPageArgs` never sets the size), so these stay here at the 200 cap. Pinned in
@@ -113,6 +116,30 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'PublicOrganization.publicAgentsPage',
   // #5061 (#2212 A4b): pageArgs on the AppKey host-use page (pinned in resolvers.hostUsesPage5061.test.ts).
   'AppKey.hostUsesPage',
+  // #9342 (#2213 S6): pageArgs on a node's edge pages and a comment thread's reply page (listed in the inventory pin of admissionComplexity.test.ts).
+  'Node.outgoingEdgesPage',
+  'Node.incomingEdgesPage',
+  'CommentThread.repliesPage',
+  // #9342 (#2213 S6), PR 2: pageArgs on the access-list pages (pageOfField) and the session's event page (listed in the inventory
+  // pin of admissionComplexity.test.ts; the clamp pinned in resolvers.accessListPages9342.test.ts).
+  'Organization.membersPage',
+  'Organization.memoriesPage',
+  'Organization.subscriptionsPage',
+  'Organization.agentsPage',
+  'Organization.appsPage',
+  'Organization.agentOrgGrantsPage',
+  'App.membersPage',
+  'App.appAgentsPage',
+  'App.agentsPage',
+  'App.attachedMemoriesPage',
+  'Memory.sharesPage',
+  'Memory.subscriptionsPage',
+  'Agent.orgGrantsPage',
+  'Agent.importsPage',
+  'Agent.importedByPage',
+  'Agent.appAgentsPage',
+  'Agent.memoryItemsPage',
+  'Session.eventsPage',
   // Helper-backed fields use pageArgs too, despite not ending in Page.
   'Query.actionRegisterIndex',
   'Query.compiledPromptProvenance',
@@ -134,6 +161,24 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'Query.usageEvents',
   // #6784: pageArgs on the group-memory member list; pinned in resolvers.memoryMembers6784.test.ts (limit 0, offset walk).
   'Query.memoryMembers',
+  // #9341 (#2213 S5): the same pageArgs cap on the remaining top-level list pages (pinned in the S5 pages test files).
+  'Query.agentTeamHostsPage',
+  'Query.dashboardWidgetDataPage',
+  'Query.agentProcessListPage',
+  'Query.agentTaskListPage',
+  'Query.attendeeRegisterPage',
+  'Query.chatAiConfigChoicesPage',
+  'Query.agentTickerSubscriptionsPage',
+  'Query.agentModelGroupsPage',
+  'Query.effectiveModelGroupsPage',
+  'Query.myPasskeysPage',
+  'Query.memoryUsageSummaryPage',
+  'Query.agentTaskTreePage',
+  'Query.secretChangeRequestsPage',
+  'Query.hostSweepRunsPage',
+  'Query.myHostLaunchConsentsPage',
+  'Query.mySecretReadClientsPage',
+  'Query.questionLogsPage',
 ]);
 
 /**

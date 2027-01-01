@@ -51,7 +51,8 @@ async function fixture() {
   await db.node.create({ data: { id: generateId(), memoryId: install.id, loc: 'prompts:lane', name: 'Lane', nodeType: 'page' } });
 
   const admin = await user('org-admin'); await orgRole(admin.id, 'ADMIN');
-  const appOwner = await user('app-owner'); await createDbAppMember(db, app.id, appOwner.id, 'owner');
+  const appOwner = await user('app-owner'); await orgRole(appOwner.id, 'CONTRIBUTOR'); // hadron-internal#125: an owner of an org App is a live member of it
+  await createDbAppMember(db, app.id, appOwner.id, 'owner');
   const member = await user('plain-member'); await createDbAppMember(db, app.id, member.id, 'member');
   const contributor = await user('contributor'); await orgRole(contributor.id, 'CONTRIBUTOR');
   const stranger = await user('stranger');

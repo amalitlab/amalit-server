@@ -2,8 +2,8 @@
  * #3950 (cor:api:050:01, :050:02; cor:urn:010:01) — `globalSearch` agentTask hits carry the SERVED task URN and match it.
  *  1. `urn` on a task hit is the URN `AgentTask.urn` serves (one emission: `agentTaskUrn` over the App's current urn).
  *  2. URN matching is case-insensitive, separator-agnostic SUBSTRING against that served URN (not exact), with an
- *     `hrn:`/`urn:` scheme prefix on the query ignored; a partial URN may cross the App/handle boundary.
- *  3. The URN sniff serves tasks: `hrn:agenttask:…:AT0.N` (and the served lower-case `…:at0.n`) sniffs as a URN and finds the
+ *     `ama:`/`urn:` scheme prefix on the query ignored; a partial URN may cross the App/handle boundary.
+ *  3. The URN sniff serves tasks: `ama:agenttask:…:AT0.N` (and the served lower-case `…:at0.n`) sniffs as a URN and finds the
  *     task; `AT0.N` stays free text (name + urn), unchanged.
  *  4. The #3945 gate is inherited through URN input: an unreadable task's exact URN is indistinguishable from a nonexistent
  *     one in hits and `total`, and no userless caller gets a task hit. MCP `amalit_search` still returns no task.
@@ -57,7 +57,7 @@ const ids = (r: { hits: Array<{ id: string }> }) => r.hits.map((h) => h.id);
 const served = async (t: Task, ctx: Context): Promise<string> => {
   const row = await db.agentTask.findUniqueOrThrow({ where: { id: t.id } });
   const urn = await T.urn(row, {}, ctx);
-  expect(urn).toMatch(/^hrn:agenttask:/);
+  expect(urn).toMatch(/^ama:agenttask:/);
   return urn as string;
 };
 
@@ -116,8 +116,8 @@ describe('#3950 items 2 and 3: the URN finds the task', () => {
   it('separator-agnostic and scheme-agnostic: a urn: scheme, :: separators and the bare <root>:<slug>:<handle> all match', async () => {
     const c = userCtx(participant);
     const want = await served(taskX, c);
-    const bare = want.slice('hrn:agenttask:'.length);
-    for (const q of [`urn:agenttask:${bare}`, `hrn:agenttask:${bare.split(':').join('::')}`, bare, bare.split(':').join('::')]) {
+    const bare = want.slice('ama:agenttask:'.length);
+    for (const q of [`urn:agenttask:${bare}`, `ama:agenttask:${bare.split(':').join('::')}`, bare, bare.split(':').join('::')]) {
       const r = await search(c, q);
       expect(ids(r), q).toEqual([taskX.id]);
       expect(r.hits[0].matchedField, q).toBe('urn');
@@ -127,7 +127,7 @@ describe('#3950 items 2 and 3: the URN finds the task', () => {
   it('substring, not exact: a partial URN across the App/handle boundary, an App prefix, and a handle prefix all match', async () => {
     const c = userCtx(participant);
     const h = taskX.handle.toLowerCase();
-    for (const q of [`xapp:${h}`, `xapp:${taskX.handle}`, `${appX.urn}:`, `${appX.urn}:at`, `xapp:at0`, `hrn:agenttask:${appX.urn}`]) {
+    for (const q of [`xapp:${h}`, `xapp:${taskX.handle}`, `${appX.urn}:`, `${appX.urn}:at`, `xapp:at0`, `ama:agenttask:${appX.urn}`]) {
       const r = await search(c, q);
       expect(ids(r), q).toContain(taskX.id);
       expect(r.hits.find((x: any) => x.id === taskX.id).matchedField, q).toBe('urn');
@@ -157,7 +157,7 @@ describe('#3950 items 2 and 3: the URN finds the task', () => {
   });
 
   it('a nonexistent handle under a real App finds nothing', async () => {
-    const r = await search(userCtx(participant), `hrn:agenttask:${appX.urn}:at0.999999`);
+    const r = await search(userCtx(participant), `ama:agenttask:${appX.urn}:at0.999999`);
     expect(r.hits).toEqual([]);
     expect(r.total).toBe(0);
   });
@@ -166,7 +166,7 @@ describe('#3950 items 2 and 3: the URN finds the task', () => {
 describe('#3950 item 4: the #3945 gate holds through URN input', () => {
   it('an unreadable task\'s exact URN looks the same as a nonexistent one in hits and total, for every unauthorized caller', async () => {
     const urnY = await served(taskY, userCtx(orgAdmin));
-    const nowhere = `hrn:agenttask:${appY.urn}:at0.999999`;
+    const nowhere = `ama:agenttask:${appY.urn}:at0.999999`;
     for (const u of [participant, orgOnly, stranger]) {
       const a = await search(userCtx(u), urnY);
       const b = await search(userCtx(u), nowhere);

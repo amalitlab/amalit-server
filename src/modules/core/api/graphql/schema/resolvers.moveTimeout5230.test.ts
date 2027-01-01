@@ -9,11 +9,13 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { cleanDb, createDbOrgAndGraph, createDbNode } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { deriveEdgeLoc } from '../../../lib/edgeLoc.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
+import { createTestableMcpServer } from '../../../../../composition/memoryOnly/testable.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { findLiveNodesByLoc, findHeldEdgeLocs } from '../../../lib/nodeSubtreeMove.js';
-import { LONG_TRANSACTION_GATE_WAIT_MS, withLongTransactionGate } from '../../../../../shared/test/teamEventHorizon.js';
+import { countRateInMemory } from '../../../../auth/test/rateMemoryCounting.js';
+
+countRateInMemory(); // #9614: the write's rate charge takes no transaction, as on a running server
 
 const M = resolvers.Mutation as any;
 const MESSAGE = 'The move ran out of time and was rolled back, so nothing was moved. Move it in smaller parts.';
@@ -22,12 +24,30 @@ let dest: { id: string; urn: string };
 let userId: string;
 const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
 const auth = (): AuthContext => ({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` });
-const nodeUrn = (memory: { urn: string }, loc: string) => `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:${loc}`;
+const nodeUrn = (memory: { urn: string }, loc: string) => `hrn:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:${loc}`;
 const pad = (n: number) => Array.from({ length: n }, (_, i) => `absent-${i}`);
 
 // Two tests here seed tens of thousands of rows, and clearing them outlasts the 10 s default hook timeout on a CI
 // runner: both the next test's cleanup and the one that leaves the worker's database empty for the next file get longer.
 const CLEANUP_TIMEOUT = 120_000;
+// The move transaction's limit in the two tests that hold it open for about a minute (see there); the move's own is 120 s.
+const LOADED_MOVE_LIMIT = 300_000;
+/**
+ * Gives every move transaction (the one with the move's own 120 s limit) LOADED_MOVE_LIMIT instead, for the rest of the test, and
+ * returns the limits it replaced. The move's own limit is product behaviour, pinned by the expiry tests below; the long tests here
+ * are about the planner and the rebase, so on a loaded runner (amalit-server#9129: 124 s, rolled back) they must not fail on it. The
+ * test's own timeout still bounds the run. Callers assert the returned list, so a spy that took nothing cannot pass unnoticed.
+ */
+function roomyMoveTransactions(): unknown[] {
+  const transaction = db.$transaction.bind(db);
+  const limits: unknown[] = [];
+  vi.spyOn(db, '$transaction').mockImplementation(((work: any, options: any) => {
+    if (typeof work !== 'function' || !(options?.timeout > 100_000)) return transaction(work, options);
+    limits.push(options.timeout);
+    return transaction(work, { ...options, timeout: LOADED_MOVE_LIMIT });
+  }) as never);
+  return limits;
+}
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -63,7 +83,7 @@ describe('the content-link target lookup at any size', () => {
     expect(await findLiveNodesByLoc(db as never, src.id, [])).toEqual([]);
   });
 
-  it('plans and performs a cross-memory move of content with more link targets than the bind cap', { timeout: 180_000 + 2 * LONG_TRANSACTION_GATE_WAIT_MS }, async ({ signal }) => {
+  it('plans and performs a cross-memory move of content with more link targets than the bind cap', { timeout: 180_000 + 2 * 120_000 /* #8569: the retired #6101 gate's former wait, kept so the timeout is unchanged */ }, async () => {
     const locs = Array.from({ length: 33_000 }, (_, i) => `t${i}`);
     // The targets live in both memories, so neither lookup falls through to the per-target alias search.
     for (const memoryId of [src.id, dest.id]) {
@@ -74,12 +94,15 @@ describe('the content-link target lookup at any size', () => {
     const root = await createDbNode(db, { memoryId: src.id, loc: 'linker' });
     await db.node.update({ where: { id: root.id }, data: { content: locs.map((l) => `[[${l}]]`).join(' ') } });
     const args = { sourceRef: root.id, targetUrn: nodeUrn(dest, 'linker') };
-    // #6101: each of these holds one transaction open for up to a minute on a CI runner; the gate keeps it out of
-    // every other worker's horizon wait (src/test/teamEventHorizon.ts).
-    const plan: any = await withLongTransactionGate(() => M.planNodeMove(null, args, ctx()), signal);
+    // Each of these holds one transaction open for up to a minute on a CI runner. #8569: that no longer holds another
+    // worker's horizon, so the #6101 gate that used to wrap them is retired. Both run on the move's 120 s limit (the planner's
+    // read-only transaction carries it too), so both get the roomier one (#9140).
+    const limits = roomyMoveTransactions();
+    const plan: any = await M.planNodeMove(null, args, ctx());
     expect(plan.linkWarnings).toHaveLength(33_000);
-    const moved: any = await withLongTransactionGate(() => M.moveNode(null, args, ctx()), signal);
+    const moved: any = await M.moveNode(null, args, ctx());
     expect(moved.moveLinkWarnings).toHaveLength(33_000);
+    expect(limits).toEqual([120_000, 120_000]); // the spy took the planner's transaction and the move's, each on the 120 s limit
     expect(new Set(moved.moveLinkWarnings.map((w: { status: string }) => w.status))).toEqual(new Set(['RETARGETED']));
     expect((await db.node.findUniqueOrThrow({ where: { id: root.id } })).memoryId).toBe(dest.id);
   });
@@ -110,7 +133,7 @@ describe('the edge-slot lookup at any size', () => {
     expect(await findHeldEdgeLocs(db as never, src.id, [])).toEqual(new Set());
   });
 
-  it('moves a subtree with more rebased bases than the lookup could bind, and rebases them as before', { timeout: 300_000 + LONG_TRANSACTION_GATE_WAIT_MS }, async ({ signal }) => {
+  it('moves a subtree with more rebased bases than the lookup could bind, and rebases them as before', { timeout: 300_000 + 120_000 /* #8569: the retired #6101 gate's former wait, kept so the timeout is unchanged */ }, async () => {
     const root = await createDbNode(db, { memoryId: src.id, loc: 'many' });
     const child = await createDbNode(db, { memoryId: src.id, loc: 'many:c' });
     const names = Array.from({ length: 16_500 }, (_, i) => `n${i}`);
@@ -123,9 +146,14 @@ describe('the edge-slot lookup at any size', () => {
     // A soft-deleted edge already holds one landing slot in the LAST chunk: its mover takes the numbered suffix.
     const heldBase = deriveEdgeLoc('moved', 'n16499', 'moved:c');
     await db.edge.create({ data: { id: generateId(), memoryId: src.id, sourceId: child.id, targetId: root.id, loc: heldBase, name: 'held', deletedAt: new Date() } });
-    // #6101: one move transaction of about a minute on a CI runner; see the gate in src/test/teamEventHorizon.ts.
-    await withLongTransactionGate(() => M.moveNode(null, { sourceRef: root.id, targetUrn: nodeUrn(src, 'moved') }, ctx()), signal);
+    // One move transaction of about a minute on a CI runner (#8569: no longer under the retired #6101 gate); it gets the roomier limit.
+    const limits = roomyMoveTransactions();
+    await M.moveNode(null, { sourceRef: root.id, targetUrn: nodeUrn(src, 'moved') }, ctx());
     const rows = await db.edge.findMany({ where: { sourceId: root.id }, select: { name: true, loc: true } });
+    // The spy took the move's one transaction, on the move's own 120 s limit. Pinned on purpose (#9140): a change of that limit breaks
+    // this test as well as the expiry tests below, and that is wanted: the spy's `> 100_000` filter and this test's premise are
+    // about that number, so they should be looked at when it moves.
+    expect(limits).toEqual([120_000]);
     expect(rows).toHaveLength(16_500);
     const wrong = rows.filter((r) => r.loc !== deriveEdgeLoc('moved', r.name!, 'moved:c') + (r.name === 'n16499' ? ':2' : ''));
     expect(wrong).toEqual([]);

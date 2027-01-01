@@ -6,6 +6,7 @@ import { beforeEach, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 let context: Context;
@@ -23,6 +24,8 @@ beforeEach(async () => {
   const agent = await M.createAgent({}, { orgRef: org.id, name: 'Role', personaRole: 'server-engineer' }, context);
   agentId = agent.id;
   await db.appAgent.create({ data: { appId, agentId } });
+  // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+  await addInstallWorker(db, appId, agentId);
 });
 
 it('deletes a just-retired, never-bound casting despite its own retirement event and frees its name', async () => {

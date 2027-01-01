@@ -10,6 +10,7 @@ import type {
   PrismaClient,
   AppAgent,
 } from '../../../generated/prisma/index.js';
+import { AGENT_LINK_MEMORY_LIVE } from '../../core/lib/agentLinkMemoryLive.js';
 export type UnfilteredInstallationDb = Pick<PrismaClient, 'app' | 'appAgent' | 'agentImport'>;
 export type InstallationDb = UnfilteredInstallationDb & Pick<PrismaClient, 'organization' | 'agentOrgGrant'>;
 const INSTALL_AGENT_SELECT = {
@@ -52,7 +53,7 @@ export async function loadUnfilteredAppInstallationPage(
 ) {
   const ids = typeof appId === 'string' ? [appId] : [...appId];
   const memoryItems = {
-    where: { deletedAt: null, memory: { deletedAt: null } },
+    where: { deletedAt: null, memory: AGENT_LINK_MEMORY_LIVE },
     select: {
       memoryId: true, role: true,
       memory: { select: { ...LINK_CAP_MEMORY_SELECT, workerOf: { select: { id: true } } } },

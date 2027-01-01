@@ -12,17 +12,17 @@ const KEY = '01a22de4285e703782aca11cca058fd4';
 
 describe('#4528 composeAppKeyUrn reads the stored App urn as App.urn does', () => {
   it('a plain <root>:<slug> composes', () => {
-    expect(composeAppKeyUrn('acme.example:keys', KEY)).toBe(`hrn:appkey:acme.example:keys:${KEY}`);
+    expect(composeAppKeyUrn('acme.example:keys', KEY)).toBe(`ama:appkey:acme.example:keys:${KEY}`);
   });
 
   it('a legacy @ sigil is stripped, as App.urn strips it', () => {
-    expect(emitEntityUrnV2('app', '@acme.example:keys')).toBe('hrn:app:acme.example:keys');
-    expect(composeAppKeyUrn('@acme.example:keys', KEY)).toBe(`hrn:appkey:acme.example:keys:${KEY}`);
+    expect(emitEntityUrnV2('app', '@acme.example:keys')).toBe('ama:app:acme.example:keys');
+    expect(composeAppKeyUrn('@acme.example:keys', KEY)).toBe(`ama:appkey:acme.example:keys:${KEY}`);
   });
 
   it('a canonical :: separator is collapsed, as App.urn collapses it', () => {
-    expect(emitEntityUrnV2('app', 'acme.example::keys')).toBe('hrn:app:acme.example:keys');
-    expect(composeAppKeyUrn('acme.example::keys', KEY)).toBe(`hrn:appkey:acme.example:keys:${KEY}`);
+    expect(emitEntityUrnV2('app', 'acme.example::keys')).toBe('ama:app:acme.example:keys');
+    expect(composeAppKeyUrn('acme.example::keys', KEY)).toBe(`ama:appkey:acme.example:keys:${KEY}`);
   });
 
   it('an App urn that is not one root and one slug is a loud fault, never a made-up string', () => {

@@ -24,7 +24,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { upsertPlatformActions } from './actions.js';
-import { DB_NOW, insertGrantUnguarded, raw, type World } from './grantFixtures3668.js';
+import { DB_NOW, insertGrantUnguarded, raw, type World } from '../../test/grantFixtures3668.js';
 import { authorityAnchorDomain } from '../../../auth/lib/auth/authorityAnchors.js';
 import { sweepLapsedAgentGrants } from './lapseSweep.js';
 

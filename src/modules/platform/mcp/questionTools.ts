@@ -21,11 +21,12 @@ import { mcpContextSessionFields, mcpDelegatedPrincipal } from '../../auth/mcp/r
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { resolverView } from '../../../shared/mcp/resolverView.js';
 import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
-import { questionFieldResolvers, questionMutations, questionQueries, type QuestionView, type QuestionLogView } from '../api/graphql/schema/resolvers.questions.js';
+import { cutLineOf, listOffsetRefusal, MCP_LIST_PAGE_SHAPE, pageOfList, pastEndLine } from '../../core/lib/mcpListPage.js';
+import { normalizeFindNodesPaging } from '../../core/lib/findNodesPaging.js';
+import { questionFieldResolvers, questionLogsPage, questionMutations, questionQueries, type QuestionView, type QuestionLogView } from '../api/graphql/schema/resolvers.questions.js';
 import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import { AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
-import { userUrn } from '../../auth/lib/userHandle.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
@@ -35,12 +36,11 @@ type Input = Record<string, unknown>;
 // Platform's own resolver maps: the same functions the composed GraphQL map serves (#6153, pinned in
 // src/composition/test/moduleResolverMapsMatchComposed.test.ts).
 const Q = resolverView<{
-  questionLogs: Resolver<{ appRef?: string | null; memoryRef?: string | null }, QuestionLogView[]>;
   question: Resolver<{ ref?: string | null; code?: string | null; logRef?: string | null }, QuestionView | null>;
-  questions: Resolver<Input, { items: QuestionView[]; total: number }>;
+  questions: Resolver<Input, { items: QuestionView[]; total: number; assignedToOthers: number }>;
 }>()(questionQueries);
 const M = resolverView<{
-  askQuestion: Resolver<{ logRef: string; input: Input }, QuestionView>;
+  askQuestion: Resolver<{ logRef?: string; appRef?: string; input: Input }, QuestionView>;
   amendQuestion: Resolver<{ ref: string; input: Input; expectedRevision: number; reason: string }, QuestionView>;
   withdrawQuestion: Resolver<{ ref: string; reason: string; expectedRevision: number }, QuestionView>;
   answerQuestion: Resolver<{ ref: string; input: Input; expectedRevision: number }, QuestionView>;
@@ -53,6 +53,8 @@ const L = questionFieldResolvers.QuestionLog as unknown as Record<string, (v: Qu
 export const MCP_ANSWER_VIA = 'MCP';
 /** How many earlier answer entries a read prints before summarising the rest. */
 const EARLIER_ENTRIES_SHOWN = 5;
+/** The most questions one `amalit_list_questions` page shows (cor:dmo:140:09); a larger `limit` is served as this. */
+const QUESTIONS_PAGE_MAX = 50;
 const NO_LOG = 'This App has no question log yet. A manager of the memory or an owner of the App creates one (portal: the App\'s Questions tab; CLI: amalit question log create).';
 /** One answer for a question that is missing and one the caller cannot read: the resolver returns null for both. */
 const NOT_FOUND_TEXT = '[question_not_found] No readable question.';
@@ -87,8 +89,9 @@ export function questionErrorText(e: unknown) {
 type ActorRef = { id: string; name: string | null; handle: string | null; urn: string | null } | null;
 type QActor = { userId: string | null; workerId: string | null; appId: string | null; user: ActorRef; worker: ActorRef; app: ActorRef };
 
-function refLabel(ref: ActorRef, kind: string, id: string | null): string {
-  if (kind === 'user') return `user ${(ref?.handle ? userUrn(ref.handle) : null) ?? ref?.name ?? id ?? 'unknown'}`;
+/** A person is named by the ref's own `urn` (#9791), never rebuilt from its handle (an erased or merged-away person keeps a tombstone handle and has no URN). Exported for its pins. */
+export function refLabel(ref: ActorRef, kind: string, id: string | null): string {
+  if (kind === 'user') return `user ${ref?.urn ?? ref?.name ?? id ?? 'unknown'}`;
   return `${kind} ${ref?.name ?? id ?? 'unknown'}${ref?.urn ? ` (${ref.urn})` : ''}`;
 }
 
@@ -116,6 +119,7 @@ export async function renderQuestion(v: QuestionView, ctx: Context): Promise<str
     f('withdrawn') as Promise<{ at: string; reason: string; by: QActor } | null>,
     f('deciders') as Promise<ActorRef[]>,
   ]);
+  const isPrivate = await (f('private') as Promise<boolean>);
   const options = f('options') as Array<{ key: string; label: string; whyChoose: string | null; whyNot: string | null; risks: string | null }>;
   const lines = [
     `${f('code')} · ${f('title')}`,
@@ -123,6 +127,10 @@ export async function renderQuestion(v: QuestionView, ctx: Context): Promise<str
     `Asked by ${actorLabel(askedBy)}${f('askedAt') ? ` at ${f('askedAt')}` : ''}`,
     `Assignee: ${assignee ? refLabel(assignee, 'user', f('effectiveAssigneeId') as string) : 'none'}`,
   ];
+  // #9739 (c): always said, so the asker reads in the answer whether the question went to one member or to the whole team.
+  lines.push(isPrivate
+    ? 'Private: yes (asked of one member, in their personal memory; only they and the asker read it; a worker\'s new holder does not read what the worker asked before)'
+    : 'Private: no');
   if (f('authorizes')) lines.push('Authorizes: yes (the answer authorizes an act)');
   if (f('neededBy')) lines.push(`Needed by: ${f('neededBy')}`);
   if (f('defaultAction')) lines.push(`If no answer in time: ${f('defaultAction')}`);
@@ -172,10 +180,10 @@ function pick(args: Input, keys: readonly string[]): Input {
   return out;
 }
 const ASK_FIELDS = ['title', 'background', 'whyNow', 'priority', 'tier', 'authorizes', 'deciders', 'assignee', 'neededBy', 'defaultAction',
-  'blocks', 'sources', 'specsTouched', 'specsMustChange', 'options', 'yesno', 'recommendation', 'noRecommendation', 'taskRef'] as const;
+  'blocks', 'sources', 'specsTouched', 'specsMustChange', 'options', 'yesno', 'recommendation', 'noRecommendation', 'taskRef', 'private'] as const;
 const AMEND_FIELDS = ['title', 'background', 'whyNow', 'priority', 'tier', 'assignee', 'neededBy', 'defaultAction',
   'blocks', 'sources', 'specsTouched', 'specsMustChange', 'options', 'yesno', 'recommendation', 'noRecommendation'] as const;
-const LIST_FIELDS = ['appRef', 'logRef', 'awaitingMe', 'askedByMe', 'answered', 'state', 'priority', 'assigneeId', 'unassigned',
+const LIST_FIELDS = ['appRef', 'logRef', 'awaitingMe', 'assignedToOthers', 'askedByMe', 'answered', 'state', 'priority', 'assigneeId', 'unassigned',
   'answeredSince', 'sort', 'limit', 'offset'] as const;
 
 /**
@@ -215,23 +223,31 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
     'List the question logs of an App or a memory (cor:dmo:140:09): one line per log with its name, code prefix, URN and memory. '
       + 'Use a log\'s URN as logRef in amalit_ask_question. Needs read access to the memory.',
     SHAPE_HADRON_LIST_QUESTION_LOGS,
-    async ({ appRef, memoryRef }) => run(async (ctx) => {
-      const logs = await Q.questionLogs({}, { appRef: appRef ?? null, memoryRef: memoryRef ?? null }, ctx);
-      if (!logs.length) return NO_LOG;
+    async ({ appRef, memoryRef, limit, offset }) => run(async (ctx) => {
+      // #9340 (cor:api:120:04): a page, counted and read in SQL; more logs than GraphQL's cap answer a page with their total.
+      const pastBound = listOffsetRefusal(offset);
+      if (pastBound) throw new GraphQLError(pastBound, { extensions: { code: 'BAD_USER_INPUT' } });
+      const paging = normalizeFindNodesPaging(limit, offset);
+      const { items: logs, total } = await questionLogsPage({ appRef: appRef ?? null, memoryRef: memoryRef ?? null }, ctx, paging);
+      if (total === 0) return NO_LOG;
+      const page = { rows: logs, total, limit: paging.limit, offset: paging.offset, first: paging.offset + 1, last: paging.offset + logs.length, pastEnd: logs.length === 0 };
+      if (page.pastEnd) return pastEndLine(page, 'question logs');
       const lines = await Promise.all(logs.map(async (l) =>
         `- ${L.name(l, {}, ctx)} · prefix ${L.prefix(l, {}, ctx)} · ${await (L.urn(l, {}, ctx) as Promise<string>)} · memory ${L.memoryId(l, {}, ctx)}`));
-      return `${logs.length} question log${logs.length === 1 ? '' : 's'}:\n${lines.join('\n')}`;
+      const note = cutLineOf(page);
+      return `${total} question log${total === 1 ? '' : 's'}:\n${lines.join('\n')}${note ? `\n${note}` : ''}`;
     }),
   );
 
   server.tool(
     'amalit_ask_question',
-    'Ask a human a question in a question log (cor:dmo:140:09): it gets a code, a URN and a portal link. Asking notifies nobody: '
+    'Ask a human a question in a question log (cor:dmo:140:09): it gets a code, a URN and a portal link. Give logRef, or appRef to ask in the '
+      + 'App\'s own log "Questions" (made with the first question; the App\'s default deciders decide it: for a person\'s App its owner, for an organization\'s App its owner-role members and, when none is left, its creator, until a manager sets another list). Asking notifies nobody: '
       + 'whoever asks delivers the link. Needs write access to the log\'s memory. If your session is bound to a worker, the question '
       + 'is asked by that worker. Read the answer later with amalit_get_question, or pull with amalit_list_questions (askedByMe, answeredSince).',
     SHAPE_HADRON_ASK_QUESTION,
-    async ({ logRef, ...rest }) => run(async (ctx) => {
-      const v = await M.askQuestion({}, { logRef, input: pick(rest, ASK_FIELDS) }, ctx);
+    async ({ logRef, appRef, ...rest }) => run(async (ctx) => {
+      const v = await M.askQuestion({}, { logRef, appRef, input: pick(rest, ASK_FIELDS) }, ctx);
       return `Asked ${F.code(v, {}, ctx)}.\n${DELIVER}\n\n${await renderQuestion(v, ctx)}`;
     }),
   );
@@ -257,9 +273,21 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
     async (args) => run(async (ctx) => {
       // #5280: the GraphQL filter is `assigneeRef` (id or hrn:user: URN); this tool keeps its `assigneeId` name.
       const { assigneeId, ...rest } = pick(args as Input, LIST_FIELDS) as Input & { assigneeId?: unknown };
-      const page = await Q.questions({}, assigneeId === undefined ? rest : { ...rest, assigneeRef: assigneeId }, ctx);
+      // #9340 (cor:api:120:04): 51 or more is served as 50 (never refused), 0 or less as 1; the answer names the next offset when cut.
+      const pastBound = listOffsetRefusal(rest.offset as number | undefined);
+      if (pastBound) throw new GraphQLError(pastBound, { extensions: { code: 'BAD_USER_INPUT' } });
+      const paging = normalizeFindNodesPaging(rest.limit as number | undefined, rest.offset as number | undefined);
+      const asked = { ...rest, limit: Math.min(paging.limit, QUESTIONS_PAGE_MAX), offset: paging.offset };
+      const page = await Q.questions({}, assigneeId === undefined ? asked : { ...asked, assigneeRef: assigneeId }, ctx);
+      if (page.items.length === 0 && page.total > 0) {
+        return pastEndLine({ rows: [], total: page.total, limit: asked.limit, offset: asked.offset, first: asked.offset + 1, last: asked.offset, pastEnd: true }, 'questions');
+      }
       const lines = await Promise.all(page.items.map((v) => questionLine(v, ctx)));
-      return [`${page.items.length} of ${page.total}`, ...lines].join('\n');
+      const note = cutLineOf({ rows: page.items, total: page.total, limit: asked.limit, offset: asked.offset, first: asked.offset + 1, last: asked.offset + page.items.length, pastEnd: false });
+      const others = args.awaitingMe && !args.assignedToOthers && page.assignedToOthers > 0
+        ? [`${page.assignedToOthers} more open question${page.assignedToOthers === 1 ? ' is' : 's are'} assigned to others (you can still answer them): list them with awaitingMe and assignedToOthers: true.`]
+        : [];
+      return [`${page.items.length} of ${page.total}`, ...lines, ...(note ? [note] : []), ...others].join('\n');
     }),
   );
 
@@ -328,7 +356,7 @@ const QUESTION_FIELDS = {
   whyNow: z.string().optional().describe('Why this needs an answer now.'),
   priority: PRIORITY.optional().describe('How urgent it is. Default NORMAL.'),
   tier: TIER.optional().describe('How settled an answer must be: ANSWERED, APPROVED or SIGNED.'),
-  assignee: z.string().optional().describe('Optional; a user id or an hrn:user: URN among the question\'s deciders; leave empty and the question goes to your holder.'),
+  assignee: z.string().optional().describe('Optional; a user id or an hrn:user: URN. Any person who is a member of the App and can write the log\'s memory may be named: they become the assignee and one of the deciders, beside the App\'s default deciders (refused, and no question made: [question_assignee_not_member], [question_assignee_cannot_write], and [question_authorizing_not_addressable] for authorizes: true and a member who is not a default decider). Leave empty and the question goes to your holder.'),
   neededBy: z.string().optional().describe('When an answer is needed, as an ISO date-time.'),
   defaultAction: z.string().optional().describe('What happens if no one answers in time.'),
   blocks: refs('What this question blocks'),
@@ -354,15 +382,19 @@ const QUESTION_FIELDS = {
 const SHAPE_HADRON_LIST_QUESTION_LOGS = {
   appRef: z.string().optional().describe('The App whose question logs to list: its URN or id. Give this or memoryRef.'),
   memoryRef: z.string().optional().describe('The memory whose question logs to list: its URN or id. Give this or appRef.'),
+  ...MCP_LIST_PAGE_SHAPE,
 };
 
 const SHAPE_HADRON_ASK_QUESTION = {
-  logRef: z.string().describe('The question log to ask in: its URN or id (amalit_list_question_logs finds it).'),
+  logRef: z.string().optional().describe('The question log to ask in: its URN or id (amalit_list_question_logs finds it). Give this or appRef, not both.'),
+  appRef: z.string().optional().describe('The App to ask in: its URN or id. The question goes to the log at "questions" in the App\'s shared memory; the first question makes that log; the App\'s default deciders decide it (for a person\'s App its owner, for an organization\'s App its owner-role members and, when none is left, its creator, until a manager sets another list). Give this or logRef, not both.'),
   ...QUESTION_FIELDS,
   authorizes: z.boolean().optional().describe('True when the answer authorizes an act; such a question must be at the SIGNED tier.'),
   deciders: z.array(z.string()).optional().describe('User ids who may answer, among the log\'s eligible deciders. Default: the log\'s default deciders.'),
   // #4431 (Questions S7): the asking worker\'s own open task this question blocks; an answer then wakes that task\'s assignee.
   taskRef: z.string().optional().describe('The agent task this question blocks: its id or handle (e.g. AT3.405). Only a worker session, naming its own open task in the App of the log\'s memory; anything else is QUESTION_INVALID at /taskRef. An answer then wakes the task\'s current assignee (the nudge names the task and the question code, never the answer); taking an answer back wakes nobody.'),
+  // #9642: a private ask to one member, in their personal memory in the App.
+  private: z.boolean().optional().describe('True to ask the one member named as assignee privately: give the App\'s shared log as logRef. The question goes into that member\'s personal memory; only they answer it. Only that member and the asker read it. When a worker asks, the asker is that worker and the person it works for at that moment. If the worker later gets a new holder, the new holder can\'t read it. The asker reads this question and its answer, nothing else there. No deciders. Refused for an App key, a run or an Agent session [question_private_asker_refused], and for a member whose personal memory is encrypted [question_log_encrypted].'),
 };
 
 const SHAPE_HADRON_GET_QUESTION = {
@@ -374,7 +406,8 @@ const SHAPE_HADRON_GET_QUESTION = {
 const SHAPE_HADRON_LIST_QUESTIONS = {
   appRef: z.string().optional().describe('Every question log of this App: its URN or id.'),
   logRef: z.string().optional().describe('One question log: its URN or id.'),
-  awaitingMe: z.boolean().optional().describe('Only the open questions you decide.'),
+  awaitingMe: z.boolean().optional().describe('Only the open questions you decide that are not assigned to someone else; the answer says how many are.'),
+  assignedToOthers: z.boolean().optional().describe('With awaitingMe: the open questions you decide that are assigned to someone else, instead.'),
   askedByMe: z.boolean().optional().describe('Only questions you (or your worker) asked.'),
   answered: z.boolean().optional().describe('Only answered (true) or unanswered (false) questions.'),
   state: z.array(STATE).optional().describe('Only questions in these states.'),
@@ -383,8 +416,8 @@ const SHAPE_HADRON_LIST_QUESTIONS = {
   unassigned: z.boolean().optional().describe('Only questions routed to no one.'),
   answeredSince: z.string().optional().describe('Only questions answered at or after this ISO date-time: with askedByMe, your pull for new answers.'),
   sort: SORT.optional().describe('The order. Default PORTAL_DEFAULT.'),
-  limit: z.number().int().min(0).max(50).optional().describe('Questions per page (default 20, max 50).'),
-  offset: z.number().int().nonnegative().optional().describe('Page offset.'),
+  limit: z.number().int().optional().describe('Questions per page: an integer, 1 to 50 (default 20); more than 50 is served as 50, less than 1 as 1. A list that is cut ends with a [cut] line naming the next offset.'),
+  offset: MCP_LIST_PAGE_SHAPE.offset,
 };
 
 /** The amend fields the resolver CLEARS on null (amendQuestion); every other field ignores null, so only these accept it. */

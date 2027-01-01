@@ -16,6 +16,9 @@ import { verifyAssertionOverChallenge, type AssertionParts, type VerifierCredent
  */
 export type CeremonyPurpose = 'SIGN_IN' | 'STEP_UP_ONLY' | 'REGISTER' | 'REVOKE' | 'SIGN_PROOF' | 'SIGN' | 'GRANT_SIGN_PROOF' | 'GRANT_SIGN' | 'GRANT_SELECTION_SIGN_PROOF' | 'GRANT_SELECTION_SIGN' | 'SECRET_CHANGE_PROOF' | 'SECRET_CHANGE' | 'SECRET_REVEAL' | 'ACT_CONFIRM_PROOF' | 'ACT_CONFIRM';
 
+/** How long a registration or revocation ceremony stays open from its challenge (the WebAuthn prompt's timeout too). */
+export const PASSKEY_CEREMONY_TTL_SECONDS = 300;
+
 /** A fresh ceremony id: 32 random bytes, base64url. */
 export const newCeremonyId = (): string => randomBytes(32).toString('base64url');
 

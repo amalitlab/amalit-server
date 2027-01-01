@@ -1,4 +1,5 @@
 import { isUrnUniqueViolationOf, retryDerivedSlugRace } from '../../../../core/lib/derivedSlug.js';
+import { appOwnerLive, callerReachesApp } from './appUpdateAccess.js';
 import { resolveAppInstallation, listAppInstallations } from '../../../lib/appInstallations.js';
 /**
  * App-scoped memory mutations — add a memory to an App.
@@ -738,8 +739,12 @@ export const appMemoryMutations = {
    * only (`ORG_ADMIN_DETACH_CLASSES`), remove every link of that memory in that App. A caller with no authority over
    * the link gets FORBIDDEN when they can read the memory and MEMORY_NOT_FOUND when they cannot (the same answer as an
    * unknown memory); an unknown or deleted App answers like that too (the memory is judged first, so the App side is no existence
-   * oracle). The person who manages the App has a say only over a link of that memory in that App; with none they are answered as a caller with no authority. For the owner and the organization administrator, no link to remove is success. The links of a soft-deleted memory cannot be detached (the anchor refuses it); they sit
-   * inert until the memory is restored or hard-deleted.
+   * oracle). The person who manages the App has a say only over a link of that memory in that App; with none, managing the App
+   * gives no authority. For the owner and the organization administrator, no link to remove is success in an App they reach;
+   * an App named by `appRef` that they do not reach, and where this memory has no link, answers as an unknown App does
+   * (cor:api:140:02 r10). The links of a
+   * soft-deleted memory cannot be detached (the anchor refuses it); they sit inert until the memory is restored or
+   * hard-deleted.
    *
    * #5276 (cor:dmo:060:22, QKA = B; the handle is Proposed): the App is named by `appRef` OR by `linkHandle`, the opaque handle a
    * row of `Memory.appLinksPage` carries (`src/modules/platform/lib/appLinkHandle.ts`), so an App the caller may not see can be
@@ -785,6 +790,15 @@ export const appMemoryMutations = {
       where: { id: appId }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true },
     });
     if (!app || app.deletedAt) return missingApp();
+    // cor:api:140:02 r10 (QAAQ A): an App named by `appRef` is judged first, before any anchor. It is reached when the caller
+    // reaches it as `updateApp` reads reach, or when this memory has a link in it and the App's owner is live (the links
+    // `Memory.appLinksPage` lists: the memory-side arms detach them, cor:dmo:060:22). A caller with no say over that link is
+    // answered by `denyOrHide`, the predicate `missingApp` answers with, so they learn nothing of it. Otherwise the caller gets
+    // the answer an unknown App gets. A `linkHandle` names the App by an opaque handle, and keeps its own rules above.
+    if (linkHandle == null && !(await callerReachesApp(ctx, app)) && !(
+      await appOwnerLive(ctx.db, app)
+      && await ctx.db.appMemoryLink.findFirst({ where: { appId: app.id, memoryId }, select: { appId: true } })
+    )) return missingApp();
     const first = await ctx.db.memory.findUniqueOrThrow({
       where: { id: memoryId }, select: { organizationId: true, ownerUserId: true, userId: true },
     });
@@ -803,7 +817,7 @@ export const appMemoryMutations = {
       // c.roles: inside the transaction these are the transaction context's reloaded platform roles, never the request's.
       // The caller's own act, so it keeps a worker session's credential and its App-owner bound (hadron-internal#190).
       // The manager's right is over the links of this memory in this App, so it needs one: with none there is nothing for it to
-      // authorize, and the caller is judged by the arms below and otherwise answered as for a memory they cannot open (#221).
+      // authorize, and the caller is judged by the arms below and otherwise answered as for a memory they cannot open.
       if (
         await managesApp({ db: c.db, userId: ctx.userId, roles: c.roles, workerCredential: ctx.workerCredential }, currentApp, 'manage')
         && await c.db.appMemoryLink.findFirst({ where: { appId, memoryId }, select: { appId: true } })

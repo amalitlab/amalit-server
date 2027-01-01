@@ -354,7 +354,7 @@ describe('#4893 withInstallMemory folds the App arm alone (the Agent arm keeps i
       .rejects.toMatchObject({ name: 'AppNotFoundError' });
   });
   it('a malformed AGENT ref keeps the boundary typed answer, not an App miss (#4948)', async () => {
-    await expect(withInstallMemory(memberCtx(), { appRef: app.urn, agentRef: CANARY }, async () => 1))
+    await expect(withInstallMemory(adminCtx(), { appRef: app.urn, agentRef: CANARY }, async () => 1))
       .rejects.toMatchObject({ name: 'UrnNotQualifiedError' });
   });
   // The participant gates judge BEFORE the Agent resolves, so a caller the gates refuse gets the one
@@ -377,9 +377,16 @@ describe('#4893 withInstallMemory folds the App arm alone (the Agent arm keeps i
       expect(existing.rawJson).toBe(missing.rawJson.split(MISSING).join(jsonEscaped(app.urn)));
     }
   });
-  it('the gates-admitted caller keeps the typed Agent contract (the typed row after the reorder)', async () => {
-    await expect(withInstallMemory(memberCtx(), { appRef: app.urn, agentRef: 'hrn:agent:mf-org.com:ghost' }, async () => 1))
+  it('the managing caller keeps the typed Agent contract (the typed row after the reorder)', async () => {
+    await expect(withInstallMemory(adminCtx(), { appRef: app.urn, agentRef: 'hrn:agent:mf-org.com:ghost' }, async () => 1))
       .rejects.toMatchObject({ name: 'AgentNotFoundError' });
+  });
+  // hadron-internal#208: a participant who does not manage is refused before the Agent resolves.
+  it('a participant who does not manage gets FORBIDDEN whatever the Agent ref names', async () => {
+    for (const agentRef of [teamAgent.id, 'hrn:agent:mf-org.com:ghost', ...MALFORMED]) {
+      expect(await answer(withInstallMemory(memberCtx(), { appRef: app.urn, agentRef }, async () => 1)))
+        .toMatchObject({ ok: false, code: 'FORBIDDEN' });
+    }
   });
 });
 

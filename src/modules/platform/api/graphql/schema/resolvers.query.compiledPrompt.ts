@@ -6,12 +6,18 @@
  * nothing from the modules above it. The composed `Query` map spreads this map; the field, its gates and its answers
  * are unchanged.
  */
-import { type Context, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, getAccessibleMemoryIds, pageArgs, pageEnvelope, requireRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
+import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { nodeRevisionsScope } from '../../../../core/api/graphql/schema/resolvers.query.node.js';
 import { liveReadSnapshotContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { readCompiledRevision } from '../../../lib/bootCompile/provenance.js';
 import { isCompiledBootPrompt } from '../../../lib/bootPrompt.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
+import { GraphQLError } from 'graphql';
+import {
+  compiledPromptPartChanges, MAX_PART_CHANGE_PARTS, MAX_PART_CHANGE_PROMPTS, PartChangesTooLarge,
+} from '../../../lib/bootCompile/partChanges.js';
 
 export const compiledPromptQueries = {
     /** #2046 P5: provenance belongs to a compiled revision, never its latest derived edge. */
@@ -75,4 +81,34 @@ export const compiledPromptQueries = {
         pruned: revision.pruned, version: revision.provenance.version,
         ...pageEnvelope(items, revision.occurrenceCount, skip) };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }),
+    /** #9117: which recorded parts of each compiled prompt a compile run now would change. Reads; compiles nothing. */
+    compiledPromptPartChanges: async (_: unknown, args: { nodeRefs: string[] }, ctx: Context) => {
+      requireRole(ctx, 'READER');
+      const tooLarge = () => new GraphQLError(
+        `At most ${MAX_PART_CHANGE_PROMPTS} compiled prompts, with at most ${MAX_PART_CHANGE_PARTS} recorded parts between them, in one call.`,
+        { extensions: { code: 'BOOT_PROMPT_CHANGES_LIST_TOO_LARGE' } },
+      );
+      if (args.nodeRefs.length > MAX_PART_CHANGE_PROMPTS) throw tooLarge();
+      try {
+        return await ctx.db.$transaction(async (tx) => {
+          await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+          const fresh = await liveReadSnapshotContext(ctx, tx);
+          const accessible = new Set(await getAccessibleMemoryIds(fresh));
+          // A node id holds no ':', so a list of ids costs no read here; a URN is resolved as the single provenance read resolves it.
+          const ids: string[] = [];
+          for (const ref of args.nodeRefs) {
+            if (!ref.includes(':')) { ids.push(ref); continue; }
+            try {
+              ids.push((await resolveNodeRefForCaller(fresh, ref)).id);
+            } catch (e) {
+              if (!(e instanceof NodeNotFoundError)) throw e;
+            }
+          }
+          return compiledPromptPartChanges(tx, ids, (memoryId) => accessible.has(memoryId));
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+      } catch (e) {
+        if (e instanceof PartChangesTooLarge) throw tooLarge();
+        throw e;
+      }
+    },
 };

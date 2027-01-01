@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
-import { waitForLockWaiters } from '../../../shared/test/lockWait.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../shared/test/lockWait.js';
+import { createTestableMcpServer } from '../../../composition/memoryOnly/testable.js';
 
 let user: { id: string };
 let memory: { id: string; urn: string };
@@ -35,8 +35,9 @@ describe('MCP node writes while Memory ownership transfers', () => {
       let pending: Promise<string> | undefined;
       await db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR UPDATE`;
+        const holderPid = await backendPid(tx);
         pending = server.callToolText(tool, args);
-        await waitForLockWaiters(db);
+        await waitForLockWaitersBlockedBy(db, holderPid);
         await tx.memory.update({ where: { id: memory.id }, data: {
           ownerUserId: null, organizationId: receivingOrg.id, urn: 'mcp-transfer-receiver:notes',
         } });
@@ -57,8 +58,9 @@ describe('MCP node writes while Memory ownership transfers', () => {
       let pending: Promise<string> | undefined;
       await db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR UPDATE`;
+        const holderPid = await backendPid(tx);
         pending = server.callToolText(tool, args);
-        await waitForLockWaiters(db);
+        await waitForLockWaitersBlockedBy(db, holderPid);
         await tx.memory.update({ where: { id: memory.id }, data: {
           ownerUserId: null, organizationId: receivingOrg.id, urn: 'mcp-transfer-receiver:notes',
         } });
@@ -76,8 +78,9 @@ describe('MCP node writes while Memory ownership transfers', () => {
     let pending: Promise<string> | undefined;
     await db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR UPDATE`;
+      const holderPid = await backendPid(tx);
       pending = server.callToolText('amalit_move_node', { urn, targetUrn: urn, renameToLeaf: true });
-      await waitForLockWaiters(db);
+      await waitForLockWaitersBlockedBy(db, holderPid);
       await tx.memory.update({ where: { id: memory.id }, data: {
         ownerUserId: null, organizationId: receivingOrg.id, urn: 'mcp-transfer-receiver:notes',
       } });

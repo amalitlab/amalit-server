@@ -93,6 +93,8 @@ it('#6635 appNodes lists live edges only, on an own node and on an inherited one
   const child = await agent('child', base.id);
   const app = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'sd6635 app', urn: 'sd6635:app' } });
   await db.appAgent.create({ data: { appId: app.id, agentId: child.id } });
+  // hadron-internal#129: the lens shows the Agents' definitions to App participants, so the reader is an App member.
+  await db.appMember.create({ data: { appId: app.id, userId: member, role: 'member' } });
   await edges(child.node, near, '-own');
   await edges(base.node, near, '-base');
   // An own node lists an edge within the App's scope; `near` is outside it but readable by this member.

@@ -1,7 +1,7 @@
 import { memoryAccessFilter, type Context } from '../../api/graphql/schema/resolvers.helpers.js';
 import { isReadWithVariablesAsWritten } from '../ownedNodeFamilies.js';
 import { compileTemplate } from './template.js';
-import { IncludeReadMemo, INCLUDE_LITERAL_NODE_TYPES, spliceIncludes } from './spliceIncludes.js';
+import { IncludeReadMemo, INCLUDE_LITERAL_NODE_TYPES, isIncludeLiteralNode, spliceIncludes } from './spliceIncludes.js';
 import {
   RequestResolutionBudget, ResolutionBudget, isContentResolutionLimitError, type ResolutionSurface,
 } from './resolutionBudget.js';
@@ -13,7 +13,7 @@ export interface ResolvableNode {
   id: string;
   memoryId: string;
   content: string | null;
-  data?: unknown;
+  data: unknown;
   nodeType?: string | null;
   role?: string | null;
 }
@@ -107,7 +107,7 @@ async function resolveForRead(
 ): Promise<string | null> {
   const stored = node.content;
   if (opts.raw || !stored || !stored.includes('{{')) return stored;
-  if (node.nodeType && INCLUDE_LITERAL_NODE_TYPES.has(node.nodeType)) return stored;
+  if (isIncludeLiteralNode(node)) return stored;
   const { access, memo } = stateOf(ctx);
   const filter = await access;
   const budget = new ResolutionBudget();

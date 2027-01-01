@@ -6,7 +6,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -128,21 +128,21 @@ describe('updateAgent memberRoles: authority is re-checked in the deciding trans
     })).id;
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    let held!: () => void;
-    const haveAnchor = new Promise<void>((r) => { held = r; });
+    let held!: (pid: number) => void;
+    const haveAnchor = new Promise<number>((r) => { held = r; });
     // A revoker: takes the org anchor exclusively, demotes the manager, commits only on release.
     const revoker = db.$transaction(async (tx) => {
       await lockAuthorityAnchors(tx, [{ kind: 'org', id: org.id }], 'exclusive');
       await tx.orgMember.updateMany({ where: { organizationId: org.id, userId: admin.id }, data: { deletedAt: new Date() } });
-      held();
+      held(await backendPid(tx));
       await gate;
     });
-    await haveAnchor;
+    const holderPid = await haveAnchor;
     let settled = false;
     const edit = M.updateAgent({}, { ref: agentId, memberRoles: ['owner', 'x'] }, ctxFor(admin.id))
       .then(() => 'applied', (e: unknown) => e)
       .finally(() => { settled = true; });
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     expect(settled).toBe(false);
     release();
     await revoker;

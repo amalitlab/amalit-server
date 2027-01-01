@@ -1,5 +1,5 @@
-import { spliceIncludes, type SpliceOptions } from './spliceIncludes.js';
-import { LiteralGuardCollision, makeLiteralGuard, restoreLiteralTags } from './literalGuard.js';
+import { restoreLiteralBodies, spliceIncludes, type LiteralBodies, type SpliceOptions } from './spliceIncludes.js';
+import { LiteralGuardCollision, makeLiteralBodyGuard, makeLiteralGuard, restoreLiteralTags } from './literalGuard.js';
 import { ResolutionBudget, isContentResolutionLimitError } from './resolutionBudget.js';
 import { renderBudgeted } from './budgetedWriter.js';
 import { decryptNodeFields } from '../nodeCrypto.js';
@@ -11,6 +11,23 @@ import {
   multiHumanDataView,
 } from '../memoryDataView.js';
 import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
+import { readValueWords, templateNamedValueWords, templateValueWordRefs, VALUE_WORDS, type ValueWordsReader } from '../valueWords.js';
+import { log } from '../../../../shared/lib/log/index.js';
+
+/**
+ * #6332 A3: the (memory, word) pairs already logged as hiding an authored field. Once per process is the intent: a finding
+ * for the authors, not an audit, so each process (and each restart) says it again, and at the bound the set starts over
+ * and says each again once, rather than grow in a long-lived process.
+ */
+const loggedShadows = new Set<string>();
+const LOGGED_SHADOWS_MAX = 10_000;
+function firstShadowOf(memoryId: string, word: string): boolean {
+  const key = `${memoryId}\u0000${word}`;
+  if (loggedShadows.has(key)) return false;
+  if (loggedShadows.size >= LOGGED_SHADOWS_MAX) loggedShadows.clear();
+  loggedShadows.add(key);
+  return true;
+}
 
 /**
  * Compile a Mustache template against node data.
@@ -31,6 +48,11 @@ import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
  * it when there is no attributable person: such a compile reads memory-wide
  * values only. Single-human memories ignore it.
  *
+ * amalit-server#6332 A3: `{{app.x}}`, `{{task.x}}`, `{{channel.x}}` and `{{user.x}}` (and `task.user.x`,
+ * `channel.user.x`) are reserved (`valueWords.ts`): they read only `includes.valueWords`, the view a chat's turn hands in,
+ * never the `data` node, a node of that name or the node's own data. With no view they are empty. A bare `{{x}}` reads
+ * what the authors wrote.
+ *
  * hadron-internal#40: the whole compile (splice, data and reference lookups, render) runs under
  * one `ResolutionBudget` — `includes.budget`, or a fresh default one, so no caller compiles
  * unbounded. Over a limit it throws `ContentResolutionLimitError`; it never returns partial text.
@@ -43,7 +65,7 @@ export async function compileTemplate(
   accessFilter: Record<string, unknown>,
   personId?: string | null,
   /** `includer` names the node being compiled so a cycle back through it is caught at once (#2041). */
-  includes: SpliceOptions & { includer?: { id?: string } } = {},
+  includes: SpliceOptions & { includer?: { id?: string }; valueWords?: ValueWordsReader } = {},
 ): Promise<string> {
   if (!rawContent.includes('{{')) return rawContent;
   const content = rawContent;
@@ -75,7 +97,9 @@ export async function compileTemplate(
   // swapped for a per-render guard here, so Mustache cannot drop it as a
   // partial, and swapped back on every way out. A guard that meets source text
   // containing it is discarded and drawn again.
-  const renderSpliced = async (content: string, guard: string): Promise<string> => {
+  // #9015 (QAIS = A): an included literal node (record, chat-message, run-written) is held out of the render
+  // entirely, behind a second per-render guard, and put back afterwards: none of its text is ever a template here.
+  const renderSpliced = async (content: string, guard: string, held: LiteralBodies): Promise<string> => {
     // 1. Build the view: node's own data. #5750 (hrn:node:hadronmemory.com:specs:cor:dmo:150:08): no prototype, so a
     // top-level name finds only the variables copied in below (`{{toString}}` with none renders empty, never an
     // inherited member), and `ref in view` below is false for `constructor`, which is then looked up as a loc.
@@ -111,6 +135,27 @@ export async function compileTemplate(
       Object.assign(view, nodeData as Record<string, unknown>);
     }
 
+    // #6332 A3: the four words read the turn's values only, never a field of that name in the data above, and (being in
+    // the view now) never a node of that name below. The whole spliced text is scanned, includes too.
+    const valueRefs = templateValueWordRefs(content);
+    if (valueRefs.length > 0 && includes.valueWords) budget.chargeLookup();
+    // As in a condition (`scope-resolver.ts`): a value that cannot be read (locked, malformed, a seal that does not open) is
+    // absent, as one never saved is; a failure of the read itself (the database) is thrown on purpose, so the prompt is
+    // not compiled as though nothing were saved.
+    const words = await readValueWords(includes.valueWords, valueRefs);
+    const named = templateNamedValueWords(content);
+    for (const word of VALUE_WORDS) {
+      // An authored field named like a word is no longer read by `{{word.x}}` or `{{#word}}` (#6332 acceptance 11, item 16:
+      // the authors rewrite those chatbots). Said only for a word the template names, once per memory and word in a
+      // process, by word and memory, never by value, so the chatbots still holding one can be found without a line on
+      // every prompt.
+      if (named.has(word) && Object.prototype.hasOwnProperty.call(view, word) && firstShadowOf(memoryId, word)) {
+        log.warn({ event: 'template_value_word_shadows_authored_field', word, memoryId }, 'an authored field is named like a value word; the word reads the saved values');
+      }
+      view[word] = words[word as keyof typeof words];
+    }
+    if (valueRefs.length > 0) budget.chargeLoaded(JSON.stringify(words));
+
     // 3. Find cross-node references ({{node-name.field}})
     // Mustache uses dot paths — we need to pre-populate referenced nodes
     const refPattern = /\{\{[#^/]?([a-zA-Z0-9_-]+)\./g;
@@ -143,7 +188,7 @@ export async function compileTemplate(
     }
 
     // The guard is restored out of the rendered text, so data holding it would be rewritten too.
-    if (viewHolds(view, guard)) throw new LiteralGuardCollision();
+    if (viewHolds(view, guard) || viewHolds(view, held.guard)) throw new LiteralGuardCollision();
     try {
       // A writer per render: charged as it writes, and no parse retained afterwards (#40).
       return renderBudgeted(content, view, budget);
@@ -157,13 +202,16 @@ export async function compileTemplate(
 
   for (let attempt = 0; ; attempt++) {
     const guard = makeLiteralGuard();
+    const held: LiteralBodies = { guard: makeLiteralBodyGuard(), bodies: [] };
     try {
       const spliced = await spliceIncludes(
         // A guard collision (vanishingly rare: the guard is random per render) retries under the
         // same budget, so a retry can only refuse sooner, never resolve more.
-        db, accessFilter, content, { id: includes.includer?.id, memoryId }, { ...includes, literalGuard: guard, budget },
+        db, accessFilter, content, { id: includes.includer?.id, memoryId },
+        { ...includes, literalGuard: guard, literalBodies: held, budget },
       );
-      return restoreLiteralTags(await renderSpliced(spliced, guard), guard);
+      // The bodies go back last, so no restore runs over their text.
+      return restoreLiteralBodies(restoreLiteralTags(await renderSpliced(spliced, guard, held), guard), held, budget);
     } catch (e) {
       if (!(e instanceof LiteralGuardCollision) || attempt >= 4) throw e;
     }

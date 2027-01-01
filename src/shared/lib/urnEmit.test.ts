@@ -18,37 +18,37 @@ import {
 
 describe('urnEmit (v2 emission)', () => {
   it('emits memory with the `mem` type word, single colon', () => {
-    expect(emitEntityUrnV2('memory', 'baragaun.com:secureid')).toBe('hrn:mem:baragaun.com:secureid');
+    expect(emitEntityUrnV2('memory', 'baragaun.com:secureid')).toBe('ama:mem:baragaun.com:secureid');
   });
 
   it('strips a legacy `@` owner sigil', () => {
-    expect(emitEntityUrnV2('memory', '@holger:notes')).toBe('hrn:mem:holger:notes');
-    expect(emitEntityUrnV2('agent', '@holger:helper')).toBe('hrn:agent:holger:helper');
+    expect(emitEntityUrnV2('memory', '@holger:notes')).toBe('ama:mem:holger:notes');
+    expect(emitEntityUrnV2('agent', '@holger:helper')).toBe('ama:agent:holger:helper');
   });
 
   it('collapses a residual `::` stored form', () => {
-    expect(emitEntityUrnV2('memory', 'acme.com::specs')).toBe('hrn:mem:acme.com:specs');
+    expect(emitEntityUrnV2('memory', 'acme.com::specs')).toBe('ama:mem:acme.com:specs');
   });
 
   it('emits org / agent / app with unchanged type words', () => {
-    expect(emitEntityUrnV2('org', 'baragaun.com')).toBe('hrn:org:baragaun.com');
-    expect(emitEntityUrnV2('agent', 'acme.com:coder')).toBe('hrn:agent:acme.com:coder');
-    expect(emitEntityUrnV2('app', 'acme.com:ops')).toBe('hrn:app:acme.com:ops');
+    expect(emitEntityUrnV2('org', 'baragaun.com')).toBe('ama:org:baragaun.com');
+    expect(emitEntityUrnV2('agent', 'acme.com:coder')).toBe('ama:agent:acme.com:coder');
+    expect(emitEntityUrnV2('app', 'acme.com:ops')).toBe('ama:app:acme.com:ops');
   });
 
   it('emits node / edge as flat root:mem:loc', () => {
     expect(emitNodeUrnV2('acme.com:mmdata', 'review:sort-imports')).toBe(
-      'hrn:node:acme.com:mmdata:review:sort-imports',
+      'ama:node:acme.com:mmdata:review:sort-imports',
     );
-    expect(emitEdgeUrnV2('acme.com:mmdata', 'intro:next')).toBe('hrn:edge:acme.com:mmdata:intro:next');
+    expect(emitEdgeUrnV2('acme.com:mmdata', 'intro:next')).toBe('ama:edge:acme.com:mmdata:intro:next');
   });
 
   it('emits the v2 asset shape', () => {
-    expect(emitAssetUrnV2('acme.com:mmdata', 'cl0abc')).toBe('hrn:asset:acme.com:mmdata:assets:cl0abc');
+    expect(emitAssetUrnV2('acme.com:mmdata', 'cl0abc')).toBe('ama:asset:acme.com:mmdata:assets:cl0abc');
   });
 
   it('emits an installed agent as its author-rooted v2 URN (D10, no install chain)', () => {
-    expect(emitInstalledAgentUrnV2('acme.com:coder')).toBe('hrn:agent:acme.com:coder');
+    expect(emitInstalledAgentUrnV2('acme.com:coder')).toBe('ama:agent:acme.com:coder');
   });
 
   it('throws on a corrupt (rootless) stored form so callers can fall back', () => {
@@ -56,18 +56,18 @@ describe('urnEmit (v2 emission)', () => {
   });
 
   describe('bestEffortFlatNodeUrn (catch-path fallback)', () => {
-    it('produces a single-colon hrn:node: URN for a simple stored memory urn', () => {
+    it('produces a single-colon ama:node: URN for a simple stored memory urn', () => {
       expect(bestEffortFlatNodeUrn('node', 'acme.com:mmdata', 'review:sort')).toBe(
-        'hrn:node:acme.com:mmdata:review:sort',
+        'ama:node:acme.com:mmdata:review:sort',
       );
     });
 
     it('collapses a residual v1 `::` and strips a legacy `@` owner sigil', () => {
       expect(bestEffortFlatNodeUrn('edge', '@holger:notes', 'intro:next')).toBe(
-        'hrn:edge:holger:notes:intro:next',
+        'ama:edge:holger:notes:intro:next',
       );
       expect(bestEffortFlatNodeUrn('node', 'acme.com::mmdata', 'loc')).toBe(
-        'hrn:node:acme.com:mmdata:loc',
+        'ama:node:acme.com:mmdata:loc',
       );
     });
 
@@ -94,11 +94,11 @@ describe('urnEmit (v2 emission)', () => {
     // On a render path that composes a URN per edge neighbour, one such row used
     // to fail the whole response with an error that blamed the CALLER's URN.
     it.each([['trailing', 'review:'], ['leading', ':review'], ['doubled', 'review::orphan']])(
-      'does not throw on a %s-colon stored loc, and still returns an hrn:node: URN',
+      'does not throw on a %s-colon stored loc, and still returns an ama:node: URN',
       (_label, loc) => {
         vi.spyOn(console, 'warn').mockImplementation(() => {});
         expect(() => emitNodeUrnV2('acme.com:mmdata', loc)).toThrow(); // strict still rejects
-        expect(safeNodeUrnV2('acme.com:mmdata', loc)).toMatch(/^hrn:node:acme\.com:mmdata:/);
+        expect(safeNodeUrnV2('acme.com:mmdata', loc)).toMatch(/^ama:node:acme\.com:mmdata:/);
       },
     );
 
@@ -117,7 +117,7 @@ describe('urnEmit (v2 emission)', () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
         const result = safeNodeUrnV2Result('acme.com:mmdata', '');
         expect(result.fellBack).toBe(true);
-        expect(result.urn).toBe('hrn:node:acme.com:mmdata:');
+        expect(result.urn).toBe('ama:node:acme.com:mmdata:');
         expect(warn).not.toHaveBeenCalled();
       });
 
@@ -139,7 +139,7 @@ describe('urnEmit (v2 emission)', () => {
       // so the node-root suppression must not extend to it.
       it('still warns for an empty EDGE loc (edges have no root shape)', () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-        expect(safeEdgeUrnV2('acme.com:mmdata', '')).toBe('hrn:edge:acme.com:mmdata:');
+        expect(safeEdgeUrnV2('acme.com:mmdata', '')).toBe('ama:edge:acme.com:mmdata:');
         expect(warn).toHaveBeenCalledTimes(1);
       });
 
@@ -217,16 +217,16 @@ describe('safeCanonicalUrn', () => {
   });
 
   it('hands the four root entity types to the v2 emitter', () => {
-    expect(safeCanonicalUrn('memory', 'acme.com::specs')).toBe('hrn:mem:acme.com:specs');
+    expect(safeCanonicalUrn('memory', 'acme.com::specs')).toBe('ama:mem:acme.com:specs');
     expect(safeCanonicalUrn('org', 'acme.com')).toBe(emitEntityUrnV2('org', 'acme.com'));
-    expect(safeCanonicalUrn('agent', '@holger:helper')).toBe('hrn:agent:holger:helper');
-    expect(safeCanonicalUrn('app', 'acme.com:eng-team')).toBe('hrn:app:acme.com:eng-team');
+    expect(safeCanonicalUrn('agent', '@holger:helper')).toBe('ama:agent:holger:helper');
+    expect(safeCanonicalUrn('app', 'acme.com:eng-team')).toBe('ama:app:acme.com:eng-team');
   });
 
   it('keeps the v1 canonical form for every other type word', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(safeCanonicalUrn('user', 'holger')).toBe('hrn:user:holger');
-    expect(safeCanonicalUrn('node', 'acme.com::specs:a:b')).toBe('hrn:node:acme.com::specs:a:b');
+    expect(safeCanonicalUrn('user', 'holger')).toBe('ama:user:holger');
+    expect(safeCanonicalUrn('node', 'acme.com::specs:a:b')).toBe('ama:node:acme.com::specs:a:b');
     expect(warn).not.toHaveBeenCalled();
   });
 

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 import { compileTemplate } from './template.js';
 import { BROKEN_INCLUDE_NOTICE, resolveNodeContent } from './resolveNodeContent.js';
 import { spliceIncludes } from './spliceIncludes.js';
@@ -39,7 +39,7 @@ async function outcome(run: () => Promise<string | null>) {
 /** A full resolved read of `loc` (splice, then the render), with a fresh Context. */
 async function readUnder(loc: string, limits: Partial<ResolutionLimits>) {
   setResolutionLimits({ limits });
-  const n = await resolvers.Query.node(null, { ref: loc, memoryId } as never, ctx());
+  const n = await resolvers.Query.node(null, { ref: loc, memoryRef: memoryId }, ctx());
   return outcome(async () => (await (resolvers as any).Node.content(n, {}, ctx(), {})) as string);
 }
 

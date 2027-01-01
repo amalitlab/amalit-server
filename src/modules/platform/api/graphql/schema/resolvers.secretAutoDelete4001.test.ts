@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { EXPIRY_MARGIN_SECONDS, EXPIRY_WAIT_BUDGET_MS } from '../../../../../shared/test/expiryWait.js';
 import { withGrantsTriggerOff } from '../../../test/secretAutoDeleteTrigger.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
@@ -329,7 +330,7 @@ describe('#4635 a signed delete mark with both a window and a read budget ends a
   });
 
   it('the window first: reads left are refused once it ends, nothing deletes until the sweep, then one deletion', async () => {
-    const a = await client('delete', 5, await dbDeadline(4));
+    const a = await client('delete', 5, await dbDeadline(EXPIRY_MARGIN_SECONDS));
     expect(await reveal(a.clientId)).toMatchObject({ readsLeft: 4 });
     await expired(a.grantId);
     // Real time, no sweep yet: the read door refuses a read the budget would still allow, and a refused read
@@ -341,7 +342,7 @@ describe('#4635 a signed delete mark with both a window and a read budget ends a
     expect(await exists()).toBe(0);
     expect(await deletedEvents()).toBe(1);
     expect(await failure(reveal(a.clientId))).toBe('SECRET_DELETED');
-  });
+  }, EXPIRY_WAIT_BUDGET_MS);
 });
 
 describe('#4635 a read racing the sweep', () => {

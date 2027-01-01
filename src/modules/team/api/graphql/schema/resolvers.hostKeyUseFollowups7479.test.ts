@@ -16,7 +16,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
-import { dropTestActions, seedWorld, type World } from '../../../../platform/lib/grants/grantFixtures3668.js';
+import { dropTestActions, seedWorld, type World } from '../../../../platform/test/grantFixtures3668.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import {
   holdsHostKeyUses, holdHostKeyUse, hostKeyDoorRecorded, markHostKeyUsesHeld, requestHostKeyUseStorage, rootFieldsFinished, withRootFieldOrdinals,
@@ -334,7 +334,7 @@ describe('#7479 item 14: an MCP call never shares a GraphQL request\'s store', (
   it('the store is opened by the /graphql route only, so a tool call collects nothing and writes its own use', async () => {
     const { readFileSync } = await import('node:fs');
     // #6899 PR 2 (#7992): the GraphQL route moved, unchanged, from the composition's server.ts to frame/graphqlEndpoint.ts;
-    // server.ts keeps the /mcp routes and opens no store
+    // server.ts opens no store; the /mcp routes moved, unchanged, to mcp/mcpRoutes.ts (#6899 PR 5), which opens none either
     const serverSource = readFileSync(new URL('../../../../../composition/server.ts', import.meta.url), 'utf8');
     const endpointSource = readFileSync(new URL('../../../../../composition/frame/graphqlEndpoint.ts', import.meta.url), 'utf8');
     expect([...serverSource.matchAll(/requestHostKeyUseStorage\.run\(/g)]).toHaveLength(0);
@@ -347,9 +347,11 @@ describe('#7479 item 14: an MCP call never shares a GraphQL request\'s store', (
     expect(routeAt).toBeGreaterThan(0);
     expect(endpointSource.slice(routeAt, at)).not.toContain("'/mcp'");
     expect(endpointSource).not.toContain("'/mcp'");
-    const mcpAt = serverSource.indexOf("app.post('/mcp'");
+    const routesSource = readFileSync(new URL('../../../../../composition/mcp/mcpRoutes.ts', import.meta.url), 'utf8');
+    const mcpAt = routesSource.indexOf("app.post('/mcp'");
     expect(mcpAt).toBeGreaterThan(0);
-    expect(serverSource.slice(mcpAt, mcpAt + 3000)).not.toContain('requestHostKeyUseStorage');
+    expect(routesSource.slice(mcpAt, mcpAt + 3000)).not.toContain('requestHostKeyUseStorage');
+    expect(serverSource).toContain('mountMcpRoutes(app');
     // outside a store a tool call is not holding
     expect(holdsHostKeyUses()).toBe(false);
     await recordHostKeyUseApart(db, key(), 'mcp', { refusedCode: 'FORBIDDEN' });

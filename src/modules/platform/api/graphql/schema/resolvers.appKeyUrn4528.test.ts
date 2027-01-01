@@ -2,7 +2,7 @@
  * hadron-server#4528 — `AppKey.urn` and the `appkey` arm of `resolveUrn`
  * (hrn:node:hadronmemory.com:specs:cor:urn:010:01, App key row, Decided: Holger's answer A, 2026-11-26).
  *
- * The shape is `hrn:appkey:<root>:<app-slug>:<key-id>`: the App's current root and slug, the key's id as the leaf
+ * The shape is `ama:appkey:<root>:<app-slug>:<key-id>`: the App's current root and slug, the key's id as the leaf
  * (never its label, preview or hash), computed on read through urn-lib's `composeAppKeyUrnV2`, never by hand.
  * `resolveUrn` answers it as an identity only, behind the gate `App.keys` applies (whoever manages the App, as
  * themselves, never through a worker session; hrn:node:hadronmemory.com:specs:cor:dmo:050:05,
@@ -51,7 +51,7 @@ let key: { id: string };
 let otherKey: { id: string };
 
 const as = (name: keyof typeof users, extra: Partial<Context> = {}): Context => ({ db, userId: users[name], roles: ['READER'], workerCredential: null, ...extra });
-const keyUrn = (appUrn: string, keyId: string) => `hrn:appkey:${appUrn}:${keyId}`;
+const keyUrn = (appUrn: string, keyId: string) => `ama:appkey:${appUrn}:${keyId}`;
 const resolve = (u: string, c: Context) => gql(RESOLVE, c, { u });
 
 beforeEach(async () => {
@@ -109,10 +109,10 @@ describe('#4528 AppKey.urn', () => {
   });
 
   it('is composed through urn-lib composeAppKeyUrnV2, never by hand', async () => {
-    vi.mocked(urnLib.composeAppKeyUrnV2).mockReturnValueOnce('hrn:appkey:sentinel:from-the-helper:0');
+    vi.mocked(urnLib.composeAppKeyUrnV2).mockReturnValueOnce('ama:appkey:sentinel:from-the-helper:0');
     const res = await gql(PAGE, as('admin'), { a: app.id });
     expect(urnLib.composeAppKeyUrnV2).toHaveBeenCalledWith(orgUrn, 'keys', key.id);
-    expect((res.data as any).appKeysPage.items[0].urn).toBe('hrn:appkey:sentinel:from-the-helper:0');
+    expect((res.data as any).appKeysPage.items[0].urn).toBe('ama:appkey:sentinel:from-the-helper:0');
   });
 
   it('no production file spells the hrn:appkey: prefix itself', () => {
@@ -145,7 +145,7 @@ describe('#4528 resolveUrn appkey arm', () => {
       ['App key', () => resolve(good, { workerCredential: null, db, appId: app.id, roles: [] } as Context)],
       ['impersonated manager', () => resolve(good, as('admin', { impersonation: { sessionId: generateId(), actorUserId: users.outsider, orgId, expiresAt: new Date(Date.now() + 60000) } } as Partial<Context>))],
       ["another App's key id under this App's slug", () => resolve(keyUrn(app.urn, otherKey.id), as('admin'))],
-      ['wrong arity (no key)', () => resolve(`hrn:appkey:${app.urn}`, as('admin'))],
+      ['wrong arity (no key)', () => resolve(`ama:appkey:${app.urn}`, as('admin'))],
       ['wrong arity (extra atom)', () => resolve(`${good}:x`, as('admin'))],
       ['unknown App', () => resolve(keyUrn(`${orgUrn}:nope`, key.id), as('admin'))],
       // SEC10 P3-1 on PR #5652: appKeysPage refuses a refused X-Hadron-Session binding and an App key id; so does the arm.

@@ -17,11 +17,13 @@ import { createServer } from '../../../composition/server.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph, createDbPersonalMemory } from '../../../shared/test/helpers.js';
 import { lockWaitersBehind } from '../../../shared/test/lockWait.js';
+import { EXPIRY_MARGIN_SECONDS, EXPIRY_WAIT_BUDGET_MS } from '../../../shared/test/expiryWait.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../auth/test/softPasskey.js';
 import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { createGrantSigningRequestInTransaction } from '../lib/signing/grantRequests.js';
+import { ENDED_REASON, UNSIGNABLE_REASON } from '../lib/signing/grantCeremony.js';
 import { createSigningRequestInTransaction } from '../../core/lib/signing/requests.js';
 import { switchCapabilities } from '../../auth/lib/signing/surface.js';
 import * as grantLocks from '../lib/signing/grantActivationLocks.js';
@@ -64,11 +66,11 @@ beforeEach(async () => {
   memoryId = graph.id;
   const app = await db.app.create({ data: { organizationId: orgId, name: 'gs-app', urn: `${org.urn}:gs-app` } });
   appId = app.id;
-  appUrn = `hrn:app:${app.urn}`;
+  appUrn = `ama:app:${app.urn}`;
   const node = await createDbNode(db, { loc: 'flows:nightly', memoryId, name: 'Nightly', content: 'x' });
   entryNodeId = node.id;
   const mem = await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { urn: true } });
-  entryNodeUrn = `hrn:node:${mem.urn}:flows:nightly`;
+  entryNodeUrn = `ama:node:${mem.urn}:flows:nightly`;
   const agent = await db.agent.create({ data: { organizationId: orgId, name: 'gs-agent', urn: `${org.urn}:gs-agent` } });
   const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId: agent.id, name: 'gs-worker', slug: 'gs-worker' } });
   workerId = worker.id;
@@ -226,6 +228,8 @@ describe('C9 + C5: the proof shows the server-built terms only to someone who ma
     expect(p.json.view.summary).toBe(`Create a schedule in ${appUrn} that starts at the entry node ${entryNodeUrn}`);
     expect(p.json.view.requesterReason).toBe(REASON);
     expect(p.json.view.app.urn).toBe(appUrn);
+    // #8368: the holder by its id, the value the signature binds (cor:acl:140:09), beside its changeable name
+    expect(p.json.view.holder).toEqual({ kind: 'worker', id: workerId, name: 'gs-worker' });
     expect(p.json.view.maxUses).toBe(3);
     expect(p.json.signing.challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });
@@ -294,6 +298,8 @@ describe('C9 + C5: the proof shows the server-built terms only to someone who ma
     expect(p.json.outcome).toBe('open');
     expect(p.json.view.summary).toBeNull();
     expect(p.json.canSign).toBe(false);
+    // hadron-internal#247: the reason says why and names the way out, and leaks nothing the sentence withholds.
+    expect(p.json.view.unsignableReason).toBe(UNSIGNABLE_REASON.UNREADABLE);
     expect(p.text).not.toContain(nodeUrnPart);
     expect(p.text).not.toContain(nodeId);
     expect(p.text).not.toContain('gs-hidden');
@@ -323,6 +329,7 @@ describe('C9 + C5: the proof shows the server-built terms only to someone who ma
     const req = await openRequest(g);
     const first = await prove(req.id, admin);
     expect(first.json.canSign).toBe(true);
+    expect(first.json.view.unsignableReason).toBeNull();
     expect(await unconsumedGrantSign(admin.id)).toBe(1);
     // The node the grant names is gone, so the next proof in the SAME browser cannot build the terms.
     await db.node.update({ where: { id: entryNodeId }, data: { deletedAt: new Date() } });
@@ -340,7 +347,8 @@ describe('C9 + C5: the proof shows the server-built terms only to someone who ma
     const req = await openRequest(g);
     const p = await prove(req.id, member);
     expect(p.status).toBe(403);
-    expect(p.text).toBe(FORBIDDEN);
+    expect(p.text).toBe(FORBIDDEN); // hadron-internal#247: no view, so no reason either
+    expect(p.text).not.toContain('unsignableReason');
     expect(await unconsumedGrantSign(member.id)).toBe(0);
   });
 
@@ -460,7 +468,7 @@ describe('#3998: signing a secret.reveal grant creates its read client', () => {
       const req = await openRequest(id);
       const p = await prove(req.id, admin);
       expect(p.json.canSign).toBe(true);
-      expect(p.json.view.summary).toMatch(new RegExp(`^Read the value of the secret hrn:secret:\\S+ of ${appUrn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, and ${words}$`));
+      expect(p.json.view.summary).toMatch(new RegExp(`^Read the value of the secret ama:secret:\\S+ of ${appUrn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, and ${words}$`));
     }
   });
 });
@@ -502,7 +510,7 @@ describe('#4855: signing a worker.session.restart grant', () => {
     const req = await openRequest(id);
     const p = await prove(req.id, admin);
     expect(p.json.canSign).toBe(true);
-    const urn = (slug: string) => `hrn:worker:${appUrn.replace(/^hrn:app:/, '')}:${slug}`;
+    const urn = (slug: string) => `ama:worker:${appUrn.replace(/^ama:app:/, '')}:${slug}`;
     expect(p.json.view.summary).toBe(`End a dark open session of any worker among ${urn('gs-kit')}, ${urn('gs-worker')} in ${appUrn} and start that worker again`);
     const r = await post(req.id, 'complete', signingBody(p, admin), p.cookie);
     expect(r.status).toBe(200);
@@ -517,7 +525,7 @@ describe('#4855: signing a worker.session.restart grant', () => {
   });
 
   it('a named worker of another App is unsignable: summary null, canSign false', async () => {
-    const otherApp = await db.app.create({ data: { organizationId: orgId, name: 'gs-app2', urn: `${appUrn.replace(/^hrn:app:/, '').split(':')[0]}:gs-app2` } });
+    const otherApp = await db.app.create({ data: { organizationId: orgId, name: 'gs-app2', urn: `${appUrn.replace(/^ama:app:/, '').split(':')[0]}:gs-app2` } });
     const id = await restartGrant(await otherWorker(otherApp.id, 'gs-foreign'));
     const p = await prove((await openRequest(id)).id, admin);
     expect(p.json.view.summary).toBeNull();
@@ -526,12 +534,16 @@ describe('#4855: signing a worker.session.restart grant', () => {
 });
 
 describe('refusals at completion are judged before any write', () => {
-  async function expectNothingWritten(g: string, reqId: string, userId: string, counterBefore: number) {
+  /**
+   * #8365 item 2 (QAAP = B): a typed refusal judged the ceremony, so it is spent after the rollback (`spent`); the uniform refusal
+   * (`forbidden`) came before that judgement or is not an answer about the attempt, and leaves it live.
+   */
+  async function expectNothingWritten(g: string, reqId: string, userId: string, counterBefore: number, ceremony: 'spent' | 'live') {
     expect((await grantRow(g)).activated_at).toBeNull();
     expect(await records(g)).toBe(0);
     expect(await activateEvents(g)).toBe(0);
     expect(await counterOf(userId)).toBe(counterBefore);
-    expect(await unconsumedGrantSign(userId)).toBe(1);
+    expect(await unconsumedGrantSign(userId)).toBe(ceremony === 'live' ? 1 : 0);
     void reqId;
   }
 
@@ -544,7 +556,7 @@ describe('refusals at completion are judged before any write', () => {
     const r = await post(req.id, 'complete', signingBody(p, admin), p.cookie);
     expect(r.status).toBe(409);
     expect(await r.json()).toEqual({ error: 'SIGNING_REQUEST_ENDED', state: 'STALE' });
-    await expectNothingWritten(g, req.id, admin.id, counter);
+    await expectNothingWritten(g, req.id, admin.id, counter, 'spent');
   });
 
   it('C4: a signer demoted after the proof may no longer issue it: SIGNER_NOT_ELIGIBLE', async () => {
@@ -556,7 +568,7 @@ describe('refusals at completion are judged before any write', () => {
     const r = await post(req.id, 'complete', signingBody(p, admin), p.cookie);
     expect(r.status).toBe(403);
     expect(await r.json()).toEqual({ error: 'SIGNER_NOT_ELIGIBLE' });
-    await expectNothingWritten(g, req.id, admin.id, counter);
+    await expectNothingWritten(g, req.id, admin.id, counter, 'spent');
     expect(await requestState(req.id)).toBe('open');
   });
 
@@ -569,11 +581,11 @@ describe('refusals at completion are judged before any write', () => {
     const r = await post(req.id, 'complete', signingBody(p, admin), p.cookie);
     expect(r.status).toBe(403);
     expect(await r.json()).toEqual({ error: 'forbidden' });
-    await expectNothingWritten(g, req.id, admin.id, counter);
+    await expectNothingWritten(g, req.id, admin.id, counter, 'live');
     expect(await requestState(req.id)).toBe('open');
   });
 
-  it('C6 (ruling 0257): a first passkey in its cooling-off window is refused with nothing recorded; once the window ends it signs', async () => {
+  it('C6 (ruling 0257): a first passkey in its cooling-off window is refused with nothing recorded; once the window ends it signs after a fresh proof (#8365)', async () => {
     const g = await insertGrant();
     const req = await openRequest(g);
     const p = await prove(req.id, fresh);
@@ -582,9 +594,12 @@ describe('refusals at completion are judged before any write', () => {
     const r = await post(req.id, 'complete', signingBody(p, fresh), p.cookie);
     expect(r.status).toBe(409);
     expect(await r.json()).toEqual({ error: 'PASSKEY_COOLING_OFF' });
-    await expectNothingWritten(g, req.id, fresh.id, counter);
+    await expectNothingWritten(g, req.id, fresh.id, counter, 'spent');
     await db.$executeRawUnsafe(`UPDATE passkey_credentials SET window_outcome = 'ended-early', window_ended_at = (clock_timestamp() AT TIME ZONE 'UTC') WHERE id = $1`, fresh.passkeyId);
-    const ok = await post(req.id, 'complete', signingBody(p, fresh, 3), p.cookie);
+    // #8365: the refused ceremony stays spent; the signer proves again and signs a new attempt on the same open request.
+    expect((await post(req.id, 'complete', signingBody(p, fresh, 3), p.cookie)).status).toBe(403);
+    const again = await prove(req.id, fresh, { counter: 4 });
+    const ok = await post(req.id, 'complete', signingBody(again, fresh, 5), again.cookie);
     expect(ok.status).toBe(200);
     expect((await grantRow(g)).verified_by).toBe(fresh.id);
   });
@@ -608,7 +623,7 @@ describe('refusals at completion are judged before any write', () => {
   it('a grant past its expiry can no longer be signed (ruling 0255 item 16): judged on the clock, terms unchanged', async () => {
     const id = generateId();
     await db.$executeRawUnsafe(`INSERT INTO grants (id, app_id, worker_id, action, action_values, reason, max_uses, expires_at, created_at, updated_at)
-      VALUES ($1, $2, $3, 'schedule.create', $4::jsonb, $5, 3, (clock_timestamp() AT TIME ZONE 'UTC') + interval '4 seconds',
+      VALUES ($1, $2, $3, 'schedule.create', $4::jsonb, $5, 3, (clock_timestamp() AT TIME ZONE 'UTC') + interval '${EXPIRY_MARGIN_SECONDS} seconds',
               (clock_timestamp() AT TIME ZONE 'UTC'), (clock_timestamp() AT TIME ZONE 'UTC'))`,
     id, appId, workerId, JSON.stringify({ entryNode: entryNodeId }), REASON);
     const req = await openRequest(id);
@@ -619,12 +634,12 @@ describe('refusals at completion are judged before any write', () => {
     expect(r.status).toBe(409);
     expect(await r.json()).toEqual({ error: 'SIGNING_REQUEST_ENDED', state: 'EXPIRED' });
     expect((await grantRow(id)).activated_at).toBeNull();
-  });
+  }, EXPIRY_WAIT_BUDGET_MS);
 
   it('Anne P2 (#3805): a grant that expires while the completion waits on the credential lock is EXPIRED, judged after the last lock', async () => {
     const id = generateId();
     await db.$executeRawUnsafe(`INSERT INTO grants (id, app_id, worker_id, action, action_values, reason, max_uses, expires_at, created_at, updated_at)
-      VALUES ($1, $2, $3, 'schedule.create', $4::jsonb, $5, 3, (clock_timestamp() AT TIME ZONE 'UTC') + interval '4 seconds',
+      VALUES ($1, $2, $3, 'schedule.create', $4::jsonb, $5, 3, (clock_timestamp() AT TIME ZONE 'UTC') + interval '${EXPIRY_MARGIN_SECONDS} seconds',
               (clock_timestamp() AT TIME ZONE 'UTC'), (clock_timestamp() AT TIME ZONE 'UTC'))`,
     id, appId, workerId, JSON.stringify({ entryNode: entryNodeId }), REASON);
     const req = await openRequest(id);
@@ -646,7 +661,7 @@ describe('refusals at completion are judged before any write', () => {
     expect(row.activated_at).toBeNull();
     const [{ n }] = await db.$queryRawUnsafe<Array<{ n: bigint }>>('SELECT count(*) AS n FROM grant_signatures WHERE grant_id = $1', id);
     expect(Number(n)).toBe(0);
-  });
+  }, EXPIRY_WAIT_BUDGET_MS);
 
   it('the completion judges the grant itself, not only its request: a revoked grant whose request stayed open is STALE', async () => {
     const g = await insertGrant();
@@ -943,7 +958,8 @@ describe('completion: the credential, App and context arms; the proof\'s grant c
     expect(await records(g)).toBe(0);
     expect(await activateEvents(g)).toBe(0);
     expect(await counterOf(admin.id)).toBe(counter);
-    expect(await unconsumedGrantSign(admin.id)).toBe(1);
+    // #8365 item 2: a typed refusal judged the ceremony and spent it; the uniform refusal leaves it live.
+    expect(await unconsumedGrantSign(admin.id)).toBe(expected.body === '{"error":"forbidden"}' ? 1 : 0);
     expect(await requestState(reqId)).toBe('open');
   }
   const NOT_VERIFIED = { status: 403, body: '{"error":"SIGNATURE_NOT_VERIFIED"}' };
@@ -1022,7 +1038,7 @@ describe('completion: the credential, App and context arms; the proof\'s grant c
     expect(await requestState(req.id)).toBe('open');
     const p = await prove(req.id, admin);
     expect(p.status).toBe(200);
-    expect(p.json).toEqual({ outcome: 'ended', state: 'STALE' });
+    expect(p.json).toEqual({ outcome: 'ended', state: 'STALE', unsignableReason: ENDED_REASON.STALE });
     expect(await unconsumedGrantSign(admin.id)).toBe(0);
   });
 });

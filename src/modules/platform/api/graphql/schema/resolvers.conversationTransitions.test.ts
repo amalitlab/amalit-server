@@ -92,7 +92,7 @@ describe('Hierarchical extractionSpec', () => {
         name: 'config',
         data: {
           agentExtractionSpec: [
-            { field: 'memory.language', description: 'Preferred language', shape: 'string' },
+            { field: 'user.language', description: 'Preferred language', shape: 'string' },
           ],
         },
       },
@@ -103,7 +103,7 @@ describe('Hierarchical extractionSpec', () => {
           stageOrder: ['welcome'],
           isSetup: false,
           extractionSpec: [
-            { field: 'memory.account_type', description: 'Account type', shape: 'string' },
+            { field: 'app.account_type', description: 'Account type', shape: 'string' },
           ],
         },
       },
@@ -113,7 +113,7 @@ describe('Hierarchical extractionSpec', () => {
         data: {
           promptRef: 'prompts:onboarding:welcome',
           extractionSpec: [
-            { field: 'memory.name', description: "User's full name", shape: 'string' },
+            { field: 'user.name', description: "User's full name", shape: 'string' },
           ],
         },
       },
@@ -134,17 +134,18 @@ describe('Hierarchical extractionSpec', () => {
     const props = (respondTool.parameters as any).properties;
     const dataProps = props.data.properties;
 
+    // #6332 A2: the property is the FULL field name, its words included.
     // Agent-level
-    expect(dataProps.language).toBeDefined();
-    expect(dataProps.language.description).toBe('Preferred language');
+    expect(dataProps['user.language']).toBeDefined();
+    expect(dataProps['user.language'].description).toBe('Preferred language');
 
     // Conversation-level
-    expect(dataProps.account_type).toBeDefined();
-    expect(dataProps.account_type.description).toBe('Account type');
+    expect(dataProps['app.account_type']).toBeDefined();
+    expect(dataProps['app.account_type'].description).toBe('Account type');
 
     // Stage-level
-    expect(dataProps.name).toBeDefined();
-    expect(dataProps.name.description).toBe("User's full name");
+    expect(dataProps['user.name']).toBeDefined();
+    expect(dataProps['user.name'].description).toBe("User's full name");
 
     // onTrack should be in the schema
     expect(props.onTrack).toBeDefined();
@@ -160,7 +161,7 @@ describe('Hierarchical extractionSpec', () => {
           stageOrder: ['step1'],
           isSetup: false,
           extractionSpec: [
-            { field: 'memory.name', description: 'Name (conv level)', shape: 'string' },
+            { field: 'user.name', description: 'Name (conv level)', shape: 'string' },
           ],
         },
       },
@@ -169,7 +170,7 @@ describe('Hierarchical extractionSpec', () => {
         name: 'step1',
         data: {
           extractionSpec: [
-            { field: 'memory.name', description: 'Name (stage level)', shape: 'string' },
+            { field: 'user.name', description: 'Name (stage level)', shape: 'string' },
           ],
         },
       },
@@ -183,7 +184,7 @@ describe('Hierarchical extractionSpec', () => {
 
     const dataProps = (result.tools![0].parameters as any).properties.data.properties;
     // Stage should win
-    expect(dataProps.name.description).toBe('Name (stage level)');
+    expect(dataProps['user.name'].description).toBe('Name (stage level)');
   });
 });
 
@@ -524,21 +525,10 @@ describe('Edge evaluation in processChatResponse', () => {
       userCtx(adminUser.id),
     );
 
-    // First, populate business_type via processChatResponse data extraction
-    await resolvers.Mutation.processChatResponse(
-      {},
-      {
-        chatId: chat.chatId,
-        toolResponse: {
-          message: 'Got it',
-          data: { business_type: 'coffee shop' },
-          onTrack: true,
-        },
-      },
-      userCtx(adminUser.id),
-    );
-
+    // First, populate business_type. #6332 A2: a turn's values go to the value store, which conditions read from A3 on;
+    // until then the condition reads the `data` node the old path wrote, so it is planted here.
     const afterExtraction = await chatNodeByLoc(db, chat.chatId);
+    await db.node.create({ data: { id: generateId(), memoryId: afterExtraction!.memoryId, loc: 'data', name: 'data', nodeType: 'info', data: { business_type: 'coffee shop' } } });
     expect((await db.chatRootEngineState.findUniqueOrThrow({ where: { chatRootNodeId: afterExtraction!.id } })).state).toMatchObject({ conversationName: 'main' });
 
     // Now complete the stage — business_type exists, so the condition is NOT met

@@ -358,7 +358,7 @@ describe('#5453: a compiled prompt approved and signed before the migration is s
       }));
       await db.$transaction((tx) => completeSigningRequestInTransaction(tx, req.id, {
         memoryId: agentMem, signerId: adminId, credentialId: key.credentialId,
-        assertion: key.assert({ payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId: node.id, approvalHash: req.approvalHash, requestId: req.id }), origin: ORIGIN, rpId: RP }),
+        assertion: key.assert({ payload: signaturePayloadBytes(req.payloadVersion, { nodeId: node.id, approvalHash: req.approvalHash, requestId: req.id }), origin: ORIGIN, rpId: RP }),
         mayWrite: async () => true,
       }));
     }

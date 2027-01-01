@@ -13,6 +13,7 @@
  *    principal. Anything else is the notice, so what runs is what was adopted.
  */
 
+import { inPinScheme } from '../../../shared/lib/urnScheme.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -60,11 +61,11 @@ const mcpUrn = (loc: string): string => {
   return `${runMemUrn.slice(0, i)}::${runMemUrn.slice(i + 1)}::${loc}`;
 };
 const runTask = async (loc: string, ctx: Context): Promise<string> =>
-  (await resolvers.Mutation.runTask({}, { nodeRef: `hrn:node:${runMemUrn}:${loc}`, args: { subject: 'x' } }, ctx)) as string;
+  (await resolvers.Mutation.runTask({}, { nodeRef: `ama:node:${runMemUrn}:${loc}`, args: { subject: 'x' } }, ctx)) as string;
 const renders = [
   ['amalit_run_action', (loc: string) => createTestableMcpServer(callerAuth()).callToolText('amalit_run_action', { urn: mcpUrn(loc), args: { subject: 'x' } })],
   ['amalit_run_task (render path)', (loc: string) => createTestableMcpServer(callerAuth()).callToolText('amalit_run_task', { urn: mcpUrn(loc), args: { subject: 'x' } })],
-  ['renderRunNode', async (loc: string) => (await resolvers.Query.renderRunNode({}, { nodeRef: `hrn:node:${runMemUrn}:${loc}`, args: { subject: 'x' } }, callerCtx())) as string],
+  ['renderRunNode', async (loc: string) => (await resolvers.Query.renderRunNode({}, { nodeRef: `ama:node:${runMemUrn}:${loc}`, args: { subject: 'x' } }, callerCtx())) as string],
   ['runTask without appRef (render)', (loc: string) => runTask(loc, callerCtx())],
 ] as const;
 
@@ -112,17 +113,17 @@ beforeEach(async () => {
 
   for (const [slot, mem] of [['sameOrg', sameOrg], ['otherOrg', otherOrg], ['callerPrivate', callerPrivate], ['hidden', hidden], ['encrypted', encrypted], ['appMemory', appMemory]] as const) {
     memIds[slot] = mem.id;
-    urnOf[slot] = `hrn:node:${mem.urn}:snippet`;
+    urnOf[slot] = `ama:node:${mem.urn}:snippet`;
     await mkNode(mem.id, 'snippet', T[slot]);
   }
   memIds.missing = sameOrg.id;
-  urnOf.missing = `hrn:node:${sameOrg.urn}:no-such-node`;
+  urnOf.missing = `ama:node:${sameOrg.urn}:no-such-node`;
   // Sealed directly (encryptMemory is the memory owner's door): an org knowledge memory the principal reads, whose
   // content opens only with its key, and the key is cached, so the only thing keeping a run out is the encryption rule.
   const key = parseDataKey(Buffer.alloc(32, 11).toString('base64'));
   await db.memory.update({ where: { id: encrypted.id }, data: { isEncrypted: true, vectorIndexEnabled: false } });
   await db.node.update({ where: { loc_memoryId: { loc: 'snippet', memoryId: encrypted.id } }, data: encryptNodeFieldsWithKey({ content: T.encrypted }, key) as never });
-  sessionKeyCache.set('fi-4689', encrypted.id, key);
+  sessionKeyCache.set('fi-4689', encrypted.id, key, { memoryClass: 'private' });
 
   for (const slot of SLOTS) await mkNode(runMemId, taskOf(slot), `${slot}[${tag(slot)}] end {{subject}}`, { isRunnable: true });
 });
@@ -188,9 +189,9 @@ describe('#4689 an EXECUTED run resolves a foreign include as its run principal,
   it('what executes is what adoption pinned: a URN include splices in exactly when captureAutomationPin records it present', async () => {
     for (const onBehalf of [true, false]) {
       for (const slot of SLOTS) {
-        const entry = `hrn:node:${runMemUrn}:${taskOf(slot)}`;
+        const entry = `ama:node:${runMemUrn}:${taskOf(slot)}`;
         const pin = await captureAutomationPin(db, appId, onBehalf ? ownerId : null, entry, { organizationId: orgId }, principal(onBehalf));
-        const absent = pin.absentPartials.some((p) => p.urn === urnOf[slot]);
+        const absent = pin.absentPartials.some((p) => p.urn === inPinScheme(urnOf[slot] ?? ''));
         const shown = segment(await runTask(taskOf(slot), principalCtx(onBehalf)), slot);
         expect(shown === NOTICE, `${slot} onBehalf=${onBehalf}`).toBe(absent);
       }

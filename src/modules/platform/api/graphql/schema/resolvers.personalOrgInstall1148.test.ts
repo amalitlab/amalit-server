@@ -16,6 +16,7 @@ import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import type { Request } from 'express';
 import { sha256Hex } from '../../../lib/bootCompile/provenance.js';
 import { APP_KEY_PREFIX, hashAppKey, mintUserApiKey, resolveCredentialContextWithStatus } from '../../../../auth/middleware/auth.js';
+import { releaseMainAgent } from '../../../test/releaseMainAgent.js';
 const mutation=resolvers.Mutation as any;
 /** An explicit guard in place of a `!`: a null makes the test fail with a named reason instead of a later opaque error. */
 function present<T>(value:T|null|undefined,what:string):T{ if(value===null||value===undefined) throw new Error(`expected ${what} to exist`); return value; }
@@ -265,6 +266,7 @@ for (const state of ['ex-member', 'personal'] as const) {
 }
 it('reusing a retired Agent name preserves the retained org-text install memory audience', async () => {
  await db.orgMember.update({where:{organizationId_userId:{organizationId:orgId,userId:ownerId}},data:{role:'ADMIN'}});
+ await releaseMainAgent(db, appId, agentId); // #9011: the subject is the uninstall, not the main Agent
  await mutation.uninstallAgentFromApp({}, {appRef:appId,agentRef:agentId},context());
  expect(await mutation.deleteAgent({}, {ref:agentId},context())).toBe(true);
  // #5203 S3: the refusal answers a SUPPLIED slug; a derived one iterates past the retained identity and leaves it alone.

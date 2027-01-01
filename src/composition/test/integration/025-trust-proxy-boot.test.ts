@@ -24,6 +24,8 @@ interface SpawnResult {
   signal: NodeJS.Signals | null;
   stdout: string;
   stderr: string;
+  /** True when the child was killed because `readyWhen` held (the boot had gone as far as the test needs), not by the safety timeout. */
+  ready: boolean;
 }
 
 /**
@@ -34,7 +36,17 @@ interface SpawnResult {
  * the entry point).
  */
 // Boot retries can consume ~16.563s before cache fallback, plus module startup.
-async function spawnServer(env: Record<string, string>, timeoutMs = 25_000): Promise<SpawnResult> {
+//
+// #9720: a boot that succeeds never exits on its own, so a test that needs one cannot wait for the exit. It passes `readyWhen`, and the child is
+// killed as soon as it holds (the boot got as far as the test asserts); `timeoutMs` is then only the safety kill, set far above what a loaded host
+// needs (the child took 3 s idle and 12 to 15 s on a host at three times its CPUs; train 428 missed a fixed 25 s at a load average of 21).
+// A test that expects the child to exit leaves `readyWhen` out and takes the default safety kill, 120 s as well (#9735: trains 433 and 437 missed
+// the old 25 s on the refuse-to-boot case); it ends when the child exits, so a passing run of it is no slower than before.
+async function spawnServer(
+  env: Record<string, string>,
+  timeoutMs = 120_000,
+  readyWhen?: (seen: { stdout: string; stderr: string }) => boolean,
+): Promise<SpawnResult> {
   // Spawn `tsx` directly via the resolved binary in node_modules. We used to
   // go through `pnpm exec tsx`, but pnpm 10+ runs an implicit `install`
   // before `exec` and the install was failing on this repo's legacy
@@ -70,24 +82,37 @@ async function spawnServer(env: Record<string, string>, timeoutMs = 25_000): Pro
         ...env,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
+      // Its own process group, so the kill below reaches tsx's node child too: a grandchild left holding the pipes would keep 'close' from firing.
+      detached: true,
     });
+    const killGroup = () => {
+      try { process.kill(-child.pid!, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+    };
 
     let stdout = '';
     let stderr = '';
+    let ready = false;
+    const checkReady = () => {
+      if (!ready && readyWhen?.({ stdout, stderr })) {
+        ready = true;
+        killGroup();
+      }
+    };
     child.stdout.on('data', (b) => {
       stdout += b.toString();
+      checkReady();
     });
     child.stderr.on('data', (b) => {
       stderr += b.toString();
+      checkReady();
     });
 
-    const killTimer = setTimeout(() => {
-      child.kill('SIGKILL');
-    }, timeoutMs);
+    const killTimer = setTimeout(killGroup, timeoutMs);
 
-    child.on('exit', (code, signal) => {
+    // 'close', not 'exit': the child is killed once it is ready, and stderr (the cached-list line) must be read to its end first.
+    child.on('close', (code, signal) => {
       clearTimeout(killTimer);
-      resolve({ code, signal, stdout, stderr });
+      resolve({ code, signal, stdout, stderr, ready });
     });
   });
 }
@@ -103,7 +128,7 @@ describe('#7110: a production server without its own addresses', () => {
     expect(result.stderr).toContain('Production refuses to boot without its own addresses; not set: FRONTEND_URL, EMAIL_FROM, CONTACT_EMAIL.');
     expect(result.stderr).not.toMatch(/Cloudflare IP ranges/);
     expect(result.stdout).not.toMatch(/amalit-server listening/);
-  }, 30_000);
+  }, 150_000); // above the 120 s safety kill (#9735): a shorter test timeout would end the test before the kill could matter
 });
 
 describe('spec 025 FR-006: trust-proxy boot policy', () => {
@@ -119,6 +144,8 @@ describe('spec 025 FR-006: trust-proxy boot policy', () => {
       try {
         const result = await spawnServer({
           NODE_ENV: 'production',
+          // amalit-server#8924: a production boot reads two registry tables before it goes on, so it needs a readable database.
+          DATABASE_URL: process.env.DATABASE_URL!,
           CLOUDFLARE_IPS_API_URL: 'http://127.0.0.1:1/this-port-rejects',
           CLOUDFLARE_IPS_CACHE_PATH: join(emptyCacheDir, 'nonexistent.json'),
           // Bind a port that we DON'T actually plan to occupy; even if
@@ -143,7 +170,7 @@ describe('spec 025 FR-006: trust-proxy boot policy', () => {
     },
     // Generous per-test timeout — child process startup + Prisma
     // generate cost a few seconds before the failure path runs.
-    30_000,
+    150_000, // above the 120 s safety kill (#9735)
   );
 
   it(
@@ -172,10 +199,16 @@ describe('spec 025 FR-006: trust-proxy boot policy', () => {
       try {
         const result = await spawnServer({
           NODE_ENV: 'production',
+          // amalit-server#8924: a production boot reads two registry tables before it goes on, so it needs a readable database.
+          DATABASE_URL: process.env.DATABASE_URL!,
           CLOUDFLARE_IPS_API_URL: 'http://127.0.0.1:1/this-port-rejects',
           CLOUDFLARE_IPS_CACHE_PATH: cachePath,
           PORT: '0',
-        });
+        }, 120_000, ({ stdout }) => /amalit-server listening/.test(stdout)); // #9720: ready when it listens, killed then; 120 s is only the safety kill
+
+        // The boot went through to listening (the child is killed there), not out through the safety timeout.
+        expect(result.ready).toBe(true);
+        expect(result.stdout).toMatch(/amalit-server listening/);
 
         // Positive signal: the fallback-stale warning fires with the
         // cached fetched_at timestamp interpolated. This is the
@@ -189,6 +222,7 @@ describe('spec 025 FR-006: trust-proxy boot policy', () => {
         rmSync(cacheDir, { recursive: true, force: true });
       }
     },
-    30_000,
+    // #9720: above the 120 s safety kill, so a boot that never gets ready fails on its own assertions and not on the test timeout.
+    150_000,
   );
 });

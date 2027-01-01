@@ -6,7 +6,7 @@ import { beforeEach, afterAll, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
-import { dropTestActions, insertGrant, seedWorld, type World } from './grantFixtures3668.js';
+import { dropTestActions, insertGrant, seedWorld, type World } from '../../test/grantFixtures3668.js';
 import { grantReachesWorker, workersReachedByGrant } from './reach.js';
 
 let w: World;

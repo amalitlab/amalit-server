@@ -9,13 +9,16 @@ import { cleanDb, createDbOrgAndGraph, createDbNode } from '../../shared/test/he
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../mcp/server.js';
+import { countRateInMemory } from '../../modules/auth/test/rateMemoryCounting.js';
+
+countRateInMemory(); // #9614: the write's rate charge takes no transaction, as on a running server
 
 const M = resolvers.Mutation as any;
 let userId: string;
 let mine: { id: string; urn: string };
 let theirs: { id: string; urn: string };
 const ctx = (): Context => ({ workerCredential: null, db, userId, roles: [] });
-const nodeUrn = (memory: { urn: string }, loc: string) => `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:${loc}`;
+const nodeUrn = (memory: { urn: string }, loc: string) => `hrn:node:${memory.urn.replace(/^(?:ama|hrn):mem:/, '')}:${loc}`;
 const refusal = async (p: Promise<unknown>) => {
   const e: any = await p.then(() => { throw new Error('expected a refusal'); }, (err) => err);
   return { message: e.message as string, extensions: e.extensions };

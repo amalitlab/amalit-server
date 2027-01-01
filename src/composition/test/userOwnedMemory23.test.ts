@@ -175,6 +175,7 @@ describe('hadron-internal#23: MCP answers as GraphQL does for the second princip
         expect(mine.has(id)).toBe(true);
         expect(await getAccessibleMemoryIds(db, plain(u.id))).toContain(id);
         expect(await canReadMemory(db, plain(u.id), id)).toBe(true);
+        expect(await canWriteToMemory(db, plain(u.id), id)).toBe(true); // control for the view's write refusal below
         expect((await getMemoryAccess(db, viewer())).has(id)).toBe(false);
         expect(await getAccessibleMemoryIds(db, viewer())).not.toContain(id);
         expect(await canReadMemory(db, viewer(), id)).toBe(false);

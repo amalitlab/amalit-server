@@ -13,6 +13,7 @@ import * as pendingModule from '../auth/pendingEmailSignIn.js';
 import { sweepPasskeyCeremonies } from '../jobs/sweepPasskeyCeremonies.js';
 import * as evidenceModule from '../auth/loginEvidence.js';
 import { EXPIRED_AT, setCookiesByName } from '../test/parseSetCookie.js';
+import { authNeeds } from '../needs.js';
 
 // Pass-through spies: every call runs the real function unless a test overrides ONE call.
 vi.mock('../auth/pendingEmailSignIn.js', async (orig) => {
@@ -184,6 +185,35 @@ describe('portal continuation, switch on', () => {
       expect(cleared[name]!.attributes, name).not.toHaveProperty('secure');
     }
     expect((await db.passkeyCredential.findUniqueOrThrow({ where: { id: passkeyId } })).counter).toBe(1n);
+  });
+
+  it('amalit-server#9738: an account suspended on this server is refused at the end of the ceremony, on a server with no registry', async () => {
+    const { cookie } = await begin({ clientState: 'portal-nonce' });
+    const o = await options(cookie!);
+    await db.user.update({ where: { id: userId }, data: { localSuspendedAt: new Date() } });
+    const done = await post('/complete', cookie, answer(o));
+    expect(done.status).toBe(403);
+    expect(JSON.stringify(await done.json())).toContain('ACCOUNT_SUSPENDED');
+    expect(cookieOf(done, 'amalit_token')).toBeUndefined();
+    expect(await db.signIn.count({ where: { userId } })).toBe(0);
+    expect(await db.authHandoffCode.count({ where: { userId } })).toBe(0);
+  });
+
+  it('amalit-server#8929: an account the registry suspended is refused at the end of the ceremony: 403 ACCOUNT_SUSPENDED, no sign-in, no handoff code, no cookie', async () => {
+    const { cookie } = await begin({ clientState: 'portal-nonce' });
+    const o = await options(cookie!);
+    await db.user.update({ where: { id: userId }, data: { registrySuspendedAt: new Date() } });
+    authNeeds.provide('registryMode', 'fed', () => 'registry');
+    try {
+      const done = await post('/complete', cookie, answer(o));
+      expect(done.status).toBe(403);
+      expect(JSON.stringify(await done.json())).toContain('ACCOUNT_SUSPENDED');
+      expect(cookieOf(done, 'amalit_token')).toBeUndefined();
+      expect(await db.signIn.count({ where: { userId } })).toBe(0);
+      expect(await db.authHandoffCode.count({ where: { userId } })).toBe(0);
+    } finally {
+      authNeeds.provide('registryMode', 'fed', () => 'island');
+    }
   });
 
   it('a replay of the same proof, and a second pending-less attempt, are the uniform 403 and add nothing', async () => {

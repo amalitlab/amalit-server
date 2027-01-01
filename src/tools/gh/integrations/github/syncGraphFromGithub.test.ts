@@ -1004,7 +1004,7 @@ describe('syncGraphFromGithub', () => {
     const root = join(mockSources, 'test-org', 'test/repo');
     mkdirSync(root, { recursive: true });
     const source = buildNodeFrontmatter({ id: sourceId, name: 'Source', tags: [] }, [
-      { target: { id: targetId, loc: 'target' }, name: 'uses', description: '', data: { weight: 3 } },
+      { deletedAt: null, target: { id: targetId, loc: 'target' }, name: 'uses', description: '', data: { weight: 3 } },
     ]);
     const target = buildNodeFrontmatter({ id: targetId, name: 'Target', tags: [] });
     writeFileSync(join(root, 'source.md'), `---\n${stringify(source, { lineWidth: 0 }).trim()}\n---\n`, 'utf-8');
@@ -1060,7 +1060,7 @@ describe('syncGraphFromGithub', () => {
     const root = join(mockSources, 'test-org', 'test/repo');
     mkdirSync(root, { recursive: true });
     const source = buildNodeFrontmatter({ id: sourceId, name: 'Source', tags: [] }, [
-      { target: { id: targetId, loc: 'target' }, name: 'uses', description: '', data: { weight: 3 } },
+      { deletedAt: null, target: { id: targetId, loc: 'target' }, name: 'uses', description: '', data: { weight: 3 } },
     ]);
     writeFileSync(join(root, 'source.md'), `---\n${stringify(source, { lineWidth: 0 }).trim()}\n---\n`, 'utf-8');
 
@@ -1087,7 +1087,7 @@ describe('syncGraphFromGithub', () => {
     mkdirSync(root, { recursive: true });
     const writeSource = (description?: string, data?: unknown) => {
       const source = buildNodeFrontmatter({ id: sourceId, name: 'Source', tags: [] }, [
-        { target: { id: targetId, loc: 'target' }, name: 'uses', description, data },
+        { deletedAt: null, target: { id: targetId, loc: 'target' }, name: 'uses', description, data },
       ]);
       writeFileSync(join(root, 'source.md'), `---\n${stringify(source, { lineWidth: 0 }).trim()}\n---\n`, 'utf-8');
     };
@@ -1114,7 +1114,7 @@ describe('syncGraphFromGithub', () => {
     mkdirSync(root, { recursive: true });
     const writeSource = (description?: string, data?: unknown) => {
       const source = buildNodeFrontmatter({ id: sourceId, name: 'Source', tags: [] }, [
-        { target: { id: targetId, loc: 'target' }, name: 'uses', description, data },
+        { deletedAt: null, target: { id: targetId, loc: 'target' }, name: 'uses', description, data },
       ]);
       writeFileSync(join(root, 'source.md'), `---\n${stringify(source, { lineWidth: 0 }).trim()}\n---\n`, 'utf-8');
     };
@@ -1204,7 +1204,7 @@ describe('syncGraphFromGithub', () => {
     mkdirSync(root, { recursive: true });
     const write = () => {
       const source = buildNodeFrontmatter({ id: sourceId, name: 'Source', tags: [] }, [
-        { target: { id: targetId, loc: 'target' }, name: 'a😀b', description: '' },
+        { deletedAt: null, target: { id: targetId, loc: 'target' }, name: 'a😀b', description: '' },
       ]);
       writeFileSync(join(root, 'source.md'), `---\n${stringify(source, { lineWidth: 0 }).trim()}\n---\n`, 'utf-8');
       const target = buildNodeFrontmatter({ id: targetId, name: 'Target', tags: [] });
@@ -1233,7 +1233,7 @@ describe('syncGraphFromGithub', () => {
     mkdirSync(root, { recursive: true });
     const write = () => {
       const source = buildNodeFrontmatter({ id: sourceId, name: 'Source', tags: [] }, [
-        { target: { id: targetId, loc: 'target' }, name: 'a😀b', description: '' },
+        { deletedAt: null, target: { id: targetId, loc: 'target' }, name: 'a😀b', description: '' },
       ]);
       writeFileSync(join(root, 'source.md'), `---\n${stringify(source, { lineWidth: 0 }).trim()}\n---\n`, 'utf-8');
       const target = buildNodeFrontmatter({ id: targetId, name: 'Target', tags: [] });

@@ -8,6 +8,8 @@ import type { AuthRequest } from './auth/authRequest.js';
 import { LIVE_ORG_MEMBERSHIP } from './auth/liveOrgMembership.js';
 import { ROLE_ORDER, orgRoleAtLeast } from './auth/orgRole.js';
 import { requirePersonAsThemselves } from './auth/personAsThemselves.js';
+import { isLoginMethod } from '../auth/jwt.js';
+import { signInIsEnough, type SignInColumns } from './signIns/strongSignIns.js';
 import { forbiddenError } from '../../../shared/lib/refusals.js';
 
 export const MERGE_CONSENT_TTL_MS = 15 * 60 * 1000;
@@ -19,6 +21,28 @@ const SCOPE = 'FULL_CONSOLIDATION';
 const digest = (proof: string) => createHash('sha256').update(proof).digest('hex');
 const denied = () => new GraphQLError('Both accounts must approve this merge after a fresh login. Request new consent.',
   { extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
+
+/**
+ * amalit-server#9068 (hrn:node:hadronmemory.com:specs:cor:api:010:02; cor:aut:030:01 "Strong sign-ins"; QAJS): the one
+ * refusal for an approval that isn't enough for its account, at approval and when the merge runs. Its text is fixed and
+ * names no provider and no account, so it does not tell anyone which side failed or what that account holds.
+ */
+export const MERGE_STRONG_SIGN_IN_REQUIRED = 'MERGE_STRONG_SIGN_IN_REQUIRED';
+export const strongSignInRequired = () => new GraphQLError(
+  'This sign-in is not enough to approve this merge. Sign in with a provider that confirms the account and approve again, or contact support.',
+  { extensions: { code: MERGE_STRONG_SIGN_IN_REQUIRED } });
+
+/**
+ * amalit-server#9068: whether both stored approvals are still enough for their accounts as they are now (each judged by
+ * {@link signInIsEnough}): an account that gained a strong sign-in since it approved, or whose approving sign-in is gone
+ * or no longer strong, is not. A method that is not a login method is not enough.
+ */
+export async function mergeApprovalsStillEnough(db: PrismaClient | Prisma.TransactionClient,
+  source: SignInColumns, target: SignInColumns,
+  methods: { sourceLoginMethod: string | null; targetLoginMethod: string | null }): Promise<boolean> {
+  const enough = async (user: SignInColumns, method: string | null) => isLoginMethod(method) && signInIsEnough(db, user, method);
+  return (await enough(source, methods.sourceLoginMethod)) && (await enough(target, methods.targetLoginMethod));
+}
 
 /** The org roles {@link orgRoleAtLeast} ranks at ADMIN or above, read from {@link ROLE_ORDER} so the two never drift. */
 const ORG_SUPPORT_ROLES = (Object.keys(ROLE_ORDER) as Role[]).filter(r => orgRoleAtLeast(r, 'ADMIN'));
@@ -77,8 +101,23 @@ export async function mayStartUserMerge(db: PrismaClient | Prisma.TransactionCli
  * Each row is locked at the strength the merge will later need, so the merge never upgrades a lock it holds (a shared
  * lock upgraded while another holder does the same deadlocks: deleteOrganization holds its org FOR SHARE, then asks FOR
  * UPDATE). The merge rewrites an org row whose audit columns name the source (FOR NO KEY UPDATE), and moves or deletes
- * both accounts' membership rows and rewrites any naming the source in its audit columns (FOR UPDATE); the rest are
- * only read (FOR SHARE).
+ * both accounts' membership rows and rewrites any of the three users' rows naming the source in its audit columns (FOR
+ * UPDATE); the rest are only read (FOR SHARE). The strengths mirror what `mergeUsers` writes (its AUDIT_USER_COLUMNS rewrite and
+ * its org_members move and delete). The audit columns of both tables are pinned by resolvers.mergeSupportRace8395.test.ts;
+ * any other new write there needs the matching strength here.
+ *
+ * #8420, the choices kept (each is deliberate, not an oversight):
+ * - Item 1: the filter takes every org with a row for all three users, revoked rows and deleted orgs included, and does
+ *   not narrow to live ones. The merge moves or deletes the source's and target's revoked rows too, and an org it rewrites
+ *   may be deleted, so those rows are written either way; locking them here, org first, keeps one order for every write.
+ *   Leaving them out would make the merge take them later, unordered. What the wider set costs is the deadlock of a third
+ *   member's `deleteUser` against the merge (40P01), which fails closed (the merge or the other side is the victim) and which the merge re-runs when it is the victim.
+ * - Item 2: `rewritten` and `written` are read before the locks. A concurrent write that sets an audit column to the
+ *   source in that gap leaves a row held FOR SHARE that the merge then upgrades; the upgrade can deadlock with another
+ *   transaction that holds a conflicting lock on the row and waits for one the merge holds (one that also upgrades a shared
+ *   lock, or one that takes the org's rows in another order). Postgres picks the victim: it can be the other side, whose
+ *   caller sees 40P01, or the merge, which re-runs on its own 40P01 and reads the new flag. Nothing is merged on a stale
+ *   reading, so the gap is accepted rather than closed with a second pass.
  */
 export async function lockMergeOrgSupportStanding(tx: Prisma.TransactionClient, actorUserId: string, sourceUserId: string,
   targetUserId: string): Promise<void> {
@@ -139,10 +178,12 @@ export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: stri
       `You already have ${MERGE_CONSENT_LIVE_CAP} merge requests waiting. Complete one or let it expire, then start another.`,
       { extensions: { code: 'MERGE_CONSENT_LIMIT_REACHED', limit: MERGE_CONSENT_LIVE_CAP } });
     if (!charged) await admitRateInTx(tx, 'CREDENTIALS', rateIdentity);
-    const expiresAt = new Date(now.getTime() + MERGE_CONSENT_TTL_MS);
-    await tx.userMergeConsent.create({ data: { proofHash: digest(proof), sourceUserId, targetUserId, requestedBy,
-      scope: SCOPE, createdAt: now, expiresAt } });
-    return { proof, expiresAt };
+    // #5212: the database stamps created_at itself (the trigger on user_merge_consents, from the clock at the insert). #9780: the trigger
+    // also moves expires_at by the step it moves created_at, so the lifetime written here (expires_at - created_at, exactly
+    // MERGE_CONSENT_TTL_MS) is counted from that stamp: one write, and the proof lives MERGE_CONSENT_TTL_MS after the creation time it records.
+    const created = await tx.userMergeConsent.create({ data: { proofHash: digest(proof), sourceUserId, targetUserId, requestedBy,
+      scope: SCOPE, createdAt: now, expiresAt: new Date(now.getTime() + MERGE_CONSENT_TTL_MS) } });
+    return { proof, expiresAt: created.expiresAt };
   });
 }
 
@@ -174,7 +215,7 @@ export async function requireMergePerson(ctx: AuthRequest): Promise<string> {
 export async function approveUserMergeConsent(ctx: AuthRequest, proof: string, sourceRef: string, targetRef: string): Promise<boolean> {
   const userId = await requireMergePerson(ctx);
   const login = ctx.login;
-  if (!login || !Number.isSafeInteger(login.at) || !['github', 'google', 'apple', 'email'].includes(login.method)) throw denied();
+  if (!login || !Number.isSafeInteger(login.at) || !isLoginMethod(login.method)) throw denied();
   const proofHash = digest(proof);
   const hint = await ctx.db.userMergeConsent.findUnique({ where: { proofHash } });
   if (!hint || (userId !== hint.sourceUserId && userId !== hint.targetUserId)) throw denied();
@@ -198,8 +239,19 @@ export async function approveUserMergeConsent(ctx: AuthRequest, proof: string, s
     if (!consent || consent.sourceUserId !== sourceId || consent.targetUserId !== targetId || accounts.length !== 2 || consent.consumedAt || consent.scope !== SCOPE ||
       consent.expiresAt <= now || login.at < consent.createdAt.getTime() || login.at > now.getTime()) throw denied();
     const source = userId === consent.sourceUserId;
-    // First approval is sealed; a later call cannot replace its identity/time.
-    if (source ? consent.sourceLoginAt : consent.targetLoginAt) return true;
+    const approver = accounts.find(a => a.id === userId);
+    if (!approver) throw denied();
+    // First approval is sealed: while it is still enough, a later call changes nothing. #9068 (BLIND F1): once the sealed
+    // approval is no longer enough for the account as it is now (it gained a strong sign-in, or the approving one is gone
+    // or no longer strong, or its stored method is no login method), the merge refuses and that account approves again,
+    // and a new approval that is enough replaces it. The approval's identity (which account) never changes; its method
+    // and time may be renewed by that replacement (BLIND F3).
+    const sealedMethod = source ? consent.sourceLoginMethod : consent.targetLoginMethod;
+    if (source ? consent.sourceLoginAt : consent.targetLoginAt) {
+      if (isLoginMethod(sealedMethod) && await signInIsEnough(tx, approver, sealedMethod)) return true;
+    }
+    // #9068: an account with a strong sign-in approves with a strong one; judged on the row held above, before any write.
+    if (!(await signInIsEnough(tx, approver, login.method))) throw strongSignInRequired();
     await tx.userMergeConsent.update({ where: { id: consent.id }, data: source
       ? { sourceLoginAt: new Date(login.at), sourceLoginMethod: login.method }
       : { targetLoginAt: new Date(login.at), targetLoginMethod: login.method } });
@@ -279,8 +331,9 @@ export async function requestedMergePair(db: PrismaClient, proof: string, reques
 export async function readApprovedUserMergeConsent(db: PrismaClient, proof: string | null | undefined, requestedBy: string) {
   if (!proof) throw denied();
   const proofHash = digest(proof);
-  const rows = await db.$queryRaw<{ sourceUserId: string; targetUserId: string }[]>`
-    SELECT source_user_id AS "sourceUserId", target_user_id AS "targetUserId"
+  const rows = await db.$queryRaw<{ sourceUserId: string; targetUserId: string; sourceLoginMethod: string; targetLoginMethod: string }[]>`
+    SELECT source_user_id AS "sourceUserId", target_user_id AS "targetUserId",
+           source_login_method AS "sourceLoginMethod", target_login_method AS "targetLoginMethod"
     FROM user_merge_consents
     WHERE proof_hash = ${proofHash} AND requested_by = ${requestedBy} AND scope = ${SCOPE}
       AND consumed_at IS NULL AND expires_at > (clock_timestamp() AT TIME ZONE 'UTC')

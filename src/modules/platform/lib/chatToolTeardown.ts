@@ -30,9 +30,23 @@ import { requireOrgRole } from './auth/appParticipantRead.js';
 import { toNaiveUtc } from './sessionActivity.js';
 import { deleteSlackToolConnection } from './slackClient.js';
 import { deleteTelegramToolConnection } from './telegramClient.js';
+import { deleteToolConnection } from './emailClient.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
+import { backgroundWorkSettled, trackBackgroundWork } from '../../../shared/lib/backgroundWork.js';
 
-export type ChatToolKind = 'slack' | 'telegram';
+/**
+ * #6917: the mail, calendar and Drive tools (`ExchangeConnection` rows, made through the mailbox connect flow). One kind per
+ * provider tool, equal to the row's `provider`: the PENDING key (kind, tool_connection_id) is then per tool, since each tool
+ * mints its own ids. They share this record, its claim, cap and alarm with Telegram and Slack (the gate: extend, no second record).
+ */
+export const MAILBOX_TOOL_KINDS = ['ms-exchange', 'gmail', 'google-cal', 'google-drive'] as const;
+export type MailboxToolKind = typeof MAILBOX_TOOL_KINDS[number];
+/** Every tool whose connections this record tears down: the chat tools (#4847) and the mailbox tools (#6917). */
+export type ChatToolKind = 'slack' | 'telegram' | MailboxToolKind;
+/** The intent kind for an `ExchangeConnection.provider`, or null for a provider no tool serves (nothing could tear it down). */
+export function mailboxToolKind(provider: string): MailboxToolKind | null {
+  return (MAILBOX_TOOL_KINDS as readonly string[]).includes(provider) ? provider as MailboxToolKind : null;
+}
 /** One recorded intent: the handle the tool call needs, and the intent's own id (the attempt is claimed on it). */
 export interface ChatToolTeardown { kind: ChatToolKind; id: string; provider: string; toolConnectionId: string }
 /** An organization (every connection it holds) or an App (its Telegram bot, and the Slack workspaces it is the default App of). */
@@ -44,11 +58,33 @@ export const CHAT_TOOL_TEARDOWN_MAX_ATTEMPTS = 10;
 export const CHAT_TOOL_TEARDOWN_CAPPED_TAG = 'chat_tool_teardown.capped';
 /** #5616: a refused create whose teardown intent could not be recorded — the one unrecoverable leak this file has. */
 export const CHAT_TOOL_TEARDOWN_UNRECORDED_TAG = 'chat_tool_teardown.refused_create_unrecorded';
-/** The core table each kind's registrations are rows of. Exhaustive on purpose: a widened ChatToolKind fails to compile here
- * instead of silently routing to the telegram table (the ternary fallthrough #5616's blind review flagged). */
-const CHAT_TOOL_TABLE: Record<ChatToolKind, Prisma.Sql> = {
-  slack: Prisma.raw('slack_connections'),
-  telegram: Prisma.raw('telegram_connections'),
+/**
+ * "A live core row holds this tool connection", per kind: the core table each kind's registrations are rows of, and for a mailbox
+ * kind only that provider's rows (`exchange_connections` holds every mailbox tool's ids, and `tool_connection_id` is not unique
+ * there). Exhaustive on purpose: a widened ChatToolKind fails to compile here instead of silently routing to another table (the
+ * ternary fallthrough #5616's blind review flagged).
+ */
+const exchangeHolder = (kind: MailboxToolKind) => (toolConnectionId: string) => Prisma.sql`
+  SELECT 1 FROM exchange_connections WHERE tool_connection_id = ${toolConnectionId} AND provider = ${kind} AND deleted_at IS NULL`;
+const LIVE_HOLDER: Record<ChatToolKind, (toolConnectionId: string) => Prisma.Sql> = {
+  slack: (id) => Prisma.sql`SELECT 1 FROM slack_connections WHERE tool_connection_id = ${id} AND deleted_at IS NULL`,
+  telegram: (id) => Prisma.sql`SELECT 1 FROM telegram_connections WHERE tool_connection_id = ${id} AND deleted_at IS NULL`,
+  'ms-exchange': exchangeHolder('ms-exchange'),
+  gmail: exchangeHolder('gmail'),
+  'google-cal': exchangeHolder('google-cal'),
+  'google-drive': exchangeHolder('google-drive'),
+};
+/**
+ * The tool's delete, per kind: true only when the tool confirms. Exhaustive for the same reason. The mailbox tools answer through
+ * {@link deleteToolConnection}, whose confirmation includes the tools' typed not-found (clause 3 does not hold for them, #6917).
+ */
+const TOOL_DELETE: Record<ChatToolKind, (provider: string, toolConnectionId: string) => Promise<boolean>> = {
+  slack: deleteSlackToolConnection,
+  telegram: deleteTelegramToolConnection,
+  'ms-exchange': deleteToolConnection,
+  gmail: deleteToolConnection,
+  'google-cal': deleteToolConnection,
+  'google-drive': deleteToolConnection,
 };
 /** Intents one sweep pass attempts at most; the rest wait for the next pass (oldest, never-attempted first). */
 export const CHAT_TOOL_TEARDOWN_SWEEP_BATCH = 20;
@@ -131,6 +167,38 @@ export async function recordChatToolTeardown(
 }
 
 /**
+ * #6917 (hrn:node:hadronmemory.com:specs:cor:int:030:03 clauses 1-2): record the teardown of a mail, calendar or Drive tool
+ * connection that a core write has just let go of, IN that write's transaction, so the two commit together or not at all. The
+ * writes: the connection delete (its soft delete), a reconnect (the tool connection its upsert replaced) and a person's erasure
+ * (its hard delete). `connectionId` is the `ExchangeConnection` row; the intent has no foreign key to it, so it outlives a hard
+ * delete. ONE statement, atomic with the liveness judgment: nothing is recorded while a live row of the same provider holds the
+ * id (clause 2's Proposed line; the attempt re-judges it, {@link attemptChatToolTeardown}), nor beside a PENDING intent for it.
+ * Returns the intent for {@link dispatchChatToolTeardown} after the commit, or null. A row with no tool connection records
+ * nothing; a provider no tool serves records nothing and says so (no tool could confirm its teardown).
+ */
+export async function recordMailboxTeardown(
+  tx: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  row: { connectionId: string; provider: string; toolConnectionId: string | null },
+): Promise<ChatToolTeardown | null> {
+  if (!row.toolConnectionId) return null;
+  const kind = mailboxToolKind(row.provider);
+  if (!kind) {
+    reportUnservedProviderTeardown(row.provider, row.toolConnectionId);
+    return null;
+  }
+  const rows = await tx.$queryRaw<IntentRow[]>(Prisma.sql`
+    INSERT INTO chat_tool_teardown_intents (id, kind, provider, tool_connection_id, connection_id, state, attempts, created_at)
+    SELECT replace(gen_random_uuid()::text, '-', ''), ${kind}, ${row.provider}, ${row.toolConnectionId}, ${row.connectionId}, 'PENDING', 0, ${NOW_UTC}
+    WHERE NOT EXISTS (${LIVE_HOLDER[kind](row.toolConnectionId)})
+    ON CONFLICT (kind, tool_connection_id) WHERE state = 'PENDING' DO NOTHING
+    RETURNING id, kind, provider, tool_connection_id`);
+  return rows[0] ? asTeardown(rows[0]) : null;
+}
+
+/**
+ * (Two names, two jobs, #9351: THIS one is the single INSERT and returns the intent, or null; {@link teardownRefusedCreate} is the
+ * door-facing call that records through it, alarms on a fault and dispatches the first attempt. Doors call the latter.)
+ *
  * The teardown intent for a registration NO live core row points at, because the create that minted it will never
  * complete: the authority re-judge refused it (#5610/#5616), the write of the core row failed (#5618 — a P2002
  * duplicate race or any fault), or the tool answered an identity core cannot use (#5618). Nothing was written, so
@@ -148,17 +216,18 @@ export async function recordRefusedCreateTeardown(
   db: DbClient,
   registration: { kind: ChatToolKind; provider: string; toolConnectionId: string },
 ): Promise<ChatToolTeardown | null> {
-  const table = CHAT_TOOL_TABLE[registration.kind];
   const rows = await db.$queryRaw<IntentRow[]>(Prisma.sql`
     INSERT INTO chat_tool_teardown_intents (id, kind, provider, tool_connection_id, connection_id, state, attempts, created_at)
     SELECT replace(gen_random_uuid()::text, '-', ''), ${registration.kind}, ${registration.provider}, ${registration.toolConnectionId}, NULL, 'PENDING', 0, ${NOW_UTC}
-    WHERE NOT EXISTS (SELECT 1 FROM ${table} WHERE tool_connection_id = ${registration.toolConnectionId} AND deleted_at IS NULL)
+    WHERE NOT EXISTS (${LIVE_HOLDER[registration.kind](registration.toolConnectionId)})
     ON CONFLICT (kind, tool_connection_id) WHERE state = 'PENDING' DO NOTHING
     RETURNING id, kind, provider, tool_connection_id`);
   return rows[0] ? asTeardown(rows[0]) : null;
 }
 
 /**
+ * (Not {@link recordRefusedCreateTeardown}, #9351: that is the bare INSERT this composes; call THIS from a door.)
+ *
  * #5618 — the ONE teardown every create-that-will-never-complete runs: record ONE intent through
  * {@link recordRefusedCreateTeardown} (atomically with the liveness judgment — a registration whose tool id a live
  * core row holds records nothing, so the race's winner or a #4829 idempotent re-issue keeps its registration), then
@@ -234,6 +303,23 @@ function reportCapped(c: { intentId: string; kind: string; provider: string; too
 }
 
 /**
+ * #9351 — a connection to tear down at a provider no tool serves (a fifth provider added to `ExchangeConnection` before its tool and
+ * its intent kind): nothing can be recorded, so nothing would ever retry it. Raised on the same UNRECORDED tag as
+ * {@link reportUnrecordedRefusedCreate}, so the one alarm covers both ways a tool registration can be left with no intent. Ids only.
+ */
+export function reportUnservedProviderTeardown(provider: string, toolConnectionId: string): void {
+  console.error(`[chatToolTeardown] no teardown recorded for ${provider}/${toolConnectionId}: no tool serves provider "${provider}"`);
+  try {
+    Sentry.captureMessage('Teardown intent not recorded: no tool serves the provider, so nothing can retry it', {
+      level: 'error',
+      tags: { [CHAT_TOOL_TEARDOWN_UNRECORDED_TAG]: 'true', kind: 'unserved-provider' },
+      fingerprint: [CHAT_TOOL_TEARDOWN_UNRECORDED_TAG, toolConnectionId],
+      extra: { provider, toolConnectionId },
+    });
+  } catch { /* an alarm must not break the caller */ }
+}
+
+/**
  * #5616 — the alarm for a refused create whose teardown intent could not be recorded. The refusal itself still propagates
  * unchanged, but the outcome is the one leak the intent exists to prevent: the tool holds a token-bearing registration with
  * NO core row, NO intent and therefore nothing any sweep can retry. Without this event nobody could see it (#5616 review:
@@ -275,21 +361,33 @@ export async function attemptChatToolTeardown(db: PrismaClient, intentId: string
     RETURNING kind, provider, tool_connection_id, attempts`);
   const intent = claimed[0];
   if (!intent) return 'skipped';
+  // A kind no tool serves (only a hand-written row could carry one) is a failed attempt, so it reaches the cap and its alarm.
+  const kind = intent.kind as ChatToolKind;
+  if (!Object.hasOwn(TOOL_DELETE, kind)) return failedAttempt(db, intentId, intent, nowUtc);
   // The winner/loser cancel (#5616): delete the intent, never the winner's registration. ($queryRaw, not $executeRaw, so
   // a stubbed client whose outcome WRITE fails still reaches the tool call — the #4945 retry contract.)
   const cancelled = await db.$queryRaw<Array<{ id: string }>>(Prisma.sql`
     DELETE FROM chat_tool_teardown_intents
     WHERE id = ${intentId} AND state = 'PENDING'
-      AND EXISTS (SELECT 1 FROM ${CHAT_TOOL_TABLE[intent.kind as ChatToolKind]}
-                  WHERE tool_connection_id = ${intent.tool_connection_id} AND deleted_at IS NULL)
+      AND EXISTS (${LIVE_HOLDER[kind](intent.tool_connection_id)})
     RETURNING id`);
   if (cancelled.length === 1) return 'skipped';
-  const call = intent.kind === 'slack' ? deleteSlackToolConnection : deleteTelegramToolConnection;
+  const call = TOOL_DELETE[kind];
   const confirmed = await Promise.resolve().then(() => call(intent.provider, intent.tool_connection_id)).then((ok) => ok === true, () => false);
   if (confirmed) {
     await db.$executeRaw`UPDATE chat_tool_teardown_intents SET state = 'CONFIRMED', confirmed_at = ${nowUtc}::timestamp WHERE id = ${intentId} AND state = 'PENDING'`;
     return 'confirmed';
   }
+  return failedAttempt(db, intentId, intent, nowUtc);
+}
+
+/** An attempt that did not confirm: at the cap, the one guarded move to CAPPED and its one alarm; otherwise 'failed'. */
+async function failedAttempt(
+  db: PrismaClient,
+  intentId: string,
+  intent: { kind: string; provider: string; tool_connection_id: string; attempts: number },
+  nowUtc: string,
+): Promise<TeardownAttempt> {
   const capped = await db.$queryRaw<Array<{ id: string }>>`
     UPDATE chat_tool_teardown_intents SET state = 'CAPPED', capped_at = ${nowUtc}::timestamp
     WHERE id = ${intentId} AND state = 'PENDING' AND attempts >= ${CHAT_TOOL_TEARDOWN_MAX_ATTEMPTS} RETURNING id`;
@@ -300,22 +398,21 @@ export async function attemptChatToolTeardown(db: PrismaClient, intentId: string
   return 'failed';
 }
 
-const inFlight = new Set<Promise<unknown>>();
-
-/** Test hook: resolves once every attempt {@link dispatchChatToolTeardown} started has finished (the dispatch is fire-and-forget). */
+/**
+ * Test hook: resolves once every attempt {@link dispatchChatToolTeardown} started has finished (the dispatch is fire-and-forget).
+ * The attempts are registered as shared background work (#6917), so this waits for that work.
+ */
 export async function chatToolTeardownIdle(): Promise<void> {
-  while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
+  await backgroundWorkSettled();
 }
 
 /** After the commit: the first attempt on each recorded intent. Fire-and-forget; one tool failing never stops another or fails the delete. */
 export function dispatchChatToolTeardown(teardowns: readonly ChatToolTeardown[]): void {
   for (const t of teardowns) {
-    const attempt = attemptChatToolTeardown(globalDb, t.id)
+    trackBackgroundWork(attemptChatToolTeardown(globalDb, t.id)
       .catch((error: unknown) => {
         console.error(`[chatToolTeardown] ${t.kind} teardown attempt failed for ${t.provider}/${t.toolConnectionId}:`, error);
-      })
-      .finally(() => { inFlight.delete(attempt); });
-    inFlight.add(attempt);
+      }));
   }
 }
 

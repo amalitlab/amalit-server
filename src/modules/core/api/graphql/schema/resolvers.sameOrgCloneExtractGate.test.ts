@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 
 const orgUrn = 'same-org-gate-78';
 const M = resolvers.Mutation as any;
@@ -108,7 +108,8 @@ describe('same-org clone and extract require a live non-reader membership (hadro
   for (const [name, door] of [['cloneMemory', clone], ['extractParentNodeToMemory', extract]] as const) {
     it(`${name}: a CONTRIBUTOR is refused reuse of a soft-deleted org-owned memory (memory.create, as createMemory)`, async () => {
       const id = await orgTombstone();
-      expect((await refusal(door('contributor'))).code).toBe('FORBIDDEN');
+      // hadron-internal#254 (QAEO = A): refused with the one held-address refusal, no longer FORBIDDEN.
+      expect((await refusal(door('contributor'))).code).toBe('MEMORY_NAME_UNAVAILABLE');
       expect(await survives(id)).toEqual({ memory: 1, nodes: 1 });
       expect(await liveAtTarget()).toBe(0);
     });

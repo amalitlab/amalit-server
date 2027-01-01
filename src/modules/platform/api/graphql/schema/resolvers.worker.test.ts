@@ -8,7 +8,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
  * ("Iris") that does attributable work. `castWorker` mints nothing: it casts
  * an EXISTING installed agent under a name, allocating the name against the
  * `workers_app_name_uniq` constraint (the allocation primitive — advance past
- * WORKER_NAME_TAKEN in register mode). Workers retire (name reserved forever);
+ * WORKER_NAME_TAKEN in register mode). Workers retire (the name is free again, #8884);
  * `deleteWorker` is the only removal escape, for a never-used miscast.
  *
  * The auth matrix is tested one case per PRINCIPAL SHAPE
@@ -19,7 +19,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 
 import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -30,6 +30,7 @@ import { deleteUserAccount } from '../../../../auth/controller/operations/delete
 import { sessionActivityAt, loadLastEventBySession, isSessionLive } from '../../../lib/sessionActivity.js';
 import { lockWorkerNames } from '../../../lib/workerName.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -221,16 +222,17 @@ describe('castWorker — happy path', () => {
 });
 
 describe('castWorker — confusable naming (#1677)', () => {
-  it('preserves display spelling and refuses a confusable with the historical name', async () => {
+  it('preserves display spelling and refuses a confusable with a live worker\'s name; #8884: a retired one\'s is free', async () => {
     const existing = await cast({ agentRef: roleAgent.id, name: 'Ａlice' });
     expect(existing.name).toBe('Ａlice');
-    await db.worker.update({ where: { id: existing.id }, data: { retiredAt: new Date() } });
     for (const operation of [M.castWorker, Q.castWorkerPreview]) {
       await expect(operation({}, { appRef: app.id, agentRef: roleAgent.id, name: 'Alice' }, ctx(admin.id)))
         .rejects.toMatchObject({ extensions: { code: 'WORKER_NAME_CONFUSABLE', collidingName: 'Ａlice', workerId: existing.id } });
     }
     expect(await db.worker.count({ where: { appId: app.id } })).toBe(1);
     await expectCode(cast({ agentRef: roleAgent.id, name: 'ＡLICE' }), 'WORKER_NAME_TAKEN');
+    await db.worker.update({ where: { id: existing.id }, data: { retiredAt: new Date() } });
+    expect((await cast({ agentRef: roleAgent.id, name: 'Alice' })).name).toBe('Alice');
   });
 
   it.each([
@@ -263,16 +265,21 @@ describe('castWorker — confusable naming (#1677)', () => {
 
   it('serializes concurrent distinct spellings before checking and insertion', async () => {
     let release!: () => void;
-    let acquired!: () => void;
-    const held = new Promise<void>((resolve) => { acquired = resolve; });
+    let acquired!: (pid: number) => void;
+    const held = new Promise<number>((resolve) => { acquired = resolve; });
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    const holder = db.$transaction(async (tx) => { await lockWorkerNames(tx, app.id); acquired(); await gate; }, { timeout: 20_000 });
-    await held;
+    const holder = db.$transaction(async (tx) => {
+      const pid = await backendPid(tx);
+      await lockWorkerNames(tx, app.id);
+      acquired(pid);
+      await gate;
+    }, { timeout: 20_000 });
+    const holderPid = await held;
     const results = Promise.allSettled([
       cast({ agentRef: roleAgent.id, name: 'Alice' }),
       cast({ agentRef: roleAgent.id, name: 'Ａlice' }),
     ]);
-    try { await waitForLockWaiters(db, 2); } finally { release(); }
+    try { await waitForLockWaitersBlockedBy(db, holderPid, 2); } finally { release(); }
     await holder;
     const settled = await results;
     expect(settled.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
@@ -600,7 +607,7 @@ describe('castWorker — naming (#1050: the register is gone)', () => {
       await cast({ role: 'backend-engineer' });
       expect.fail('expected WORKER_NAME_REQUIRED');
     } catch (e) {
-      expect((e as GraphQLError).message).toMatch(/stays bound to its worker within the App/);
+      expect((e as GraphQLError).message).toMatch(/identity of its worker within the App while that worker is live/);
     }
   });
 
@@ -637,12 +644,12 @@ describe('castWorker — naming (#1050: the register is gone)', () => {
     await expectCode(cast({ agentRef: roleAgent.id, name: 'Iris' }), 'WORKER_NAME_TAKEN');
   });
 
-  it('a RETIRED worker keeps its name reserved forever (cor:agt:020:02)', async () => {
-    // The invariant the register was often credited with, demonstrated without
-    // one: permanence comes from the constraint, not from a bookkeeping list.
+  it('#8884 (QAFO = a): a RETIRED worker\'s name is free again; its slug stays, so the new Iris is iris-2', async () => {
+    await addInstallWorker(db, app.id, roleAgent.id); // #8876: not the last Worker, which only an uninstall retires
+    // The constraint decides, not a bookkeeping list: workers_app_name_uniq is partial on retired_at IS NULL.
     const iris = await cast({ agentRef: roleAgent.id, name: 'Iris' });
     await M.retireWorker({}, { workerRef: iris.id }, ctx(admin.id));
-    await expectCode(cast({ agentRef: roleAgent.id, name: 'Iris' }), 'WORKER_NAME_TAKEN');
+    expect(await cast({ agentRef: roleAgent.id, name: 'Iris' })).toMatchObject({ name: 'Iris', slug: 'iris-2' });
   });
 
   it('an ENCRYPTED system memory no longer blocks a cast at all', async () => {
@@ -746,6 +753,8 @@ describe('castWorker — user-owned App (spec 047)', () => {
       data: { id: generateId(), ownerUserId: owner.id, name: 'My Team App', urn: `${owner.handle}:team` },
     });
     await db.appAgent.create({ data: { appId: personalApp.id, agentId: personalAgent.id } });
+    // #8882: the cast Worker keeps a working memory of its own only when its Agent is not the App's main Agent.
+    await db.app.update({ where: { id: personalApp.id }, data: { mainAgentId: null } });
   });
 
   it('the owner casts; the working memory follows the App owner (owner XOR)', async () => {
@@ -776,6 +785,7 @@ describe('castWorker — user-owned App (spec 047)', () => {
 
 describe('retireWorker', () => {
   it('stamps retiredAt/retiredBy and is idempotent — the second call returns unchanged', async () => {
+    await addInstallWorker(db, app.id, roleAgent.id); // #8876: not the last Worker, which only an uninstall retires
     const worker = await cast({ agentRef: roleAgent.id, name: 'Zoe' });
     const retired = await M.retireWorker({}, { workerRef: worker.id }, ctx(admin.id));
     expect(retired.retiredAt).toBeInstanceOf(Date);
@@ -786,10 +796,11 @@ describe('retireWorker', () => {
     expect(again.retiredBy).toBe(admin.id);
   });
 
-  it('the name stays reserved for castWorker after retirement', async () => {
+  it('#8884: the name is free for castWorker after retirement', async () => {
+    await addInstallWorker(db, app.id, roleAgent.id); // #8876: not the last Worker, which only an uninstall retires
     const worker = await cast({ agentRef: roleAgent.id, name: 'Zoe' });
     await M.retireWorker({}, { workerRef: worker.id }, ctx(admin.id));
-    await expectCode(cast({ agentRef: roleAgent.id, name: 'Zoe' }), 'WORKER_NAME_TAKEN');
+    expect((await cast({ agentRef: roleAgent.id, name: 'Zoe' })).name).toBe('Zoe');
   });
 
   it("uses the staffing gate — an AppMember with role 'reader' is denied", async () => {
@@ -804,6 +815,7 @@ describe('retireWorker', () => {
 
 describe('deleteWorker — the never-used-miscast escape', () => {
   it('removes the worker AND its empty working memory, freeing the name', async () => {
+    await addInstallWorker(db, app.id, roleAgent.id); // #8876: not the last Worker, which only an uninstall retires
     const worker = await cast({ agentRef: roleAgent.id, name: 'Zoe' });
     expect(worker.memoryId).toBeTruthy();
     const ok = await M.deleteWorker({}, { workerRef: worker.id, confirmNoExternalAttribution: true }, ctx(admin.id));
@@ -816,6 +828,7 @@ describe('deleteWorker — the never-used-miscast escape', () => {
   });
 
   it('an open bound session refuses with WORKER_IN_USE', async () => {
+    await addInstallWorker(db, app.id, roleAgent.id); // #8876: not the last Worker, which only an uninstall retires
     const worker = await cast({ agentRef: roleAgent.id, name: 'Zoe' });
     await db.session.create({
       data: { id: generateId(), appId: app.id, workerId: worker.id },
@@ -825,6 +838,7 @@ describe('deleteWorker — the never-used-miscast escape', () => {
   });
 
   it('a working memory holding a node refuses with WORKER_IN_USE', async () => {
+    await addInstallWorker(db, app.id, roleAgent.id); // #8876: not the last Worker, which only an uninstall retires
     const worker = await cast({ agentRef: roleAgent.id, name: 'Zoe' });
     await db.node.create({
       data: { id: generateId(), memoryId: worker.memoryId!, loc: 'scratch', name: 'scratch' },
@@ -969,7 +983,7 @@ describe('#1344 — heldWorkers across readable Apps', () => {
       createdAt: new Date('2026-01-03T00:00:00Z'),
     });
 
-    const self = await Q.heldWorkers({}, { userRef: 'hrn:user:held-self' }, ctx(admin.id));
+    const self = await Q.heldWorkers({}, { userRef: 'ama:user:held-self' }, ctx(admin.id));
     expect(self.total).toBe(1);
     expect(self.items[0].id).toBe(first.id);
 
@@ -983,7 +997,7 @@ describe('#1344 — heldWorkers across readable Apps', () => {
     expect(other.total).toBe(2);
     expect(other.items.map((row: { id: string }) => row.id)).not.toContain(second.id);
     expect(other.items).toHaveLength(1);
-    expect(await W.appUrn(other.items[0], {}, ctx(admin.id))).toBe(`hrn:app:${app.urn}`);
+    expect(await W.appUrn(other.items[0], {}, ctx(admin.id))).toBe(`ama:app:${app.urn}`);
 
     const negativeOffset = await Q.heldWorkers(
       {},
@@ -1071,7 +1085,7 @@ describe('#1344 — heldWorkers across readable Apps', () => {
     expect(await W.urn(hidden, {}, ctx(outsider.id))).toContain('visible-identity');
     expect(await W.heldByUserId(hidden, {}, ctx(outsider.id))).toBeNull();
     // #1149: appUrn is a PROFILE field, readable by any signed-in user.
-    expect(await W.appUrn(hidden, {}, ctx(outsider.id))).toMatch(/^hrn:app:/);
+    expect(await W.appUrn(hidden, {}, ctx(outsider.id))).toMatch(/^ama:app:/);
     expect(await Q.heldWorkers({}, { userRef: 'visible-target' }, ctx(outsider.id))).toEqual({
       items: [],
       total: 0,
@@ -1204,7 +1218,7 @@ describe('#1344 — heldWorkers across readable Apps', () => {
     const page = await Q.heldWorkers({}, { userRef: admin.id }, ctx(admin.id));
     const item = page.items.find((row: { id: string }) => row.id === held.id);
     const expected = (resolvers as any).App.urn({ urn: legacy.urn });
-    expect(expected).toBe(`hrn:app:${org.urn}:legacy-team`);
+    expect(expected).toBe(`ama:app:${org.urn}:legacy-team`);
     expect(await W.appUrn(item, {}, ctx(admin.id), { operation: { operation: 'query' } })).toBe(expected);
   });
 
@@ -1918,19 +1932,20 @@ describe('#1050 — worker name holding', () => {
       const w = await heldBy(contrib.id);
       let unblock!: () => void;
       const gate = new Promise<void>((r) => { unblock = r; });
-      let locked!: () => void;
-      const lockedNow = new Promise<void>((r) => { locked = r; });
+      let locked!: (pid: number) => void;
+      const lockedNow = new Promise<number>((r) => { locked = r; });
       const blocker = db.$transaction(async (tx) => {
+        const pid = await backendPid(tx);
         // NO KEY UPDATE: it conflicts with the bind's FOR UPDATE but NOT with the
         // KEY SHARE the session insert's foreign key takes, so only the bind's
         // own Worker lock can park it here.
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${w.id} FOR NO KEY UPDATE`;
-        locked();
+        locked(pid);
         await gate;
       }, { timeout: 20_000 });
-      await lockedNow;
+      const holderPid = await lockedNow;
       const binding = bind(contrib.id, w.id);
-      await waitForLockWaiters(db, 1, 3_000); // the bind is parked on the Worker lock
+      await waitForLockWaitersBlockedBy(db, holderPid, 1, 3_000); // the bind is parked on the Worker lock
       unblock();
       await blocker;
       expect((await binding).workerId).toBe(w.id);
@@ -1940,20 +1955,21 @@ describe('#1050 — worker name holding', () => {
       const w = await heldBy(contrib.id);
       let unblock!: () => void;
       const gate = new Promise<void>((r) => { unblock = r; });
-      let locked!: () => void;
-      const lockedNow = new Promise<void>((r) => { locked = r; });
+      let locked!: (pid: number) => void;
+      const lockedNow = new Promise<number>((r) => { locked = r; });
       const blocker = db.$transaction(async (tx) => {
+        const pid = await backendPid(tx);
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${w.id} FOR UPDATE`;
-        locked();
+        locked(pid);
         await gate;
         // A concurrent bind's row, committed while ours waits.
         await tx.session.create({
           data: { id: generateId(), userId: contrib.id, appId: app.id, workerId: w.id, type: 'DEVELOPER', startedAt: new Date() },
         });
       }, { timeout: 20_000 });
-      await lockedNow;
+      const holderPid = await lockedNow;
       const binding = bind(contrib.id, w.id).catch((e: unknown) => e);
-      await waitForLockWaiters(db, 1, 3_000);
+      await waitForLockWaitersBlockedBy(db, holderPid, 1, 3_000);
       unblock();
       await blocker;
       expect(await binding).toMatchObject({ extensions: { code: 'WORKER_TAKEN' } });
@@ -1963,19 +1979,20 @@ describe('#1050 — worker name holding', () => {
       const w = await heldBy(contrib.id);
       let unblock!: () => void;
       const gate = new Promise<void>((r) => { unblock = r; });
-      let locked!: () => void;
-      const lockedNow = new Promise<void>((r) => { locked = r; });
+      let locked!: (pid: number) => void;
+      const lockedNow = new Promise<number>((r) => { locked = r; });
       const blocker = db.$transaction(async (tx) => {
+        const pid = await backendPid(tx);
         // NO KEY UPDATE, so only the bind's own Worker lock parks it (see above).
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${w.id} FOR NO KEY UPDATE`;
-        locked();
+        locked(pid);
         await gate;
         // A release and a re-claim by another person, committed while the bind waits.
         await tx.worker.update({ where: { id: w.id }, data: { heldByUserId: appMember.id, heldAt: new Date() } });
       }, { timeout: 20_000 });
-      await lockedNow;
+      const holderPid = await lockedNow;
       const binding = bind(contrib.id, w.id, true).catch((e: unknown) => e);
-      await waitForLockWaiters(db, 1, 3_000);
+      await waitForLockWaitersBlockedBy(db, holderPid, 1, 3_000);
       unblock();
       await blocker;
       expect(await binding).toMatchObject({ extensions: { code: 'WORKER_HELD' } });

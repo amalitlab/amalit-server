@@ -41,7 +41,7 @@ import {
   RoleGovernedError, RoleNotDeclaredError, assertGovernedWrite, assertRoleDeclaredForWrite, mergedGovernedState,
 } from '../lib/governedRole.js';
 import { includePinWarningsFor, renderIncludePinWarnings, safePlainPinWarnings } from '../lib/includes/plainPinWarnings.js';
-import { includeRefusalText } from '../lib/includes/writeIncludes.js';
+import { dropIncludeEdgesIfLiteral, includeRefusalText } from '../lib/includes/writeIncludes.js';
 import {
   TASK_ROLE_NOT_RUNNABLE_MESSAGE, assertInstructionPlacement, assertTaskRoleRunnable, instructionPlacementRefusalText, isTaskRoleNotRunnableRefusal,
 } from '../lib/instructionRoles.js';
@@ -58,7 +58,7 @@ import { nodesUsed } from '../lib/nodeUse.js';
 import { assertGenericNodeWriteAllowed, assertGenericSeqWriteAllowed } from '../lib/ownedNodeFamilies.js';
 import { promotePendingEdgeForTarget } from '../lib/pendingEdgePromotion.js';
 import { LocProtectedError, assertLocWritable } from '../lib/protectedLoc.js';
-import { renderReverseEdgeAdvice, type NewLink } from '../lib/reverseEdgeWarning.js';
+import { renderReverseEdgeAdvice, type WrittenLink } from '../lib/reverseEdgeWarning.js';
 import { sessionKeyCache } from '../lib/sessionKeyCache.js';
 import { assertSpecPlacement } from '../lib/specPlacement.js';
 import { nodeFragmentRefusal } from '../lib/splitNodeUrnTolerant.js';
@@ -75,7 +75,7 @@ import {
 } from './edgeWriters.js';
 import { mcpDoorCanReplay } from './governedDoorTools.js';
 import {
-  emptyNodeLocRefusal, entryConditionRefusal, isSeqProtectedRefusal, refusalResult, reservedJsonKeyRefusal, toolErrorResult, unstorableTextRefusal,
+  emptyNodeLocRefusal, entryConditionRefusal, isSeqProtectedRefusal, lockedMemoryRefusal, refusalResult, reservedJsonKeyRefusal, toolErrorResult, unstorableTextRefusal,
 } from './toolError.js';
 import { nodeUrn, resolveVisibleMemoryByUrn } from './urnResolution.js';
 import { GraphQLError } from 'graphql';
@@ -266,7 +266,7 @@ export function registerNodeWriteTools(
       // ID-shape value via spec 007 dispatch). Pre-validate so short-loc
       // targets reject at the API boundary, before resolveEdgeRefs.
       let resolvedEdges: ResolvedEdge[] | null = null;
-      const createdLinks: NewLink[] = []; // #6948: the links this call made new, for the reverse-link advice
+      const createdLinks: WrittenLink[] = []; // #6948: the links this call made new, for the reverse-link advice
       if (edges) {
         for (const edge of edges) {
           try {
@@ -386,9 +386,7 @@ export function registerNodeWriteTools(
       if (memEncRow?.isEncrypted) {
         const key = sessionKeyCache.getByMemoryId(memoryId);
         if (!key) {
-          return textResult(
-            'This memory is encrypted and locked — call amalit_unlock_memory first (spec 041).',
-          );
+          return lockedMemoryRefusal();
         }
         const enc = encryptNodeFieldsWithKey(
           { content: storedContent, abstract: storedAbstract, data: storedData ?? null },
@@ -955,7 +953,7 @@ export function registerNodeWriteTools(
       // #860: the additive pair. addEdges takes exactly what `edges` takes, through the same resolver; removeEdges names
       // edges of THIS node by the identifier amalit_delete_edge takes. Both are resolved before any write.
       let resolvedAdds: ResolvedEdge[] | null = null;
-      const updatedLinks: NewLink[] = []; // #6948: the links this call made new, for the reverse-link advice
+      const updatedLinks: WrittenLink[] = []; // #6948: the links this call made new, for the reverse-link advice
       if (addEdges !== undefined) {
         for (const edge of addEdges) {
           try {
@@ -1037,9 +1035,7 @@ export function registerNodeWriteTools(
         return refusalResult('[append_unsupported_encrypted] `appendContent` and `prependContent` are not supported on an encrypted memory. Read the node and send the whole new body as `content`.');
       }
       if (updMemEnc?.isEncrypted && !updKey) {
-        return textResult(
-          'This memory is encrypted and locked — call amalit_unlock_memory first (spec 041).',
-        );
+        return lockedMemoryRefusal();
       }
 
       // Spec 041 (PR-517 review, Codex P2): decrypt `existing` in place NOW
@@ -1324,6 +1320,8 @@ export function registerNodeWriteTools(
               await applyIncludesInTransaction(tx, updated, savedBody, auth, (currentForDiff.content as string | null) ?? null);
               includePinContentSaved = true;
               includePinPriorContent = (currentForDiff.content as string | null) ?? null;
+            } else if (nodeType !== undefined || nodeData !== undefined) {
+              await dropIncludeEdgesIfLiteral(tx, updated); // #9105: a page retyped to a literal, no new text
             }
             existing.embeddingWorkToken = await stampEmbeddingObligation(tx, updated.id, updated.memoryId);
             const embeddedPlaintext = updKey ? decryptNodeFieldsWithKey({ ...updated }, updKey) : updated;

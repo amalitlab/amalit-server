@@ -9,6 +9,7 @@ import { lockAgentTemplates } from '../../../lib/tickers/agentTickerTemplates.js
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { isNameClash } from './resolvers.agentTickerTemplate.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
+import { addInstallWorker } from '../../../../platform/test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -361,6 +362,8 @@ describe('#2024 retirement and repair', () => {
   });
 
   it('a verified-empty miscast cast from a templated Agent is still removable, taking its generated tickers with it', async () => {
+    // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+    await addInstallWorker(db, appId, agentId);
     await declare('Base tick');
     const worker = await cast('Miscast');
     expect(await db.ticker.count({ where: { appId } })).toBe(1);
@@ -382,6 +385,8 @@ describe('#2024 retirement and repair', () => {
 
 describe('#2024 repair carve-out stays narrow', () => {
   it('a real non-ticker reference still refuses the repair, whatever generated tickers the worker has', async () => {
+    // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+    await addInstallWorker(db, appId, agentId);
     await declare('Base tick');
     const miscast = await cast('Miscast');
     await db.session.create({ data: { workerId: miscast.id, startedAt: new Date(), endedAt: new Date(), summary: 'did work' } as any });
@@ -404,6 +409,8 @@ describe('#2024 repair carve-out stays narrow', () => {
   });
 
   it('a generated ticker that was deleted is history, not bookkeeping: the repair refuses', async () => {
+    // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+    await addInstallWorker(db, appId, agentId);
     await declare('Base tick');
     const miscast = await cast('Miscast');
     const generated = await db.ticker.findFirstOrThrow({ where: { generatedForWorkerId: miscast.id } });
@@ -468,6 +475,8 @@ describe('#2024 concurrency', () => {
   });
 
   it('a cast racing a retirement of another worker leaves both consistent', async () => {
+    // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+    await addInstallWorker(db, appId, agentId);
     await declare('Base');
     const iris = await cast('Iris');
     const [henry] = await Promise.all([cast('Henry'), M.retireWorker({}, { workerRef: iris.id }, ctx)]);
@@ -583,6 +592,8 @@ describe('#2024 lock protocol (two-connection barriers)', () => {
 
   it('an Agent uninstalled while a cast waits for the template lock refuses the cast and writes nothing', async () => {
     await declare('Base');
+    // #8875: the uninstall here is a raw row delete. A real uninstall locks the App row before it deletes (and its exclusive anchor waits for this door's shared one), and the uninstall trigger would now take that lock inside the delete, behind the waiter's FOR SHARE. With the App's main Agent cleared first, the trigger writes nothing and the race stays the one this test pins.
+    await db.app.update({ where: { id: appId }, data: { mainAgentId: null } });
     const h = await hold(async (tx) => { await lockAgentTemplates(tx, agentId, 'exclusive'); });
     const op = await startBlockedOn(`agent-ticker-templates:${agentId}`, () => refusal(cast('Iris')), [h.pid]);
     const casting = op.done;
@@ -605,6 +616,8 @@ describe('#2024 lock protocol (two-connection barriers)', () => {
   });
 
   it('a retirement takes the App ticker lock before it touches the worker row', async () => {
+    // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+    await addInstallWorker(db, appId, agentId);
     await declare('Base');
     const iris = await cast('Iris');
     const h = await hold(async (tx) => { await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`tickers:${appId}`}, 0))`; });

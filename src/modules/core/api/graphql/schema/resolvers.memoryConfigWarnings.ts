@@ -166,7 +166,7 @@ function coverageOnce(db: PrismaClient, scope: WarningScope, targetId: string, t
 
 /** The anonymous gate's answer. Like `userReadsMemory`, a null id list means "no restriction", i.e. readable. */
 async function anonymousReads(db: PrismaClient, memoryId: string): Promise<boolean> {
-  const ids = await getAccessibleMemoryIds({ workerCredential: null, db, roles: [] } as Context, memoryId);
+  const ids = await getAccessibleMemoryIds({ workerCredential: null, db, roles: [] } satisfies Context, memoryId);
   return ids.includes(memoryId);
 }
 
@@ -176,7 +176,7 @@ async function userReadsMemory(db: PrismaClient, scope: WarningScope, userId: st
   let pending = scope.memo.get(key);
   if (!pending) {
     pending = scope.budget.left-- > 0
-      ? getAccessibleMemoryIds({ workerCredential: null, db, userId, roles: [] } as Context, memoryId).then((ids) => ids.includes(memoryId))
+      ? getAccessibleMemoryIds({ workerCredential: null, db, userId, roles: [] } satisfies Context, memoryId).then((ids) => ids.includes(memoryId))
       : Promise.resolve(false);
     scope.memo.set(key, pending);
   }

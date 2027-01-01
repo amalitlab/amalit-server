@@ -13,11 +13,12 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { currentActor, runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 30 s timeout, not an import side effect.
 
 
 async function grantStaffAction(appId: string, workerId: string, userId: string, action: string) {
-  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../test/grantFixtures3668.js');
   await ensureTestAction(action);
   await insertGrantUnguarded({ appId, userId } as never, {
     user_id: null, worker_id: workerId, action, action_values: {}, max_uses: null,
@@ -63,9 +64,13 @@ beforeEach(async () => {
   agentId = teamAgent.id;
   ({ app } = await createDbAppWithKey(db, 'sa-app', orgId));
   await createDbAppAgent(db, app.id, agentId);
+  // #8876: the install's own Worker, so deleting the caster is not deleting the Agent's last (WORKER_LAST_OF_INSTALL)
+  await addInstallWorker(db, app.id, agentId);
   const role = await M.createAgent({}, { orgRef: orgId, name: 'Backend Engineer', personaRole: 'backend-engineer', systemPrompt: 'You are {{name}}, a {{role}}.' }, ctxOf(admin.id));
   roleAgent = { id: role.id };
   await db.appAgent.create({ data: { appId: app.id, agentId: roleAgent.id } });
+  // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+  await addInstallWorker(db, app.id, roleAgent.id);
   caster = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId, name: 'Caster', slug: 'caster', heldByUserId: holder.id } });
   casterSessionId = (await db.session.create({ data: { id: generateId(), appId: app.id, agentId, workerId: caster.id, userId: holder.id, tool: 'vitest' } })).id;
   // #3308: these existing event-shape cases exercise the admitted headless arm.

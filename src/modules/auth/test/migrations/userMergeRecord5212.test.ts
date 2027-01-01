@@ -13,7 +13,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
 const read = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
-const MIGRATION = read('migrations/20261126070000_user_merge_record_function/migration.sql');
+const MIGRATION = read('migrations/20261231140000_user_merge_consent_guard_keep_trigger/migration.sql');
 const SOURCE = read('user-merge-record-invariants.sql');
 const FN = 'public.hadron_record_user_merge';
 
@@ -36,14 +36,30 @@ async function inTx<T>(fn: () => Promise<T>): Promise<T> {
   await pg.query('BEGIN');
   try { return await fn(); } finally { await pg.query('ROLLBACK'); }
 }
-/** A consumed consent for (source, target) written in the open transaction, as consumeUserMergeConsent leaves it. */
-const consent = (hash: string, source = s, target = t, consumed = true) =>
+/**
+ * A consent for (source, target) created by an EARLIER COMMITTED transaction (autocommit), never inserted consumed: the guard trigger on
+ * user_merge_consents refuses that, and the function refuses a consent its own transaction created (#5212, the migration slice).
+ */
+const committedConsent = (hash: string, source = s, target = t) =>
   pg.query(
     `INSERT INTO user_merge_consents (id, proof_hash, source_user_id, target_user_id, requested_by, scope, created_at, expires_at,
-       source_login_at, source_login_method, target_login_at, target_login_method, consumed_at)
-     VALUES ($1, $2, $3, $4, $5, 'FULL_CONSOLIDATION', now(), now() + interval '1 hour', now(), 'x', now(), 'x', ${consumed ? 'now()' : 'NULL'})`,
+       source_login_at, source_login_method, target_login_at, target_login_method)
+     VALUES ($1, $2, $3, $4, $5, 'FULL_CONSOLIDATION', now(), now() + interval '1 hour', now(), 'x', now(), 'x')`,
     [generateId(), hash, source, target, target],
   );
+/** The merge consumes it in ITS OWN transaction, as consumeUserMergeConsent does. */
+const spend = (hash: string) => pg.query('UPDATE user_merge_consents SET consumed_at = now() WHERE proof_hash = $1', [hash]);
+/**
+ * A consent for the open transaction to spend: it ends the open transaction (whatever the test wrote is cleaned by cleanDb), commits the
+ * consent, waits past the millisecond its created_at is stamped in, and opens a new transaction, which then consumes it when `consumed`.
+ */
+async function consent(hash: string, source = s, target = t, consumed = true) {
+  await pg.query('COMMIT');
+  await committedConsent(hash, source, target);
+  await pg.query('SELECT pg_sleep(0.01)');
+  await pg.query('BEGIN');
+  if (consumed) await spend(hash);
+}
 const call = (source = s, target = t, hash: string | null = 'h1', mergedBy = t) =>
   pg.query(`SELECT ${FN}($1, $2, $3, $4, '{"k":1}'::jsonb) AS ok`, [source, target, mergedBy, hash]);
 /** The call must be refused with a message that starts as the function's refusals do, and must leave no row and no retired user. */
@@ -68,7 +84,7 @@ describe('#5212 A2: each refusal writes nothing', () => {
       await pg.query('UPDATE users SET deleted_at = now() WHERE id = $1', [s]);
       await expect(call()).rejects.toThrow(/source is missing or already retired/);
       await pg.query('ROLLBACK').then(() => pg.query('BEGIN'));
-      await consent('h1');
+      await spend('h1'); // the consumption was rolled back with the transaction; the consent itself was committed by consent()
       await pg.query('UPDATE users SET deleted_at = now() WHERE id = $1', [t]);
       await expect(call()).rejects.toThrow(/target is missing or retired/);
     });
@@ -98,7 +114,8 @@ describe('#5212 A2: each refusal writes nothing', () => {
       await refused(() => call(s, t, 'open'), /no consent consumed by this transaction/); // never consumed
     });
     // Consumed and COMMITTED earlier: a later transaction (this call) is not the one that consumed it.
-    await consent('old'); // outside any BEGIN: autocommit
+    await committedConsent('old');
+    await pg.query(`UPDATE user_merge_consents SET consumed_at = now() WHERE proof_hash = 'old'`); // outside any BEGIN: autocommit
     await inTx(async () => {
       await refused(() => call(s, t, 'old'), /no consent consumed by this transaction/);
     });
@@ -108,13 +125,14 @@ describe('#5212 A2: each refusal writes nothing', () => {
 describe('#5212 the consent must be consumed at the transaction\'s top level', () => {
   it('a consent consumed under a savepoint is refused (fail closed: mergeUsers consumes at the top level, never in a subtransaction)', async () => {
     await inTx(async () => {
+      await consent('h1', s, t, false);
       await pg.query('SAVEPOINT sub');
-      await consent('h1'); // the row carries the subtransaction id, not the transaction's
+      await spend('h1'); // the row carries the subtransaction id, not the transaction's
       await expect(call()).rejects.toThrow(/no consent consumed by this transaction/);
       await pg.query('ROLLBACK TO SAVEPOINT sub');
       await pg.query('RELEASE SAVEPOINT sub');
-      await consent('h2'); // the same consent at the top level is accepted
-      expect((await call(s, t, 'h2')).rows[0].ok).toBe(true);
+      await spend('h1'); // the same consent consumed at the top level is accepted
+      expect((await call(s, t, 'h1')).rows[0].ok).toBe(true);
     });
   });
 });

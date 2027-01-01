@@ -32,6 +32,7 @@ import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -114,6 +115,8 @@ beforeEach(async () => {
     data: { id: generateId(), organizationId: org.id, name: 'Team App', urn: `${org.urn}:team` },
   });
   await db.appAgent.create({ data: { appId: app.id, agentId: teamAgent.id } });
+  // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+  await addInstallWorker(db, app.id, teamAgent.id);
   await db.appMember.create({ data: { appId: app.id, userId: appMember.id, role: 'reader' } });
 
   // A second App in the SAME org, with no members — the mismatch counterparty.
@@ -514,7 +517,7 @@ describe('SessionInput.workerRef (#974) — binding the named identity', () => {
     );
   });
 
-  it('refuses a retired worker → WORKER_RETIRED (the name stays reserved, the identity takes no new sessions)', async () => {
+  it('refuses a retired worker → WORKER_RETIRED (the identity takes no new sessions)', async () => {
     await db.worker.update({ where: { id: worker.id }, data: { retiredAt: new Date() } });
     await expectCode(startSession(ctx(contrib.id), { workerRef: worker.id }), 'WORKER_RETIRED');
   });

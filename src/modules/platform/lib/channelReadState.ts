@@ -9,6 +9,12 @@
  * never overwrites a newer cursor; two concurrent runs may both see a window
  * as new (duplicate attention), never skip one.
  *
+ * #8886 (#6382 C3a, plan B1/B6): the mark's home is the Channel member row (`channel_members`, the same four columns), and every
+ * reader reads it there. `channel_read_states` stays written until C8 as the backup a rollback needs and nothing reads it: a
+ * trigger on it (`prisma/channel-member-marks-invariants.sql`) carries every write to the member row in the writer's own
+ * transaction, so no writer here writes one home and not the other. An Agent-in-App attendee has no member row of its own: its
+ * cursor is the member row of the Agent's first non-retired Worker in the App (`markWorkerOf`).
+ *
  * The attention section is CPU-computed per hop from the run's register
  * snapshot ∩ live `Channel.lastSeq` ∩ the attendee's read-state — no model
  * call, no message content. The watermark each Channel is AT when the section
@@ -31,7 +37,7 @@ import { Prisma } from '../../../generated/prisma/index.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { getAccessibleMemoryIds } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { mentionTokenOf } from './mentionToken.js';
+import { mentionTokensOfWorkersWhere } from './workerMentionTokens.js';
 import { mentionReachSql } from './mentionReach.js';
 import { parseRunRegisterSnapshot, type RegisterAttendee } from './resolveRegister.js';
 import { escapePrismaLikePattern } from '../../core/lib/literalLocPrefix.js';
@@ -57,27 +63,53 @@ const MESSAGE_NODE_TYPES = ['chat-message', 'record'];
  */
 export async function advanceReadState(db: Db, attendee: RegisterAttendee, channelId: string, seq: number): Promise<number> {
   const target = Math.max(0, Math.floor(seq));
+  // The cursor after the write is the member row's (the home readers read): the greater of this write and what the member row held
+  // before it, which also covers an Agent-in-App cursor that raised it. The trigger writes the member row; this statement reads it as
+  // it stood at its start, and a member row only ever goes up, so the two give the same number as reading it afterwards.
   const rows =
     'workerId' in attendee
       ? await db.$queryRaw<Array<{ last_seen_seq: number }>>`
-          INSERT INTO channel_read_states (id, worker_id, channel_id, last_seen_seq, channel_incarnation, updated_at)
-          VALUES (${generateId()}, ${attendee.workerId}, ${channelId}, ${target}, (SELECT incarnation FROM channels WHERE id = ${channelId}), (now() AT TIME ZONE 'UTC'))
-          ON CONFLICT (worker_id, channel_id) WHERE worker_id IS NOT NULL
-            DO UPDATE SET
-              channel_incarnation = CASE WHEN EXCLUDED.last_seen_seq > channel_read_states.last_seen_seq
-                THEN EXCLUDED.channel_incarnation ELSE channel_read_states.channel_incarnation END,
-              last_seen_seq = GREATEST(channel_read_states.last_seen_seq, EXCLUDED.last_seen_seq), updated_at = (now() AT TIME ZONE 'UTC')
-          RETURNING last_seen_seq`
+          WITH written AS (
+            INSERT INTO channel_read_states (id, worker_id, channel_id, last_seen_seq, channel_incarnation, updated_at)
+            VALUES (${generateId()}, ${attendee.workerId}, ${channelId}, ${target}, (SELECT incarnation FROM channels WHERE id = ${channelId}), (now() AT TIME ZONE 'UTC'))
+            ON CONFLICT (worker_id, channel_id) WHERE worker_id IS NOT NULL
+              DO UPDATE SET
+                channel_incarnation = CASE WHEN EXCLUDED.last_seen_seq > channel_read_states.last_seen_seq
+                  THEN EXCLUDED.channel_incarnation ELSE channel_read_states.channel_incarnation END,
+                last_seen_seq = GREATEST(channel_read_states.last_seen_seq, EXCLUDED.last_seen_seq), updated_at = (now() AT TIME ZONE 'UTC')
+            RETURNING last_seen_seq)
+          SELECT GREATEST(written.last_seen_seq, COALESCE((SELECT cm.last_seen_seq FROM channel_members cm WHERE cm.channel_id = ${channelId} AND cm.worker_id = ${attendee.workerId}), 0)) AS last_seen_seq
+          FROM written`
       : await db.$queryRaw<Array<{ last_seen_seq: number }>>`
-          INSERT INTO channel_read_states (id, agent_id, app_id, channel_id, last_seen_seq, channel_incarnation, updated_at)
-          VALUES (${generateId()}, ${attendee.agentId}, ${attendee.appId}, ${channelId}, ${target}, (SELECT incarnation FROM channels WHERE id = ${channelId}), (now() AT TIME ZONE 'UTC'))
-          ON CONFLICT (agent_id, app_id, channel_id) WHERE agent_id IS NOT NULL
-            DO UPDATE SET
-              channel_incarnation = CASE WHEN EXCLUDED.last_seen_seq > channel_read_states.last_seen_seq
-                THEN EXCLUDED.channel_incarnation ELSE channel_read_states.channel_incarnation END,
-              last_seen_seq = GREATEST(channel_read_states.last_seen_seq, EXCLUDED.last_seen_seq), updated_at = (now() AT TIME ZONE 'UTC')
-          RETURNING last_seen_seq`;
+          WITH written AS (
+            INSERT INTO channel_read_states (id, agent_id, app_id, channel_id, last_seen_seq, channel_incarnation, updated_at)
+            VALUES (${generateId()}, ${attendee.agentId}, ${attendee.appId}, ${channelId}, ${target}, (SELECT incarnation FROM channels WHERE id = ${channelId}), (now() AT TIME ZONE 'UTC'))
+            ON CONFLICT (agent_id, app_id, channel_id) WHERE agent_id IS NOT NULL
+              DO UPDATE SET
+                channel_incarnation = CASE WHEN EXCLUDED.last_seen_seq > channel_read_states.last_seen_seq
+                  THEN EXCLUDED.channel_incarnation ELSE channel_read_states.channel_incarnation END,
+                last_seen_seq = GREATEST(channel_read_states.last_seen_seq, EXCLUDED.last_seen_seq), updated_at = (now() AT TIME ZONE 'UTC')
+            RETURNING last_seen_seq)
+          SELECT GREATEST(written.last_seen_seq, COALESCE((
+            SELECT cm.last_seen_seq FROM channel_members cm
+            WHERE cm.channel_id = ${channelId} AND cm.worker_id = (${firstWorkerSql(attendee.agentId, attendee.appId)})), 0)) AS last_seen_seq
+          FROM written`;
   return rows[0]?.last_seen_seq ?? target;
+}
+
+/**
+ * The Worker whose member row holds an Agent-in-App cursor: the Agent's oldest Worker in the App that is not retired (plan 5.6; the
+ * one rule `channel_member_mark_from_read_state` writes by). A scalar subquery, NULL when the Agent has none.
+ */
+function firstWorkerSql(agentId: string, appId: string): Prisma.Sql {
+  return Prisma.sql`SELECT w.id FROM workers w WHERE w.agent_id = ${agentId} AND w.app_id = ${appId} AND w.retired_at IS NULL ORDER BY w.created_at, w.id LIMIT 1`;
+}
+
+/** The Worker whose member row is this attendee's mark: itself, or for an Agent-in-App the Agent's first Worker in the App (null: none). */
+export async function markWorkerOf(db: Db, attendee: RegisterAttendee): Promise<string | null> {
+  if ('workerId' in attendee) return attendee.workerId;
+  const rows = await db.$queryRaw<Array<{ id: string }>>`${firstWorkerSql(attendee.agentId, attendee.appId)}`;
+  return rows[0]?.id ?? null;
 }
 
 /**
@@ -90,15 +122,14 @@ export async function readStateIncarnations(
   attendee: RegisterAttendee,
   channelId: string,
 ): Promise<{ channelIncarnation: number; cursorIncarnation: number | null }> {
+  const workerId = await markWorkerOf(db, attendee);
   const [channel, state] = await Promise.all([
     db.channel.findUnique({ where: { id: channelId }, select: { incarnation: true } }),
-    db.$queryRaw<Array<{ channel_incarnation: number | null }>>`
-      SELECT channel_incarnation FROM channel_read_states
-      WHERE channel_id = ${channelId} AND ${'workerId' in attendee
-        ? Prisma.sql`worker_id = ${attendee.workerId}`
-        : Prisma.sql`agent_id = ${attendee.agentId} AND app_id = ${attendee.appId}`}`,
+    workerId === null
+      ? Promise.resolve(null)
+      : db.channelMember.findFirst({ where: { channelId, workerId }, select: { channelIncarnation: true } }),
   ]);
-  return { channelIncarnation: channel?.incarnation ?? 1, cursorIncarnation: state[0]?.channel_incarnation ?? null };
+  return { channelIncarnation: channel?.incarnation ?? 1, cursorIncarnation: state?.channelIncarnation ?? null };
 }
 
 /**
@@ -146,9 +177,12 @@ function respondedTicks(channels: Prisma.Sql, workerId: string): Prisma.Sql {
 /**
  * #8221 (Holger, QXR = B; cor:agt:100:03) — record that a worker POSTED to its App's team channel: fills `responded_at`
  * on its delivered wakes of the tickers that cover the channel, through the same {@link respondedTicks} update a check
- * runs, and NOTHING else. It is deliberately not {@link stampChannelCheck}: a post is a response, not a check, so
- * `last_checked_at`, the read cursor and the mention watermark are untouched and the `read-team-channel` tick of a worker
- * that only posts still fires (cor:agt:100:01).
+ * runs, and, since #8679, stamps `last_responded_at` on the worker's read-state row for the channel in the same statement,
+ * so a worker with no ticker leaves a mark the dark-worker timer path reads (`waitingOnly`). With no row it inserts one at
+ * `last_seen_seq = 0` and `last_checked_at` NULL (no row already reads as a mark at 0, cor:dmo:090:06); with a row it sets
+ * `last_responded_at` and NOTHING else on it. It is deliberately not {@link stampChannelCheck}: a post is a response, not
+ * a check, so `last_checked_at`, the read cursor, the incarnation and the mention watermark are untouched and the
+ * `read-team-channel` tick of a worker that only posts still fires (cor:agt:100:01).
  *
  * Same fences as a check: only the App's TEAM channel (a `chats:team` root in a memory of the worker's own App) and a
  * worker that is not retired. Callers must have established that the actor IS the worker's own live session; this
@@ -157,14 +191,18 @@ function respondedTicks(channels: Prisma.Sql, workerId: string): Prisma.Sql {
  */
 export async function stampChannelResponse(db: Db, workerId: string, channelId: string): Promise<boolean> {
   const rows = await db.$queryRaw<Array<{ ok: number }>>`
-    WITH team AS (
-      SELECT c.id AS channel_id
+    WITH stamped AS (
+      INSERT INTO channel_read_states (id, worker_id, channel_id, last_seen_seq, last_responded_at, updated_at)
+      SELECT ${generateId()}, w.id, c.id, 0, (now() AT TIME ZONE 'UTC'), (now() AT TIME ZONE 'UTC')
       FROM workers w
       JOIN channels c ON c.id = ${channelId} AND c.deleted_at IS NULL AND c.loc = ${TEAM_CHAT_LOC}
       JOIN memories m ON m.id = c.memory_id AND m.app_id = w.app_id
       WHERE w.id = ${workerId} AND w.retired_at IS NULL
-    ), responded AS (${respondedTicks(Prisma.sql`SELECT channel_id FROM team`, workerId)})
-    SELECT 1 AS ok FROM team`;
+      ON CONFLICT (worker_id, channel_id) WHERE worker_id IS NOT NULL
+        DO UPDATE SET last_responded_at = (now() AT TIME ZONE 'UTC')
+      RETURNING channel_id
+    ), responded AS (${respondedTicks(Prisma.sql`SELECT channel_id FROM stamped`, workerId)})
+    SELECT 1 AS ok FROM stamped`;
   return rows.length > 0;
 }
 
@@ -266,11 +304,10 @@ export async function recordNoTeamChannelMiss(db: Db, args: { appId: string; ses
 /** The attendee's cursors on a set of Channels; a Channel with no row reads 0. */
 export async function readStatesFor(db: Db, attendee: RegisterAttendee, channelIds: string[]): Promise<Map<string, number>> {
   if (channelIds.length === 0) return new Map();
-  const rows = await db.channelReadState.findMany({
-    where: {
-      channelId: { in: channelIds },
-      ...('workerId' in attendee ? { workerId: attendee.workerId } : { agentId: attendee.agentId, appId: attendee.appId }),
-    },
+  const workerId = await markWorkerOf(db, attendee);
+  if (workerId === null) return new Map();
+  const rows = await db.channelMember.findMany({
+    where: { channelId: { in: channelIds }, workerId },
     select: { channelId: true, lastSeenSeq: true },
   });
   return new Map(rows.map((r) => [r.channelId, r.lastSeenSeq]));
@@ -282,11 +319,14 @@ export async function readStatesFor(db: Db, attendee: RegisterAttendee, channelI
  * server stamped it at post time, which `mentionReach` / `mentionReachSql` decide.
  */
 export async function attendeeMentionTokens(db: Db, attendee: RegisterAttendee): Promise<string[]> {
-  const workers =
+  // #8884: a name a worker gave up still reaches it until another takes it; read with the current names in one query.
+  const tokensOf = await mentionTokensOfWorkersWhere(
+    db,
     'workerId' in attendee
-      ? await db.worker.findMany({ where: { id: attendee.workerId }, select: { name: true } })
-      : await db.worker.findMany({ where: { agentId: attendee.agentId, appId: attendee.appId, retiredAt: null }, select: { name: true } });
-  return [...new Set(workers.map((w) => mentionTokenOf(w.name)).filter((t): t is string => !!t))];
+      ? Prisma.sql`w.id = ${attendee.workerId}`
+      : Prisma.sql`w.agent_id = ${attendee.agentId} AND w.app_id = ${attendee.appId} AND w.retired_at IS NULL`,
+  );
+  return [...new Set([...tokensOf.values()].flat())];
 }
 
 /**
@@ -331,7 +371,7 @@ export async function renderAttentionSection(
   // canonical accessible set — the same Context{appId, userId?} the kernel's
   // tools run under (cor:agt:010:01) — before rendering or advancing.
   const principal = {
-    db: db,
+    db,
     appId: run.appId,
     userId: run.userId ?? undefined,
     // #5077: a person's run carries no organization (as runAuthContext).

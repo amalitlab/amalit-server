@@ -44,6 +44,7 @@ import { ANY_SCHEME_PATTERN, urnPrefix } from '../../../../shared/lib/urnScheme.
 import type { GlobalSearchHit, SearchEntityType, SearchField, SearchPrincipal } from './types.js';
 import { userUrn } from '../../../auth/lib/userHandle.js';
 import { canSeeUserPersonalFields, type UserVisibilityCtx } from '../../../auth/lib/auth/userVisibility.js';
+import { getMemberOrgIds } from '../../../auth/lib/auth/memberOrgIds.js';
 import { foreignIdentityScopedMemoryFilter } from '../../../core/lib/auth/memoryOwnership.js';
 import { discoverableOrgWhere } from '../../../auth/lib/orgDiscoverability.js';
 import { aiConfigReadScope } from '../aiConfigReadScope.js';
@@ -145,6 +146,17 @@ function urnPreds(column: string, urnTerm: string): AnyWhere[] {
 
 function textPred(column: string, q: string): AnyWhere {
   return searchContains(column, literal(q)) as AnyWhere;
+}
+
+/**
+ * The whole value, case-insensitively. Prisma compiles an insensitive `equals` to ILIKE, so the term is escaped (`literal`):
+ * an address with `_` matches itself and a `%` or `_` in the term is a character, not a pattern.
+ */
+function emailEquals(q: string): AnyWhere {
+  return { email: { equals: literal(q), mode: 'insensitive' } };
+}
+function handleEquals(q: string): AnyWhere {
+  return { handle: { equals: literal(q), mode: 'insensitive' } };
 }
 
 /**
@@ -653,23 +665,52 @@ async function searchUsers(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   if (wantPk) preds.push(pkPred(q));
   if (wantUrn) preds.push(...urnPreds('handle', urnTerm));
   if (wantName) {
-    preds.push(textPred('name', q));
+    // The SQL matches only on the fields this viewer may see (cor:acl:070:01, :02), so a page of at most 20 holds the users who
+    // matched on one of those. A handle and a GitHub username are public identifiers: any
+    // substring. An email matches its whole value only, for every viewer (as the `users` query matches it). A name matches
+    // for a platform admin and for a user who shares a live organization with the viewer; the viewer finds their own name
+    // through that same arm, so a viewer with no live membership finds themself by handle or GitHub username only.
     preds.push(textPred('handle', q));
     preds.push(textPred('githubUsername', q));
-    preds.push(textPred('email', q));
+    preds.push(emailEquals(q));
+    if (principal.isPlatformAdmin) {
+      preds.push(textPred('name', q));
+    } else {
+      // The viewer's live organizations, narrowed to the one shared org under impersonation: the same set the
+      // `canSeeUserPersonalFields` check below uses, so the two cannot disagree.
+      const viewerOrgIds = await getMemberOrgIds(ctx.db, principal.viewerUserId, principal.impersonationOrgId ?? undefined);
+      preds.push({ AND: [textPred('name', q), { memberships: { some: { organizationId: { in: viewerOrgIds }, ...LIVE_ORG_MEMBERSHIP } } }] });
+    }
   }
 
-  const rows = await ctx.db.user.findMany({
-    where: { AND: [{ deletedAt: null }, credentialBound(principal, 'user'), { OR: preds }] } as Prisma.UserWhereInput,
-    select: { id: true, name: true, handle: true, githubUsername: true, email: true },
-    take: Math.min(ctx.cap, 20),
+  const take = Math.min(ctx.cap, 20);
+  const select = { id: true, name: true, handle: true, githubUsername: true, email: true } as const;
+  // A fixed order, on columns every viewer may see (never `name` or `email`), so the page is the same page every time.
+  const orderBy = [{ handle: 'asc' }, { id: 'asc' }] as const;
+  const bound = [{ deletedAt: null }, credentialBound(principal, 'user')];
+  // The rows the term names exactly (an id, a handle, a GitHub username, a whole email) come first, so a page of substring
+  // matches that sorts ahead of them by handle cannot cut them off. The substring page then fills what is left.
+  const exact: AnyWhere[] = [];
+  if (wantPk) exact.push(pkPred(q));
+  if (wantUrn) exact.push(...urnSearchVariants(urnTerm).map((v) => handleEquals(v)));
+  if (wantName) exact.push(handleEquals(q), { githubUsername: { equals: literal(q), mode: 'insensitive' } }, emailEquals(q));
+  const exactRows = exact.length === 0 ? [] : await ctx.db.user.findMany({
+    where: { AND: [...bound, { OR: preds }, { OR: exact }] } as Prisma.UserWhereInput,
+    select, orderBy: [...orderBy], take,
   });
+  const restRows = take - exactRows.length <= 0 ? [] : await ctx.db.user.findMany({
+    where: { AND: [...bound, { OR: preds }, { id: { notIn: exactRows.map((r) => r.id) } }] } as Prisma.UserWhereInput,
+    select, orderBy: [...orderBy], take: take - exactRows.length,
+  });
+  const rows = [...exactRows, ...restRows];
 
   // #384: name/email are PII. For rows the viewer can't fully see (not a
   // co-member), drop name/email from BOTH the match candidates and the display
-  // fallback — so a stranger can locate a user by handle/urn/githubUsername but
-  // can't discover them by, or read back, their real name or email. handle and
-  // githubUsername are public-ish identifiers and stay visible.
+  // fallback — so a stranger can locate a user by handle/urn/githubUsername, or by typing the
+  // whole email, but can't discover them by a name or a part of an email, or read back their real
+  // name or the stored email. handle and githubUsername are public-ish identifiers and stay visible.
+  // The SQL above already admits only rows that match on a field the viewer may see; this check
+  // stays as the one rule for what a hit shows, and as a second line if the two ever drift.
   const visCtx: UserVisibilityCtx = {
     db: ctx.db,
     userId: principal.viewerUserId ?? undefined,
@@ -696,7 +737,9 @@ async function searchUsers(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
       { field: 'name', value: name },
       { field: 'name', value: r.handle },
       { field: 'name', value: r.githubUsername },
-      { field: 'name', value: email },
+      // An email is a candidate when the viewer may see it, or when the term IS the whole address (what the SQL admits it on).
+      // The candidate is then the term itself, never the stored address. The hit's display below uses `email`, null when hidden.
+      { field: 'name', value: email ?? (r.email && r.email.toLowerCase() === q.toLowerCase() ? q : null) },
       { field: 'pk', value: r.id, tier: r.id === q ? 3 : 0 },
     ];
     const m = bestMatch(candidates, q, fields);

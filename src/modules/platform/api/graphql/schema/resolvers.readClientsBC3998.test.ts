@@ -91,6 +91,7 @@ beforeEach(async () => {
 describe('#3998 B client audience and grant-derived projections', () => {
   it('shows managers only a prefix for another issuer/holder client, and the issuer its full id', async () => {
     const manager = await db.user.create({ data: { handle: `mgr-${generateId()}` } });
+    await db.orgMember.create({ data: { organizationId: orgId, userId: manager.id, role: 'CONTRIBUTOR' } }); // hadron-internal#125: an owner of an org App is a live member of it
     await db.appMember.create({ data: { appId, userId: manager.id, role: 'owner' } });
     const theirs = await clients('', ctx(manager.id));
     expect(theirs.errors).toBeUndefined();

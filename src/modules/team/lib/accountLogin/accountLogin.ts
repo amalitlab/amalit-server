@@ -11,7 +11,7 @@
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { OWNER_MEMBER_OF_LIVE_APP_OWNER } from '../../../platform/lib/auth/appManagement.js';
+import { ownerRolesOfApp } from '../../../platform/lib/auth/appManagement.js';
 import { isAppParticipant } from '../../../platform/lib/auth/appParticipantRead.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { mentionTokenOf as rawMentionTokenOf, BROADCAST_MENTION_TOKENS } from '../../../platform/lib/mentionToken.js';
@@ -79,7 +79,9 @@ export async function warningRecipients(db: Db, app: JudgedApp, owner: { workerI
   const asCtx = (userId: string) => ({ db, userId }) as unknown as Context;
   if (owner.workerId) {
     const w = await db.worker.findFirst({ where: { id: owner.workerId, appId: app.id, retiredAt: null }, select: { id: true, name: true } });
-    if (w && mentionTokenOf(w.name)) return { workerIds: [w.id], userIds: [], names: [w.name] };
+    // #8827: a nameless Worker has no mention token, so it is not warned by name: like an unaddressable name, it falls
+    // through to the owner's user below.
+    if (w?.name && mentionTokenOf(w.name)) return { workerIds: [w.id], userIds: [], names: [w.name] };
   }
   if (owner.userId) {
     const u = await db.user.findUnique({ where: { id: owner.userId }, select: { id: true, handle: true } });
@@ -87,7 +89,7 @@ export async function warningRecipients(db: Db, app: JudgedApp, owner: { workerI
   }
   const candidates = new Set<string>();
   if (app.ownerUserId) candidates.add(app.ownerUserId);
-  for (const m of await db.appMember.findMany({ where: { appId: app.id, ...OWNER_MEMBER_OF_LIVE_APP_OWNER }, select: { userId: true } })) candidates.add(m.userId);
+  for (const m of await db.appMember.findMany({ where: ownerRolesOfApp(app), select: { userId: true } })) candidates.add(m.userId);
   if (app.ownerUserId === null && app.organizationId !== null) {
     const admins = await db.orgMember.findMany({
       where: { organizationId: app.organizationId, ...LIVE_ORG_MEMBERSHIP, role: { in: ['ADMIN', 'OWNER'] } },

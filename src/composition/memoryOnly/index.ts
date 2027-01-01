@@ -18,10 +18,10 @@ const app = await createMemoryOnlyServer({ readiness });
 serve(app, {
   readiness,
   port,
-  announce: [['GraphQL:', '/core/v1/graphql'], ['Modules:', '/modules']],
+  announce: [['GraphQL:', '/core/v1/graphql'], ['MCP:', '/mcp'], ['Modules:', '/modules']],
   // Nothing to sync at start: no memory of this server has a Git source to read (`tools/gh` is not here).
   startup: async () => {},
   startupFailure: 'Startup failed:',
-  // No MCP endpoint yet (pull request 5), so no stream is held open.
+  // `/mcp` is served with nothing held between requests (`./mcp.ts`), so no stream is held open.
   releaseHeld: async () => 0,
 });

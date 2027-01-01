@@ -1,13 +1,11 @@
 import { GraphQLError } from 'graphql';
 import type { AuthContext } from '../../middleware/auth.js';
 import type { ActConfirmationCompletion } from '../actConfirmation/requests.js';
+import { isLoginMethod } from '../../auth/jwt.js';
 import { requirePersonAsThemselves, type PersonGateContext } from './personAsThemselves.js';
 
 /** hrn:node:hadronmemory.com:specs:cor:aut:040:09: a fresh sign-in is no more than ten minutes old. */
 export const FRESH_SIGN_IN_MAX_AGE_MS = 10 * 60_000;
-
-/** The login methods a verified first-party login callback writes (`verifiedLoginEvidence`). */
-const SIGN_IN_METHODS: ReadonlySet<string> = new Set(['github', 'google', 'apple', 'email']);
 
 /** The slice of the request context {@link requireFreshPortalPerson} reads. */
 export interface FreshPortalSignInContext extends PersonGateContext {
@@ -52,7 +50,7 @@ export async function requireFreshPortalPerson(ctx: FreshPortalSignInContext): P
   if (ctx.actConfirmation) return userId;
   if (ctx.portalHumanUserId !== userId) throw freshSignInRequired();
   const login = ctx.login;
-  if (!login || !Number.isSafeInteger(login.at) || !SIGN_IN_METHODS.has(login.method)) throw freshSignInRequired();
+  if (!login || !Number.isSafeInteger(login.at) || !isLoginMethod(login.method)) throw freshSignInRequired();
   const [{ now }] = await ctx.db.$queryRaw<{ now: Date }[]>`SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS now`;
   const age = now.getTime() - login.at;
   if (age < 0 || age > FRESH_SIGN_IN_MAX_AGE_MS) throw freshSignInRequired();

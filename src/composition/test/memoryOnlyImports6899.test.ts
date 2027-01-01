@@ -9,7 +9,9 @@
  * 3. the memory-only answers to `core`'s two error slots are the full server's, less the entries of the modules above: the
  *    full mapping list is the memory-only one, in its order, with the four upper entries where they were; and the federated
  *    URN's tool refusal is the same answer on both;
- * 4. `fed` re-exports the federation recogniser it moved to `shared`, so both servers judge the same way.
+ * 4. `fed` re-exports the federation recogniser it moved to `shared`, so both servers judge the same way;
+ * 5. (pull request 5) with `/mcp` mounted the walk still reaches no file of a module above `core`, reaches the parts both
+ *    servers share, and never the full server's `/mcp` gate (`createMcpServerInstance`) or its transport registry.
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -55,6 +57,20 @@ describe('#6899 PR 4: the memory-only server loads nothing of a module above cor
     }
     expect(files.some((f) => f.startsWith('src/modules/core/'))).toBe(true);
     expect(files.some((f) => f.startsWith('src/modules/auth/'))).toBe(true);
+  }, WALK_TIMEOUT);
+
+  it('with /mcp mounted (pull request 5) it reaches the parts both servers share, and not the full server\'s /mcp', () => {
+    const files = [...reach([ENTRY]).keys()].map((f) => relative(REPO, f));
+    for (const file of [
+      'src/composition/memoryOnly/mcp.ts', 'src/composition/mcp/sessionlessServing.ts', 'src/composition/mcp/toolServing.ts',
+      'src/composition/mcp/sessionArgument.ts', 'src/shared/mcp/sessionNames.ts', 'src/modules/core/mcp/coreTools.ts',
+    ]) expect(files, file).toContain(file);
+    // The full server's gate and its transport registry reach `platform`, `proj` and `team`: neither is loaded here.
+    for (const file of ['src/composition/mcp/server.ts', 'src/composition/mcp/transportRegistry.ts']) expect(files, file).not.toContain(file);
+    // `createMcpServerInstance` is never imported by this server's `/mcp`.
+    const source = readFileSync(join(COMPOSITION, 'memoryOnly/mcp.ts'), 'utf8');
+    const imports = source.split('\n').filter((l) => l.startsWith('import ') || l.startsWith('} from '));
+    expect(imports.filter((l) => /mcp\/server\.js|transportRegistry|createMcpServerInstance/.test(l))).toEqual([]);
   }, WALK_TIMEOUT);
 
   it('a planted import of a module above core is found (the walk from the full entry point reaches platform)', () => {

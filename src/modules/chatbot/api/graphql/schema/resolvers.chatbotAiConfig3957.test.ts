@@ -52,13 +52,13 @@ describe('App.chatbotAiConfigId and setAppChatbotAiConfig', () => {
     expect((await db.app.findUniqueOrThrow({ where: { id: app.id } })).chatbotAiConfigId).toBe(glm.id);
     const A = (resolvers as any).App;
     // #5761 (QAY A, Holger 2026-12-02): `member` holds a plain App row and is not in the organization, so the AI
-    // configuration is withheld from them. A member of the organization reads it, and so does an owner-role member
-    // from outside it (the manager's view, cor:dmo:050:12).
+    // configuration is withheld from them. A member of the organization reads it. An owner-role row held from outside the
+    // organization does not (hadron-internal#125, cor:dmo:050:12: the role counts only for a live member).
     expect(await A.chatbotAiConfigId({ id: app.id }, {}, ctx(member))).toBeNull();
     await db.orgMember.create({ data: { organizationId: org.id, userId: member.id, role: 'READER' } });
     expect(await A.chatbotAiConfigId({ id: app.id }, {}, ctx(member))).toBe(glm.id);
     await db.appMember.create({ data: { appId: app.id, userId: outsider.id, role: 'owner' } });
-    expect(await A.chatbotAiConfigId({ id: app.id }, {}, ctx(outsider))).toBe(glm.id);
+    expect(await A.chatbotAiConfigId({ id: app.id }, {}, ctx(outsider))).toBeNull();
     await db.appMember.delete({ where: { appId_userId: { appId: app.id, userId: outsider.id } } });
     expect(await A.chatbotAiConfigId({ id: app.id }, {}, ctx(outsider))).toBeNull();
     await M.setAppChatbotAiConfig(null, { appRef: app.id, configRef: null }, ctx(admin));
@@ -393,7 +393,7 @@ describe('the chat path', () => {
     await db.appAgent.create({ data: { appId: app.id, agentId: chatAgent.id } });
     const { chatId } = await start({ scope: 'private' });
     const legacyHome = (await chatNodeByLocOrThrow(db, chatId)).memoryId;
-    await db.memory.update({ where: { id: legacyHome }, data: { class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
+    await db.memory.update({ where: { id: legacyHome }, data: { appMemberHolding: false, class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
     await db.appAgent.deleteMany({ where: { agentId: chatAgent.id } });
     expect((await db.memory.findUniqueOrThrow({ where: { id: legacyHome } })).appId).toBeNull();
     const sends = await Promise.all(spellings.map(id => refusal(id, () => M.sendChatMessage(null, { chatId, userMessage: 'x', aiConfigChoice: id }, asMember()))));
@@ -409,7 +409,7 @@ describe('the chat path', () => {
     const node = await chatNodeByLocOrThrow(db, chatId);
     expect((await db.memory.findUniqueOrThrow({ where: { id: node.memoryId } })).appId).toBe(app.id); // admin's own private chat of this App
     const key = generateDataKey();
-    sessionKeyCache.set(generateId(), node.memoryId, key);
+    sessionKeyCache.set(generateId(), node.memoryId, key, { memoryClass: 'private' });
     await db.memory.update({ where: { id: node.memoryId }, data: { isEncrypted: true } });
     await db.node.update({ where: { id: node.id }, data: { data: encryptNodeFields({ data: node.data }, { id: node.memoryId, isEncrypted: true }).data! as never } });
     expect(JSON.stringify((await chatNodeByLocOrThrow(db, chatId)).data)).not.toContain(claude.id); // really ciphertext at rest

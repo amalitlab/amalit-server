@@ -11,6 +11,7 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
+import { withUrnTextBudget } from '../../../shared/lib/urnTextBudget.js';
 
 interface Mem {
   id: string;
@@ -144,5 +145,20 @@ describe('amalit_run_task memory hint — URN forms (#4345)', () => {
     const orgA = await db.organization.findFirstOrThrow({ where: { urn: 'urn-org-a' } });
     await db.orgMember.create({ data: { organizationId: orgA.id, userId: outsider.id, role: 'READER' } });
     expect(await run(asOutsider(), 'urn:memory:dup2-org:dup2')).toContain('Body of Alpha');
+  });
+});
+
+// hadron-internal#250 item 1: the hint is read through the URN door, which the request's URN-text budget counts. A hint the
+// budget refuses must answer as that refusal; it used to fall through to the ranking and answer "No memory matches".
+describe('amalit_run_task memory hint under the URN-text budget (#250)', () => {
+  it('answers the refusal, not "No memory matches", for a hint past the budget', async () => {
+    const hint = `hrn:mem:urn-org-a:${'a'.repeat(500)}`;
+    const text = await withUrnTextBudget(100, () => run(asAdmin(), hint));
+    expect(text).toContain('too much URN text');
+    expect(text).not.toContain('No memory matches');
+  });
+  it('a hint inside the budget is answered as before', async () => {
+    const text = await withUrnTextBudget(10_000, () => run(asAdmin(), alpha.urn));
+    expect(text).not.toContain('too much URN text');
   });
 });

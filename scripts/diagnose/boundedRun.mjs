@@ -21,11 +21,16 @@ const LAUNCH_FAILED = ${JSON.stringify(LAUNCH_FAILED)};
 const { spawn } = require('node:child_process');
 const { openSync, writeFileSync } = require('node:fs');
 const [capMs, outFile, errFile, cmd, ...args] = process.argv.slice(1);
-const c = spawn(cmd, args, { detached: true, stdio: ['ignore', openSync(outFile, 'w'), openSync(errFile, 'w')], env: process.env });
+// The handlers come BEFORE spawn (#8789, #8782): a signal that reaches the runner between spawn and a later install takes the default
+// action, the runner dies and nothing kills the group. A handler runs from the event loop, after the synchronous code that assigns
+// \`c\`, so it never sees it unassigned.
+let c;
 const killGroup = () => { try { process.kill(-c.pid, 'SIGKILL'); } catch {} };
-const t = setTimeout(() => { writeFileSync(outFile + '.timedout', 'cap'); killGroup(); }, Number(capMs));
+let t;
 // The outer spawnSync backstop signals this runner, not the workload: take the group down with it.
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { writeFileSync(outFile + '.timedout', 'killed:' + sig); killGroup(); process.exit(124); });
+c = spawn(cmd, args, { detached: true, stdio: ['ignore', openSync(outFile, 'w'), openSync(errFile, 'w')], env: process.env });
+t = setTimeout(() => { writeFileSync(outFile + '.timedout', 'cap'); killGroup(); }, Number(capMs));
 c.on('error', (e) => { clearTimeout(t); writeFileSync(errFile, LAUNCH_FAILED + cmd + ': ' + e.message + '\\n'); writeFileSync(outFile + '.done', '127'); process.exit(127); });
 c.on('exit', (code, signal) => { clearTimeout(t); killGroup(); const status = code ?? (signal ? 128 : 1); writeFileSync(outFile + '.done', String(status)); process.exit(status); });
 `;

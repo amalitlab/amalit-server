@@ -23,7 +23,7 @@ import { recordedKeyRead } from '../../../../core/api/graphql/schema/resolvers.h
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
-// No read below waits on the instance-wide xmin horizon (#5165), which another session's open transaction on a shared
+// No read below waits on the event horizon (#5165; instance-wide then, this database's since #8569), which another session's open transaction on a shared
 // cluster can hold past any budget (the merge train's 1-in-20 failure, team chat #172263). The forward feeds serve only
 // rows whose tx_id is below the snapshot xmin, so the change-feed fixture stamps its own rows tx_id 0 (the historic
 // sealed value the feed already orders, #4098), and the events page is read newest first, which has no horizon gate.

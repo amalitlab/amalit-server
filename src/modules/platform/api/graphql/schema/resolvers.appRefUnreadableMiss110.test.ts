@@ -78,10 +78,21 @@ describe('hadron-internal#110: a readable App is unchanged', () => {
 });
 
 describe('hadron-internal#110: only a denial is the miss', () => {
+  // A db whose named models fault on every call; everything else is the real client.
+  const faultOn = (...models: string[]) => new Proxy(db, {
+    get: (t, p, r) => (typeof p === 'string' && models.includes(p) ? new Proxy({}, { get: () => async () => { throw new Error('connection terminated'); } }) : Reflect.get(t, p, r)),
+  });
   it('a database fault while the read gate runs is still an error', async () => {
-    const faulty = new Proxy(db, {
-      get: (t, p, r) => (p === 'orgMember' || p === 'appMember' ? new Proxy({}, { get: () => async () => { throw new Error('connection terminated'); } }) : Reflect.get(t, p, r)),
+    await expect(Q.app({}, { ref: orgApp.id }, { ...as(stranger.id), db: faultOn('orgMember', 'appMember') } as Context)).rejects.toThrow('connection terminated');
+  });
+  // A stranger's read of a user-owned App runs ONE gate query, the App-member point read (`isUserOwnedAppMember`,
+  // appMember.findFirst); it never reads orgMember. Fault exactly that one, by id and by address: the fault propagates.
+  for (const [how, pick] of [['id', 0], ['bare URN', 1], ['prefixed URN', 2]] as const) {
+    it(`a database fault on a user-owned App's member read is still an error, by ${how}`, async () => {
+      await expect(Q.app({}, { ref: refsOf(soloApp)[pick][1] }, { ...as(stranger.id), db: faultOn('appMember') } as Context)).rejects.toThrow('connection terminated');
     });
-    await expect(Q.app({}, { ref: orgApp.id }, { ...as(stranger.id), db: faulty } as Context)).rejects.toThrow('connection terminated');
+  }
+  it('the same stranger with a healthy database still gets null on the user-owned App (the fault pin above is the only difference)', async () => {
+    expect(await Q.app({}, { ref: soloApp.id }, as(stranger.id))).toBeNull();
   });
 });

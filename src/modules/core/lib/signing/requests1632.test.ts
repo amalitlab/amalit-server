@@ -44,12 +44,12 @@ const create = (opts: Partial<Parameters<typeof createSigningRequestInTransactio
     memoryId, requester: asUser(requesterId), mayWrite: writer, ...opts,
   }));
 
-function assertionFor(req: { id: string; nodeId: string; approvalHash: string }, over: Partial<Parameters<SoftPasskey['assert']>[0]> = {}) {
-  const payload = signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId: req.nodeId, approvalHash: req.approvalHash, requestId: req.id });
+function assertionFor(req: { id: string; nodeId: string; approvalHash: string; payloadVersion: string }, over: Partial<Parameters<SoftPasskey['assert']>[0]> = {}) {
+  const payload = signaturePayloadBytes(req.payloadVersion, { nodeId: req.nodeId, approvalHash: req.approvalHash, requestId: req.id });
   return key.assert({ payload, origin: ORIGIN, rpId: RP, ...over });
 }
 
-const complete = (req: { id: string; nodeId: string; approvalHash: string }, opts: {
+const complete = (req: { id: string; nodeId: string; approvalHash: string; payloadVersion: string }, opts: {
   signer?: string; mayWrite?: (u: string, m: string) => Promise<boolean>; credentialId?: Buffer;
   assertion?: ReturnType<SoftPasskey['assert']>;
 } = {}) => db.$transaction((tx) => completeSigningRequestInTransaction(tx, req.id, {
@@ -83,7 +83,7 @@ describe('requestNodeSignature: what a request pins (cor:dmo:130:03)', () => {
     const req = await create();
     expect(req.state).toBe('open');
     expect(req.revision).toBe(1);
-    expect(req.payloadVersion).toBe('hadron-signature-v3');
+    expect(req.payloadVersion).toBe('amalit-signature-v3'); // #8431: new requests pin the amalit-* tag
     expect(req.approvalHash).toBe(computeApprovalHash({ title: 'Retention', abstract: null, content: 'Retention is 30 days.' }));
     expect(req.requesterUserId).toBe(requesterId);
     expect(req.id).toMatch(/^[A-Za-z0-9_-]{22}$/); // 128 bits, base64url
@@ -223,11 +223,11 @@ describe('complete: server-side verification, one record, one end (cor:dmo:130:0
     for (const over of [{ origin: 'https://portal.example.test' }, { uv: false }, { rpId: 'evil.test' }, { type: 'webauthn.create' }]) {
       expect((await refusal(complete(req, { assertion: assertionFor(req, over) }))).code).toBe('SIGNATURE_NOT_VERIFIED');
     }
-    const foreign = assertionFor({ id: req.id, nodeId: 'another-node', approvalHash: req.approvalHash });
+    const foreign = assertionFor({ id: req.id, nodeId: 'another-node', approvalHash: req.approvalHash, payloadVersion: req.payloadVersion });
     expect((await refusal(complete(req, { assertion: foreign }))).code).toBe('SIGNATURE_NOT_VERIFIED');
     // v3 binds the request id: a genuine assertion over the SAME node and hash for ANOTHER request never completes this one.
     const other = await create({ node: req.nodeId }).catch(() => null);
-    const replay = assertionFor({ id: other?.id ?? newSigningRequestId(), nodeId: req.nodeId, approvalHash: req.approvalHash });
+    const replay = assertionFor({ id: other?.id ?? newSigningRequestId(), nodeId: req.nodeId, approvalHash: req.approvalHash, payloadVersion: req.payloadVersion });
     expect((await refusal(complete(req, { assertion: replay }))).code).toBe('SIGNATURE_NOT_VERIFIED');
     expect((await db.signingRequest.findUniqueOrThrow({ where: { id: req.id } })).state).toBe('open');
   });
@@ -237,7 +237,7 @@ describe('complete: server-side verification, one record, one end (cor:dmo:130:0
     const theirs = softPasskey();
     await insertSoftPasskey(db, requesterId, theirs);
     expect((await refusal(complete(req, { credentialId: theirs.credentialId,
-      assertion: theirs.assert({ payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId: req.nodeId, approvalHash: req.approvalHash, requestId: req.id }), origin: ORIGIN, rpId: RP }) }))).code)
+      assertion: theirs.assert({ payload: signaturePayloadBytes(req.payloadVersion, { nodeId: req.nodeId, approvalHash: req.approvalHash, requestId: req.id }), origin: ORIGIN, rpId: RP }) }))).code)
       .toBe('SIGNATURE_NOT_VERIFIED');
     await db.$executeRaw`UPDATE passkey_credentials SET revoked_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::timestamp(3) WHERE owner_id = ${signerId}`;
     expect((await refusal(complete(req))).code).toBe('SIGNATURE_NOT_VERIFIED');
@@ -248,7 +248,7 @@ describe('complete: server-side verification, one record, one end (cor:dmo:130:0
     const moved = softPasskey();
     await insertSoftPasskey(db, signerId, moved, { rpId: 'old.example' });
     expect((await refusal(complete(req, { credentialId: moved.credentialId,
-      assertion: moved.assert({ payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId: req.nodeId, approvalHash: req.approvalHash, requestId: req.id }), origin: ORIGIN, rpId: RP }) }))).code)
+      assertion: moved.assert({ payload: signaturePayloadBytes(req.payloadVersion, { nodeId: req.nodeId, approvalHash: req.approvalHash, requestId: req.id }), origin: ORIGIN, rpId: RP }) }))).code)
       .toBe('SIGNATURE_NOT_VERIFIED');
     expect((await db.signingRequest.findUniqueOrThrow({ where: { id: req.id } })).state).toBe('open');
     // Control: the same request completes with the passkey enrolled under this RP ID.
@@ -332,7 +332,7 @@ describe('signature state on read (cor:dmo:130:04)', () => {
     await db.$executeRaw`INSERT INTO node_signatures
       (id, node_id, signing_request_id, signer_id, passkey_credential_id, revision, approval_hash, payload_version,
        rp_id, authenticator_data, client_data_json, signature)
-      VALUES ('forged', ${nodeId}, ${req.id}, ${signerId}, ${credential.id}, 1, ${req.approvalHash}, 'hadron-signature-v3',
+      VALUES ('forged', ${nodeId}, ${req.id}, ${signerId}, ${credential.id}, 1, ${req.approvalHash}, ${req.payloadVersion},
         ${RP}, ${good.authenticatorData}, ${good.clientDataJson}, ${Buffer.from('not-a-signature')})`;
     const s = await status();
     expect(s.signatures).toEqual([]);

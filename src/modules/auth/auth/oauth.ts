@@ -33,6 +33,7 @@
  */
 
 import { AUTH_COOKIE_NAME } from './cookieName.js';
+import { ACCOUNT_SUSPENDED_BODY, isSuspendedHere, respondAccountSuspended } from '../lib/registry/credentialSuspension.js';
 import { buildAuthRateAdmission } from './authRate.js';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Express, NextFunction, Request, RequestHandler, Response } from 'express';
@@ -41,11 +42,13 @@ import rateLimit from 'express-rate-limit';
 import { doubleCsrf, type DoubleCsrfUtilities } from 'csrf-csrf';
 import { decodeJwt } from 'jose';
 import { db } from '../../../shared/integrations/db/client.js';
-import { signJwt } from './jwt.js';
+import { accessEpochOf, signInTokenEnded, signJwt, type AmalitJwtPayload } from './jwt.js';
 import { verifyAuthenticatedJwt, SignInNotLive, lockLiveSignInRoot } from './signIn.js';
 import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
 import { isBillingOnlyPrincipal } from '../lib/auth/billingRole.js';
 import { CONSENT_TEMPLATE } from './consent.template.js';
+import { withBrandHeader } from './hadron-header.template.js';
+import { brandName } from '../../../shared/lib/brandName.js';
 import { CODE_PAGE_TEMPLATE, CODE_PAGE_WORDS_ADDRESS, CODE_PAGE_WORDS_CODE } from './code-page.template.js';
 import {
   EMAIL_ENTRY_TEMPLATE,
@@ -59,6 +62,7 @@ import {
   sendMagicLink,
   TOKEN_EXPIRY_MINUTES,
 } from './email.js';
+import { buildReviewCodeRateLimit, isReviewDemoEmail, reviewDemoUserFor } from './reviewDemo.js';
 import { requireSignupBotCheck } from './turnstile.js';
 import { isServerLocalPath } from './server-local-path.js';
 import { SIGNIN_PROMPT_EMAIL_FALLBACK, SIGNIN_PROMPT_TEMPLATE } from './signin-prompt.template.js';
@@ -79,9 +83,9 @@ import {
   mintUserApiKeyInTx,
   type OAuthScope,
 } from '../middleware/auth.js';
-import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 import { respondInternalFault, respondOAuthServerError } from '../../../shared/lib/internalFault.js';
 import { clearRenamedCookie, expireFormerCookie, readRenamedParsedCookie, setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
+import { AccountSuspended, assertMayStartSignIn } from '../lib/registry/signInGate.js';
 
 /**
  * Validate a `BASE_URL` env-var value for OAuth-metadata use. Exported
@@ -666,8 +670,10 @@ const LOOPBACK_CONSENT_TEMPLATE = CONSENT_TEMPLATE.replace(
 export function renderTemplate(template: string, params: Record<string, string>): string {
   // One pass over the template (#1716): a value that holds `{{other}}` is never substituted again, whatever the key
   // order, so no value can pull another value into its own place. A placeholder with no value stays as written.
-  return template.replace(/\{\{(\w+)\}\}/g, (whole, key: string) =>
-    Object.prototype.hasOwnProperty.call(params, key) ? escapeHtml(params[key] ?? '') : whole);
+  // amalit-server#8950: the brand header and name come from the deployment's setting (`brandName.ts`), escaped like every value.
+  const values: Record<string, string> = { brandName: brandName(), ...params };
+  return withBrandHeader(template).replace(/\{\{(\w+)\}\}/g, (whole, key: string) =>
+    Object.prototype.hasOwnProperty.call(values, key) ? escapeHtml(values[key] ?? '') : whole);
 }
 
 /** Render the consent HTML (spec 025 Phase 2C). */
@@ -695,13 +701,13 @@ export function renderConsent(params: ConsentParams): string {
     grantProof: params.grantProof,
     grantHeading: accountGrant
       ? 'This token has the same account access you do.'
-      : 'This token is limited to Amalit\'s MCP interface.',
+      : `This token is limited to ${brandName()}'s MCP interface.`,
     grantBody: accountGrant
-      ? 'It can read and change everything in your Amalit account through every interface, and it can create further API keys of its own.'
-      : 'Amalit will refuse this token at GraphQL and other account interfaces. It cannot create further API keys.',
+      ? `It can read and change everything in your ${brandName()} account through every interface, and it can create further API keys of its own.`
+      : `${brandName()} will refuse this token at GraphQL and other account interfaces. It cannot create further API keys.`,
     grantSub: accountGrant
       ? 'Approve only applications you trust with your whole account. Revoking this token also revokes keys created with it and their descendants. Historical keys with no recorded parent are not included.'
-      : 'Approve only if you want this application to use Amalit\'s MCP tools on your behalf.',
+      : `Approve only if you want this application to use ${brandName()}'s MCP tools on your behalf.`,
   });
 }
 
@@ -862,18 +868,19 @@ async function getUserIdFromCookie(req: Request): Promise<string | null> {
  * has already refused an ended or absent sign-in, so a returned `signInId` was live at this read; the
  * issuing transaction rechecks it under the user authority anchor.
  */
-async function getSessionFromCookie(req: Request): Promise<{ userId: string; signInId: string | null } | null> {
+async function getSessionFromCookie(req: Request): Promise<{ userId: string; signInId: string | null; accessEpoch: number } | null> {
   const token = readRenamedParsedCookie(req, AUTH_COOKIE_NAME);
   if (typeof token !== 'string' || token.length === 0) return null;
-  let session: { userId: string; signInId: string | null };
+  let session: { userId: string; signInId: string | null; accessEpoch: number };
+  let payload: AmalitJwtPayload;
   try {
-    const payload = await verifyAuthenticatedJwt(token, db);
+    payload = await verifyAuthenticatedJwt(token, db);
     // Admin impersonation: an impersonation token must never authenticate the
     // OAuth consent screen (it could mint long-lived credentials as the
     // target). Treat it as anonymous.
     if (payload.imp) return null;
     if (typeof payload.sub !== 'string') return null;
-    session = { userId: payload.sub, signInId: payload.sid ?? null };
+    session = { userId: payload.sub, signInId: payload.sid ?? null, accessEpoch: accessEpochOf(payload) };
   } catch {
     return null;
   }
@@ -882,8 +889,16 @@ async function getSessionFromCookie(req: Request): Promise<{ userId: string; sig
   // no sign-in check at all, so nothing above covers it. Outside the try so a database failure surfaces instead of
   // reading as "not signed in" (pinned, #5585 item 1). The id is unique, so `findUnique`; the mint re-reads this under
   // `FOR SHARE` (#5585 item 2), because a deletion can commit between this read and the issue.
-  const live = await db.user.findUnique({ where: { id: session.userId }, select: { id: true, deletedAt: true } });
-  return live && live.deletedAt === null ? session : null;
+  const live = await db.user.findUnique({
+    where: { id: session.userId }, select: { id: true, deletedAt: true, registrySuspendedAt: true, localSuspendedAt: true, accessEpoch: true },
+  });
+  if (!live || live.deletedAt !== null) return null;
+  // amalit-server#9637 (End access): a cookie signed before the access was ended is no sign-in (the same row, no query added).
+  if (signInTokenEnded(payload, live)) return null;
+  // amalit-server#9623: a suspended person is refused the consent page and its approval, never read as signed out (which
+  // would only bounce them to a sign-in that is refused too). Same row, so no query is added.
+  if (isSuspendedHere(live)) throw new AccountSuspended();
+  return session;
 }
 
 /**
@@ -1213,8 +1228,14 @@ function buildHandleAuthorizeGet(
       return;
     }
 
-    // 2. Sign-in check. Not signed in → Option-C bounce.
-    const userId = await getUserIdFromCookie(req);
+    // 2. Sign-in check. Not signed in → Option-C bounce. A suspended person (#9623) is answered 403 ACCOUNT_SUSPENDED.
+    let userId: string | null;
+    try {
+      userId = await getUserIdFromCookie(req);
+    } catch (error) {
+      if (respondAccountSuspended(res, error)) return;
+      throw error;
+    }
     if (!userId) {
       // #168 (Holger's scoped (b) ruling): an MCP connector flow that did not
       // pick a provider gets an explanatory page instead of a silent bounce.
@@ -1370,6 +1391,7 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
   try {
     session = await getSessionFromCookie(req);
   } catch (error) {
+    if (respondAccountSuspended(res, error)) return; // amalit-server#9623
     respondOAuthServerError(res, 'Failed to read the session', error);
     return;
   }
@@ -1483,8 +1505,12 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
       // #5585 item 2 (cor:aut:020:03: pending auth codes of a deleted account are destroyed, so none may be born): the
       // account is re-read after the anchor, under FOR SHARE. The mint either sees a committed deletion (the same 401)
       // or makes the deletion wait for it.
-      const live = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM users WHERE id = ${userId} AND deleted_at IS NULL FOR SHARE`;
+      const live = await tx.$queryRaw<Array<{ id: string; access_epoch: number }>>`
+        SELECT id, access_epoch FROM users WHERE id = ${userId} AND deleted_at IS NULL FOR SHARE`;
       if (!live[0]) throw new SignInNotLive();
+      // amalit-server#9637: the cookie's access number, judged again under the anchor. An approve
+      // whose cookie read came before an End access waits here for the act and then sees its number: no code is born.
+      if ((session?.accessEpoch ?? 0) < live[0].access_epoch) throw new SignInNotLive();
       if (session?.signInId) await lockLiveSignInRoot(tx, session.signInId, userId);
       await tx.authCode.create({
         data: {
@@ -1691,64 +1717,6 @@ function sendCodePage(res: Response, shown: { kind: 'code' | 'address'; value: s
  */
 
 /**
- * App Review demo bypass (approved by Holger 2026-07-27: a curated,
- * trackable reviewer account for a password-less platform — Apple's
- * reviewers cannot read a demo inbox, so the magic link alone can't
- * give them access). ACTIVE ONLY when BOTH env vars are set:
- *
- *   - `REVIEW_DEMO_EMAIL` — the one address the bypass applies to.
- *   - `REVIEW_DEMO_CODE`  — the fixed code from the App Review notes.
- *
- * When the email-entry form receives exactly that address, no mail is
- * sent; a code-entry page renders instead, and the correct code signs
- * into the EXISTING user with that email (never auto-creates). Scope
- * is deliberately minimal: one account, static secret in the
- * deployment env, normal session semantics, failures indistinguishable
- * from a wrong code. Unset either var and the path does not exist.
- */
-function reviewDemoConfig(): { email: string; code: string } | null {
-  const email = process.env.REVIEW_DEMO_EMAIL?.trim();
-  const code = process.env.REVIEW_DEMO_CODE?.trim();
-  if (!email || !code) return null;
-  return { email, code };
-}
-
-/** Case-insensitive match against the configured demo address. */
-function isReviewDemoEmail(email: string): boolean {
-  const config = reviewDemoConfig();
-  return config !== null && email.toLowerCase() === config.email.toLowerCase();
-}
-
-/**
- * Constant-time code comparison. Both sides are hashed first so length
- * differences neither throw (timingSafeEqual requires equal lengths)
- * nor leak.
- */
-function reviewCodeMatches(submitted: string): boolean {
-  const config = reviewDemoConfig();
-  if (!config) return false;
-  const a = createHash('sha256').update(submitted).digest();
-  const b = createHash('sha256').update(config.code).digest();
-  return timingSafeEqual(a, b);
-}
-
-/**
- * Per-IP limiter for demo-code attempts. Unlike the send limiter this
- * COUNTS failures (`skipFailedRequests: false` default) — it exists to
- * brake code guessing, so failed guesses are exactly what must burn
- * the budget.
- */
-export function buildAuthorizeEmailCodeRateLimit() {
-  return rateLimit({
-    windowMs: 15 * 60_000,
-    limit: 10,
-    standardHeaders: 'draft-7',
-    legacyHeaders: false,
-    message: RATE_LIMITED_BODY,
-  });
-}
-
-/**
  * `POST /oauth/authorize/email` — the email-entry form target (#804).
  * CSRF middleware has already validated `_csrf` (or rejected with 403).
  *
@@ -1812,7 +1780,7 @@ function buildValidateAuthorizeEmailSend(csrf: DoubleCsrfUtilities) {
     }
 
     // App Review demo bypass: the configured demo address gets a
-    // code-entry page instead of an emailed link (see reviewDemoConfig).
+    // code-entry page instead of an emailed link (see reviewDemo.ts).
     // It sends NO mail, so it must terminate here rather than downstream of
     // the recipient limiter — otherwise it spends a budget it never uses.
     if (isReviewDemoEmail(email)) {
@@ -1888,25 +1856,28 @@ async function handleAuthorizeEmailCodePost(req: Request, res: Response): Promis
   }
 
   const fail = () => res.status(400).json({ error: 'Sign-in failed' });
-  if (!isReviewDemoEmail(email) || code.length === 0 || !reviewCodeMatches(code)) {
-    fail();
-    return;
-  }
 
   // Express 4 does not catch async rejections — a transient DB/pool
   // failure here must become a 500, not an unhandled rejection.
   try {
-    const config = reviewDemoConfig()!;
-    const user = await db.user.findFirst({
-      where: { email: { equals: escapePrismaLikePattern(config.email), mode: 'insensitive' }, deletedAt: null },
-    });
+    const user = await reviewDemoUserFor(email, code);
     if (!user) {
       fail();
       return;
     }
 
+    // amalit-server#8929: the code is proven; a suspended account may not start a sign-in on a server that blocks.
+    try {
+      await assertMayStartSignIn(db, user.id);
+    } catch (err) {
+      if (!(err instanceof AccountSuspended)) throw err;
+      res.status(403).json({ error: 'This account is suspended.', code: 'ACCOUNT_SUSPENDED' });
+      return;
+    }
+
     const jwt = await signJwt({
       sub: user.id,
+      ae: user.accessEpoch,
       roles: user.roles,
       ...(user.email ? { email: user.email } : {}),
     });
@@ -2213,9 +2184,12 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
           AND expires_at > (clock_timestamp() AT TIME ZONE 'UTC')`;
       // Lost the race (or the code expired while this waited on the anchor or the row).
       if (claimed !== 1) return { kind: 'lost' };
-      const live = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM users WHERE id = ${authCode.userId} AND deleted_at IS NULL FOR SHARE`;
+      const live = await tx.$queryRaw<Array<{ id: string; registry_suspended_at: Date | null; local_suspended_at: Date | null }>>`
+        SELECT id, registry_suspended_at, local_suspended_at FROM users WHERE id = ${authCode.userId} AND deleted_at IS NULL FOR SHARE`;
       if (!live[0]) throw new Error('User not found');
+      // amalit-server#9623: a code a connected client got before its person was suspended gives no key during the
+      // suspension. Thrown, so the claim rolls back: the code is not used up, and still gives the key after the lift.
+      if (isSuspendedHere({ registrySuspendedAt: live[0].registry_suspended_at, localSuspendedAt: live[0].local_suspended_at })) throw new AccountSuspended();
       // #155: the client row last, FOR UPDATE, after the anchor, the code and the user. A
       // soft-deleted (collected) client mints nothing; the transaction still commits, so the claim
       // stands and the answer is the lost-race one (no client-state oracle, Xabat's CHECKED Q2).
@@ -2247,6 +2221,10 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
   } catch (error) {
     if (error instanceof SignInNotLive) {
       outcome = { kind: 'ended' };
+    } else if (error instanceof AccountSuspended) {
+      // RFC 6749 §5.2's body, with the server's own code beside it (the CLI and the portal read `code`).
+      res.status(403).json({ error: 'invalid_grant', error_description: ACCOUNT_SUSPENDED_BODY.error, code: ACCOUNT_SUSPENDED_BODY.code });
+      return;
     } else {
       respondOAuthServerError(res, 'failed to issue access token', error);
       return;
@@ -2300,6 +2278,8 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
 export interface OAuthRouteOptions {
   emailSendPerIpRateLimit?: RequestHandler;
   emailRecipientRateLimit?: RequestHandler;
+  /** Shared with the portal's code form (`../api/emailSignInRoutes.ts`), so two doors are not two guess budgets. */
+  reviewCodeRateLimit?: RequestHandler;
 }
 
 export function buildOAuthRouter(opts: OAuthRouteOptions = {}): Router {
@@ -2378,7 +2358,7 @@ export function buildOAuthRouter(opts: OAuthRouteOptions = {}): Router {
   // count admitted mail attempts, including provider failures and aborts.
   router.post(
     '/oauth/authorize/email/code',
-    buildAuthorizeEmailCodeRateLimit(),
+    opts.reviewCodeRateLimit ?? buildReviewCodeRateLimit(),
     express.urlencoded({ extended: false }),
     csrf.doubleCsrfProtection,
     handleAuthorizeEmailCodePost,

@@ -169,7 +169,7 @@ describe('myOrganizations — Apps with soft-deleted Agent (regression)', () => 
       apps[0] as { id: string; appAgents?: unknown },
       {},
       ctx(user.id),
-    )) as { id: string; memoryItems: unknown[] };
+    )) as unknown as { id: string; memoryItems: unknown[] };
     expect(linkedAgent.id).toBe(agent.id);
     expect(linkedAgent.memoryItems).toHaveLength(1);
   });
@@ -196,7 +196,7 @@ describe('urn field resolvers — corrupted URN falls back to raw, never throws'
   });
 
   it('Memory.urn still canonicalizes a valid legacy single-colon URN', () => {
-    expect(resolvers.Memory.urn({ urn: 'acme.com:dev' })).toBe('hrn:mem:acme.com:dev');
+    expect(resolvers.Memory.urn({ urn: 'acme.com:dev' })).toBe('ama:mem:acme.com:dev');
   });
 
   it('Agent / App / Organization urn resolvers also fall back instead of throwing', () => {
@@ -215,13 +215,13 @@ describe('urn field resolvers — corrupted URN falls back to raw, never throws'
 // stored shape — the coverage PR #318 omitted.
 describe('Memory.urn — canonical + parseUrn round-trip for every stored shape (#352)', () => {
   const STORED: ReadonlyArray<readonly [string, string]> = [
-    ['hadronmemory.com:specs', 'hrn:mem:hadronmemory.com:specs'],
-    ['micromentor.org:coding-agent:system', 'hrn:mem:micromentor.org:coding-agent:system'],
+    ['hadronmemory.com:specs', 'ama:mem:hadronmemory.com:specs'],
+    ['micromentor.org:coding-agent:system', 'ama:mem:micromentor.org:coding-agent:system'],
     // Per-user, post storage-alignment (was the non-canonical `:user:`).
-    ['micromentor.org:coding-agent:app-user:abc123', 'hrn:mem:micromentor.org:coding-agent:app-user:abc123'],
-    ['micromentor.org:coding-agent:priv:abc123', 'hrn:mem:micromentor.org:coding-agent:priv:abc123'],
+    ['micromentor.org:coding-agent:app-user:abc123', 'ama:mem:micromentor.org:coding-agent:app-user:abc123'],
+    ['micromentor.org:coding-agent:priv:abc123', 'ama:mem:micromentor.org:coding-agent:priv:abc123'],
     // Anonymous session — boundary preserved now that `anon` is a marker.
-    ['micromentor.org:coding-agent:anon:abc123', 'hrn:mem:micromentor.org:coding-agent:anon:abc123'],
+    ['micromentor.org:coding-agent:anon:abc123', 'ama:mem:micromentor.org:coding-agent:anon:abc123'],
   ];
 
   for (const [stored, expected] of STORED) {

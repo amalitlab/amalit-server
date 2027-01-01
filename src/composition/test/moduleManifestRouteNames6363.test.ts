@@ -98,6 +98,12 @@ export function scanRoutes(input: ReadonlyArray<{ file: string; text: string }>)
   return found;
 }
 
+/**
+ * amalit-server#8912: a module may serve under `/<its name>/…`, as its GraphQL part does (`/core/v1/graphql`). No other module can
+ * take that root (module names are unique), so only the module whose folder declares the route may use it.
+ */
+const ownModuleRoot = ({ file, root }: ScannedRoute): boolean => file.startsWith(`/modules/${root}/`) && modules.some((m) => m.name === root);
+
 const parameterRoutes = (): ScannedRoute[] => scanParameterRoutes(sourceFiles(SRC).map((file) => ({ file, text: readFileSync(file, 'utf8') })));
 
 describe('defineModule and route-like names (#6363)', () => {
@@ -130,11 +136,19 @@ describe('defineModule and route-like names (#6363)', () => {
     for (const m of modules) expect(RESERVED_ROUTE_ROOTS, m.name).not.toContain(m.name);
   });
 
-  it('every route with a parameter sits under a reserved root (path constants followed)', () => {
+  it("every route with a parameter sits under a reserved root, or under its own module's name (path constants followed)", () => {
     const bad = parameterRoutes()
-      .filter(({ root }) => !RESERVED_ROUTE_ROOTS.includes(root))
+      .filter((route) => !RESERVED_ROUTE_ROOTS.includes(route.root) && !ownModuleRoot(route))
       .map(({ file, path }) => `${file}: ${path}`);
     expect(bad).toEqual([]);
+  });
+
+  it("a module's own root is allowed only for routes its own folder declares (#8912)", () => {
+    const scanned = scanParameterRoutes([
+      { file: `${SRC}/modules/core/api/own.ts`, text: "app.get('/core/v1/x/:id', h);" },
+      { file: `${SRC}/modules/core/api/foreign.ts`, text: "app.get('/platform/v1/x/:id', h);" },
+    ]);
+    expect(scanned.map((r) => [r.path, ownModuleRoot(r)])).toEqual([['/core/v1/x/:id', true], ['/platform/v1/x/:id', false]]);
   });
 
   it('every literal route root a module could take is reserved, except auth (the exact routes are no longer a hand edit alone)', () => {
@@ -143,7 +157,9 @@ describe('defineModule and route-like names (#6363)', () => {
     const exactRoots = new Set(scanned.filter((r) => r.exact).map((r) => r.root));
     for (const root of ['health', 'mcp', 'capabilities']) expect(exactRoots, root).toContain(root);
     const missing = scanned
-      .filter(({ exact, root }) => exact && MODULE_SEGMENT.test(root) && root !== 'auth' && !RESERVED_ROUTE_ROOTS.includes(root))
+      .filter((route) => route.exact && MODULE_SEGMENT.test(route.root) && route.root !== 'auth' && !RESERVED_ROUTE_ROOTS.includes(route.root)
+        // A module's own literal route, declared by its own folder under its own name (amalit-server#8929: fed's `/fed/push`), reads like no one else's.
+        && !ownModuleRoot(route))
       .map(({ file, path }) => `${file}: ${path}`);
     expect(missing).toEqual([]);
   });

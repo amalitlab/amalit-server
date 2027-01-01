@@ -34,6 +34,7 @@
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { resolveAppInstallation } from '../appInstallations.js';
 import { DESCRIBED_ACT_ACTION } from './actText.js';
+import { registeredDefinition } from './actions.js';
 import { createPendingGrant, GrantCreateRefusal } from './create.js';
 import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 
@@ -158,13 +159,19 @@ export async function writeInstallGrantRequests(
     for (const c of chain) {
       for (const n of nodes) if (n.memoryId === c.systemMemoryId && !nearest.has(n.loc)) nearest.set(n.loc, { ...n, requester: c.id });
     }
+    // amalit-server#9392: `registeredDefinition` is one query per call, and this loop asks once per request node, so a name
+    // many requests share is asked once for the install. Under READ COMMITTED a stored row can change between two statements of this
+    // transaction, so the cache does not claim the row is frozen: the answer only decides whether to skip or continue within this one
+    // install, and grant creation asks again for each grant it writes.
+    const registered = new Map<string, boolean>();
     for (const n of nearest.values()) {
       const skip = (reason: SkippedReason) => report.skipped.push({ appId: args.appId, requestNodeId: n.id, reason });
       if (encrypted.has(n.memoryId)) { skip('REQUEST_UNREADABLE'); continue; }
       const p = n.properties && typeof n.properties === 'object' && !Array.isArray(n.properties) ? (n.properties as Record<string, unknown>) : {};
       if (typeof p.action !== 'string' || p.action === '') { skip('NO_ACTION'); continue; }
-      const registered = await tx.$queryRaw<Array<{ name: string }>>`SELECT name FROM actions WHERE name = ${p.action}`;
-      if (registered.length === 0) { skip('ACTION_NOT_REGISTERED'); continue; }
+      // #9262 (cor:acl:140:02): registered as grant creation reads it, the code list's definition while its stored row matches.
+      if (!registered.has(p.action)) registered.set(p.action, (await registeredDefinition(tx, p.action)) !== null);
+      if (!registered.get(p.action)) { skip('ACTION_NOT_REGISTERED'); continue; }
       if (p.action === DESCRIBED_ACT_ACTION) { skip('DESCRIBED_ACT'); continue; }
       const startsAt = asDate(p.startsAt); const expiresAt = asDate(p.expiresAt);
       const maxUses = p.maxUses === undefined || p.maxUses === null ? null : p.maxUses;

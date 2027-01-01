@@ -21,7 +21,7 @@ import { canReadMemory } from '../../../../core/mcp/access-control.js';
 import { filterReadableMemoryRecords, MEMORY_RECORD_GATE_SELECT } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../test/grantFixtures3668.js';
 
 /** Memory ids the judge is made to name on top of what it really finds (the ordering pins); empty means the real judge. */
 const injected = new Set<string>();

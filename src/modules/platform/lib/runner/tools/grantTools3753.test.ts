@@ -16,7 +16,7 @@ import { isGrantLive } from '../../grants/live.js';
 import { createPendingGrant, GrantCreateRefusal } from '../../grants/create.js';
 import { admitAndExecuteTool, ToolDeniedError } from '../toolAdmission.js';
 import { grantCreateMutations } from '../../../api/graphql/schema/resolvers.grantCreate.js';
-import { dropTestActions, seedReadableNodes, seedWorld, type World } from '../../grants/grantFixtures3668.js';
+import { dropTestActions, seedReadableNodes, seedWorld, type World } from '../../../test/grantFixtures3668.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../workerSignature.js';
 import { amalitCreateGrant, amalitListGrants, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
 import type { AppRun } from '../../../../../generated/prisma/index.js';

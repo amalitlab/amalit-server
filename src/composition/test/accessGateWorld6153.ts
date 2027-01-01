@@ -18,7 +18,7 @@ import { resolveAppIdentifier } from '../../modules/auth/auth/user-app-resolutio
 import { resolveAuthContext } from '../../modules/platform/lib/requestSessionBinding.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { upsertPlatformActions } from '../../modules/platform/lib/grants/actions.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../modules/platform/lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../modules/platform/test/grantFixtures3668.js';
 import {
   canReadMemory, canWriteToMemory, filterReadableMemoryIds, getAccessibleMemoryIds as mcpAccessibleMemoryIds, EXPLICIT_REF,
 } from '../../modules/core/mcp/access-control.js';
@@ -45,6 +45,8 @@ export const users: Record<string, string> = {};
 /** `organizationId` and `visibility` are the seeded row's own: a cross-check reads them, never a fixture's name. */
 export const memories: Record<string, { id: string; urn: string; organizationId: string | null; visibility: string | null }> = {};
 export const ids: Record<string, string> = {};
+/** Every memory's id, computed on the first `buildCallerRows` after `seedWorld` (the world is read-only from then on), not once per caller. */
+let allIdsCache: string[] | undefined;
 /** Each caller's credential, resolved into the context the gate receives. */
 export const callers: Record<string, AuthContext> = {};
 
@@ -80,6 +82,7 @@ async function userKey(userId: string): Promise<string> {
 }
 
 export async function seedWorld(): Promise<void> {
+  allIdsCache = undefined;
   await cleanDb(db);
   await upsertPlatformActions(db);
 
@@ -440,21 +443,32 @@ export type Table = Map<string, Row>; // key: `${caller} | ${memory}`
 export const cellKey = (caller: string, mem: string) => `${caller} | ${mem}`;
 export const byCode = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0); // code-unit order: no collation dependence
 
+/**
+ * One caller's rows of the table (#9151): everything the gate is asked about this caller, for every memory of the world. A caller's
+ * rows need nothing from another caller's, so the table is built one caller at a time and a test can build only the callers it judges.
+ */
+export async function buildCallerRows(callerName: string): Promise<Table> {
+  const table: Table = new Map();
+  const allIds = (allIdsCache ??= Object.values(memories).map((m) => m.id));
+  const auth = callers[callerName];
+  if (!auth) throw new Error(`buildCallerRows: no caller named ${callerName} in the world`);
+  const batch = await filterReadableMemoryIds(db, auth, allIds);
+  const mcpList = await mcpAccessibleMemoryIds(db, auth);
+  const filter = (await memoryAccessFilter(gctx(auth))) as { memoryId: { in: string[] } };
+  const gqlList = new Set(filter.memoryId.in);
+  const listed = await listedMemoryIds(auth);
+  const recordList = await recordListIds(auth);
+  const setAll = await accessibleMemoryIdsAmong(gctx(auth), allIds);
+  for (const memoryName of Object.keys(memories).sort(byCode)) {
+    table.set(cellKey(callerName, memoryName), await decide(auth, memoryName, batch, mcpList, gqlList, listed, recordList, setAll));
+  }
+  return table;
+}
+
 export async function buildTable(): Promise<Table> {
   const table: Table = new Map();
-  const allIds = Object.values(memories).map((m) => m.id);
   for (const callerName of Object.keys(callers).sort(byCode)) {
-    const auth = callers[callerName]!;
-    const batch = await filterReadableMemoryIds(db, auth, allIds);
-    const mcpList = await mcpAccessibleMemoryIds(db, auth);
-    const filter = (await memoryAccessFilter(gctx(auth))) as { memoryId: { in: string[] } };
-    const gqlList = new Set(filter.memoryId.in);
-    const listed = await listedMemoryIds(auth);
-    const recordList = await recordListIds(auth);
-    const setAll = await accessibleMemoryIdsAmong(gctx(auth), allIds);
-    for (const memoryName of Object.keys(memories).sort(byCode)) {
-      table.set(cellKey(callerName, memoryName), await decide(auth, memoryName, batch, mcpList, gqlList, listed, recordList, setAll));
-    }
+    for (const [key, row] of await buildCallerRows(callerName)) table.set(key, row);
   }
   return table;
 }

@@ -1,10 +1,14 @@
 import { personalOrgAgentLicenseHolds } from '../auth/personalOrgAgentInstall.js';
-import { readInstallBootPrompt } from '../appInstallations.js';
+import { appPointerOnWorkers } from './appPointer.js';
 /**
  * #2047 (S10, cor:agt:040:07/:09/:10) — the ONE resolver that decides which boot prompt a bind, a chatbot chat or a
  * headless run is served, and refuses all three the same way.
  *
- * Serve order is a replacement, never an append: the worker's pointer, else the install's (`AppAgent`), else the Agent's.
+ * Serve order is a replacement, never an append: the worker's pointer, else the App's, else the Agent's. #8881 (#6382 W7, B4):
+ * the App's pointer lives on the pair's Workers, so with no pointer on the worker (or no worker: a chat, a run, an Agent-only
+ * bind, a cast preview) it is the pointer of the oldest non-retired Worker whose source is APP (`appPointerOnWorkers`), never a
+ * Worker's own (OWN) customisation and never the `AppAgent` row; with every Worker customised there is none and the Agent's
+ * decides (Q19). A worker's own pointer reports its level by source: OWN is `WORKER`, APP is `APP_AGENT` (the App's choice).
  * The first pointer that is SET decides; a set pointer whose node is gone is `BOOT_PROMPT_TARGET_DELETED`, never a
  * fall-through to a lower level (R27). The node served is the pointed-to compiled node's NEWEST APPROVED revision, as it
  * was approved (`newestApprovedRevisionOf`: the text that qualified, so a newer unapproved edit is not served and not
@@ -74,11 +78,13 @@ async function decidingPointer(
 ): Promise<{ level: ServedPointerLevel; stored: StoredBootPromptPointer } | null> {
   const select = { bootPromptNodeId: true, bootPromptUrn: true } as const;
   if (t.workerId && !skipWorker) {
-    const w = await db.worker.findUnique({ where: { id: t.workerId }, select });
-    if (w?.bootPromptNodeId) return { level: 'WORKER', stored: w };
+    const w = await db.worker.findUnique({ where: { id: t.workerId }, select: { ...select, bootPromptSource: true } });
+    if (w?.bootPromptNodeId) {
+      return { level: w.bootPromptSource === 'APP' ? 'APP_AGENT' : 'WORKER', stored: { bootPromptNodeId: w.bootPromptNodeId, bootPromptUrn: w.bootPromptUrn } };
+    }
   }
-  const install = t.appId ? await readInstallBootPrompt(db, t.appId, t.agent.id) : null;
-  if (install?.bootPromptNodeId) return { level: 'APP_AGENT', stored: install };
+  const app = t.appId ? await appPointerOnWorkers(db, t.appId, t.agent.id) : null;
+  if (app?.bootPromptNodeId) return { level: 'APP_AGENT', stored: app };
   const agent = await db.agent.findUnique({ where: { id: t.agent.id }, select });
   if (agent?.bootPromptNodeId) return { level: 'AGENT', stored: agent };
   return null;
@@ -123,13 +129,14 @@ async function installLicenceHolds(db: Db, appId: string, agentId: string, memo?
  *
  * With `page`, a worker's OWN pointer is still read and judged first, per worker (cor:agt:040:07: a customised worker
  * is never answered with the install's or the Agent's text, and its own deleted target never falls through); only a worker
- * with no pointer of its own shares the lower levels' outcome with the rest of the page. `workerPointer` is that worker's
- * pointer columns when the caller already holds the row (a page does), else they are read.
+ * with no pointer of its own shares the lower levels' outcome with the rest of the page, and (#8881) a worker holding the App's
+ * pointer (source APP) shares it with the others holding that same pointer. `workerPointer` is that worker's pointer columns
+ * when the caller already holds the row (a page does), else they are read; a set pointer whose source is not given is judged alone.
  */
 export async function resolveServedBootPrompt(
   db: Db,
   t: ServeTarget,
-  page?: { memo: PageServedMemo; workerPointer?: { bootPromptNodeId: string | null; bootPromptUrn: string | null } | null },
+  page?: { memo: PageServedMemo; workerPointer?: { bootPromptNodeId: string | null; bootPromptUrn: string | null; bootPromptSource?: string | null } | null },
 ): Promise<ServedBootPrompt> {
   if(t.appId && !(await installLicenceHolds(db, t.appId, t.agent.id, page?.memo))) {
     throw bootPromptRefusal('BOOT_PROMPT_INSTALL_LICENSE_INACTIVE',{surface:t.surface,agentName:''});
@@ -137,12 +144,16 @@ export async function resolveServedBootPrompt(
   if (page && t.workerId) {
     const own = page.workerPointer !== undefined
       ? page.workerPointer
-      : await db.worker.findUnique({ where: { id: t.workerId }, select: { bootPromptNodeId: true, bootPromptUrn: true } });
-    if (!own?.bootPromptNodeId) {
-      const key = `${t.appId ?? ''}:${t.agent.id}`;
+      : await db.worker.findUnique({ where: { id: t.workerId }, select: { bootPromptNodeId: true, bootPromptUrn: true, bootPromptSource: true } });
+    // #8881: a Worker holding the App's pointer (APP) shares its outcome with every other Worker holding that same pointer; one
+    // with none shares the Worker-less outcome. A customised (OWN) Worker is judged alone, below.
+    const shared = !own?.bootPromptNodeId ? `${t.appId ?? ''}:${t.agent.id}`
+      : own.bootPromptSource === 'APP' ? `app-pointer:${t.appId ?? ''}:${t.agent.id}:${own.bootPromptNodeId}:${own.bootPromptUrn ?? ''}` : null;
+    if (shared !== null) {
+      const key = shared;
       let outcome = page.memo.get(key);
       if (!outcome) {
-        outcome = resolveFrom(db, t, true);
+        outcome = resolveFrom(db, t, !own?.bootPromptNodeId);
         page.memo.set(key, outcome);
         // A refusal is the answer and stays; anything else (a dropped connection) must not be served to the rest of the page.
         outcome.catch((err) => {

@@ -59,14 +59,18 @@ it('rejects old sessions, outsiders, API keys, Apps and impersonation as approva
     { ...base, login: undefined },
     { ...base, login: { at: f.c.createdAt.getTime() - 1, method: 'email' as const } },
     { ...base, userId: f.admin.id },
-  ]) await expect(approveUserMergeConsent(ctx as AuthRequest, f.proof, f.source.id, f.target.id)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
+  ]) {
+    await expect(approveUserMergeConsent(ctx as AuthRequest, f.proof, f.source.id, f.target.id)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
+  }
   // #8299 (cor:api:010:02): a caller who may not approve at all is refused FORBIDDEN, as begin refuses it, before the proof is read.
   for (const ctx of [
     { ...base, apiKeyId: 'key' },
     { ...base, appId: 'app' },
     { ...base, sessionId: 'session' },
     { ...base, impersonation: { adminUserId: f.admin.id, reason: 'test' } },
-  ]) await expect(approveUserMergeConsent(ctx as AuthRequest, f.proof, f.source.id, f.target.id)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+  ]) {
+    await expect(approveUserMergeConsent(ctx as AuthRequest, f.proof, f.source.id, f.target.id)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+  }
   expect((await db.userMergeConsent.findUniqueOrThrow({ where: f.key })).sourceLoginAt).toBeNull();
 });
 
@@ -140,6 +144,8 @@ it('another platform admin cannot execute the requester’s approved proof', asy
 it('fresh login remains usable with app clock skew in either direction', async () => {
   const { verifiedLoginEvidence } = await import('../../../auth/loginEvidence.js');
   const f = await fixture();
+  // #9068: an approving provider sign-in must be one the account holds; this source has Google, and no strong sign-in.
+  await db.user.update({ where: { id: f.source.id }, data: { googleId: 'g-1642-skew' } });
   const wallTime = Date.now();
   for (const offset of [-3_600_000, 3_600_000]) {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(wallTime + offset);

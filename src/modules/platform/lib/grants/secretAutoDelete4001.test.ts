@@ -9,7 +9,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { insertHistoricalMark, withGrantsTriggerOff } from '../../test/secretAutoDeleteTrigger.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { dbNowPlus, dropTestActions, insertGrant, seedWorld, TEST_ACTION, type World } from './grantFixtures3668.js';
+import { dbNowPlus, dropTestActions, insertGrant, seedWorld, TEST_ACTION, type World } from '../../test/grantFixtures3668.js';
 
 const ACTIONS = ['secret.reveal', 'secret.use'] as const;
 // 23514 is also what the grants_guard append-only trigger raises, so a pin that matches the code alone can pass on

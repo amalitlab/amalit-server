@@ -1,8 +1,10 @@
-import type { Agent, PrismaClient, Prisma } from '../../../generated/prisma/index.js';
+import type { Agent, Prisma } from '../../../generated/prisma/index.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 import { canManageAgentSystemMemory } from './auth/managedSystemMemory.js';
 import { isAgentInstalledAndLicensed } from './appAgent.js';
 import { LINK_CAP_MEMORY_SELECT, cappedLinkLevel } from './auth/agentMemoryLinkCap.js';
 import { AgentNotFoundError } from '../../../shared/lib/entityRef/errors.js';
+import { AGENT_LINK_MEMORY_LIVE } from '../../core/lib/agentLinkMemoryLive.js';
 
 /** The principal fields reach is judged from, and nothing else (#4105): deliberately NOT the GraphQL Context, so lib code
  * does not import from the api layer and cannot read `caller.db`. Every database read goes through the handle passed beside it.
@@ -24,7 +26,7 @@ type AgentReachRow = { id: string; systemMemoryId?: string | null; deletedAt?: D
  * error and no new oracle (cor:cht:020:01).
  */
 export async function chatHomeAgentIfReachable<T extends AgentReachRow>(
-  db: PrismaClient | Prisma.TransactionClient,
+  db: DbClient,
   home: { appId: string | null },
   agent: T | null,
   caller?: ChatCaller,
@@ -42,7 +44,7 @@ export async function chatHomeAgentIfReachable<T extends AgentReachRow>(
  * #4105: a row that carries `systemMemoryId` and `deletedAt` is judged as it is: every caller passes the row its own lookup
  * read a moment before ({@link resolveChatHomeAgent}), so the send path resolves the Agent once per turn instead of twice.
  * A row without those columns is re-read through the same handle. A caller holding an OLD row must re-read it itself. */
-async function callerReachesAgent(db: PrismaClient | Prisma.TransactionClient, caller: ChatCaller, agent: AgentReachRow): Promise<boolean> {
+async function callerReachesAgent(db: DbClient, caller: ChatCaller, agent: AgentReachRow): Promise<boolean> {
   const current = 'systemMemoryId' in agent && 'deletedAt' in agent
     ? agent
     : await db.agent.findUnique({ where: { id: agent.id }, select: { systemMemoryId: true, deletedAt: true } });
@@ -54,7 +56,7 @@ async function callerReachesAgent(db: PrismaClient | Prisma.TransactionClient, c
  * AGENT_NOT_FOUND, exactly as the serve gate refuses it, but BEFORE any protected read (the pinned revision
  * included). App-bearing homes are unchanged (licence arm, empty result). Nothing has been written at this point. */
 export async function refuseUnreachableChatHomeAgent(
-  db: PrismaClient | Prisma.TransactionClient,
+  db: DbClient,
   home: { appId: string | null },
   agent: AgentReachRow | null,
   caller: ChatCaller,
@@ -71,7 +73,7 @@ export async function refuseUnreachableChatHomeAgent(
  * `deletedAgentId` names a pointer's soft-deleted Agent so a caller can keep its own refusal.
  */
 export async function resolveChatHomeAgent(
-  db: PrismaClient | Prisma.TransactionClient,
+  db: DbClient,
   memory: { id: string; appId: string | null; sharedMemoryOfAgentId: string | null; userMemoryOfAgentId: string | null },
   caller: ChatCaller | undefined,
   // #5027 (BLIND F8 on #5391): required, so a new caller states whether it has a chat root (null: none, the pointer decides).
@@ -83,9 +85,18 @@ export async function resolveChatHomeAgent(
   // reach and licence checks on the result are unchanged. Read only while the home still carries an App: every home
   // startChat accepts does, and a home that lost its App (the erasure detach, #4105) keeps today's answer, which
   // routes nothing once the pointer is cleared.
-  const recorded = chatRootId && memory.appId
-    ? (await db.chatRootCounter.findUnique({ where: { chatRootNodeId: chatRootId }, select: { agentId: true } }))?.agentId ?? null
+  // #8890 (#6382 C6a): the chat's seated Worker comes first: its Agent is the chat's. A chat with no Channel yet (before its
+  // first turn adopts it), or one whose Channel seats no Worker, resolves as before.
+  const seated = chatRootId
+    ? (await db.channelMember.findFirst({
+      where: SEATED_WORKER_MEMBER(chatRootId),
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { worker: { select: { agentId: true } } },
+    }))?.worker?.agentId ?? null
     : null;
+  const recorded = seated ?? (chatRootId && memory.appId
+    ? (await db.chatRootCounter.findUnique({ where: { chatRootNodeId: chatRootId }, select: { agentId: true } }))?.agentId ?? null
+    : null);
   const pointer = recorded ?? memory.sharedMemoryOfAgentId ?? memory.userMemoryOfAgentId;
   let agent: any | null = null;
   let deletedAgentId: string | null = null;
@@ -110,7 +121,7 @@ export async function resolveChatHomeAgent(
  * key, so '' is storable, and {@link callerReachesAgent} reads '' as no definition too.
  */
 export async function legacyChatHomeAgents(
-  db: PrismaClient | Prisma.TransactionClient,
+  db: DbClient,
   memoryIds: readonly string[],
 ): Promise<Map<string, Agent>> {
   const chosen = new Map<string, Agent>();
@@ -119,7 +130,9 @@ export async function legacyChatHomeAgents(
     deletedAt: null,
     // Spelled as two operands for the reader; `<> ''` alone would drop NULL too.
     AND: [{ systemMemoryId: { not: null } }, { NOT: { systemMemoryId: '' } }],
-    memoryItems: { some: { memoryId: { in: [...memoryIds] }, deletedAt: null } },
+    // #9075: both reads of the links (this one picks the Agents, the include below picks their links) leave out a memory of a
+    // soft-deleted organization, so a link that confers nothing does not choose the Agent.
+    memoryItems: { some: { memoryId: { in: [...memoryIds] }, deletedAt: null, memory: AGENT_LINK_MEMORY_LIVE } },
   };
   const order: Prisma.AgentOrderByWithRelationInput[] = [{ createdAt: 'asc' }, { id: 'asc' }];
   // One read serves one memory (the turn) and many (`myChats`), so the two answer alike. Only a memory with neither a
@@ -133,7 +146,7 @@ export async function legacyChatHomeAgents(
     orderBy: order,
     include: {
       memoryItems: {
-        where: { memoryId: { in: [...memoryIds] }, deletedAt: null },
+        where: { memoryId: { in: [...memoryIds] }, deletedAt: null, memory: AGENT_LINK_MEMORY_LIVE },
         select: { memoryId: true, role: true, memory: { select: LINK_CAP_MEMORY_SELECT } },
       },
     },
@@ -157,6 +170,10 @@ export async function legacyChatHomeAgents(
  * `agentId`. Licence and install reach are NOT part of the choice (cor:acl:030:01, history survives a lapse).
  */
 export function chatChosenByAgentWhere(agentId: string, legacyMemoryIds: readonly string[]): Prisma.NodeWhereInput {
+  // #8890: no seat arm. A chat's seat is always the Agent this choice names: `startChat` seats a Worker of the Agent it
+  // records, and adopt-on-touch seats the Agent `resolveChatHomeAgent` answers before any seat exists, which is this order.
+  // So the turn (seat first) and the list agree, and the list keeps main's join count: a seat arm doubled the work the
+  // planner and JIT do on `myChats` (measured on #9206), with no row it would change.
   const recordedWins: Prisma.NodeWhereInput = {
     chatRootCounter: { is: { agentId: { not: null } } },
     memory: { appId: { not: null } },
@@ -174,4 +191,9 @@ export function chatChosenByAgentWhere(agentId: string, legacyMemoryIds: readonl
       },
     ],
   };
+}
+
+/** #8890: the live Worker member of a chat's own Channel (its seat). */
+function SEATED_WORKER_MEMBER(chatRootId: string): Prisma.ChannelMemberWhereInput {
+  return { channel: { chatRootNodeId: chatRootId, kind: 'AGENT_CHAT' }, workerId: { not: null }, removedAt: null };
 }

@@ -35,7 +35,8 @@ import { ROLE_ORDER } from '../../../../auth/lib/auth/orgRole.js';
 import { liveMembershipsOf } from '../../../../auth/lib/auth/liveMemberships.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { foreignIdentityScopedMemoryFilter } from '../../../lib/auth/memoryOwnership.js';
-import { isForeignUserHolding, isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
+import { adminCandidateWhere, memberAppSpaceWhere } from '../../../lib/auth/memberAppSpaceCandidates.js';
+import { isForeignUserHolding, isUserHolding, userHoldingCreatorMayManage, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import {
@@ -85,6 +86,8 @@ import { findLiveMemoryShare, keepLiveShared } from '../../../lib/memoryShareEnd
 import { isAgentDefinitionRow } from '../../../lib/auth/agentDefinitionRow.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { isClient, type DbClient } from '../../../../../shared/integrations/db/dbClient.js';
+import { AGENT_LINK_MEMORY_LIVE } from '../../../lib/agentLinkMemoryLive.js';
+import { refusedBySessionApp, withoutOtherAppOwnMemories } from '../../../lib/auth/sessionAppRefusal.js';
 
 /**
  * Marks a Node row whose `content` field answers with the STORED text unless a
@@ -647,8 +650,9 @@ export function memoryIdsHeldIndependently(ctx: ContextBase, onlyMemoryId?: stri
  * The record gate by id: may this caller open the memory's record? A
  * soft-deleted or absent memory is never openable. Reads EVERY field
  * `canReadMemoryRecord` requires — omitting one can fail it open (#1104).
+ * `batch` (#8600) is a list's per-caller snapshot, as {@link filterReadableMemoryRecords} uses one; a point read passes none.
  */
-export async function canOpenMemoryRecordById(ctx: ContextBase, memoryId: string): Promise<boolean> {
+export async function canOpenMemoryRecordById(ctx: ContextBase, memoryId: string, batch?: MemoryRecordReadBatch): Promise<boolean> {
   const record = await ctx.db.memory.findUnique({
     where: { id: memoryId },
     select: {
@@ -663,7 +667,7 @@ export async function canOpenMemoryRecordById(ctx: ContextBase, memoryId: string
       deletedAt: true,
     },
   });
-  return !!record && !record.deletedAt && (await canReadMemoryRecord(ctx, record));
+  return !!record && !record.deletedAt && (await canReadMemoryRecord(ctx, record, batch));
 }
 
 /**
@@ -761,6 +765,13 @@ export function nodeNotFoundError(ref: string): GraphQLError {
 export type MemoryRecordReadBatch = {
   memberOrgIds?: Promise<string[]>;
   accessibleIds?: Promise<string[]>;
+  /**
+   * #8600: the memories a list of NAMED memories asks about. The whole accessible set leaves out a PUBLIC memory the caller
+   * has no tie to, where a point read of that memory admits it; naming the list's ids here (getAccessibleMemoryIds'
+   * `publicTargetIds`) makes the batched answer for each of them the point read's answer. A list that names no memories
+   * (a search, a listing) leaves it unset and keeps the whole-set narrowing.
+   */
+  publicTargetIds?: readonly string[];
   personalAppKeyIds?: Promise<readonly string[]>;
   /**
    * #1813: the caller's system-record lookups (`systemRecordAudience.batch`, opaque here), built from THIS list's ctx so it
@@ -893,7 +904,7 @@ export async function canReadMemoryRecord(
   // A full set and an indexed point read use the same shared predicate. Only
   // list filtering opts into a shared snapshot; point reads stay fresh.
   const accessible = () => batch
-    ? (batch.accessibleIds ??= getAccessibleMemoryIds(ctx))
+    ? (batch.accessibleIds ??= getAccessibleMemoryIds(ctx, undefined, batch.publicTargetIds ? { publicTargetIds: batch.publicTargetIds } : undefined))
     : getAccessibleMemoryIds(ctx, memory.id);
   const systemGrants = () => batch ? (batch.systemGrants ??= memoryAccessRules().systemRecordAudience.batch({ caller: ctx })) : undefined;
   if (memory.class === 'personal' || memory.class === 'private') {
@@ -902,8 +913,11 @@ export async function canReadMemoryRecord(
     // resources (the target-as-owner check below would otherwise admit them).
     if (ctx.impersonation) return false;
     if (memory.class === 'private' && isRunPrincipal(ctx) && !await canReadMemory(ctx.db, ctx, memory.id)) return false;
+    // #9041 (QGV = A): a user's session of App B does not reach the person's own personal or private memory of App A.
+    if (await outsideSessionApp(ctx, memory)) return false;
     if (isStrictOwner(ctx, memory.userId)) return true;
-    if (memory.class === 'personal' && (await (batch
+    // #9906: the rule names a private row only for the App key that reads private memory (its own live conditions), so both classes ask it.
+    if ((memory.class === 'personal' || memory.class === 'private') && (await (batch
       ? (batch.personalAppKeyIds ??= memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx }))
       : memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx, onlyId: memory.id }))).includes(memory.id)) return true;
     // No `as never`: the cast is what let a caller omit the fields this reads.
@@ -967,7 +981,10 @@ export async function canReadMemoryRecord(
   // a Worker/session memory record even when their nodes were concealed.
   if (memory.class === 'app') {
     const ids = await accessible();
-    return ids.includes(memory.id);
+    if (ids.includes(memory.id)) return true;
+    // hadron-internal#130: an organization's ADMIN keeps the record of a Worker's working memory, not its contents.
+    return !!ctx.userId && !!memory.organizationId
+      && await memoryAccessRules().workingMemoryReach.managesRecord({ db: ctx.db, caller: ctx, memoryId: memory.id, organizationId: memory.organizationId });
   }
   // findFirst (not findUnique) so a REVOKED (soft-deleted) membership no longer
   // grants access. A user-owned memory (org NULL) has no membership fast-path
@@ -1290,6 +1307,8 @@ export async function requireMemoryManageAccess(
     ownerUserId: string | null;
     userMemoryOfAgentId: string | null;
     createdBy: string | null;
+    /** hadron-internal#272: a per-user holding is managed only while it has no App, as it is read only then (hadron-internal#141). */
+    appId: string | null;
   },
   required: 'OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER' = 'ADMIN',
 ): Promise<void> {
@@ -1297,6 +1316,10 @@ export async function requireMemoryManageAccess(
   // ask (seeing who may read it) as reading it.
   if (!(await credentialReaches(ctx.db, ctx, memory.id, required === 'READER' ? 'read' : 'write'))) throw authorizationDenied();
   if (memory.class === 'personal' || memory.class === 'private') {
+    // hadron-internal#131 (cor:agt:010:01, #1719 R5a): no run reaches a private memory; an Agent's turn in a chat there happens live, in the
+    // owner's own request. Every read and write gate already refuses the run there, so this one does too (a personal memory keeps the run's
+    // authority within its App, cor:acl:040:02).
+    if (memory.class === 'private' && isRunPrincipal(ctx)) throw authorizationDenied();
     if (!ctx.impersonation && ctx.userId && memory.userId === ctx.userId) return;
     throw authorizationDenied();
   }
@@ -1305,7 +1328,9 @@ export async function requireMemoryManageAccess(
   // source and a push would publish it, a grant would serve it). Doors that do not call this gate (delete, the source-memory delete of a
   // merge) keep their own org-admin gates; a sweep of the other direct role checks is hadron-internal#89's residual (a private issue:
   // the tracker for the management-door class that #88 fixed through this gate).
-  if (isUserHolding(memory) && !userHoldingCreatorMayRead(ctx, memory)) throw authorizationDenied();
+  // hadron-internal#272: and only a holding with no App, as the read gates admit its creator only then (hadron-internal#141), so the creator
+  // of an App-bound holding is refused here as there, whatever role they hold in the organisation.
+  if (isUserHolding(memory) && !userHoldingCreatorMayManage(ctx, memory)) throw authorizationDenied();
   // #6961: a run holds the conjunction of its App's authority and its user's (cor:agt:010:01, cor:acl:040:02), and an App
   // that installs an Agent does not make its managers the Agent's managers (cor:dmo:050:13). The App has no right to
   // manage the Agent, so its run has none on the memory that holds the Agent's instructions, whoever it acts for: the
@@ -1363,7 +1388,7 @@ export function liveOrgAppWhere(): Prisma.AppWhereInput {
 }
 
 /**
- * #5761: does a real, non-impersonated user hold a CURRENT AppMember row (of `role`, or of any role) on this live
+ * #5761: does a real, non-impersonated user hold a CURRENT AppMember row (any role) on this live
  * ORGANIZATION's App of a live organization? ONE statement decides the live App, its live organization, its ownership class and
  * the membership together (the #2089 shape),
  * never a cached or token-carried role, so a deletion, demotion or removal committed before it refuses.
@@ -1371,30 +1396,19 @@ export function liveOrgAppWhere(): Prisma.AppWhereInput {
 export async function orgAppMemberRow(
   ctx: Context,
   app: { id: string; ownerUserId: string | null; deletedAt?: Date | null },
-  role?: string,
 ): Promise<boolean> {
-  return (await orgAppMemberRoleRow(ctx, app, role)) !== null;
-}
-
-/** #5965: {@link orgAppMemberRow}'s one statement, answering the member row's role (`null` = not a current member). */
-async function orgAppMemberRoleRow(
-  ctx: Context,
-  app: { id: string; ownerUserId: string | null; deletedAt?: Date | null },
-  role?: string,
-): Promise<string | null> {
-  if (app.ownerUserId !== null || app.deletedAt) return null;
-  if (ctx.impersonation || !ctx.userId) return null;
+  if (app.ownerUserId !== null || app.deletedAt) return false;
+  if (ctx.impersonation || !ctx.userId) return false;
   const member = await ctx.db.appMember.findFirst({
     where: {
       appId: app.id,
       userId: ctx.userId,
-      ...(role ? { role } : {}),
       // SEC10 P2-1: a live organization too (an org soft-delete does not cascade to its Apps; isAppParticipant refuses it).
       app: { deletedAt: null, ...liveOrgAppWhere() },
     },
-    select: { role: true },
+    select: { appId: true },
   });
-  return member === null ? null : member.role;
+  return member !== null;
 }
 
 /**
@@ -1403,11 +1417,6 @@ async function orgAppMemberRoleRow(
  */
 export function isOrgAppMember(ctx: Context, app: { id: string; ownerUserId: string | null; deletedAt?: Date | null }): Promise<boolean> {
   return orgAppMemberRow(ctx, app);
-}
-
-/** #5965: the caller's role on this live organization's App (`null` = not a current member), in the one statement {@link isOrgAppMember} runs. */
-function orgAppMemberRole(ctx: Context, app: { id: string; ownerUserId: string | null; deletedAt?: Date | null }): Promise<string | null> {
-  return orgAppMemberRoleRow(ctx, app);
 }
 
 /**
@@ -1433,10 +1442,11 @@ export async function isUserOwnedAppMember(
  * never a role to reuse: it is keyed on the App OBJECT that read returned (see {@link recordAppAdmission}), and it dies with it.
  */
 export interface AppAdmission {
-  /** The arm that admitted: the platform role, the owning organization, or a member row of the App itself. */
+  /**
+   * The arm that admitted: the platform role, the owning organization, or a member row of the App itself. A `member`
+   * admission is of someone outside the organization, so no role on that row makes them a manager (cor:dmo:050:12).
+   */
   via: 'platform' | 'organization' | 'member';
-  /** Only for `member`: the admitting member row holds the App's owner role (a manager, cor:dmo:050:12). */
-  ownerRoleMember: boolean;
 }
 
 /**
@@ -1470,13 +1480,11 @@ async function holderAppRead(
   try {
     await requireOwnerOrOrgRole(ctx, app, 'READER');
     // #5965: admitted by the organization's own arm (the platform role, or a live member of the organization): never member-only.
-    return { via: isPlatformAdmin(ctx) ? 'platform' : 'organization', ownerRoleMember: false };
+    return { via: isPlatformAdmin(ctx) ? 'platform' : 'organization' };
   } catch (denied) {
     if (!isAuthorizationDenial(denied)) throw denied;
-    // #5965: the member arm's own statement also says whether the admitting row holds the owner role (no extra read).
-    const role = await orgAppMemberRole(ctx, app);
-    if (role === null) throw denied;
-    return { via: 'member', ownerRoleMember: role === APP_OWNER_MEMBER_ROLE };
+    if (!(await isOrgAppMember(ctx, app))) throw denied;
+    return { via: 'member' };
   }
 }
 
@@ -1699,7 +1707,61 @@ export async function accessibleMemoryIdsAmong(ctx: Context, memoryIds: Iterable
  * memories (absent: the full set). `namedPublic` are the PUBLIC knowledge targets a caller with no user may be
  * admitted (0114 B).
  */
+/**
+ * #9041 (QGV = A, Holger 2026-12-14: a session confines, over MCP): a user's call bound to a session of App B reaches only what
+ * App B reaches, as the MCP node tools already hold it (`strictOwnerCallAppId`, `core/mcp/access-control.ts`): the person's own
+ * personal or private memory of App A is not reachable from it. The call-App rule is that one's, here for every GraphQL gate the
+ * comment, object, scope-listing and signing tools go through.
+ *
+ * It narrows and never widens, and only the person's own such memory: a share, a pure App key (judged by `boundSessionReach`),
+ * an impersonation and a run keep their own rules, and a call with no session is unchanged (an explicit reference to the
+ * person's own memory of another App, ruling (c) of #1503, is allowed there).
+ */
+function userSessionConfines(ctx: ContextBase): boolean {
+  return !!(ctx.userId && ctx.appId && ctx.sessionId && !ctx.impersonation && !isRunPrincipal(ctx)); // session-binding-sweep-ok: the USER shape (the opposite of the App-key shape that sweep guards); it only narrows
+}
+
+/** True if `memory` is the session user's own personal or private memory that belongs to an App other than the session's. */
+async function outsideSessionApp(
+  ctx: ContextBase,
+  memory: { class: string; userId: string | null; appId: string | null; userMemoryOfAgentId: string | null },
+  // A list passes the batched answer, so the App's installations are read once for all its legacy rows.
+  legacyRowHeld: (userMemoryOfAgentId: string) => boolean | Promise<boolean> = (userMemoryOfAgentId) =>
+    memoryAccessRules().strictOwnerHold.legacyRowHeld({ db: ctx.db, callAppId: ctx.appId!, userMemoryOfAgentId }),
+): Promise<boolean> {
+  if (!userSessionConfines(ctx) || (memory.class !== 'personal' && memory.class !== 'private') || !isStrictOwner(ctx, memory.userId)) return false;
+  if (memory.appId !== null) return memory.appId !== ctx.appId;
+  // A free-standing memory (no App, no Agent) is owner-only with no App scope; a legacy Agent-scoped row is the call App's
+  // only when that App has the Agent installed.
+  if (memory.userMemoryOfAgentId === null) return false;
+  return !(await legacyRowHeld(memory.userMemoryOfAgentId));
+}
+
+/** `ids` without the session user's own memory of another App ({@link outsideSessionApp}); `ids` itself for any other caller. */
+async function narrowToSessionApp(ctx: ContextBase, ids: string[]): Promise<string[]> {
+  if (ids.length === 0 || !userSessionConfines(ctx)) return ids;
+  const own = await ctx.db.memory.findMany({
+    where: { id: { in: ids }, userId: ctx.userId, class: { in: ['personal', 'private'] }, deletedAt: null },
+    select: { id: true, class: true, userId: true, appId: true, userMemoryOfAgentId: true },
+  });
+  const legacy = own.filter((row) => row.appId === null && row.userMemoryOfAgentId !== null);
+  const held = legacy.length === 0 ? undefined : await memoryAccessRules().strictOwnerHold.batch({ db: ctx.db, appId: ctx.appId!, userId: ctx.userId!, rows: legacy });
+  const out = new Set<string>();
+  for (const row of own) if (await outsideSessionApp(ctx, row, held && ((agentId) => held.legacyRowHeld(agentId)))) out.add(row.id);
+  return out.size === 0 ? ids : ids.filter((id) => !out.has(id));
+}
+
 async function accessibleMemoryIdsWithin(
+  ctx: ContextBase,
+  only: OnlyMemoryIds | undefined,
+  namedPublic: readonly string[],
+  excludeAppDerived?: boolean,
+): Promise<string[]> {
+  // #9074: after #9041's narrowing, the one refusal from the call's own session App (set by MCP code only; none for GraphQL).
+  return withoutOtherAppOwnMemories(ctx.db, ctx, await narrowToSessionApp(ctx, await accessibleMemoryIdsBeforeSession(ctx, only, namedPublic, excludeAppDerived)));
+}
+
+async function accessibleMemoryIdsBeforeSession(
   ctx: ContextBase,
   only: OnlyMemoryIds | undefined,
   namedPublic: readonly string[],
@@ -1746,15 +1808,16 @@ async function accessibleMemoryIdsWithin(
   // every node read surface (memoryAccessFilter / nodeSearch) — otherwise an
   // operator could read another user's private memory's nodes.
   if (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) {
+    // #8991 (cor:acl:010:01): the filter below also drops the team space and install memory of a person's App the caller is a
+    // member of; they come back as candidates in the same query and the row gate judges them (an admin who is no member gets none).
+    const memberArm = memberAppSpaceWhere(ctx);
+    const foreign = foreignIdentityScopedMemoryFilter(ctx.userId);
     const all = await ctx.db.memory.findMany({
-      where: {
-        ...scope,
-        deletedAt: null,
-        // #1217 — one predicate shared with MCP browse/task discovery and both
-        // global-search slices. The strict owner of personal/private is userId;
-        // ownerUserId is only authoritative for the other classes.
-        NOT: foreignIdentityScopedMemoryFilter(ctx.userId),
-      },
+      // #1217 — one predicate shared with MCP browse/task discovery and both global-search slices. The strict owner of
+      // personal/private is userId; ownerUserId is only authoritative for the other classes.
+      // #9051, #9307: the exclusion is a member of `AND`, next to any `AND` that `scope` carries, so a clause of `scope`'s
+      // (an `OR` or an `AND`) is narrowed by this arm, never overwritten.
+      where: adminCandidateWhere(scope, memberArm ? { OR: [{ NOT: foreign }, memberArm] } : { NOT: foreign }),
       select: { id: true },
     });
     const workerIds = (await memoryAccessRules().workingMemoryReach.reach({ db: ctx.db, caller: ctx, onlyIds: asked }))
@@ -1795,7 +1858,7 @@ async function accessibleMemoryIdsWithin(
   // selected an App lost their ORG memories from `findNodes`, while
   // `amalit_get_node` on a node in one still succeeded (MCP's `getMemoryAccess`
   // unions the App fold with `getOrgReadableMemoryIds`). A selection FOCUSES a
-  // request; it never narrows what its driver may read (`cor:acl:020:01`).
+  // request; it never narrows what its driver may read (`cor:acl:020:03`).
   if (ctx.appId && (!ctx.userId || ctx.impersonation)) {
     // #1003: `callerUserId` gates only the App team-space fold — a user-owned
     // App's team space is owner-only, so a co-member must not receive it. A pure
@@ -1841,13 +1904,11 @@ async function accessibleMemoryIdsWithin(
     // 035-visibility-enum-cleanup rationale for `class IN (knowledge, group)`
     // (app/system reached via AppMember/the agent surface, not this node
     // query) now lives in that helper's header.
-    const orgPublicIds = await getOrgReadableMemoryIds(
-      ctx.db,
-      ctx.userId,
-      only,
-      ctx.impersonation?.orgId,
-      ctx.membershipReadsCache,
-    );
+    const orgPublicIds = await getOrgReadableMemoryIds(ctx.db, ctx.userId, {
+      onlyMemoryId: only,
+      restrictToOrgId: ctx.impersonation?.orgId,
+      memo: ctx.membershipReadsCache,
+    });
     // Impersonation: the identity-scoped clauses below (personal/private,
     // per-user holdings, user-owned, shares) are all dropped — the shared-org
     // scope admits ONLY the org/public/subscription set computed above.
@@ -1865,7 +1926,7 @@ async function accessibleMemoryIdsWithin(
         OR: [
           { class: { in: ['personal', 'private'] as any }, userId: ctx.userId },
           // hadron-internal#88: a run principal carrying the creator's id does not read a holding by virtue of it.
-          ...(isRunPrincipal(ctx) ? [] : [{ class: 'knowledge' as const, userMemoryOfAgentId: { not: null }, createdBy: ctx.userId }]),
+          ...(isRunPrincipal(ctx) ? [] : [{ class: 'knowledge' as const, appId: null, userMemoryOfAgentId: { not: null }, createdBy: ctx.userId }]),
           // spec 047: a user-owned memory is readable ONLY by its owner.
           //
           // NON-personal classes, for the reason MCP's `getMemoryAccess` states
@@ -1879,12 +1940,10 @@ async function accessibleMemoryIdsWithin(
           // node-enumeration set — the NODE CONTENTS, which is strictly worse
           // than the record metadata the list exposed.
           //
-          // Narrowing a shared read gate is normally a decision to escalate
-          // (#1208 is exactly that). This one is not, and the difference is
-          // measured rather than argued: the clause only ever mattered for rows
-          // where the two columns DISAGREE, and production has none (0 of 15
-          // personal user-owned rows). Nobody loses reach; an aligned row still
-          // arrives through the strict-owner clause above.
+          // User-owned Apps routinely have ownerUserId != userId on member
+          // holdings. The App owner owns the tenant namespace, not the member's
+          // private content. Only the strict userId owner arm may admit those
+          // rows, independent of historical production counts.
           // #2044: not an install memory — that kind has its own audience below, so
           // a user-owned App's owner keeps no blanket read once the App is deleted.
           { class: { notIn: ['personal', 'private'] as any }, ownerUserId: ctx.userId, isInstallMemory: false },
@@ -2132,6 +2191,8 @@ export async function requireMemoryWriteAccess(ctx: ContextBase, memoryId: strin
   // shareable, so this only widens personal).
   if (memory.class === 'personal' || memory.class === 'private') {
     if (memory.class === 'private' && isRunPrincipal(ctx) && !await canWriteToMemory(ctx.db, ctx, memory.id)) throw memoryWriteForbidden();
+    // #9074: nor is it written from a session of another App.
+    if (isStrictOwner(ctx, memory.userId) && refusedBySessionApp(ctx, memory)) throw memoryWriteForbidden();
     if (isStrictOwner(ctx, memory.userId)) return;
     // hadron-internal#149: a context refused the share arm writes through no share; it is refused as anyone with none is.
     if (await granteeShareAccessFor(ctx, memory, { requireWrite: true })) return;
@@ -2303,9 +2364,14 @@ export const MEMORY_INCLUDE = {
   subscriptions: { where: { deletedAt: null }, include: { memory: true, organization: true }, orderBy: { createdAt: 'asc' as const } },
 };
 
+/** #8736: a linked memory that is live: not deleted, and not owned by a soft-deleted organization (cor:api:140:03). */
+export { AGENT_LINK_MEMORY_LIVE };
+
 export const AGENT_INCLUDE = {
   memoryItems: {
-    where: { deletedAt: null, memory: { deletedAt: null } },
+    // #8736: a memory of a soft-deleted organization is left out too, in this filter and not on a loaded row: a nested include
+    // costs the list a statement of its own, and #6293 holds the organizations list to its budget. A relation filter is a join.
+    where: { deletedAt: null, memory: AGENT_LINK_MEMORY_LIVE },
     include: { memory: true },
     // #6666: a total order; the rows had none.
     orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }],
@@ -2341,8 +2407,8 @@ export const ORG_INCLUDE = {
   // AppAgent N:M join. Eager-load the AppAgent rows (with each Agent's
   // memoryItems) so the GraphQL `App.agent` / `App.agents` /
   // `App.installedAgentUrn` field resolvers can compute their result
-  // without re-querying. The first AppAgent row (orderBy createdAt asc)
-  // is treated as the "primary" agent for legacy single-Agent reads.
+  // without re-querying. #8875: the primary Agent of the legacy
+  // single-Agent reads is the row of the App's main Agent (`mainAgentId`), not the first row.
   apps: {
     where: { deletedAt: null },
     include: {
@@ -2366,9 +2432,10 @@ export const ORG_INCLUDE = {
 // (with each Agent's memoryItems) so the GraphQL `App.agent` /
 // `App.agents` / `App.installedAgentUrn` field resolvers can compute
 // their result without re-querying. The legacy `agent: { ... }` key
-// is gone because the direct FK was dropped; consumers that need the
-// "primary" Agent read it via the first appAgents row (orderBy
-// createdAt asc) or via `getPrimaryAgent` / `getPrimaryAgentId`.
+// is gone because the direct FK was dropped. #8875 (#6382 W2): consumers
+// that need the "primary" Agent read the App's main Agent: the row of
+// `mainAgentId` among the eager appAgents (readPrimaryAppAgent) or
+// `getPrimaryAgent` / `getPrimaryAgentId`, never the first appAgents row.
 export const APP_INCLUDE = {
   keys: { where: { revokedAt: null }, orderBy: { createdAt: 'desc' as const } },
   appAgents: {
@@ -2379,20 +2446,29 @@ export const APP_INCLUDE = {
 
 // ─── 023-app-shape Phase 2b — App field-resolver helpers ────────────────
 //
-// `App.agent` / `App.agentId` / `App.installedAgentUrn` / `App.agents`
-// are soft-deprecated convenience reads. They first try the eager-loaded
-// `appAgents` collection (populated by APP_INCLUDE / ORG_INCLUDE) and
-// fall back to `getPrimaryAgent` / `getPrimaryAgentId` re-fetches when
+// `App.agent` / `App.agentId` / `App.installedAgentUrn` / `App.mainAgent`
+// are soft-deprecated convenience reads of the App's main Agent. They first
+// try the main Agent's row among the eager-loaded `appAgents` (populated by
+// APP_INCLUDE / ORG_INCLUDE) and fall back to `getPrimaryAgent` / `getPrimaryAgentId` re-fetches when
 // the field-resolver is invoked on a parent that wasn't loaded with the
 // include.
 
 export type EagerAppAgentRow = { agent: { id: string; urn?: string } & Record<string, unknown> };
 
-export function readPrimaryAppAgent(parent: { appAgents?: unknown }): EagerAppAgentRow | undefined {
+/**
+ * #8875 (#6382 W2, QAFU = a): the App's main Agent from an eagerly loaded parent: the `appAgents` row of `mainAgentId`, `null`
+ * when the App has none, `undefined` when the parent does not carry both (the caller re-reads `apps.main_agent_id`). Never the
+ * first `appAgents` row: the main Agent is named on the App, and after it is uninstalled the App has none until
+ * `setAppMainAgent` names one. The main Agent always has its own row (the uninstall trigger clears it with the row, and
+ * `setAppMainAgent` names only a row install), so it is found among the rows the include already loads, at no statement of
+ * its own (#6293's budget); a row that is not there falls back to the re-read rather than answer from a guess.
+ */
+export function readPrimaryAppAgent(parent: { appAgents?: unknown; mainAgentId?: unknown }): EagerAppAgentRow['agent'] | null | undefined {
   const rows = parent.appAgents;
-  if (!Array.isArray(rows)) return undefined;
-  // APP_INCLUDE / ORG_INCLUDE order by createdAt asc; [0] is the primary.
-  return rows[0] as EagerAppAgentRow | undefined;
+  if (!Array.isArray(rows) || parent.mainAgentId === undefined) return undefined;
+  if (parent.mainAgentId === null) return null;
+  const row = (rows as Array<EagerAppAgentRow & { agentId?: string }>).find((r) => (r.agentId ?? r.agent?.id) === parent.mainAgentId);
+  return row ? row.agent : undefined;
 }
 
 // ─── 023-app-shape US3 — MemoryShare caller-authority guard ────────────

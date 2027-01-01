@@ -65,7 +65,7 @@ beforeEach(async () => {
   const started = await M.startChat({}, { agentRef: agentId, appRef: seedApp.id, scope: 'private', conversationName: 'flow' }, gql('creator'));
   const root = await chatNodeByLocOrThrow(db, started.chatId);
   holdingId = root.memoryId;
-  await db.memory.update({ where: { id: holdingId }, data: { class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
+  await db.memory.update({ where: { id: holdingId }, data: { appMemberHolding: false, class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
   await db.app.delete({ where: { id: seedApp.id } });
   nodeId = root.id;
   nodeLoc = root.loc;
@@ -150,6 +150,12 @@ describe('the write shortcuts and mergeMemories do not reach a per-user chat hol
   });
 });
 
+// #9449: a matrix of callers by holders, seeded and read through the real gates: every principal, the creator included, against the one holding. Measured on an idle host
+// the test takes 1.0 to 1.4 s alone; with eight copies of this file running at once beside 24 busy loops on 32 cores it takes 2.4 to 2.7 s;
+// in CI shard 12 of #9399 it ran past 5 s, which could not be reproduced here. Its time is setup and database round trips (not told apart), which a saturated shard
+// stretches, so it gets its own limit (about 10 times the idle time, far below a hang), not a change to the global one.
+const SETUP_MATRIX_TIMEOUT_MS = 15_000;
+
 describe('task discovery and run-by-reference never surface a per-user chat holding (hadron-internal#89)', () => {
   const ALIAS = 'chatalias89';
   beforeEach(async () => {
@@ -174,7 +180,7 @@ describe('task discovery and run-by-reference never surface a per-user chat hold
         expect([label, JSON.stringify(args), LEAK.test(text) || text.includes(holding.name) || text.includes(holdingId) || text.includes(holdingUrn)]).toEqual([label, JSON.stringify(args), false]);
       }
     }
-  });
+  }, SETUP_MATRIX_TIMEOUT_MS);
 
   it('the platform admin result is the "see all" set minus the holding: the unreadable memory is dropped in the candidate query, not named', async () => {
     const m = createTestableMcpServer(mcpOf(gql('platformadmin')) as never);

@@ -26,6 +26,8 @@ const GUARDED: Inventory = [
   ['GET', '/auth/github', 'rest', 'none', 'page'], ['GET', '/auth/github/callback', 'rest', 'none', 'page'],
   ['GET', '/auth/google', 'rest', 'none', 'page'], ['GET', '/auth/google/callback', 'rest', 'none', 'page'],
   ['GET', '/auth/apple', 'rest', 'none', 'page'], ['POST', '/auth/apple/callback', 'rest', 'none', 'page'],
+  // The App Review code page; its POST is excluded below, like the app's.
+  ['GET', '/auth/email/code', 'rest', 'none', 'page'],
   ['GET', '/auth/email/verify', 'rest', 'none', 'page'], ['POST', '/auth/session', 'rest', 'none', 'json'],
   ['GET', '/auth/me', 'rest', 'bearer', 'json'],
   ['GET', '/oauth/authorize', 'oauth', 'cookie', 'page'], ['POST', '/oauth/authorize', 'oauth', 'cookie', 'json'],
@@ -40,11 +42,15 @@ const GUARDED: Inventory = [
 /** Auth/OAuth routes deliberately WITHOUT the shared charge: own limiters (email, code, DCR), discovery, dev login, a schema read. */
 const EXCLUDED: Array<[string, string]> = [
   ['POST', '/auth/email'], ['POST', '/oauth/authorize/email'], ['POST', '/oauth/authorize/email/code'],
+  ['POST', '/auth/email/code'],
   ['POST', '/oauth/register'], ['GET', '/auth/dev/login'],
   ['GET', '/.well-known/oauth-protected-resource'], ['GET', '/.well-known/oauth-authorization-server'],
   // #6153: the schema read of auth's own GraphQL endpoint. Not a sign-in route: it stands under /auth/ because the
   // module is named auth, and it is the same handler as GET /graphql/schema, which carries no shared charge either.
   ['GET', '/auth/v1/graphql/schema'],
+  // #8932: accepting a link from another server (fed). Each route has its own limiter (the start 10 per 15 minutes per address, the
+  // page and its script 60 a minute), as the email routes do; no credential is presented, the link is a one-use token.
+  ['GET', '/auth/link'], ['GET', '/auth/link/link.js'], ['POST', '/auth/link/start'], ['POST', '/auth/link/cancel'],
 ];
 
 const savedClientId = process.env.MICROSOFT_CLIENT_ID;

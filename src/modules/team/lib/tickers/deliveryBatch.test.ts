@@ -16,7 +16,7 @@ const ready = new Date('2026-10-19T11:00:00Z');
 type Ch = { id: string; memoryId: string; loc: string; chatRootNodeId: string };
 let org: { id: string; urn: string }, manager: { id: string }, holder: { id: string };
 let app: { id: string; urn: string; organizationId: string | null; ownerUserId: string | null };
-let agent: { id: string }, worker: { id: string; name: string }, registration: { id: string };
+let agent: { id: string }, worker: { id: string; name: string | null }, registration: { id: string };
 let channel: Ch, caller: Context;
 const person = async (n: number) => db.user.create({ data: { id: generateId(), githubId: 99600 + n, githubUsername: `loader-${n}-${generateId()}`, roles: ['READER'] }, select: { id: true } });
 const userCtx = (id: string): Context => ({ workerCredential: null, db, userId: id, roles: ['READER'] });

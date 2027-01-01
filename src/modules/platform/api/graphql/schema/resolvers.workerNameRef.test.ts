@@ -18,6 +18,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 const W = resolvers.Worker as any;
@@ -78,6 +79,8 @@ beforeEach(async () => {
     },
   });
   await db.appAgent.create({ data: { appId: app.id, agentId: roleAgent.id } });
+  // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+  await addInstallWorker(db, app.id, roleAgent.id);
   await serveEveryAgent(db); // #2712: binds need a served prompt
 });
 
@@ -220,7 +223,7 @@ describe('#990 — the staff read gate, and no roster oracle', () => {
 
 describe('#990 — resolution is not authorization', () => {
   it('a retired worker resolves by name, then refuses the BINDING', async () => {
-    // Retirement never frees the name (cor:agt:020:02), so the honest answer
+    // A retired worker's name still leads to it until a live worker takes the name (#8884), so the honest answer
     // is the specific WORKER_RETIRED — far more useful than "not found" for a
     // name the user can still see in the roster.
     const w = await cast('Iris');

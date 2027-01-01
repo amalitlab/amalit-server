@@ -12,7 +12,11 @@
  *
  * Who holds it: a pure App key and nothing else. Any key of the App, with no key scope (Holger, 2026-11-27, "Any key of the
  * App"). Not a user (with or without the App selected), not a session-bound key (session isolation stays whole), not an
- * impersonation, not a run (the ruling names the key; a run keeps exactly what it had).
+ * impersonation, not a run (the ruling names the key; a run keeps exactly what it had), with ONE exception (#8810): a run with
+ * no user on a person's App acts as that App's key (#5077, cor:acl:010:01 "In a personal App the key carries its owner's
+ * rights"), so it takes this arm for the App's own memory. Without it the user-owned branch refused the person-owned row and
+ * the run could not load its entry node. An organization's App's run is unchanged (its rows are read below this arm), and a
+ * run carrying a user is not a pure key shape, so it never reaches this arm.
  *
  * Which memories: a live row with `class = 'app'` and `app_id` = the key's App, while that App is live and installed, and only
  * the App's SHARED memory:
@@ -37,9 +41,12 @@ type OwnMemoryPrincipal = {
   sessionBindingRefused?: boolean; clientId?: string | null;
 };
 
-/** The principal shape the own-memory arm applies to: a pure App key, never a run. */
+/**
+ * The principal shape the own-memory arm applies to: a pure App key, or (#8810) a userless run. Whether such a run is on a
+ * person's App is judged by `ownAppMemoryIds`, which has the App row; the pre-check here cannot.
+ */
 export function readsOwnAppMemory(auth: OwnMemoryPrincipal): boolean {
-  return isPureAppKeyShape(auth) && !isRunPrincipal(auth);
+  return isPureAppKeyShape(auth);
 }
 
 /** A cheap pre-check on a loaded row, so a point gate queries only for a row that could be in the arm. */
@@ -65,6 +72,8 @@ export async function ownAppMemoryIds(
     select: { deletedAt: true, uninstalledAt: true, ownerUserId: true, organizationId: true, organization: { select: { deletedAt: true } } },
   });
   if (!app || app.deletedAt || app.uninstalledAt || app.organization?.deletedAt) return new Set();
+  // #8810: a run takes the arm only on a person's App; an organization's App's run keeps exactly what it had.
+  if (isRunPrincipal(auth) && (app.ownerUserId === null || app.organizationId !== null)) return new Set();
   const rows = await db.memory.findMany({
     where: {
       ...(onlyMemoryIds ? { id: { in: [...onlyMemoryIds] } } : {}),

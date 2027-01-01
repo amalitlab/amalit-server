@@ -9,7 +9,7 @@
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { isId as isIdFunc } from '../../../../shared/lib/entityRef/shape.js';
 import { parseUrnInput, assertFullyQualifiedUrn, normalizeUrnForLookup, UrnNotQualifiedError } from '../../../../shared/lib/urn.js';
-import { AppNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
+import { AmbiguousLegacyUrnError, AppNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { refHasUnstorableChars } from '../../../../shared/lib/entityRef/refNamesNothing.js';
 import { resolveLegacyAlias } from '../../../../shared/lib/entityRef/legacyAlias.js';
 import { findLiveUrnAliasTargets, dedupeById } from '../../../core/lib/urnAlias.js';
@@ -71,10 +71,12 @@ export async function resolveAppRef(
         select: { id: true },
       });
     const [legacyRows, aliasRows] = await Promise.all([
+      // #8369 (cor:urn:030:02): every live claimant, not the first two, so a door can judge whether the caller may use ANY of
+      // them: a fold that saw two unusable claimants and missed a usable third would conceal where the rule says ambiguous.
       db.app.findMany({
         where: scoped({ legacyUrn: lookupUrn, uninstalledAt: null, ...deletedFilter }),
         select: { id: true },
-        take: 2,
+        orderBy: { id: 'asc' },
       }),
       options?.scope
         ? (async () => {
@@ -88,17 +90,41 @@ export async function resolveAppRef(
             const aliases = await db.urnAlias.findMany({
               where: { urn: lookupUrn, entityType: 'APP', entityId: { in: eligible.map(row => row.id) } },
               select: { entityId: true },
-              take: 2,
             });
             return aliases.map(row => ({ id: row.entityId }));
           })()
-        : findLiveUrnAliasTargets(db, 'APP', lookupUrn, live),
+        : findLiveUrnAliasTargets(db, 'APP', lookupUrn, live, { all: true }),
     ]);
     // Deduplicate before the ambiguity check — the migration backfilled the map
     // FROM `legacy_urn`, so the two sources overlap by construction and a bare
     // concat would refuse a URN that resolves to exactly one App.
-    const aliased = resolveLegacyAlias(ref, dedupeById(legacyRows, aliasRows));
-    if (aliased) return aliased;
+    const claimants = dedupeById(legacyRows, aliasRows);
+    try {
+      const aliased = resolveLegacyAlias(ref, claimants);
+      if (aliased) return aliased;
+    } catch (e) {
+      if (e instanceof AmbiguousLegacyUrnError) e.candidateAppIds = claimants.map((c) => c.id);
+      throw e;
+    }
   }
   throw new AppNotFoundError(ref);
+}
+
+/**
+ * #8369 (cor:urn:030:02, ruling 0221; QAAL A): whether `error` is an App-reference ambiguity none of whose live claimants the
+ * caller may use at the door (`mayUseAppId` MUST be the predicate that door applies to one resolved App). True means the
+ * door answers as for a missing App; false means the ambiguity refusal stands, unchanged: same code, same message, no
+ * claimant id and no count, and never a silent resolve to the one claimant the caller may use. Claimants are counted after
+ * liveness and before the caller's access, so an unusable one cannot be filtered out to make a single match. Any other
+ * error is not this question: it returns false.
+ */
+export async function isConcealedAppRefAmbiguity(
+  error: unknown,
+  mayUseAppId: (appId: string) => Promise<boolean>,
+): Promise<boolean> {
+  if (!(error instanceof AmbiguousLegacyUrnError) || !error.candidateAppIds) return false;
+  for (const appId of error.candidateAppIds) {
+    if (await mayUseAppId(appId)) return false;
+  }
+  return true;
 }

@@ -198,7 +198,7 @@ describe('#5636 exhaustive: every App field is in the pinned projection or withh
   const PROJECTION = new Set([
     'id', 'name', 'urn', 'description', 'appType', 'portalUrl', 'createdAt', 'updatedAt', 'organizationId', 'organization',
     'ownerUserId', // #956 (QJJ = B): a plain member can read the App, so it gains the owner's user id (an opaque id, behind the App's own read gate)
-    'properties', 'propertiesRevision', 'selfJoin', 'viewerManages', 'viewerAppUserMemoryClasses',
+    'properties', 'propertiesRevision', 'selfJoin', 'viewerManages', 'viewerManageSources', 'viewerAppUserMemoryClasses',
   ]);
   it('lists the App type from the SDL and reads each field as a plain member', async () => {
     const { checked, leaks, unproven, missingFixture } = await appFieldInventory(
@@ -273,7 +273,9 @@ describe('#5636 exhaustive: every App field is in the pinned projection or withh
   });
   it('the column guards are the ones the App type serves (a hand-written resolver cannot silently replace one)', async () => {
     const { MEMBER_WITHHELD_APP_COLUMNS, memberWithheldAppColumns } = await import('../../../../../composition/api/graphql/schema/resolvers.types.js');
-    for (const f of MEMBER_WITHHELD_APP_COLUMNS) expect(App[f], f).toBe(memberWithheldAppColumns[f]);
+    // #8700: under the metadata-record guard, which wraps every App field outside a metadata record's list.
+    const { unguardedResolver } = await import('../../../../core/lib/auth/metadataOnlyRecord.js');
+    for (const f of MEMBER_WITHHELD_APP_COLUMNS) expect(unguardedResolver(App[f]), f).toBe(memberWithheldAppColumns[f]);
   });
 });
 
@@ -298,6 +300,7 @@ describe('#5636 call-site inventory of requireAppRead / canReadApp / loadReadabl
       '1 src/modules/platform/api/graphql/schema/resolvers.query.app.ts requireAppRead(', // app(ref:)
       '1 src/modules/platform/api/graphql/schema/resolvers.urnKinds.ts canReadApp(', // resolveUrn's app kind
       '1 src/modules/platform/api/graphql/schema/resolvers.memoryAppLinks.ts canReadApp(', // #5276 MemoryAppLink.app: names the App only to a viewer the read gate admits (null otherwise); its own fields are then projected per field
+      '1 src/modules/platform/api/graphql/schema/resolvers.mutation.app.ts canReadApp(', // joinerReachesApp (cor:api:140:02 r10): only whether joinApp answers the caller about the App at all; it returns nothing of the App, and a member reaches it anyway
       '1 src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts requireAppRead(', // resolveUrn (the same gate)
       '1 src/modules/platform/api/graphql/schema/resolvers.questions.ts canReadApp(', // #5280 questions(askedByAppRef:): only narrows the list (each question keeps its own memory read gate), and names an App the member may already read
       '1 src/modules/platform/api/graphql/schema/resolvers.worker.ts requireAppRead(', // Worker.app: a nested App, projection applies

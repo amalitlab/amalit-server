@@ -14,6 +14,7 @@ import type { Express } from 'express';
 import { defineModule } from '../../shared/lib/moduleManifest.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { mountPublicAssetRoutes } from './api/assetPublic.js';
+import { mountGraphViewRoute } from './api/graphViewRoute.js';
 import { mountSigningCeremonyRoutes } from './api/signingCeremonyRoutes.js';
 import { coreResolvers } from './api/graphql/schema/resolvers.js';
 import { coreTypeDefs } from './api/graphql/schema/typeDefs.js';
@@ -33,6 +34,8 @@ export const coreModule = defineModule({
     // Unauthenticated asset hotlinks (GET /assets/:id). Deliberately public and deliberately temporary — see the
     // header of `api/assetPublic.ts` before touching or extending it.
     publicAssets: (app: Express) => mountPublicAssetRoutes(app, db),
+    // amalit-server#8912: the bounded graph route; answers only while GRAPH_VIEW_ROUTE_ENABLED is true.
+    graphView: (app: Express) => mountGraphViewRoute(app, db),
   },
   mcpTools: coreMcpTools,
   fill: fillCore,

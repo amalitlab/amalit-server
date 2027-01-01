@@ -62,7 +62,7 @@ describe('cross-App bare-name bind (#1597)', () => {
     const e = await refusal(start('iris'));
     expect(e.extensions.code).toBe('SESSION_WORKER_NAME_AMBIGUOUS');
     expect(e.extensions.candidates).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: a.id, name: a.name, urn: a.urn, role: 'server-engineer', app: expect.objectContaining({ id: appA.id, urn: `hrn:app:${appA.urn}` }), holder: null }),
+      expect.objectContaining({ id: a.id, name: a.name, urn: a.urn, role: 'server-engineer', app: expect.objectContaining({ id: appA.id, urn: `ama:app:${appA.urn}` }), holder: null }),
       expect.objectContaining({ id: b.id, name: b.name, app: expect.objectContaining({ id: appB.id }), holder: expect.objectContaining({ id: other.id }) }),
     ]));
     expect(e.extensions.candidates).toHaveLength(2);
@@ -89,7 +89,7 @@ describe('cross-App bare-name bind (#1597)', () => {
   it('excludes retired workers and dead Apps before choosing the match', async () => {
     await worker(appB, 'Iris', { retiredAt: new Date() }); const a = await worker(appA);
     expect((await start('Iris')).workerId).toBe(a.id);
-    await db.worker.updateMany({ where: { appId: appB.id }, data: { retiredAt: null } });
+    await db.worker.updateMany({ where: { appId: appB.id }, data: { retiredAt: null, retiredReason: null } });
     await db.app.update({ where: { id: appB.id }, data: { uninstalledAt: new Date() } });
     expect((await start('Iris', ctx(), { force: true })).workerId).toBe(a.id);
     await db.app.update({ where: { id: appB.id }, data: { uninstalledAt: null, deletedAt: new Date() } });
@@ -101,8 +101,8 @@ describe('cross-App bare-name bind (#1597)', () => {
     expect((await start('Iris', ctx(appB.id))).workerId).toBe(b.id);
   });
   it('preserves shape dispatch and the unique-match hold refusal', async () => {
-    await worker(appA, 'hrn:worker:malformed');
-    expect((await refusal(start('hrn:worker:malformed'))).extensions.code).toBe('WORKER_NOT_FOUND');
+    await worker(appA, 'ama:worker:malformed');
+    expect((await refusal(start('ama:worker:malformed'))).extensions.code).toBe('WORKER_NOT_FOUND');
     await worker(appA, 'Iris', { heldByUserId: other.id, heldAt: new Date() });
     expect((await refusal(start('Iris'))).extensions.code).toBe('WORKER_HELD');
   });

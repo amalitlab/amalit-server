@@ -1,4 +1,6 @@
 import { appInstallationWhere } from '../../../lib/appInstallations.js';
+import { asMetadataOnlyRecord } from '../../../../core/lib/auth/metadataOnlyRecord.js';
+import { platformAdminOpensAppMetadata } from '../../../lib/auth/platformAdminAppMetadata.js';
 import { admitCredentialList, credentialReachesManagedApp } from './resolvers.instruction.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
@@ -18,7 +20,6 @@ import {
   pageArgs,
   requireOrgRole,
   requireAppRead,
-  APP_OWNER_MEMBER_ROLE,
   liveOrgAppWhere,
   resolveOrgScope,
   APP_INCLUDE,
@@ -26,8 +27,8 @@ import {
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { pageTake } from '../../../../../shared/api/graphql/pageBounds.js';
 import { listPage, listPageArgs, type ListWindow } from '../../../../../shared/lib/listPage.js';
+import { impersonationReadOnlyError } from '../../../../../shared/lib/refusals.js';
 import { recordAppAdmission, userOwnedAppMemberWhere, orgAppMemberWhere, userOwnedAppOwnerMemberWhere, orgAppOwnerMemberWhere } from './resolvers.helpers.app.js';
-import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 
 /**
  * #3232 (cor:api:120:05): keyset continuation of the two key inventories, alongside offset and never instead. One helper
@@ -109,7 +110,11 @@ export function userApiKeyInventoryScope(ctx: Context, includeHidden: boolean | 
   // #876 class sweep: the target's personal API-credential inventory
   // (previews, labels, last-used stamps, active AND revoked) is
   // identity-scoped — never part of a shared-org support view.
-  if (ctx.impersonation) throw forbiddenError();
+  // #8814: answered IMPERSONATION_READ_ONLY, the one code for "an impersonated session was refused", so a client
+  // need not guess from its own state. Thrown before any key row or count is read, and it names neither.
+  if (ctx.impersonation) {
+    throw impersonationReadOnlyError('This is a read-only impersonation session; the target\'s API keys are not part of a support view.');
+  }
   return {
     where: { userId: ctx.userId, ...(includeHidden ? {} : { hiddenAt: null }) } satisfies Prisma.UserApiKeyWhereInput,
     // `id desc` tiebreaker on createdAt ties: deterministic ordering
@@ -135,8 +140,8 @@ async function recordListAppAdmissions(
   const rest: typeof items = [];
   for (const app of items) {
     if (app.ownerUserId !== null || app.organizationId === null || app.deletedAt) continue;
-    if (platformAdmin) recordAppAdmission(ctx, app, { via: 'platform', ownerRoleMember: false });
-    else if (memberOrgIdSet.has(app.organizationId)) recordAppAdmission(ctx, app, { via: 'organization', ownerRoleMember: false });
+    if (platformAdmin) recordAppAdmission(ctx, app, { via: 'platform' });
+    else if (memberOrgIdSet.has(app.organizationId)) recordAppAdmission(ctx, app, { via: 'organization' });
     else rest.push(app);
   }
   if (rest.length === 0) return;
@@ -146,12 +151,11 @@ async function recordListAppAdmissions(
       appId: { in: rest.map((a) => a.id) },
       app: { deletedAt: null, ...liveOrgAppWhere() },
     },
-    select: { appId: true, role: true },
+    select: { appId: true },
   });
-  const roleOf = new Map(rows.map((m) => [m.appId, m.role] as const));
+  const memberOf = new Set(rows.map((m) => m.appId));
   for (const app of rest) {
-    const role = roleOf.get(app.id);
-    if (role !== undefined) recordAppAdmission(ctx, app, { via: 'member', ownerRoleMember: role === APP_OWNER_MEMBER_ROLE });
+    if (memberOf.has(app.id)) recordAppAdmission(ctx, app, { via: 'member' });
   }
 }
 
@@ -318,6 +322,10 @@ export const appQueries = {
         admission = await requireAppRead(ctx, app);
       } catch (e) {
         if (!isAuthorizationDenial(e)) throw e;
+        // #8700 (QAES = a, cor:acl:060:01): a platform admin by the stored role alone opens a person's App as its METADATA
+        // record: a marked copy every other field answers nothing on (`metadataOnlyRecord.ts`), and never an admission
+        // (#5965), which would open the fields that trust one. Anyone else gets the same null as a missing App.
+        if (await platformAdminOpensAppMetadata(ctx, app)) return asMetadataOnlyRecord('App', app);
         return null;
       }
       // #5965: the member-only decision is taken from the statement that admitted the App, and carried on the object this read

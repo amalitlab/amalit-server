@@ -10,8 +10,10 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { isId } from '../../../shared/lib/entityRef/shape.js';
 import { type AmalitMcpServer } from '../../../shared/mcp/amalitMcpServer.js';
 import { textResult } from '../../../shared/mcp/textResult.js';
+import { refusedBySessionApp } from '../lib/auth/sessionAppRefusal.js';
 import { MemoryUnlockError, resolveSuppliedKey } from '../lib/memoryUnlock.js';
-import { SessionKeyConflictError, sessionKeyCache } from '../lib/sessionKeyCache.js';
+import { SessionKeyConflictError, SessionKeyHoldingClassError, sessionKeyCache, type KeyHolding } from '../lib/sessionKeyCache.js';
+import { actsAsThemselves } from '../lib/auth/granteeShareAccess.js';
 import { type CoreMcpHost } from './coreTools.js';
 import { SHAPE_HADRON_LOCK_MEMORY, SHAPE_HADRON_UNLOCK_MEMORY } from './coreToolShapes.js';
 import { refusalResult, toolErrorResult } from './toolError.js';
@@ -25,7 +27,7 @@ export function registerMemoryKeyTools(
 ): void {
   server.tool(
     'amalit_unlock_memory',
-    'Unlock an encrypted PRIVATE memory for THIS session (spec 041). Supply exactly one of passphrase / dataKey; owner-only. While unlocked, reads return plaintext and writes encrypt. On a connection that holds an MCP session the key is held for that connection; on a server that holds none (sessionless), name your session (the session argument or the X-Amalit-Session header) and the key is held for that session, which a call naming none is refused for. The key lives only in server memory — never on disk — and is dropped when the session ends (or the connection closes), via amalit_lock_memory, or after the memory goes UNUSED for the key-cache idle window (#1114; 24h by default, and every read or write refreshes it, so an unlock you are actually using does not expire under you). That last case is the one to expect: after a long quiet stretch a read may report the memory locked again with no lock and no disconnect having happened — call this tool again. Key material outliving all use is a worse failure than an extra unlock, which is why the expiry exists rather than the promise being unconditional.',
+    'Unlock an encrypted PRIVATE or PERSONAL memory for THIS session (spec 041). Supply exactly one of passphrase / dataKey; owner-only (a personal memory: its owner signed in as themselves, never a worker session or an App key, and only that owner is served its key). While unlocked, reads return plaintext and writes encrypt. On a connection that holds an MCP session the key is held for that connection; on a server that holds none (sessionless), name your session (the session argument or the X-Amalit-Session header) and the key is held for that session, which a call naming none is refused for. The key lives only in server memory — never on disk — and is dropped when the session ends (or the connection closes), via amalit_lock_memory, or after the memory goes UNUSED for the key-cache idle window (#1114; 24h by default, and every read or write refreshes it, so an unlock you are actually using does not expire under you). That last case is the one to expect: after a long quiet stretch a read may report the memory locked again with no lock and no disconnect having happened — call this tool again. Key material outliving all use is a worse failure than an extra unlock, which is why the expiry exists rather than the promise being unconditional.',
     SHAPE_HADRON_UNLOCK_MEMORY,
     async ({ memoryUrn, passphrase, dataKey }) => {
       // Owner-only, mirroring the GraphQL header-unlock rule (PR-514):
@@ -45,12 +47,17 @@ export function registerMemoryKeyTools(
         ? await db.memory.findUnique({
             where: { id: mem.id },
             select: {
-              id: true, urn: true, userId: true, isEncrypted: true,
+              id: true, urn: true, userId: true, appId: true, isEncrypted: true, class: true,
               kdfSalt: true, kdfParams: true, keyVerifier: true,
             },
           })
         : null;
-      if (!row || row.userId !== auth.userId) {
+      // #9074: a session of another App than the memory's is refused as the memory not being found.
+      // #6909 (Riana's plan review P3-4): a `personal` memory's key is held only by its owner acting as themselves (no
+      // App key, run, impersonation or bound worker session), the only caller ever served it, so no context that would
+      // never be served becomes a holder. `private` keeps its gate.
+      if (!row || row.userId !== auth.userId || refusedBySessionApp(auth, row) ||
+          (row.class === 'personal' && !actsAsThemselves(auth))) {
         return refusalResult('Memory not found.');
       }
       if (!row.isEncrypted) {
@@ -58,13 +65,18 @@ export function registerMemoryKeyTools(
       }
       try {
         const key = await resolveSuppliedKey(row, { passphrase, dataKey });
-        if (holding.kind === 'transport') sessionKeyCache.set(holding.holder, row.id, key);
-        else if (!(await holdKeyOnNamedSession(db, holding.holder, row.id, key))) {
+        // #6909: the holding records the class and, for `personal`, the owner the cache serves (only `private` and
+        // `personal` are ever encrypted, cor:sec:040:02).
+        const held: KeyHolding = row.class === 'personal' ? { memoryClass: 'personal', ownerUserId: auth.userId } : { memoryClass: 'private' };
+        if (holding.kind === 'transport') sessionKeyCache.set(holding.holder, row.id, key, held);
+        else if (!(await holdKeyOnNamedSession(db, holding.holder, row.id, key, held))) {
           // The named session ended after the request layer admitted it: nothing is held (#6233).
           return namedSessionRefusal('amalit_unlock_memory');
         }
       } catch (err) {
-        if (err instanceof MemoryUnlockError || err instanceof SessionKeyConflictError) return refusalResult(err.message);
+        if (err instanceof MemoryUnlockError || err instanceof SessionKeyConflictError || err instanceof SessionKeyHoldingClassError) {
+          return refusalResult(err.message);
+        }
         // Anything not typed is a fault (#1789).
         return toolErrorResult(err, () => String((err as Error).message), 'amalit_unlock_memory');
       }

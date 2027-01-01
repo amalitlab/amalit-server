@@ -34,7 +34,7 @@ const MIN = 60_000;
  */
 const HOURLY_WINDOW_BUDGET_MS = 30_000;
 
-type W = { id: string; name: string; holder: string; session: string };
+type W = { id: string; name: string | null; holder: string; session: string };
 
 let org: { id: string; urn: string };
 let manager: { id: string };

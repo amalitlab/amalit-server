@@ -42,10 +42,10 @@ const node = (loc: string, content = `Body ${loc}`) => db.node.create({
 const request = (nodeRef: string, userId = reader.id, args: Record<string, unknown> = {}, extra: Partial<Context> = {}) =>
   M.requestNodeSignature(null, { nodeRef, ...args }, as(userId, extra));
 
-async function signAs(req: { id: string; nodeId: string; approvalHash: string }, userId = writer.id) {
+async function signAs(req: { id: string; nodeId: string; approvalHash: string; payloadVersion: string }, userId = writer.id) {
   const key = softPasskey();
   await insertSoftPasskey(db, userId, key, { label: 'Laptop' });
-  const payload = signaturePayloadBytes('hadron-signature-v3', { nodeId: req.nodeId, approvalHash: req.approvalHash, requestId: req.id });
+  const payload = signaturePayloadBytes(req.payloadVersion, { nodeId: req.nodeId, approvalHash: req.approvalHash, requestId: req.id });
   return db.$transaction((tx) => completeSigningRequestInTransaction(tx, req.id, {
     memoryId: memory.id, signerId: userId, credentialId: key.credentialId,
     assertion: key.assert({ payload, origin: ORIGIN, rpId: RP }), mayWrite: maySignInMemory(db),

@@ -1,5 +1,6 @@
 import { splitNodeUrn } from '../../../../shared/lib/urn.js';
 import { hasCurrentUrnPrefix } from '../../../../shared/lib/urnScheme.js';
+import { UrnTextBudgetError } from '../../../../shared/lib/urnTextBudget.js';
 
 /** Settings an include tag may carry. Parsed and kept verbatim; S3 (#1838) owns qualification. */
 export interface IncludeSettings {
@@ -238,7 +239,8 @@ export function locateIncludeTags(
       if (target.includes('::')) throw new IncludeSyntaxError(raw, 'target must be a flat v2 node URN');
       try {
         splitNodeUrn(target);
-      } catch {
+      } catch (e) {
+        if (e instanceof UrnTextBudgetError) throw e;
         throw new IncludeSyntaxError(raw, 'target is not a valid node URN');
       }
       if (tags.length >= maxTags) throw new TooManyIncludeTags();

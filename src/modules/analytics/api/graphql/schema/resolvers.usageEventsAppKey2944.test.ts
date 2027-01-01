@@ -241,14 +241,19 @@ describe('#2944 blind P3 (#3714): nodeId and loc follow the same key rules as me
     const missing = generateId();
     const outcome = async (args: Record<string, unknown>, ref: string) => {
       try { return { rows: ids(await list(args, asUser(mgr))) }; }
-      catch (e) { return { error: (e as Error).message.replace(ref, '<ref>') }; }
+      catch (e) {
+        const err = e as { message: string; code?: unknown; extensions?: Record<string, unknown> };
+        return { error: err.message.replaceAll(ref, '<ref>'), code: err.code ?? err.extensions?.code };
+      }
     };
     for (const ref of [nodeB.id, missing]) {
       expect(await outcome({ appKey: keyK, nodeRef: ref }, ref)).toEqual(await outcome({ nodeRef: ref }, ref));
     }
     // An unreadable node answers as a missing one (cor:api:140:03): an error, never a row.
     const hiddenAnswer = await outcome({ appKey: keyK, nodeRef: nodeB.id }, nodeB.id);
-    expect(hiddenAnswer).toEqual(await outcome({ appKey: keyK, nodeRef: missing }, missing));
+    const missingAnswer = await outcome({ appKey: keyK, nodeRef: missing }, missing);
+    expect(missingAnswer).toMatchObject({ code: 'NODE_NOT_FOUND' });
+    expect(hiddenAnswer).toEqual(missingAnswer);
     expect(hiddenAnswer).toHaveProperty('error');
   });
 

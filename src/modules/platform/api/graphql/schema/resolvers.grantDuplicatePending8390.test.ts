@@ -17,7 +17,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey, type AuthContext } from '../../../../auth/middleware/auth.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
-import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedReadableNodes, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedReadableNodes, seedWorld, type World } from '../../../test/grantFixtures3668.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 

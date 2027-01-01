@@ -8,7 +8,7 @@ import { Prisma } from '../../../../generated/prisma/index.js';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { DB_NOW, dropTestActions, grantValues, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from './grantFixtures3668.js';
+import { DB_NOW, dropTestActions, grantValues, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../test/grantFixtures3668.js';
 import { grantLiveSql, isGrantLive } from './live.js';
 import { endGrant, GrantManageRefusal } from './manage.js';
 import { getGrantForManager, getGrantForWorker, listGrantsForManager, listGrantsForPerson, listGrantsForWorker } from './read.js';

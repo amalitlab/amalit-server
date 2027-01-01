@@ -70,7 +70,7 @@ async function encrypted() {
       revisionContentHash: revisionStateHashRefreshMarker(),
     } as never,
   });
-  sessionKeyCache.set('clear277', memory.id, key);
+  sessionKeyCache.set('clear277', memory.id, key, { memoryClass: 'private' });
 }
 async function stored(enc: boolean) {
   const r = await db.node.findUniqueOrThrow({ where: { id: node.id } });

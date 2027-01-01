@@ -71,7 +71,7 @@ async function writes(key: string, target: string) {
   return !r.errors;
 }
 
-const nodeUrn = (target: string) => `hrn:node:${mem[target]!.urn.replace(/^hrn:mem:/, '')}:payroll`;
+const nodeUrn = (target: string) => `hrn:node:${mem[target]!.urn.replace(/^(?:ama|hrn):mem:/, '')}:payroll`;
 const mcpFor = (auth: { appId: string; userId?: string }) =>
   createTestableMcpServer({ ...auth, roles: ['READER'] } as never);
 

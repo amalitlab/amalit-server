@@ -108,8 +108,8 @@ subscriber read stops the pass, as a failed `dueWakes` read does.
   worker holding an outstanding mention is offered a TICK+MENTION wake; skipping
   it would starve that worker of ticks. Since R53 (#2072) acknowledging a wake
   moves no message mark: it records the tick and spends the reservation, and the
-  mention stays unread and due (an S1 batch or `hadron-chat-send` delivers it,
-  never this script). A TASK reason for an assignment (`ASSIGNED`,
+  mention stays unread and due (an S1 batch or the worker's own channel check
+  delivers it, never this script). A TASK reason for an assignment (`ASSIGNED`,
   `REASSIGNED`, `MATCHED`), alone or joined with ticks or a mention, is nudged
   once naming the task, then acked; the ack records the task event delivered,
   which the nudge made true. Task events are covered by the receipt like ticks,

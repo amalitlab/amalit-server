@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { dropTestActions, seedWorld, insertGrant, grantValues } from './grantFixtures3668.js';
+import { dropTestActions, seedWorld, insertGrant, grantValues } from '../../test/grantFixtures3668.js';
 import { PLATFORM_ACTIONS, upsertPlatformActions } from './actions.js';
 
 type Row = {
@@ -47,7 +47,7 @@ describe('#3707: the shipped platform list', () => {
 
 describe('#3707: the deploy upsert writes both rows, and a second run changes nothing', () => {
   it('a first upsert inserts both rows with the declared terms', async () => {
-    expect(await upsertPlatformActions(db)).toEqual({ inserted: 13, updated: 0, unchanged: 0 });
+    expect(await upsertPlatformActions(db)).toEqual({ inserted: PLATFORM_ACTIONS.length, unchanged: 0 });
     const rows = await seeded();
     expect(rows.map((r) => r.name)).toEqual(['schedule.create', 'webhook.create']);
     for (const r of rows) {
@@ -61,15 +61,21 @@ describe('#3707: the deploy upsert writes both rows, and a second run changes no
     await upsertPlatformActions(db);
     const first = await seeded();
     await new Promise((r) => setTimeout(r, 25));
-    expect(await upsertPlatformActions(db)).toEqual({ inserted: 0, updated: 0, unchanged: 13 });
+    expect(await upsertPlatformActions(db)).toEqual({ inserted: 0, unchanged: PLATFORM_ACTIONS.length });
     expect(await seeded()).toEqual(first);
   });
 
-  it('a drifted row is put back by the next upsert (the list in code is the source)', async () => {
+  it('#9262 (cor:acl:140:02): a drifted row is REFUSED by the next upsert, which writes nothing (it used to put the row back)', async () => {
     await upsertPlatformActions(db);
     await db.$executeRawUnsafe(`UPDATE actions SET enforcement = 'RECORDED_ONLY' WHERE name = 'schedule.create'`);
-    expect(await upsertPlatformActions(db)).toEqual({ inserted: 0, updated: 1, unchanged: 12 });
-    expect((await seeded())[0].enforcement).toBe('SERVER');
+    const drifted = await seeded();
+    try {
+      await expect(upsertPlatformActions(db)).rejects.toMatchObject({ changes: [{ action: 'schedule.create', field: 'enforcement' }] });
+      expect(await seeded()).toEqual(drifted);
+      expect(drifted[0].enforcement).toBe('RECORDED_ONLY');
+    } finally {
+      await db.$executeRawUnsafe(`UPDATE actions SET enforcement = 'SERVER' WHERE name = 'schedule.create'`);
+    }
   });
 });
 

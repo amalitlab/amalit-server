@@ -41,7 +41,7 @@ const gqlCtx = (userId: string): Context => ({ workerCredential: null, db, userI
 /** The holder's worker session, as the MCP request handler publishes it from a validated binding. */
 const asWorker = <T>(fn: () => Promise<T>) => runAsActor({ workerId: WORKER, agentId: null, userId: holder.id }, fn);
 const code = (text: string) => /^\[([a-z_]+)\]/.exec(text)?.[1] ?? 'NO_ERROR';
-const urnOf = (text: string) => /(hrn:node:\S+:questions:Q\w+)/.exec(text)?.[1];
+const urnOf = (text: string) => /(ama:node:\S+:questions:Q\w+)/.exec(text)?.[1];
 const revOf = (text: string) => Number(/revision (\d+)/.exec(text)?.[1]);
 const ASK = {
   title: 'Ship the codec now?',
@@ -125,15 +125,15 @@ describe('#4430 the read carries every decision field (Baloo P2)', () => {
     const neededBy = '2026-12-01T12:00:00.000Z';
     const { urn } = await workerAsks({
       ...ASK, tier: 'SIGNED', authorizes: true, neededBy, defaultAction: 'We wait a week',
-      blocks: [{ node: 'hrn:node:qmcp.example:team-shared:plan' }], sources: [{ ref: 'https://example.test/thread' }],
+      blocks: [{ node: 'ama:node:qmcp.example:team-shared:plan' }], sources: [{ ref: 'https://example.test/thread' }],
       specsTouched: [{ spec: 'cor:dmo:140:09' }], specsMustChange: [{ spec: 'cor:dmo:140:05' }],
     });
     const got = await mcp(holder.id).callToolText('amalit_get_question', { ref: urn });
     expect(got).toContain('Authorizes: yes');
     expect(got).toContain(`Needed by: ${neededBy}`);
     expect(got).toContain('If no answer in time: We wait a week');
-    expect(got).toContain('Deciders: user hrn:user:q-holder');
-    expect(got).toContain('Blocks: hrn:node:qmcp.example:team-shared:plan');
+    expect(got).toContain('Deciders: user ama:user:q-holder');
+    expect(got).toContain('Blocks: ama:node:qmcp.example:team-shared:plan');
     expect(got).toContain('Sources: https://example.test/thread');
     expect(got).toContain('Specs touched: cor:dmo:140:09');
     expect(got).toContain('Specs that must change: cor:dmo:140:05');
@@ -170,7 +170,7 @@ describe('#4430 refusals keep the resolver\'s code and write nothing', () => {
     expect(code(await mcp(holder.id).callToolText('amalit_ask_question', { logRef: logId, title: 'No rec', options: ASK.options })))
       .toBe('question_recommendation_missing');
     expect(code(await mcp(holder.id).callToolText('amalit_ask_question', { logRef: logId, ...ASK, assignee: reader.id })))
-      .toBe('question_assignee_not_decider');
+      .toBe('question_assignee_not_member'); // #9576: addressing, and the log's memory has no App
     expect(await db.node.count()).toBe(before);
     const { text, urn } = await workerAsks();
     const stale = await asWorker(() => mcp(holder.id).callToolText('amalit_amend_question', {
@@ -236,13 +236,13 @@ describe('#4430 the asker\'s pull and withdraw', () => {
     expect(none).toMatch(/^0 of 0/);
   });
 
-  it('#5280: assigneeId still filters (mapped to the GraphQL assigneeRef), by user id or hrn:user URN', async () => {
+  it('#5280: assigneeId still filters (mapped to the GraphQL assigneeRef), by user id or ama:user URN', async () => {
     const { urn } = await workerAsks({ ...ASK, assignee: holder.id });
     const list = (assigneeId: string) => mcp(holder.id).callToolText('amalit_list_questions', { logRef: logId, assigneeId });
     const byId = await list(holder.id);
     expect(byId).toMatch(/^1 of 1/);
     expect(byId).toContain(urn);
-    expect(await list('hrn:user:q-holder')).toBe(byId);
+    expect(await list('ama:user:q-holder')).toBe(byId);
     expect(await list(reader.id)).toMatch(/^0 of 0/);
   });
 
@@ -261,7 +261,7 @@ describe('#4430 the asker\'s pull and withdraw', () => {
 describe('#4430 doors and absences', () => {
   it('the generic amalit_create_node with role question is refused and names amalit_ask_question', async () => {
     const text = await mcp(holder.id).callToolText('amalit_create_node', {
-      urn: `hrn:node:${memory.urn}:questions:QZZ`, name: 'Sneaky', content: 'x', role: 'question',
+      urn: `ama:node:${memory.urn}:questions:QZZ`, name: 'Sneaky', content: 'x', role: 'question',
     });
     expect(text).toContain('amalit_ask_question');
   });

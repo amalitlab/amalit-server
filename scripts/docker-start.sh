@@ -106,15 +106,45 @@ done
 # Default ACLs can grant this table when Prisma first creates it. Revoke only
 # after migrate, before verification, using the owner connection (no psql).
 run_setup db.runtime_role.revoke_failed "$migration_url" pnpm tsx scripts/db/revoke-runtime-migrations.ts || exit 1
-# #3668: the platform's actions are written ONLY here, as the owner, never by the running server. Idempotent; the list is empty in S1a.
-run_setup db.actions_upsert_failed "$migration_url" pnpm tsx scripts/db/upsert-actions.ts || exit 1
+# #3668: the platform's actions are written ONLY here, as the owner, never by the running server. Idempotent; never deletes.
+# #9262 (cor:acl:140:02): an action's meaning never changes under its name, so a definition that differs from its stored row is
+# refused: the step writes nothing (the helper exits 3) and boot stops (exit 1), and the action and field are named here, once
+# each. Recovery: nothing was written to `actions`, so the image before this one boots against the same table: roll back to it.
+# That rollback holds only while the previous image tolerates the schema this boot already migrated (`migrate deploy` ran above and
+# is not undone), so a migration that the previous image cannot read is not a migration to ship in the same release as a meaning
+# change. If the CODE changed a meaning, ship it as a new action name. If the STORED ROW was changed outside a deploy (the code is the source), a
+# recorded decision restores it, as a production write with its own register grant; scripts/db/check-action-drift.ts names the
+# rows and fields read-only first (it exits 0 when rows are only missing: a missing name is no drift, the deploy inserts it, and the
+# `db.actions_drift.missing` lines still name it; it exits 3 only for a changed meaning).
+actions_refused_file=$(mktemp "${TMPDIR:-/tmp}/hadron-actions-refused.XXXXXX")
+trap 'rm -f "$startup_log" "$refused_file" "$failed_file" "$actions_refused_file"' EXIT
+ACTIONS_REFUSED_FILE=$actions_refused_file
+export ACTIONS_REFUSED_FILE
+if ! run_setup db.actions_upsert_failed "$migration_url" pnpm tsx scripts/db/upsert-actions.ts; then
+  # Only well-formed action and field names are printed (the helper's own output, which a URL could reach, is never shown).
+  # amalit-server#9392: when it names none (the upsert failed for another reason, or the refused file could not be written), say
+  # what to do with a fixed line instead of stopping with nothing.
+  actions_refused_printed=0
+  while read -r refused_action refused_field refused_rest; do
+    [ -z "$refused_rest" ] || continue
+    case $refused_action in ''|*[!A-Za-z0-9._-]*) continue ;; esac
+    case $refused_field in source|parameters|tool|enforcement|issuerRule|summaryTemplate|maxUses|lifetimeSeconds) ;; *) continue ;; esac
+    echo "db.actions_upsert.refused action=$refused_action field=$refused_field: an action's meaning never changes under its name; a change of meaning is a new action with a new name. nothing was written: boot the previous image; a code change ships under a new name, a stored row changed outside a deploy is restored by a recorded decision (register grant)" >&2
+    actions_refused_printed=1
+  done <"$actions_refused_file"
+  if [ "$actions_refused_printed" = 0 ]; then
+    echo 'db.actions_upsert.no_refusal_named: the actions step failed and named no action; nothing was written. Run scripts/db/check-action-drift.ts read-only against the database to see whether a stored row differs from the code; otherwise the database was unreachable or refused the write, so check it and boot again (nothing was written to the actions table, so the previous image boots against it if it tolerates the schema this boot already migrated)' >&2
+  fi
+  exit 1
+fi
+unset ACTIONS_REFUSED_FILE
 # R3: verifier failure is deliberately warn-only during phase 1.
 if ! run_setup db.runtime_role.verify_failed "$migration_url" pnpm tsx scripts/db/verify-runtime-role.ts; then
   echo 'db.runtime_role.verify_warning: phase-1 warning; continuing' >&2
 fi
-rm -f "$startup_log" "$refused_file" "$failed_file"
+rm -f "$startup_log" "$refused_file" "$failed_file" "$actions_refused_file"
 trap - EXIT INT TERM HUP QUIT
-unset migration_url setup_url startup_log startup_umask refused_file failed_file
+unset migration_url setup_url startup_log startup_umask refused_file failed_file actions_refused_file
 # Epic #7095: run the server, and none of the steps above, on jemalloc: musl's allocator doubles the CPU of Prisma's engine
 # threads. SERVER_ALLOCATOR=system (a restart, no rebuild) goes back to musl's. A missing library never stops boot.
 server_allocator=jemalloc

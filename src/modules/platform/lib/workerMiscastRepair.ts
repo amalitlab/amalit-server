@@ -149,8 +149,11 @@ async function encryptedHistoryMayReference(db: Reader, worker: { id: string }, 
  * retirement has deleted every generated one, so it cannot re-stamp one after retirement; before retirement it lands
  * below the lower bound). There is no restore, re-cast or janitor path. A new writer of `deleted_at`, or a path that
  * un-retires a worker, MUST revisit this predicate (an explicit discriminator column is the durable form, #4312 follow-up).
- * So retirement's own
- * bookkeeping cannot make a retired, never-used casting undeletable, while a ticker deleted before the retirement stays
+ * #8876 is such a path: a reinstall revives a Worker its uninstall retired (`reconcileInstallWorkers`). The tickers that
+ * retirement ended then fall outside the window (the Worker is no longer retired), so they read as history and a delete of
+ * the revived Worker refuses WORKER_IN_USE: loud, never a removal. That refusal is the decided behaviour (amalit-server#9112,
+ * QAMT = document): deleting a revived Worker whose retirement ended generated tickers refuses WORKER_IN_USE, and this
+ * predicate is not widened for it. So retirement's own bookkeeping cannot make a retired, never-used casting undeletable, while a ticker deleted before the retirement stays
  * history (#2024), and an edit (`edited_at`), a delivered tick or another worker's subscription still refuse.
  */
 export async function removableGeneratedTickerIds(db: Reader, workerId: string): Promise<string[]> {
@@ -230,7 +233,8 @@ async function census(db: Reader, worker: { id: string; memoryId: string | null;
     // `stampChannelCheck`) and (b) it was last written within seconds of the casting (10 s: the cast transaction): `advanceReadState` raises a worker's
     // position without stamping a check, and such a later write is not the cast's. The FK cascades the row with the worker.
     // The clause names the rows that STILL COUNT: a checked position, or one written after the casting window.
-    const countedPosition = ref.table === 'channel_read_states'
+    // #8886: the member row carries the same position (the trigger writes it from the read-state row), so the same clause covers it.
+    const countedPosition = ref.table === 'channel_read_states' || ref.table === 'channel_members'
       ? Prisma.sql` AND (last_checked_at IS NOT NULL OR updated_at > (SELECT w.created_at + INTERVAL '10 seconds' FROM workers w WHERE w.id = ${worker.id}))`
       : Prisma.empty;
     // #2766: the staffing acts' own events are bookkeeping, not use (see `selfBookkeeping`).

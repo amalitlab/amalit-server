@@ -16,7 +16,7 @@ import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware/auth.js';
-import { dropTestActions, insertGrant, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { dropTestActions, insertGrant, seedWorld, type World } from '../../../test/grantFixtures3668.js';
 import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { deploymentSchema } from '../../../../../composition/api/graphql/schema/deploymentSchema.js';
 import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';

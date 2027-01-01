@@ -12,7 +12,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { deleteUserAccount } from '../../../auth/controller/operations/deleteUser.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { DB_NOW, dropTestActions, insertEvent, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from './grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertEvent, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../test/grantFixtures3668.js';
 import { grantLiveSql, isGrantLive } from './live.js';
 
 let w: World;

@@ -5,10 +5,28 @@ import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import type { Request, Response, NextFunction } from 'express';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
+import { brandName, brandNameHtml } from '../../../shared/lib/brandName.js';
 
 /** Magic-link lifetime. Exported so the OAuth email-entry pages (#804)
  *  can surface the same number without hardcoding a drift-prone copy. */
 export const TOKEN_EXPIRY_MINUTES = 15;
+
+/**
+ * The sign-in link mail's subject and HTML (amalit-server#8950: pure, so the brand's words are pinned without a mail
+ * provider). `verifyUrl` is built by the server from its own base URL and a random token.
+ */
+export function signInLinkContent(verifyUrl: string): { subject: string; html: string } {
+  const brand = brandNameHtml();
+  return {
+    subject: `Sign in to ${brandName()}`,
+    html: `
+      <p>Click the link below to sign in to ${brand}:</p>
+      <p><a href="${verifyUrl}">Sign in to ${brand}</a></p>
+      <p>This link expires in ${TOKEN_EXPIRY_MINUTES} minutes.</p>
+      <p>If you didn't request this, you can safely ignore this email.</p>
+    `,
+  };
+}
 
 let resend: Resend | null = null;
 
@@ -61,14 +79,92 @@ async function sendAcked(message: Parameters<Resend['emails']['send']>[0]): Prom
  * #1647: tell a user an administrator erased their account. The text deliberately carries NO reason: the reason is an
  * audit record, not something the notice discloses. Throws when the provider refuses, so the caller can count a try.
  */
+export function accountDeletionNoticeContent(): { subject: string; html: string } {
+  const brand = brandNameHtml();
+  return {
+    subject: `Your ${brandName()} account was deleted`,
+    html: `<p>An ${brand} administrator deleted your account, and your data was erased.</p>` +
+      `<p>If you believe this was a mistake, contact ${brand} support.</p>`,
+  };
+}
+
+/**
+ * amalit-server#8927 (S3b): the person is told that a name could not be registered. `replaced`: the account's handle (or the organization's
+ * URN) is now `newName`, its earlier one could not be registered. `reverted`: a rename was undone, the name is back to `oldName`. Pure, so
+ * its escaping is pinned without a mail provider: both names are tenant input.
+ */
+export interface RootNoticeContent {
+  kind: 'replaced' | 'reverted';
+  /** `handle` for a person's, `organization` for an organization's URN. */
+  of: 'handle' | 'organization';
+  oldName: string;
+  newName: string;
+  /** The organization's display name, for an organization's notice. */
+  organizationName?: string;
+}
+
+export function rootNoticeEmail(n: RootNoticeContent): { subject: string; html: string } {
+  const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const what = n.of === 'handle' ? 'Your handle' : `The URN of ${esc(n.organizationName ?? 'your organization')}`;
+  const body = n.kind === 'replaced'
+    ? `${what} on ${brandNameHtml()} is now <strong>${esc(n.newName)}</strong>. Your earlier ${n.of === 'handle' ? 'handle' : 'URN'} could not be registered.`
+    : `${what} on ${brandNameHtml()} is back to <strong>${esc(n.oldName)}</strong>. Your new ${n.of === 'handle' ? 'handle' : 'URN'} could not be registered.`;
+  return { subject: `Your ${brandName()} ${n.of === 'handle' ? 'handle' : 'organization URN'} changed`, html: `<p>${body}</p>` };
+}
+
+export async function sendRootNotice(to: string, n: RootNoticeContent): Promise<void> {
+  await sendAcked({ from: mailSender(), to, ...rootNoticeEmail(n) });
+}
+
 export async function sendAccountDeletionNotice(to: string): Promise<void> {
-  await sendAcked({
-    from: mailSender(),
-    to,
-    subject: 'Your Amalit account was deleted',
-    html: '<p>An Amalit administrator deleted your account, and your data was erased.</p>' +
-      '<p>If you believe this was a mistake, contact Amalit support.</p>',
-  });
+  await sendAcked({ from: mailSender(), to, ...accountDeletionNoticeContent() });
+}
+
+/**
+ * amalit-server#9637 (End access): the notice to a person whose access an administrator ended. It never carries the reason
+ * recorded in the audit. Throws when the provider refuses, so the caller can count a try.
+ */
+export function accessEndNoticeContent(): { subject: string; html: string } {
+  const brand = brandNameHtml();
+  return {
+    subject: `Your ${brandName()} sign-ins and keys were ended`,
+    html: `<p>An ${brand} administrator signed you out everywhere and revoked your API keys. Your account and its content are kept.</p>` +
+      `<p>You can sign in again and create new keys. If you did not expect this, contact ${brand} support.</p>`,
+  };
+}
+
+/**
+ * amalit-server#9738: the notices of a suspension on this server and of its lift. Neither carries the reason, as End
+ * access's does not.
+ */
+export function suspensionNoticeContent(act: 'suspend' | 'lift'): { subject: string; html: string } {
+  const brand = brandNameHtml();
+  if (act === 'suspend') {
+    return {
+      subject: `Your ${brandName()} account is suspended`,
+      html: `<p>An ${brand} administrator suspended your account. Until it is lifted you cannot sign in, and your sessions and keys are refused. Your account and its content are kept.</p>` +
+        `<p>If you did not expect this, contact ${brand} support.</p>`,
+    };
+  }
+  return {
+    subject: `Your ${brandName()} account is no longer suspended`,
+    html: `<p>An ${brand} administrator lifted the suspension of your account. You can sign in again, and your sessions and keys work as before.</p>`,
+  };
+}
+
+/** The notice of a record of `act` (End access, a suspension or a lift). */
+/**
+ * The text for a record's act. An act this version does not know, or none, throws: the try fails and is retried, and a
+ * person is never told something other than what happened (#9738, BLIND F4).
+ */
+export function accessNoticeContentFor(act: string | undefined): { subject: string; html: string } {
+  if (act === 'suspend' || act === 'lift') return suspensionNoticeContent(act);
+  if (act === 'end-access') return accessEndNoticeContent();
+  throw new Error(`no notice text for the access act ${JSON.stringify(act)}`);
+}
+
+export async function sendAccessEndNotice(to: string, act?: string): Promise<void> {
+  await sendAcked({ from: mailSender(), to, ...accessNoticeContentFor(act) });
 }
 
 /**
@@ -400,13 +496,7 @@ export async function sendMagicLink(
     result = await getResend().emails.send({
       from: fromAddress,
       to: email,
-      subject: 'Sign in to Amalit',
-      html: `
-      <p>Click the link below to sign in to Amalit:</p>
-      <p><a href="${verifyUrl}">Sign in to Amalit</a></p>
-      <p>This link expires in ${TOKEN_EXPIRY_MINUTES} minutes.</p>
-      <p>If you didn't request this, you can safely ignore this email.</p>
-    `,
+      ...signInLinkContent(verifyUrl),
     });
     assertProviderAck(result);
     logMagicLinkSend('acked', startedAt, { providerId: result.data?.id });
@@ -447,18 +537,40 @@ function logMagicLinkSend(
  * #1631 PR1b slice 2: the passkey ceremony's email leg. The link proves the inbox to the ONE browser that started
  * the leg and signs the person in to nothing, so the text says so rather than "sign in".
  */
-export async function sendCeremonySignInLink(to: string, verifyUrl: string): Promise<void> {
-  await sendAcked({
-    from: mailSender(),
-    to,
-    subject: 'Confirm it is you, to manage your Amalit passkeys',
+/** What a ceremony sign-in link leads to (amalit-server#8429): the step its confirmation is for. */
+export type CeremonyLinkPurpose = 'register' | 'window' | 'revoke' | 'connect' | 'disconnect' | 'confirm';
+
+/** What the step after the email is, in the words the email, the confirm page and the register page share. */
+export const CEREMONY_LINK_NEXT_STEP: Record<CeremonyLinkPurpose, string | null> = {
+  register: 'add your passkey',
+  window: "end your first passkey's cooling-off window",
+  revoke: 'remove a passkey',
+  connect: 'add a sign-in to your account',
+  disconnect: 'remove a sign-in from your account',
+  // amalit-server#9063: the legs are served with no passkey step behind them (registration off): nothing is named.
+  confirm: null,
+};
+
+/**
+ * amalit-server#8429: the ceremony link email's subject and HTML. Pure, so its words are pinned without a sender. The
+ * link must be opened in the browser that asked for it (cor:aut:040:09: a magic link counts only when bound to that
+ * browser), so the email says so; `verifyUrl` is built by the server from its own base URL and a random token.
+ */
+export function ceremonySignInLinkContent(verifyUrl: string, purpose: CeremonyLinkPurpose = 'register'): { subject: string; html: string } {
+  const next = Object.hasOwn(CEREMONY_LINK_NEXT_STEP, purpose) ? CEREMONY_LINK_NEXT_STEP[purpose] : CEREMONY_LINK_NEXT_STEP.register;
+  return {
+    subject: next ? `Confirm this is your email, then ${next}` : 'Confirm this is your email',
     html: `
-      <p>Someone asked to confirm this address to manage passkeys on Amalit.</p>
-      <p><a href="${verifyUrl}">Confirm it is you</a></p>
-      <p>Open it in the same browser you started from. This link expires in ${TOKEN_EXPIRY_MINUTES} minutes and does not sign you in.</p>
-      <p>If you didn't request this, you can safely ignore this email.</p>
+      <p>You asked to confirm this email address on ${brandNameHtml()}${next ? `, so that you can ${next}` : ''}.</p>
+      <p><a href="${verifyUrl}">Confirm this is your email</a></p>
+      <p>Open the link in the same browser where you asked for it. The link works for ${TOKEN_EXPIRY_MINUTES} minutes.</p>
+      <p>If you didn't ask for this, you can ignore this email: nothing changes.</p>
     `,
-  });
+  };
+}
+
+export async function sendCeremonySignInLink(to: string, verifyUrl: string, purpose: CeremonyLinkPurpose = 'register'): Promise<void> {
+  await sendAcked({ from: mailSender(), to, ...ceremonySignInLinkContent(verifyUrl, purpose) });
 }
 
 /** What a passkey registration notice says (cor:aut:040:02). */
@@ -478,10 +590,10 @@ export interface PasskeyNoticeContent {
 export function passkeyNoticeEmail(n: PasskeyNoticeContent): { subject: string; html: string } {
   const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const when = (d: Date) => `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
-  const what = `<p>A passkey named <strong>${esc(n.label)}</strong> was added to your Amalit account on ${when(n.registeredAt)}.</p>`;
+  const what = `<p>A passkey named <strong>${esc(n.label)}</strong> was added to your ${brandNameHtml()} account on ${when(n.registeredAt)}.</p>`;
   if (n.kind === 'first' && n.cancelUrl) {
     return {
-      subject: 'A passkey was added to your Amalit account',
+      subject: `A passkey was added to your ${brandName()} account`,
       html: `${what}
 <p>Anything it signs stays pending until ${n.windowEndsAt ? when(n.windowEndsAt) : 'its cooling-off window ends'}.</p>
 <p><strong>If this wasn't you</strong>, remove it now. No sign-in is needed, and it also signs out any sessions it started:</p>
@@ -490,7 +602,7 @@ export function passkeyNoticeEmail(n: PasskeyNoticeContent): { subject: string; 
     };
   }
   return {
-    subject: 'A passkey was added to your Amalit account',
+    subject: `A passkey was added to your ${brandName()} account`,
     html: `${what}
 <p>It was vouched for by a passkey you already hold. If this wasn't you, revoke it from your account's passkey page.</p>`,
   };
@@ -502,23 +614,69 @@ export async function sendPasskeyRegisteredNotice(to: string, n: PasskeyNoticeCo
   await sendAcked({ from: mailSender(), to, subject, html });
 }
 
-export async function verifyMagicLink(
+export interface TriggerDetachedNoticeContent {
+  organizationName: string;
+  entries: Array<{ kind: 'schedule' | 'webhook' | 'poll'; label: string; entryNodeUrn: string }>;
+}
+
+/**
+ * hadron-internal#267: tell an organization's owner that triggers of the organization were switched off because the Memory
+ * of their entry node had been transferred away. Pure, so its escaping is pinned without a mail provider: the organization
+ * name, the trigger labels and the entry URNs are tenant input and are escaped. It names the organization's own triggers and
+ * its own address for each entry, and nothing about who holds the Memory now.
+ */
+export function triggerDetachedNoticeEmail(n: TriggerDetachedNoticeContent): { subject: string; html: string } {
+  const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const noun = { schedule: 'Schedule', webhook: 'Webhook', poll: 'Web poll' } as const;
+  const items = n.entries.map((e) => `<li>${noun[e.kind]} <strong>${esc(e.label)}</strong>, entry node <code>${esc(e.entryNodeUrn)}</code></li>`).join('\n');
+  return {
+    subject: `Triggers of ${n.organizationName.replace(/[\r\n]+/g, ' ')} were switched off`,
+    html: `<p>${n.entries.length === 1 ? 'A trigger' : `${n.entries.length} triggers`} of the organization <strong>${esc(n.organizationName)}</strong> on ${brandNameHtml()} ${n.entries.length === 1 ? 'was' : 'were'} switched off, because the Memory that holds ${n.entries.length === 1 ? 'its' : 'each'} entry node was transferred out of the organization:</p>
+<ul>
+${items}
+</ul>
+<p>They no longer run. Contact ${brandNameHtml()} support to have a trigger switched on again.</p>`,
+  };
+}
+
+/** Send the notice. Throws when the provider refuses, so the caller can count a failure. */
+export async function sendTriggerDetachedNotice(to: string, n: TriggerDetachedNoticeContent): Promise<void> {
+  const { subject, html } = triggerDetachedNoticeEmail(n);
+  await sendAcked({ from: mailSender(), to, subject, html });
+}
+
+/**
+ * Reads a sign-in link without spending it: valid (it exists), unused and unexpired. amalit-server#8924: a sign-up whose registry
+ * claim fails must not use the link up, so the use ({@link useMagicLink}) is recorded by the path that creates the user, inside
+ * its transaction.
+ */
+export async function readMagicLink(
   token: string,
-  db: PrismaClient,
+  db: Pick<PrismaClient, 'emailVerificationToken'>,
 ): Promise<{ email: string; clientStateHash: string | null } | null> {
-  // Atomic single-use claim (PR-511 Copilot review): a read-then-update lets two
-  // concurrent requests both observe usedAt=null and both mint a login code. The
-  // conditional updateMany is the lock — exactly one caller flips usedAt and sees
-  // count=1; the others get 0 and are rejected. Mirrors the AuthCode /token and
-  // authHandoff redemptions.
+  const record = await db.emailVerificationToken.findFirst({ where: { token, usedAt: null, expiresAt: { gt: new Date() } } });
+  return record ? { email: record.email, clientStateHash: record.clientStateHash } : null;
+}
+
+/**
+ * Records the use of a link. Atomic single-use claim (PR-511 Copilot review): a read-then-update lets two concurrent requests both
+ * observe usedAt=null and both mint a login code. The conditional updateMany is the lock: exactly one caller flips usedAt and sees
+ * count=1; the others get 0 and are rejected. Answers whether this call was the one. Mirrors the AuthCode /token and authHandoff redemptions.
+ */
+export async function useMagicLink(token: string, db: Pick<PrismaClient, 'emailVerificationToken'>): Promise<boolean> {
   const claim = await db.emailVerificationToken.updateMany({
     where: { token, usedAt: null, expiresAt: { gt: new Date() } },
     data: { usedAt: new Date() },
   });
-  if (claim.count !== 1) return null;
+  return claim.count === 1;
+}
 
-  const record = await db.emailVerificationToken.findUnique({ where: { token } });
-  if (!record) return null; // unreachable after a successful claim; keeps types honest
-
-  return { email: record.email, clientStateHash: record.clientStateHash };
+/** Read and use in one step, for a caller with no create path: the link is spent when it answers. */
+export async function verifyMagicLink(
+  token: string,
+  db: PrismaClient,
+): Promise<{ email: string; clientStateHash: string | null } | null> {
+  const record = await readMagicLink(token, db);
+  if (!record) return null;
+  return (await useMagicLink(token, db)) ? record : null;
 }

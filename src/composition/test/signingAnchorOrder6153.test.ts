@@ -314,7 +314,10 @@ describe('#6153 lockAuthorityAnchorsMixed (unit)', () => {
         issued.push(`${fn} ${values.join(' ')}`);
         return 0;
       },
+      // #7802 PR 2: a kind with several anchors is ordered by its resolved hashes, which the database computes.
+      $queryRaw: db.$queryRaw.bind(db),
     };
+    const [h] = await db.$queryRaw<Array<{ u1: number; u2: number }>>`SELECT hashtext('u-1') AS u1, hashtext('u-2') AS u2`;
     await lockAuthorityAnchorsMixed(tx as never,
       [{ kind: 'user', id: 'u-2' }, { kind: 'org', id: 'o-1' }, { kind: 'user', id: 'u-1' }, { kind: 'agent', id: 'g-1' }, { kind: 'user', id: 'u-2' }],
       [{ kind: 'user', id: 'u-1' }, { kind: 'app', id: 'p-1' }]);
@@ -322,8 +325,9 @@ describe('#6153 lockAuthorityAnchorsMixed (unit)', () => {
       'shared authorization:agent g-1',
       'exclusive authorization:app p-1',
       'shared authorization:org o-1',
-      'exclusive authorization:user u-1',
-      'shared authorization:user u-2',
+      // the two user anchors in the order of their resolved keys, each once
+      ...[[h.u1, 'exclusive u-1'], [h.u2, 'shared u-2']].sort((a, b) => (a[0] as number) - (b[0] as number))
+        .map(([, m]) => `${(m as string).split(' ')[0]} authorization:user ${(m as string).split(' ')[1]}`),
     ]);
     issued.length = 0;
     await lockAuthorityAnchorsMixed(tx as never, [], [{ kind: 'user', id: 'u-9' }]);

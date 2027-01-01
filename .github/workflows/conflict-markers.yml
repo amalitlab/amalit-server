@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   conflict-markers:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: No committed conflict-marker line in a tracked file

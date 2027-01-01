@@ -374,14 +374,14 @@ describe('approvals on an encrypted memory (#1591)', () => {
     try {
       for (const cached of [false, true]) {
         sessionKeyCache.clear();
-        if (cached) sessionKeyCache.set('approval-test', enc.id, parseDataKey(dataKey));
+        if (cached) sessionKeyCache.set('approval-test', enc.id, parseDataKey(dataKey), { memoryClass: 'private' });
         expect(await codeOf(approve(n.id))).toBe('ENCRYPTED_MEMORY_NOT_APPLICABLE');
         expect(await codeOf(resolvers.Mutation.approveMemoryNodes(null, {memoryRef: enc.id}, as()))).toBe('ENCRYPTED_MEMORY_NOT_APPLICABLE');
         expect(await codeOf(verify(n.id))).toBe('ENCRYPTED_MEMORY_NOT_APPLICABLE');
         expect(await db.node.findUniqueOrThrow({where: {id: n.id}})).toEqual(stored);
         expect(await resolvers.Node.approvalStatus(stored, {}, as())).toEqual({state: 'NOT_APPLICABLE', approval: null});
         const mcp = createTestableMcpServer({ workerCredential: null,userId:admin.id,roles:[],clientId:`user:${admin.id}`});
-        const text = await mcp.callToolText('amalit_get_node',{urn:`hrn:node:${enc.urn}:e:1`});
+        const text = await mcp.callToolText('amalit_get_node',{urn:`ama:node:${enc.urn}:e:1`});
         expect(text).toContain('Approval: not applicable (encrypted memory)');
 
       }
@@ -402,7 +402,7 @@ describe('approvals on an encrypted memory (#1591)', () => {
     try {
       for (const cached of [false,true]) {
         sessionKeyCache.clear();
-        if(cached) sessionKeyCache.set('history-key',memory.id,parseDataKey(dataKey));
+        if(cached) sessionKeyCache.set('history-key',memory.id,parseDataKey(dataKey), { memoryClass: 'private' });
         const ctx: Context = {...as(),roles:['READER']};
         const list = await resolvers.Query.nodeRevisions(null,{nodeRef:n.id},ctx);
         const single = await resolvers.Query.nodeRevision(null,{nodeRevRef:retained.id},ctx);
@@ -445,7 +445,7 @@ describe('approvals on an encrypted memory (#1591)', () => {
     const row = await db.node.findUniqueOrThrow({where:{id:n.id}});
     expect(await resolvers.Node.approvalStatus(row, {}, as())).toEqual({state:'NOT_APPLICABLE',approval:null});
     const mcp = createTestableMcpServer({ workerCredential: null,userId:admin.id,roles:[],clientId:`user:${admin.id}`});
-    const text = await mcp.callToolText('amalit_get_node', {urn:`hrn:node:${memory.urn}:retained`});
+    const text = await mcp.callToolText('amalit_get_node', {urn:`ama:node:${memory.urn}:retained`});
     expect(text).toContain('Approval: not applicable (encrypted memory)');
 
     for (const viaSql of [false,true]) {
@@ -461,7 +461,7 @@ describe('approvals on an encrypted memory (#1591)', () => {
 describe('amalit_get_node Approval line (#1591)', () => {
   const getNode = async (loc: string) => {
     const mcp = createTestableMcpServer({ workerCredential: null, userId: admin.id, roles: [], clientId: `user:${admin.id}` });
-    const text = await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${memory.urn}:${loc}` });
+    const text = await mcp.callToolText('amalit_get_node', { urn: `ama:node:${memory.urn}:${loc}` });
     return text.split('\n').find((line) => line.startsWith('Approval:'));
   };
 
@@ -469,7 +469,7 @@ describe('amalit_get_node Approval line (#1591)', () => {
     const n = await node('a:1');
     expect(await getNode('a:1')).toBe('Approval: not approved (r1)');
     const { approval } = await approve(n.id);
-    const record = `r1 by hrn:user:approve-admin at ${approval.approvedAt.toISOString()}`;
+    const record = `r1 by ama:user:approve-admin at ${approval.approvedAt.toISOString()}`;
     expect(await getNode('a:1')).toBe(`Approval: approved ${record}`);
     await edit(n.id, 'changed');
     expect(await getNode('a:1')).toBe(`Approval: not approved (r2; last approved ${record})`);
@@ -486,7 +486,7 @@ describe('approve authorizes before checking the session key (@copilot, PR #1592
     sessionKeyCache.clear();
     try {
       expect(await codeOf(approve(n.id, { userId: reader.id }))).toBe('FORBIDDEN');
-      sessionKeyCache.set('approval-gate-test', memory.id, parseDataKey(dataKey));
+      sessionKeyCache.set('approval-gate-test', memory.id, parseDataKey(dataKey), { memoryClass: 'private' });
       expect(await codeOf(approve(n.id, { userId: reader.id }))).toBe('FORBIDDEN');
     } finally {
       sessionKeyCache.clear();

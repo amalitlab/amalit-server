@@ -28,6 +28,7 @@ import {
   type SigningPreviewRow,
 } from '../../../lib/bootPrompt/signingSwitch.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { setAppBootPromptPointer } from '../../../test/appBootPrompt.js';
 
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';
@@ -85,6 +86,11 @@ async function seedInstalls(count: number, from = 0, appId: string = app.id) {
     data: ids.map((x) => ({ compiledNodeId: x.nodeId, compiledRevNo: 1, contentHash: sha256Hex(x.content), targetKind: 'AGENT', targetAgentId: x.agentId, provenance: prov() as never, occurrenceCount: 1 })) as never,
   });
   await db.appAgent.createMany({ data: ids.map((x) => ({ appId, agentId: x.agentId, bootPromptNodeId: x.nodeId, bootPromptUrn: `u:${x.nodeId}` })) as never });
+  // #8881: the App-level pointer lives on the pair's Workers: each install's own nameless Worker (W4) holds it, source APP.
+  await db.worker.createMany({ data: ids.map((x) => {
+    const id = generateId();
+    return { id, appId, agentId: x.agentId, name: null, slug: id, runBy: 'PLATFORM', signature: '', trailer: '', bootPromptNodeId: x.nodeId, bootPromptUrn: `u:${x.nodeId}`, bootPromptSource: 'APP' };
+  }) as never });
   return ids;
 }
 
@@ -111,8 +117,11 @@ async function recompile(nodeId: string, memoryId: string, agentId: string, cont
   await db.compiledPromptRevision.create({ data: { compiledNodeId: nodeId, compiledRevNo: n.revSeq + 1, contentHash: sha256Hex(content), targetKind: 'AGENT', targetAgentId: agentId, provenance: prov() as never, occurrenceCount: 1 } });
   if (ok) await approveLive(nodeId);
 }
-const installPointer = (agentId: string, nodeId: string | null, appId: string = app.id) =>
-  db.appAgent.create({ data: { appId, agentId, ...(nodeId ? { bootPromptNodeId: nodeId, bootPromptUrn: `u:${nodeId}` } : {}) } as never });
+const installPointer = async (agentId: string, nodeId: string | null, appId: string = app.id) => {
+  await db.appAgent.create({ data: { appId, agentId } as never });
+  // #8881: written where it lives (the pair's Workers, source APP) and in its old home, as setBootPromptPointer writes it.
+  await setAppBootPromptPointer(db, appId, agentId, nodeId, nodeId ? `u:${nodeId}` : null);
+};
 
 /**
  * The oracle: #4014's per-target algorithm, kept verbatim in shape — `previewServedBootPrompt` decides what is served
@@ -123,7 +132,8 @@ async function oracleRows(d: any, orgId: string): Promise<Array<Pick<SigningPrev
   const out: any[] = [];
   for (const a of apps) {
     const installs = await d.appAgent.findMany({ where: { appId: a.id }, select: { agentId: true, agent: { select: { name: true } } } });
-    const workers = await d.worker.findMany({ where: { appId: a.id, retiredAt: null, bootPromptNodeId: { not: null } }, select: { id: true, agentId: true, agent: { select: { name: true } } } });
+    // #8881: a Worker holding the App's pointer (APP) shares the install row; only a customised (OWN) one is a row of its own.
+    const workers = await d.worker.findMany({ where: { appId: a.id, retiredAt: null, bootPromptSource: 'OWN' }, select: { id: true, agentId: true, agent: { select: { name: true } } } });
     const targets = [
       ...installs.map((i: any) => ({ agentId: i.agentId, name: i.agent.name, workerId: null as string | null })),
       ...workers.map((w: any) => ({ agentId: w.agentId, name: w.agent.name, workerId: w.id as string | null })),
@@ -350,7 +360,7 @@ describe('#4016 the preview row at the scan ceiling agrees with the enforced ser
     const req = await db.$transaction((tx) => createSigningRequestInTransaction(tx, node, { memoryId: a.memoryId, requester: { userId: signer.id, appId: null, workerId: null, sessionId: null }, mayWrite: async () => true }));
     await db.$transaction((tx) => completeSigningRequestInTransaction(tx, req.id, {
       memoryId: a.memoryId, signerId: signer.id, credentialId: key.credentialId,
-      assertion: key.assert({ payload: signaturePayloadBytes(SIGNATURE_PAYLOAD_V3, { nodeId: node, approvalHash: req.approvalHash, requestId: req.id }), origin: ORIGIN, rpId: RP }),
+      assertion: key.assert({ payload: signaturePayloadBytes(req.payloadVersion, { nodeId: node, approvalHash: req.approvalHash, requestId: req.id }), origin: ORIGIN, rpId: RP }),
       mayWrite: async () => true,
     }));
     // n-1 approved-but-unsigned snapshots above the signed revision 1, an unapproved head (the #2973 bury shape)

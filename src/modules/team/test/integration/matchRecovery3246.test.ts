@@ -147,10 +147,10 @@ it('a claimant superseded before it starts neither starts nor writes', async () 
   const w = await worker();
   const stale = at(BOUND), current = at(BOUND * 2);
   const t = await interrupted({ requirements: { role: 'reviewer' }, matchClaimedAt: current }); // a later sweep reclaimed it
-  await matchTaskNow(db, t.id, at(BOUND * 2 + 1000), stale);
+  await matchTaskNow(db, t.id, at(BOUND * 2 + 1000), { claim: stale });
   expect(await row(t.id)).toMatchObject({ assigneeWorkerId: null, matchPending: true, matchFailedAt: null, matchClaimedAt: current });
   expect(await db.agentTeamEvent.count({ where: { taskId: t.id, type: 'assignment.matched' } })).toBe(0);
-  await matchTaskNow(db, t.id, at(BOUND * 2 + 1000), current); // the current holder is the one attempt
+  await matchTaskNow(db, t.id, at(BOUND * 2 + 1000), { claim: current }); // the current holder is the one attempt
   expect(await row(t.id)).toMatchObject({ assigneeWorkerId: w.id, matchPending: false });
   expect(await db.agentTeamEvent.count({ where: { taskId: t.id, type: 'assignment.matched' } })).toBe(1);
 });
@@ -159,7 +159,7 @@ it('a claimant superseded mid-attempt cannot assign: the guarded write holds the
   await worker();
   const stale = at(BOUND), current = at(BOUND * 2);
   const t = await interrupted({ requirements: { role: 'reviewer' }, matchClaimedAt: stale });
-  await matchTaskNow(supersededMidAttempt(t.id, current), t.id, at(BOUND * 2 + 1000), stale);
+  await matchTaskNow(supersededMidAttempt(t.id, current), t.id, at(BOUND * 2 + 1000), { claim: stale });
   expect(await row(t.id)).toMatchObject({ assigneeWorkerId: null, matchPending: true, matchClaimedAt: current });
   expect(await db.agentTeamEvent.count({ where: { taskId: t.id, type: 'assignment.matched' } })).toBe(0);
 });
@@ -167,9 +167,9 @@ it('a claimant superseded mid-attempt cannot assign: the guarded write holds the
 it('a claimant superseded mid-attempt cannot record a failure either', async () => {
   const stale = at(BOUND), current = at(BOUND * 2);
   const t = await interrupted({ requirements: { role: 'nobody' }, matchClaimedAt: stale });
-  await matchTaskNow(supersededMidAttempt(t.id, current), t.id, at(BOUND * 2 + 1000), stale);
+  await matchTaskNow(supersededMidAttempt(t.id, current), t.id, at(BOUND * 2 + 1000), { claim: stale });
   expect(await row(t.id)).toMatchObject({ matchPending: true, matchFailedAt: null, matchFailedReason: null, matchClaimedAt: current });
-  await matchTaskNow(db, t.id, at(BOUND * 2 + 1000), current);
+  await matchTaskNow(db, t.id, at(BOUND * 2 + 1000), { claim: current });
   expect(await row(t.id)).toMatchObject({ matchPending: false, matchFailedReason: 'NO_ROLE' });
 });
 

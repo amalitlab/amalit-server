@@ -29,7 +29,7 @@ import { appReadGrantReach, memoryReadTargetRefusal, READ_GRANT_TARGET_SELECT } 
 import { createPendingGrant, GrantCreateRefusal } from '../../../lib/grants/create.js';
 import { requireActionIssuer } from '../../../lib/grants/issuers.js';
 import { summaryFor, type GrantRow } from '../../../lib/signing/grantCeremony.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../test/grantFixtures3668.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
@@ -65,7 +65,7 @@ async function userOwned(cls: 'knowledge' | 'group', marker = `body-${generateId
     data: { id: generateId(), name: 'u', urn: `alice-${generateId().slice(-8)}:${cls}`, class: cls, visibility: null, ownerUserId: alice, ...extra } as never,
   });
   const n = await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'note', name: 'N', content: marker } as never });
-  return { m, n, marker, urn: `hrn:node:${m.urn}:note` };
+  return { m, n, marker, urn: `ama:node:${m.urn}:note` };
 }
 
 /** An ACTIVE `memory.read` grant held by `appId`, given by `issuer`. */
@@ -109,7 +109,7 @@ async function surfaces(auth: AuthContext, x: Awaited<ReturnType<typeof userOwne
   const mcpGetNode = !get.isError && getText.includes(`\n${x.urn}\n`) && getText.includes(`ID: ${x.n.id}`) && getText.endsWith(x.marker)
     ? true : get.isError && getText === MCP_GET_MISSING ? false : unexpected('amalit_get_node', get);
 
-  const find = await mcp.callTool('amalit_find_nodes', { memoryUrn: `hrn:mem:${x.m.urn}`, query: '*' }) as { isError?: boolean; content: Array<{ type: string; text: string }> };
+  const find = await mcp.callTool('amalit_find_nodes', { memoryUrn: `ama:mem:${x.m.urn}`, query: '*' }) as { isError?: boolean; content: Array<{ type: string; text: string }> };
   const findText = text(find);
   const mcpFindNodes = !find.isError && findText.includes(`**${x.urn}** (id: ${x.n.id})`)
     // amalit_find_nodes answers a missing memory as a plain (non-error) text result (server.ts, the memoryUrn branch); the
@@ -276,7 +276,7 @@ describe('the restricted grants keep their limits on a user-owned memory (the FI
     // proves the grant works for its own automation and the negatives are not a run with no trigger at all.
     await grantScope(keyId);
     const x = await userOwned('knowledge');
-    const ENTRY = 'hrn:node:example.com:m:flows:entry';
+    const ENTRY = 'ama:node:example.com:m:flows:entry';
     const schedule = () => db.agentSchedule.create({ data: { id: generateId(), organizationId: org.id, appId: app.id, name: 'S', cron: '* * * * *', entryNodeUrn: ENTRY } });
     const run = async (triggerKind: 'SCHEDULE' | 'MANUAL', triggerId: string | null) =>
       db.appRun.create({ data: { id: generateId(), organizationId: org.id, appId: app.id, agentId: await testRunAgentId(db, org.id, app.id), triggerKind, triggerId, entryNodeUrn: ENTRY } });
@@ -352,7 +352,7 @@ describe('carried from #5411\'s seats: the defense-in-depth guards, pinned', () 
       holder_departed_at: null, secret_deleted_at: null, requested_by_user_id: admin, requested_by_worker_id: null, requested_by_run_id: null, requested_by_agent_id: null,
     });
     const sentence = (values: Record<string, unknown>) =>
-      db.$transaction((tx) => summaryFor({ db, userId: admin, roles: [] } as never, tx, row(values), `hrn:app:${app.urn}`));
+      db.$transaction((tx) => summaryFor({ db, userId: admin, roles: [] } as never, tx, row(values), `ama:app:${app.urn}`));
     expect(await sentence({ memory: org.id })).toContain('all ORGANIZATION knowledge of');
     expect(await sentence({ memory: otherOrg.id })).toBeNull();
   });

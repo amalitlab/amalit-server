@@ -102,6 +102,8 @@ describe('#1573: membership capacity is serialized across both doors', () => {
 
   it('joinApp keeps its typed lifecycle errors for an uninstalled App', async () => {
     const joiner = await mkUser(6);
+    // A caller who can read the App (cor:api:140:02 r10: one who cannot gets the unknown-App answer first).
+    await db.orgMember.create({ data: { organizationId: org.id, userId: joiner.id, role: 'READER' } });
     await db.app.update({ where: { id: app.id }, data: { uninstalledAt: new Date() } });
     await expect(M.joinApp(null, { appRef: app.id }, ctxFor(joiner.id)))
       .rejects.toMatchObject({ extensions: { code: 'AppUninstalledError' } });

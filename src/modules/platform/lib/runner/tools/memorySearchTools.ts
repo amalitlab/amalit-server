@@ -14,6 +14,8 @@ import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import { emitNodeUrnV2, emitEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import type { RunToolContext, RunToolDef } from './types.js';
 import { orgIdOf, ownedBy, requireOwnerRefOf } from '../../../../auth/lib/owner.js';
+import { filterReadableMemoryIds } from '../../../../core/mcp/access-control.js';
+import { runGateAuth } from '../runAuthoring.js';
 
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 20;
@@ -94,7 +96,7 @@ export const amalitFindNodes: RunToolDef = {
     memoryUrn: { type: 'string', minLength: 1, description: 'Optional memory URN within this run’s organization.' },
     limit: { type: 'integer', minimum: 1, maximum: MAX_LIMIT, default: DEFAULT_LIMIT },
     // #5485: the node-type vocabulary of the MCP tool, so a run can ask for instructions (nodes of type system).
-    nodeType: { type: 'string', minLength: 1, description: 'Only nodes of exactly this type. Names the type, so it decides alone. Without nodeType or nodeTypes only info nodes are searched. Not comment or chat-message.' },
+    nodeType: { type: 'string', minLength: 1, description: 'Only nodes of exactly this type. Names the type, so it decides alone. Without nodeType or nodeTypes only info nodes are searched, unless isRunnable true or an instruction role is set (those lift the default). Not comment or chat-message.' },
     nodeTypes: { type: 'array', items: { type: 'string', minLength: 1 }, minItems: 1, maxItems: 20, description: 'Only nodes whose type is one of these, for example ["record"] for run outputs. Not together with nodeType. Not comment or chat-message. Without nodeType or nodeTypes only info nodes are searched.' },
     isRunnable: { type: 'boolean', description: 'true returns only runnable nodes (tasks) and is an explicit ask for instructions: it keeps every type but chat-message instead of info only.' },
     role: { type: 'string', minLength: 1, description: 'Only nodes with this role or a dotted descendant. A role in an instruction family (task, process, prompt, chatbot) keeps every type but chat-message instead of info only.' },
@@ -149,10 +151,15 @@ export const amalitFindNodes: RunToolDef = {
       namedId = memory.id;
     }
     // Named PUBLIC memories follow the canonical point-read exception; broad search does not enumerate them.
-    const readable = await getAccessibleMemoryIds(principal, namedId);
-    const scope = await ctx.db.memory.findMany({
-      where: { ...fence, id: { in: namedId ? readable.filter(id => id === namedId) : readable } }, select: { id: true },
+    const accessible = await getAccessibleMemoryIds(principal, namedId);
+    const fenced = await ctx.db.memory.findMany({
+      where: { ...fence, id: { in: namedId ? accessible.filter(id => id === namedId) : accessible } }, select: { id: true },
     });
+    // #9506: search shows only what the run can open. The GraphQL set above does not ask the rules the MCP row gate asks (an owner's
+    // licence on a canonical holding), so the run's own-tenant candidates go through that gate, the one `runReadsNode` opens a node
+    // with (same caller, `runGateAuth`), in one batch. It only narrows; the gate itself admits a named PUBLIC memory of the tenant.
+    const open = await filterReadableMemoryIds(ctx.db, runGateAuth(principal), fenced.map(memory => memory.id));
+    const scope = fenced.filter(memory => open.has(memory.id));
     if (scope.length === 0) return searchResult(ctx, []);
     const ids = scope.map(memory => memory.id);
     const inScope = new Set(ids);

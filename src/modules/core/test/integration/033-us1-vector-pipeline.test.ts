@@ -277,7 +277,7 @@ describe('SC-003 — embedding failure is durable and recoverable', () => {
       model: 'stub-model',
       dim: DIM,
       async embed() {
-        throw new EmbeddingRequestError('HTTP 413 from stub', { retryable: false });
+        throw new EmbeddingRequestError('HTTP 413 from stub', { retryable: false, status: 413 });
       },
     });
     const r = await drainEmbeddingQueue(db, { batchSize: 10 });
@@ -285,7 +285,7 @@ describe('SC-003 — embedding failure is durable and recoverable', () => {
     const node = await db.node.findUniqueOrThrow({ where: { id } });
     expect(node.embeddingPendingAt).toBeNull(); // out of the queue
     expect(node.embeddingFailedAt).not.toBeNull(); // but the record stays
-    expect(node.embeddingError).toContain('413');
+    expect(node.embeddingError).toBe('http-4xx'); // a code, never the error text
   });
 });
 

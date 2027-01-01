@@ -301,23 +301,50 @@ export async function createToolConnection(
   return identity;
 }
 
+/** The provider tools' typed not-found: `{ "error": "connection_not_found" }` with a 404 (each tool's `src/errors.ts`). */
+const TOOL_CONNECTION_NOT_FOUND = 'connection_not_found';
+
 /**
- * Best-effort disconnect on the provider tool (subscription teardown + soft
- * delete). NEVER throws — the caller's DB effect has already committed (or a
- * fresh connection superseded this one), so a misconfigured provider or an
- * unreachable tool must log, not fail the surrounding operation. Callers
- * therefore fire-and-forget (`void deleteToolConnection(...)`).
+ * One disconnect on the provider tool (subscription teardown + soft delete), answering whether the tool CONFIRMED that it
+ * holds no live connection under the id. Called only by the teardown attempt (`attemptChatToolTeardown`), which records
+ * the answer on the intent and leaves anything unconfirmed to the sweep (#6917,
+ * hrn:node:hadronmemory.com:specs:cor:int:030:03 clauses 2-4). NEVER throws: an unconfigured provider, an unreachable
+ * tool or a timeout is `false`.
+ *
+ * Confirmed: a 2xx, or exactly the tool's typed not-found (404 `connection_not_found`). Clause 3 (a repeat DELETE answers
+ * success) does not hold for these tools: read on each tool's main (amatool-ms-exchange, amatool-gmail,
+ * amatool-google-cal, amatool-google-drive, `src/routes/connections.ts`), a DELETE of a connection the tool already
+ * soft-deleted answers that same 404, as does an id it never held (one answer by design, anti-enumeration). Either way the
+ * tool holds no live credential under the id, which is what the teardown needs. Any other answer, a 404 without that code
+ * (a proxy, a wrong route) included, is not a confirmation.
  */
-export async function deleteToolConnection(provider: string, toolConnectionId: string): Promise<void> {
+export async function deleteToolConnection(provider: string, toolConnectionId: string): Promise<boolean> {
   try {
     const { baseUrl, token } = toolFor(provider);
-    await fetch(`${baseUrl}/connections/${encodeURIComponent(toolConnectionId)}`, {
+    const res = await fetch(`${baseUrl}/connections/${encodeURIComponent(toolConnectionId)}`, {
       method: 'DELETE',
       headers: token ? { authorization: `Bearer ${token}` } : {},
       signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     });
+    if (res.ok) {
+      void res.body?.cancel().catch(() => {}); // the answer is read from the status; release the socket without reading a body
+      return true;
+    }
+    if (res.status === 404) {
+      const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+      if (body?.error === TOOL_CONNECTION_NOT_FOUND) {
+        console.info(`[emailClient] tool disconnect confirmed for ${provider}/${toolConnectionId}: the tool holds no live connection under the id (404 ${TOOL_CONNECTION_NOT_FOUND})`);
+        return true;
+      }
+    } else void res.body?.cancel().catch(() => {}); // not confirmed: nothing reads this body, so release the socket
+    console.error(`[emailClient] tool disconnect not confirmed for ${provider}/${toolConnectionId}: HTTP ${res.status}`);
+    return false;
   } catch (err) {
-    console.error(`[emailClient] tool disconnect failed for ${provider}/${toolConnectionId}:`, err);
+    // The error's code or name only (#9351, security read of #9322): a fetch error's message and cause can carry the tool's host and port.
+    const kind = (err as { code?: unknown; cause?: { code?: unknown } } | null);
+    const label = typeof kind?.cause?.code === 'string' ? kind.cause.code : typeof kind?.code === 'string' ? kind.code : err instanceof Error ? err.name : 'unknown';
+    console.error(`[emailClient] tool disconnect failed for ${provider}/${toolConnectionId}: ${label}`);
+    return false;
   }
 }
 

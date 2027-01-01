@@ -8,10 +8,13 @@
  *
  * `Node` leaves this file guarded (`nodeFieldGuards.ts`): the unguarded map is not exported, so no address can serve it.
  */
+import { guardMetadataOnlyFields, isMetadataOnlyRecord } from '../../../lib/auth/metadataOnlyRecord.js';
+import { coreTypeDefs } from './typeDefs.js';
 import { isClosedOrganization } from '../../../../auth/lib/auth/closedOrganization.js';
 import { attachOrganizationMembers } from '../../../../auth/lib/auth/userOrganizationMemberships.js';
 import { GraphQLError, type GraphQLResolveInfo, type SelectionSetNode } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
+import { createdAtThen, pageOfField, sameValueThen } from '../../../../../shared/api/graphql/pageBounds.js';
 import { deserializeTags } from '../../../../../shared/integrations/db/provider.js';
 import { portalUrlForUrn } from '../../../../../shared/lib/portalUrl.js';
 import type { TaskUsedRecord } from '../../../../../shared/lib/taskUsedScope.js';
@@ -38,6 +41,7 @@ import { effectiveMaxRevCount } from '../../../lib/platformRevCap.js';
 import { canReadMemory } from '../../../mcp/access-control.js';
 import { edgeSetMarkFor, outgoingRowsAfterMark } from './edgeSetMarkRead.js';
 import { guardCoreNodeFields } from './nodeFieldGuards.js';
+import { vectorIndexErrorCode } from '../../../lib/embedding/errorCode.js';
 import { commentFieldResolvers, isConcealedCommentHistory } from './resolvers.comments.js';
 import {
   type Context,
@@ -57,9 +61,10 @@ import {
 import { memoryConfigFieldResolvers } from './resolvers.memoryConfig.js';
 import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from './resolvers.memoryDeleteAccess.js';
 import { memoryVectorIndexFieldResolvers } from './resolvers.memoryVectorIndex.js';
+import { memoryRemoteImagesFieldResolvers } from './resolvers.memoryRemoteImages.js';
 import { nodeApprovalFieldResolvers } from './resolvers.nodeApproval.js';
 import { nodeAttributionFieldResolvers } from './resolvers.nodeAttribution.js';
-import { batchReadEdges, batchInheritedEndpoint, edgeAdmittedMemories } from './resolvers.nodeBatchEdges.js';
+import { batchReadEdges, batchInheritedEndpoint, edgeAdmittedMemories, nodeEdgesPage } from './resolvers.nodeBatchEdges.js';
 import { reconciledNodeForParent, resolveNodeRevision } from './resolvers.nodeRevision.js';
 import { signingFieldResolvers } from './resolvers.signing.js';
 import { resolveContentValidation, resolveNodeUrnField, resolveRevisionEditor } from './resolvers.typeFields.js';
@@ -413,6 +418,12 @@ export function portalUrlOfEntity(kind: 'memory' | 'agent' | 'app', stored: stri
 
 /** `Node`'s fields before the guards. Not exported: see the head of this file. */
 const nodeFields = {
+    /**
+     * Why the last embed attempt failed, as a CODE from the closed list (`vectorIndexErrorCode`), never stored text
+     * (cor:api:260:01): the same for every reader. A failed node whose stored value is blank reads `unknown`.
+     */
+    embeddingError: (n: { embeddingError?: string | null; embeddingFailedAt?: Date | null }) =>
+      vectorIndexErrorCode(n.embeddingError) ?? (n.embeddingFailedAt ? 'unknown' : null),
     /** #5018 — the bytes this node takes as stored (content, description, data, properties); null = not measured yet. Any reader of the node. */
     storedBytes: async (n: { id: string; storedBytes?: number | null }, _: unknown, ctx: Context) =>
       n.storedBytes !== undefined ? n.storedBytes : ((await nodeBytesOf(ctx, n.id))?.stored ?? null),
@@ -438,6 +449,9 @@ const nodeFields = {
     outgoingEdges: async (n: { id: string; memoryId: string }, _: unknown, ctx: Context, info?: GraphQLResolveInfo) =>
       batchReadEdges(n, ctx, 'out', await outgoingRowsAfterMark(n, ctx, info)),
     incomingEdges: (n: { id: string; memoryId: string }, _: unknown, ctx: Context) => batchReadEdges(n, ctx, 'in'),
+    // #9342: a page of the same list, read for itself (never from `n.outgoingEdges`), by the same predicate.
+    outgoingEdgesPage: (n: { id: string; memoryId: string }, args: { limit?: number | null; offset?: number | null }, ctx: Context) => nodeEdgesPage(n, ctx, 'out', args),
+    incomingEdgesPage: (n: { id: string; memoryId: string }, args: { limit?: number | null; offset?: number | null }, ctx: Context) => nodeEdgesPage(n, ctx, 'in', args),
     /** hadron-server#6049 — the node's edge-set freshness marker (0 before any recorded edge write). */
     edgeSetSeq: (n: { id: string }, _: unknown, ctx: Context) => edgeSetMarkFor(n, ctx),
     /**
@@ -775,13 +789,16 @@ export const coreTypeResolvers = {
       if (m.ownerUserId === null || m.deletedAt) return null;
       const own = ownIdIfCaller(ctx, m);
       if (own) return own;
+      // #8700: the owner is part of a metadata record, admitted when `memory(ref)` marked it (the record gate refuses it).
+      if (isMetadataOnlyRecord(m)) return m.ownerUserId ?? null;
       const memory = await loadReadableMemoryRecord(ctx, m.id) as { ownerUserId: string | null } | null;
       return memory?.ownerUserId ?? null;
     },
     // #5688: a row does not grant access to a nested memory; repeat the record read gate.
     canDelete: async (m: { id: string }, _: unknown, ctx: Context) => {
       try {
-        const memory = await loadReadableMemoryRecord(ctx, m.id) as import('../../../../../generated/prisma/index.js').Memory | null;
+        // #8700: a metadata record's delete verdict is the delete gate's own, on the row `memory(ref)` admitted and marked.
+        const memory = (isMetadataOnlyRecord(m) ? m : await loadReadableMemoryRecord(ctx, m.id)) as import('../../../../../generated/prisma/index.js').Memory | null;
         if (!memory) return null;
         if (isReadOnlyImpersonation(ctx) || (!ctx.userId && !ctx.appId)) return false;
         try { await requireMemoryDeleteAccess(ctx, memory); }
@@ -804,6 +821,8 @@ export const coreTypeResolvers = {
     // impersonation (resolvers.helpers canWriteMemoryRecord).
     // A failure that is not the gate's refusal answers null (unknown), logged, so one memory cannot null a list.
     canWrite: async (m: { id: string }, _: unknown, ctx: Context) => {
+      // #9906: the App key that reads private memory writes nothing, so it is never told a write would be allowed.
+      if (ctx.readOnlyKey) return false;
       try {
         return await canWriteMemoryRecord(ctx, m.id);
       } catch (err) {
@@ -844,16 +863,17 @@ export const coreTypeResolvers = {
     // individual user via MemoryShare only when class = 'personal' (spec 023
     // FR-018); this lets the CLI/portal gate the share action up front instead
     // of surfacing InvalidMemoryClassForShareError at execution time.
-    shareable: async (g: { id: string; class?: string }, _: unknown, ctx: Context) => {
+    // #6909 part 1: and not encrypted (an encrypted memory is not shared yet; createMemoryShare refuses it).
+    shareable: async (g: { id: string; class?: string; isEncrypted?: boolean }, _: unknown, ctx: Context) => {
       // Partial-select-safe: some query paths select Memory without `class`
       // (mirrors the `shares` resolver). Fetch it rather than defaulting to
       // false for a real personal memory.
-      if (g.class !== undefined) return g.class === 'personal';
+      if (g.class !== undefined && g.isEncrypted !== undefined) return g.class === 'personal' && !g.isEncrypted;
       const m = await ctx.db.memory.findUnique({
         where: { id: g.id },
-        select: { class: true },
+        select: { class: true, isEncrypted: true },
       });
-      return m?.class === 'personal';
+      return m?.class === 'personal' && !m.isEncrypted;
     },
     // 023-app-shape US3: cross-user grants on this Memory. Empty for
     // non-personal-class memories. Visible to (a) the principal
@@ -876,6 +896,16 @@ export const coreTypeResolvers = {
       const now = (await databaseNow(ctx.db)).getTime();
       return rows.map((r) => ({ ...r, ended: r.endsAt !== null && r.endsAt.getTime() <= now }));
     },
+    /**
+     * #9342 (cor:api:120:04): a page of `shares` itself (called at request time, so the guarded resolver), in its order
+     * (createdAt) with the grantee id breaking a tie. Everyone `shares` answers empty gets an empty page with total 0.
+     */
+    sharesPage: pageOfField('shares', (): unknown => coreTypeResolvers.Memory.shares, createdAtThen('granteeId')),
+    /**
+     * #9342: a page of `subscriptions`, which has no resolver of its own (the parent's preloaded rows, MEMORY_INCLUDE): the page
+     * reads the same property, in its order (createdAt) with the subscription id breaking a tie.
+     */
+    subscriptionsPage: pageOfField('subscriptions', (): unknown => (coreTypeResolvers.Memory as Record<string, unknown>).subscriptions, createdAtThen('id')),
     // #5797 (cor:dmo:060:08, Proposed): whether the caller may read this memory's share list, derived by the predicate `shares` calls.
     canSeeShares: async (
       g: { id: string; class?: string; userId?: string | null },
@@ -956,6 +986,7 @@ export const coreTypeResolvers = {
     // #1325: the memory's config; and its vector index.
     ...memoryConfigFieldResolvers.Memory,
     ...memoryVectorIndexFieldResolvers.Memory,
+    ...memoryRemoteImagesFieldResolvers.Memory,
   },
   // 023-app-shape US3: asymmetric cross-user grant on personal-class memory.
   MemoryShare: {
@@ -1007,6 +1038,10 @@ export const coreTypeResolvers = {
       const readableIds = new Set(readable.map(memory => memory.id));
       return rows.filter(row => readableIds.has(row.memoryId));
     },
+    /** #9342 (cor:api:120:04): a page of `subscriptions` itself, in its order (createdAt) with the id breaking a tie. */
+    subscriptionsPage: pageOfField('subscriptions', (): unknown => coreTypeResolvers.Organization.subscriptions, createdAtThen('id')),
+    /** #9342: a page of `memories` itself, in its order (name) with the id breaking a tie. */
+    memoriesPage: pageOfField('memories', (): unknown => coreTypeResolvers.Organization.memories, sameValueThen('name', 'id')),
     /** Every org-list record uses the point-read gate (cor:acl:010:01, #1626). */
     memories: async (
       org: { id: string; memories?: Prisma.MemoryGetPayload<{ include: typeof ORG_INCLUDE.memories.include }>[] },
@@ -1019,3 +1054,10 @@ export const coreTypeResolvers = {
     },
   },
 };
+
+/**
+ * #8700: core's `Memory` fields outside a metadata record's list, guarded once, here (`metadataOnlyRecord.ts`). Core's endpoint
+ * and `/graphql` both serve these functions (#7871: one resolver for a field at both endpoints), and the composition guards
+ * only the fields it adds. In place, so the literal above stays the one the cross-parent manifest reads.
+ */
+Object.assign(coreTypeResolvers, guardMetadataOnlyFields(coreTypeResolvers, coreTypeDefs));

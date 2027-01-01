@@ -36,7 +36,7 @@ describe('#6172 holderKind and createGrant state every holder arm with its actio
     [/AGENT: an agent installed and licensed in the App/],
     [/APP: the App itself .*only for memory\.read, memory\.write and secret\.use/],
     [/memory\.read and memory\.write are held by APP and by nothing else/],
-    [/USER: a live person, only for secret\.reveal/],
+    [/USER: a person who takes part in the App, only for secret\.reveal/],
     [/For a WORKER or AGENT holder, a bound worker session may name only itself \(WORKER\) or its own role agent \(AGENT\)/],
     [/do not let every caller name every kind/],
   ])('holderKind: %s', (re) => expect(d).toMatch(re));
@@ -45,7 +45,7 @@ describe('#6172 holderKind and createGrant state every holder arm with its actio
     expect(m).toMatch(/for any holder CreateGrantInput\.holderKind allows/);
     for (const k of ['a worker of the App', 'an agent installed and licensed in it', 'the App itself for memory.read, memory.write and secret.use', 'a person for secret.reveal']) expect(m).toContain(k);
     expect(m).not.toMatch(/for a worker of the App or an agent installed in it;/);
-    for (const k of ['a worker that is retired or not of this App', 'an agent that is deleted or not installed and licensed in this App', 'for memory.read and memory.write an uninstalled one', 'a deleted person']) expect(m).toContain(k);
+    for (const k of ['a worker that is retired or not of this App', 'an agent that is deleted or not installed and licensed in this App', 'for memory.read and memory.write an uninstalled one', 'a missing person or a deleted person']) expect(m).toContain(k);
     expect(m).toContain('for itself or its role agent (installed and licensed in the App)');
     expect(m).toContain('a worker session naming a worker or agent other than itself or its role agent');
   });

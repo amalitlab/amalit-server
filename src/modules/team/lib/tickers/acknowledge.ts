@@ -156,8 +156,9 @@ export async function acknowledgeWakes(args: {
         // miss it (no row for the check to stamp).
         const sinceIssue = Prisma.sql`LEAST(${issuedNaive}::timestamp, (now() AT TIME ZONE 'UTC'))`;
         const checkedSinceIssue = Prisma.sql`(
-          SELECT max(rs.last_checked_at) FROM channel_read_states rs
+          SELECT max(rs.last_checked_at) FROM channel_members rs
           JOIN tickers ct ON ct.id = ${t.tickerId}
+          JOIN channels ch ON ch.id = rs.channel_id AND ch.kind = 'CHAT'
           WHERE rs.worker_id = ${p.workerId}
             AND rs.last_checked_at >= ${sinceIssue}
             AND (coalesce(cardinality(ct.channel_ids), 0) = 0 OR rs.channel_id = ANY (ct.channel_ids)))`;

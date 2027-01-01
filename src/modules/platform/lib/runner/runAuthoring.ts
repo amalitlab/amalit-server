@@ -14,6 +14,11 @@ import { attestedAuthoring, type AuthoredWith, type AuthoringContext } from '../
 import { grantReadReachFor } from '../grants/readGrant.js';
 import { isOwnedBy, requireOwnerRefOf } from '../../../auth/lib/owner.js';
 
+/** The caller the shared memory gate judges for a run: the run principal's four identity fields, nothing else. One copy for every door of a run that asks the gate (#9506). */
+export function runGateAuth(principal: Context): AuthContext {
+  return { workerCredential: null, clientId: principal.clientId, userId: principal.userId, appId: principal.appId, organizationId: principal.organizationId };
+}
+
 type RunRef = Pick<AppRun, 'id' | 'organizationId' | 'ownerUserId'>;
 
 /**
@@ -29,21 +34,17 @@ export async function runReadsNode(
   memoryId: string,
   loc: string,
 ): Promise<boolean> {
-  const client = db;
-  const memory = await client.memory.findFirst({ where: { id: memoryId, deletedAt: null }, select: { isEncrypted: true, organizationId: true, ownerUserId: true } });
+  const memory = await db.memory.findFirst({ where: { id: memoryId, deletedAt: null }, select: { isEncrypted: true, organizationId: true, ownerUserId: true } });
   if (!memory || memory.isEncrypted) return false;
-  const auth: AuthContext = {
-    workerCredential: null,
-    clientId: principal.clientId, userId: principal.userId, appId: principal.appId, organizationId: principal.organizationId,
-  };
+  const auth = runGateAuth(principal);
   // #5077: the run's own tenant by `isOwnedBy`; `===` would take this branch for another person's memory (two nulls).
   if (isOwnedBy(memory, requireOwnerRefOf(run))) {
-    if (await canReadMemory(client, auth, memoryId)) return true;
-  } else if (readsPublicKnowledgeWithoutUser(auth) && (await publicKnowledgeAmong(client, [memoryId])).has(memoryId)) {
+    if (await canReadMemory(db, auth, memoryId)) return true;
+  } else if (readsPublicKnowledgeWithoutUser(auth) && (await publicKnowledgeAmong(db, [memoryId])).has(memoryId)) {
     return true;
   }
   // #5404: the App's `memory.read` grant, after the gates above refused (a whole memory: the grant has no branch until #5412).
-  return (await grantReadReachFor(client, auth, [memoryId])).has(memoryId);
+  return (await grantReadReachFor(db, auth, [memoryId])).has(memoryId);
 }
 
 /** The authoring context of a write a run makes. */

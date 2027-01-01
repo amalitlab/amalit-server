@@ -22,8 +22,12 @@ export const RESERVED_WORKER_MENTION_TOKENS = ['all', 'team'] as const;
  * such a name is UNADDRESSABLE (never mentionable). The map is deliberately
  * LOSSY and carries no uniqueness guarantee: distinct worker names may share
  * a token, and the mention filter simply matches them all.
+ *
+ * #8827 (#6382 W1): a Worker may have no name; a missing name is unaddressable too (null), so a nameless Worker is
+ * never reached by a name mention.
  */
-export function mentionTokenOf(name: string): string | null {
+export function mentionTokenOf(name: string | null | undefined): string | null {
+  if (name == null) return null;
   const slug = name
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, '-')

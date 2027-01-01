@@ -2,7 +2,7 @@
 import { beforeEach, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
-import { createTestableMcpServer } from '../../../composition/mcp/server.js';
+import { createTestableMcpServer } from '../../../composition/memoryOnly/testable.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 const children = ['alpha-note', 'office-facts', 'zeta-note'];
 beforeEach(async () => { await cleanDb(db); });

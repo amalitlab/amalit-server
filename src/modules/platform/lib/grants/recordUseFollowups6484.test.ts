@@ -8,7 +8,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import { DB_NOW, TEST_ACTION, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from './grantFixtures3668.js';
+import { DB_NOW, TEST_ACTION, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from '../../test/grantFixtures3668.js';
 import { PLATFORM_ACTIONS, upsertPlatformActions, type ActionDefinition } from './actions.js';
 import { readGrantForUpdate } from './live.js';
 import { endGrant } from './manage.js';

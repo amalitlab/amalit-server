@@ -24,7 +24,7 @@ import { commentHitInfo, commentHitLabel } from '../lib/comments/hitLabel.js';
 import { COMMENT_NODE_TYPE } from '../lib/comments/index.js';
 import { isAbstractUnverified } from '../lib/contentHash.js';
 import { governedKindAnnotation } from '../lib/edgeGovernedKind.js';
-import { normalizeFindNodesPaging } from '../lib/findNodesPaging.js';
+import { MAX_NODES_OFFSET, normalizeFindNodesPaging, offsetPastBoundRefusal } from '../lib/findNodesPaging.js';
 import type { InheritedFrom } from '../lib/inheritedFrom.js';
 import { inheritedEdges } from '../lib/memoryInheritance.js';
 import { InvalidParentRelError, validateParentRel } from '../lib/parentRel.js';
@@ -39,9 +39,6 @@ import { concealUnreadableEdgeEnds } from './readProjection.js';
 import { scopeNoteLine } from './searchScopeNote.js';
 import { refusalResult, toolErrorResult } from './toolError.js';
 import { memoizedMemoryUrnLookup, nodeUrn, nodeUrnResult, resolveParentForRead, resolveReadableMemoryByUrn } from './urnResolution.js';
-
-/** #7217: the largest offset amalit_find_nodes takes, GraphQL's Int maximum (cor:api:090:04, one rule on every transport). */
-const MAX_FIND_NODES_OFFSET = 2147483647;
 
 export function registerNodeFindTools(
   server: AmalitMcpServer,
@@ -291,18 +288,17 @@ export function registerNodeFindTools(
       // normalizer, so the next offset a note names is the offset sent plus the page size actually used after the
       // clamp (#497: 10 for a query, 20 for survey mode), never plus the hits shown: hydration can show fewer.
       // #7217: GraphQL's Int type bounds offset at 2147483647; past the database's bigint an OFFSET is an
-      // internal error, so MCP holds the same bound and refuses a larger one loudly. The shape says it too; this line
-      // also covers callers that bypass the schema.
-      if (typeof offset === 'number' && offset > MAX_FIND_NODES_OFFSET) {
-        return refusalResult(`offset must be at most ${MAX_FIND_NODES_OFFSET} (the GraphQL Int bound, one paging rule on every transport).`);
-      }
+      // internal error, so MCP holds the same bound and refuses a larger one loudly. The shape states the bound in its
+      // description but does not enforce it, so this line answers on every path (amalit-server#8635 item 4).
+      const pastBound = offsetPastBoundRefusal(offset);
+      if (pastBound) return refusalResult(pastBound);
       const paging = normalizeFindNodesPaging(limit ?? (isSurvey ? 20 : 10), offset);
       const nextOffset = paging.offset + paging.limit;
       // #7217: never name an offset the bound above refuses; past it, say so instead.
       const nextStep = (purpose: string): string =>
-        nextOffset <= MAX_FIND_NODES_OFFSET
+        nextOffset <= MAX_NODES_OFFSET
           ? `send offset: ${nextOffset} ${purpose}.`
-          : `the next page starts past the largest offset this tool takes (${MAX_FIND_NODES_OFFSET}); narrow the search to reach it.`;
+          : `the next page starts past the largest offset this tool takes (${MAX_NODES_OFFSET}); narrow the search to reach it.`;
       /**
        * #7217 (cor:api:120:04): the paging note a page from the search ends with. true: more results follow. false: none,
        * so no note. null (vector, hybrid, any minScore, passages): the search does not say, which must never read like

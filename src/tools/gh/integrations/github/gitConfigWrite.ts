@@ -51,9 +51,13 @@ export interface ConfigWriteOptions extends Pick<ExecGitOptions, 'timeout' | 'en
   recover?: boolean;
   /** The log's phase for a recovery verdict: 'token' for an install site, 'restore' (default) for a restore site. */
   phase?: 'token' | 'restore';
-  /** @internal Test seam: runs after the command failed and before the lock is judged. */
+}
+
+/** Test seams: moments of the recovery a test makes something happen at. A caller of {@link execGitConfigWrite} cannot pass them. */
+export interface ConfigWriteHooks {
+  /** Runs after the command failed and before the lock is judged. */
   beforeJudge?: () => void;
-  /** @internal Test seam: runs between the identity read and the unlink. */
+  /** Runs between the identity read and the unlink. */
   beforeUnlink?: () => void;
 }
 
@@ -137,14 +141,23 @@ function judge(cwd: string, prior: WriterRecord | null): { outcome: ConfigLockOu
   return { outcome: 'recovered', dev: lock.dev, ino: lock.ino };
 }
 
-export async function execGitConfigWrite(args: string[], options: ConfigWriteOptions): Promise<{ stdout: string; stderr: string }> {
-  const { cwd, recover, phase = 'restore', beforeJudge, beforeUnlink, ...gitOptions } = options;
+export function execGitConfigWrite(args: string[], options: ConfigWriteOptions): Promise<{ stdout: string; stderr: string }> {
+  return runConfigWrite(args, options, {});
+}
+
+/** {@link execGitConfigWrite} with the test hooks: for tests only. */
+export async function runConfigWrite(args: string[], options: ConfigWriteOptions, hooks: ConfigWriteHooks): Promise<{ stdout: string; stderr: string }> {
+  const { cwd, recover, phase = 'restore', ...gitOptions } = options;
+  const { beforeJudge, beforeUnlink } = hooks;
   const prior = readRecord(cwd);
   const run = async (): Promise<{ stdout: string; stderr: string }> => {
     const record: WriterRecord = {
       hostId: currentHostId() ?? 'unknown', serverPid: process.pid, serverStartTime: processStartTime(process.pid),
       gitChildPid: null, gitChildStartTime: null, startedAt: Date.now(),
     };
+    // #8763: the lock that was already there when this writer started, if any. git never leaves such a lock behind for
+    // this writer, so after a kill it is not this writer's to claim.
+    const before = lockStat(cwd);
     writeRecord(cwd, record);
     try {
       const result = await execGit(args, {
@@ -157,8 +170,13 @@ export async function execGitConfigWrite(args: string[], options: ConfigWriteOpt
       // A child that was killed (the fence, a deadline) may have left its config lock behind: its record stays, naming
       // the now-dead writer and that lock's identity, so the next holder can judge it. Any other failure, or a kill that
       // left no lock, is git's own end: no record. (GitCommandError carries a signal only for a real signal.)
+      // #8763: a lock seen here is claimed only when it was not already there when this writer started (same device and
+      // inode): that one belongs to whoever left it, and claiming it would let the next holder unlink it once this
+      // server is gone. No other process can have made it since: under a hold the kill stopped git's whole group
+      // (#8760), and nothing outside the hold writes the checkout.
       const lock = typeof (error as { signal?: unknown }).signal === 'string' ? lockStat(cwd) : null;
-      if (lock && lock.isFile()) writeRecord(cwd, { ...readRecord(cwd) ?? record, lockDev: Number(lock.dev), lockIno: Number(lock.ino) });
+      const preexisting = !!lock && !!before && before.dev === lock.dev && before.ino === lock.ino;
+      if (lock && lock.isFile() && !preexisting) writeRecord(cwd, { ...readRecord(cwd) ?? record, lockDev: Number(lock.dev), lockIno: Number(lock.ino) });
       else dropRecord(cwd);
       throw error;
     }

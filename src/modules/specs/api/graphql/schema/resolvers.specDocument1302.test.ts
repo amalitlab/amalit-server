@@ -84,7 +84,7 @@ async function buildFixture() {
     'Feature: The action register [fx:110]',
     '## What It\'s For',
     'See [[fx:110:01|a code]], [[fx:110:03]], [[fx:200:01|outside]], [[fx:200:01]], [[fx:110|itself]],'
-      + ` [[hrn:node:${foreign.urn}:zz:01|hidden]], [[hrn:node:${foreign.urn}:zz:01]] and [[fx:999:99|gone]].`,
+      + ` [[ama:node:${foreign.urn}:zz:01|hidden]], [[ama:node:${foreign.urn}:zz:01]] and [[fx:999:99|gone]].`,
   ));
   await spec('fx:110:01', 'Definition: A code', body(
     'Definition: A code', '## What It Means', 'A code is a name.', '### Open Questions, Need Ruling', '- Do events share one code space?',
@@ -127,7 +127,7 @@ describe('the document (acceptance 1, 1a-1e, 2)', () => {
     for (const e of doc.entries) {
       const row = await db.node.findFirstOrThrow({ where: { memoryId: draft.id, loc: e.loc } });
       expect(e.revision).toBe(row.revSeq);
-      expect(e.urn).toBe(`hrn:node:${draft.urn.replace(/::/g, ':')}:${e.loc}`);
+      expect(e.urn).toBe(`ama:node:${draft.urn.replace(/::/g, ':')}:${e.loc}`);
     }
     expect(byLoc.get('fx:110:03')!.approvalStatus).toMatchObject({ state: 'SUPERSEDED', approval: { revision: 1 } });
     expect(byLoc.get('fx:110:03')!.revision).toBeGreaterThan(1);
@@ -172,14 +172,14 @@ describe('links (1e)', () => {
     const md = (await read('fx:110')).markdown;
     expect(md).toContain('[a code](#fx-110-01)');
     expect(md).toContain('[Rule: Which worker acts](#fx-110-03)');
-    expect(md).toContain(`[outside](https://portal.example/app/u/hrn:node:${draft.urn}:fx:200:01)`);
-    expect(md).toContain(`[Rule: Outside the document](https://portal.example/app/u/hrn:node:${draft.urn}:fx:200:01)`);
+    expect(md).toContain(`[outside](https://portal.example/app/u/ama:node:${draft.urn}:fx:200:01)`);
+    expect(md).toContain(`[Rule: Outside the document](https://portal.example/app/u/ama:node:${draft.urn}:fx:200:01)`);
     expect(md).toContain('See [a code]');
     expect(md).toContain('itself,');
-    expect(md).toContain('hidden, hrn:node:');
+    expect(md).toContain('hidden, ama:node:');
     expect(md).toContain('gone.');
     expect(md).not.toContain('TOPSECRET');
-    expect(md).not.toContain(`app/u/hrn:node:${foreign.urn}`);
+    expect(md).not.toContain(`app/u/ama:node:${foreign.urn}`);
   });
 
   it('with no portal origin an outside link is plain text', async () => {
@@ -199,8 +199,8 @@ describe('refusals (acceptance 3, 4, 8, 9)', () => {
     const missingId = await refusalOf(read('zz:01', as(), byId[1]), byId[1]);
     expect(unreadableId).not.toBe('NO_ERROR');
     expect(unreadableId).toBe(missingId);
-    const unreadableUrn = `hrn:mem:${foreign.urn}`;
-    const missingUrn = `hrn:mem:${other.urn}:no-such`;
+    const unreadableUrn = `ama:mem:${foreign.urn}`;
+    const missingUrn = `ama:mem:${other.urn}:no-such`;
     const a = await refusalOf(read('zz:01', as(), unreadableUrn), unreadableUrn);
     const b = await refusalOf(read('zz:01', as(), missingUrn), missingUrn);
     expect(a).not.toBe('NO_ERROR');
@@ -357,7 +357,7 @@ describe('includes (acceptance 6)', () => {
       return { secret: s };
     })();
     await spec('inc:1', 'Feature: Includes', 'root');
-    await spec('inc:1:01', 'Rule: Includer', `# Rule: Includer\n\n- **Status:** Proposed\n\nBefore {{> hrn:node:${foreign.urn}:${secret.loc}}} after.\n`);
+    await spec('inc:1:01', 'Rule: Includer', `# Rule: Includer\n\n- **Status:** Proposed\n\nBefore {{> ama:node:${foreign.urn}:${secret.loc}}} after.\n`);
     const doc = await read('inc:1');
     expect(doc.markdown).toContain('Before [Include unavailable] after.');
     expect(doc.markdown).not.toContain('TOPSECRET');
@@ -401,7 +401,7 @@ Readiness: 11 specs · 1 approved · 1 superseded · open questions in fx:110:01
 
 ## What It's For
 
-See [a code](#fx-110-01), [Rule: Which worker acts](#fx-110-03), [outside](https://portal.example/app/u/hrn:node:${mem}:fx:200:01), [Rule: Outside the document](https://portal.example/app/u/hrn:node:${mem}:fx:200:01), itself, hidden, hrn:node:${foreignMem}:zz:01 and gone.
+See [a code](#fx-110-01), [Rule: Which worker acts](#fx-110-03), [outside](https://portal.example/app/u/ama:node:${mem}:fx:200:01), [Rule: Outside the document](https://portal.example/app/u/ama:node:${mem}:fx:200:01), itself, hidden, ama:node:${foreignMem}:zz:01 and gone.
 
 # Definitions
 

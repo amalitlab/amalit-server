@@ -7,11 +7,14 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
+import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 
 const M = resolvers.Mutation as any;
 
@@ -168,5 +171,49 @@ describe('#6429 ruling: a mark replaced directly gets a later time than the mark
     vi.setSystemTime(now);
     const first = await call(true, { reason: 'one' });
     expect(first.at!.getTime()).toBe(now.getTime());
+  });
+});
+
+describe('#6485: expectedLeaveAloneAt through the schema', () => {
+  const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
+  const SET = `mutation Set($input: SetWorkerLeaveAloneInput!) { setWorkerLeaveAlone(input: $input) { leaveAlone at } }`;
+
+  const send = async (leaveAlone: boolean, extra: Record<string, unknown> = {}) => {
+    const res = await server.executeOperation(
+      { query: SET, variables: { input: { worker: worker.id, leaveAlone, ...extra } } },
+      { contextValue: ctx(admin.id) },
+    );
+    if (res.body.kind !== 'single') throw new Error('unexpected incremental response');
+    // Through JSON, as a client receives it.
+    return JSON.parse(JSON.stringify(res.body.singleResult)) as {
+      data?: { setWorkerLeaveAlone: { leaveAlone: boolean; at: string | null } } | null;
+      errors?: { message: string; extensions?: Record<string, unknown> }[];
+    };
+  };
+
+  it('the "at" of a mark, sent back as a variable, clears that mark', async () => {
+    const marked = await send(true);
+    expect(marked.errors).toBeUndefined();
+    const at = marked.data!.setWorkerLeaveAlone.at!;
+    const stored = (await snapshot()).worker!.leaveAloneAt!;
+    expect(at).toBe(stored.toISOString());
+
+    const cleared = await send(false, { expectedLeaveAloneAt: at });
+    expect(cleared.errors).toBeUndefined();
+    expect(cleared.data!.setWorkerLeaveAlone).toEqual({ leaveAlone: false, at: null });
+    expect((await snapshot()).worker).toMatchObject({ leaveAlone: false, leaveAloneAt: null });
+  });
+
+  it('a malformed timestamp is refused as the variable is read, BAD_USER_INPUT, and nothing changes', async () => {
+    await send(true);
+    const before = await snapshot();
+
+    const out = await send(false, { expectedLeaveAloneAt: 'not-a-time' });
+    expect(out.data).toBeUndefined();
+    expect(out.errors).toHaveLength(1);
+    expect(out.errors![0].extensions).toEqual({ code: 'BAD_USER_INPUT', inputRefusal: 'VARIABLE_COERCION' });
+    // formatGraphQLError replaces graphql-js's message, which echoes the value sent: this is all a client reads.
+    expect(out.errors![0].message).toBe('Invalid GraphQL variable input.');
+    expect(await snapshot()).toEqual(before);
   });
 });

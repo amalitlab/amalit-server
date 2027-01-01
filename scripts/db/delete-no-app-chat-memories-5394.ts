@@ -16,8 +16,8 @@
  * under its `FOR UPDATE` lock: a row that left the predicate since the read (restored to an App, given an owner, already deleted) is
  * skipped, never deleted. The authority for the run is the production grant, not this file.
  *
+ * (Since #8892 a memory that hosts a live Channel is deleted with its Channels, as deleteMemory does; it is no longer a refusal.)
  * REFUSALS deleteMemory makes are kept, per memory, and the script reports and skips that memory (the others still run; exit 4):
- *   - `MEMORY_HOSTS_CHANNEL`: the memory hosts a live Channel;
  *   - `SPEC_MINTED_PERMANENT`: the memory holds a minted spec (a minted node BLOCKS the delete; nothing of that memory is written);
  *   - `QUESTION_CONTAINED`: the memory holds a question or a question log.
  * The script never forces past one of these: a skipped memory goes back to whoever granted the run.

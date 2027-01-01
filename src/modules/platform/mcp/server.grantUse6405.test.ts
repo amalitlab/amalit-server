@@ -17,7 +17,7 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { upsertPlatformActions } from '../lib/grants/actions.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 import { startWorkerSessionGql } from '../test/startWorkerSessionGql.js';
-import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from '../lib/grants/grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from '../test/grantFixtures3668.js';
 
 const TOOL = 'amalit_record_grant_use';
 const TERMS = { target: 'logs', 'query-shape': 'counts' };

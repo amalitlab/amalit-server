@@ -21,7 +21,7 @@ import { getAccessibleMemoryIds } from '../../../../core/api/graphql/schema/reso
 import { canReadMemory } from '../../../../core/mcp/access-control.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../test/grantFixtures3668.js';
 import { grantReadReachDetailFor } from '../../../lib/grants/readGrant.js';
 import { branchAdmitsLoc } from '../../../../core/lib/auth/locPrefix.js';
 import { testRunAgentId } from '../../../test/runAgent.js';

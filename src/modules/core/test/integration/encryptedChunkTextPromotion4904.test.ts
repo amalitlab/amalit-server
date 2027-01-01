@@ -14,9 +14,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
 import { withTestOperationKey } from '../../../../shared/test/operationKey.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -41,19 +41,19 @@ describe('#5094 the anonymous promotion holds the memory FOR UPDATE across its f
 
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    let inserted!: () => void;
-    const insertedP = new Promise<void>((r) => { inserted = r; });
+    let inserted!: (pid: number) => void;
+    const insertedP = new Promise<number>((r) => { inserted = r; });
     const embedTx = db.$transaction(async (tx) => {
       await insertRow(tx as typeof db, generateId(), 'in flight text', 1);
-      inserted();
+      inserted(await backendPid(tx));
       await gate;
     }, { timeout: 30_000 });
-    await insertedP;
+    const holderPid = await insertedP;
 
     const appCtx: Context = { workerCredential: null, db, appId: app.id, roles: [] };
     const promote = (async () => withTestOperationKey(dataKey, app.id, () =>
       resolvers.Mutation.linkMemoryToUser({}, { memoryRef: memory.id, externalUserId: 'promotion-owner-4904' }, appCtx)))();
-    await waitForLockWaiters(db, 1);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release();
     await embedTx;
     await promote;

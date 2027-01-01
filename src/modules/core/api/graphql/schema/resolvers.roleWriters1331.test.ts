@@ -10,11 +10,11 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
+import { createTestableMcpServer } from '../../../../../composition/memoryOnly/testable.js';
 import { assertRoleWritersForNodes, RoleWriterLevelError } from '../../../lib/nodeRoleWriters.js';
 import { lockMemoryConfigExclusive } from '../../../lib/governedRole.js';
-import { waitForLockWaiters, waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../../shared/test/lockWait.js';
 
 // Pass-through spy on the bulk writer-level check, so a test can tell that a door CALLED it (blind review, #4613): with the
 // OWNER level built, no supported level separates a managing caller from the extraction gate, so the call itself is the pin.
@@ -326,19 +326,19 @@ describe('races (acceptance 3): the write is judged on the committed rulebook an
   it('a write queued behind a rule change ALL->ADMIN is refused when the change commits', async () => {
     const r = await rule('policy', { writers: 'ALL' });
     await node('p1', { role: 'policy' });
-    let held!: () => void;
-    const holding = new Promise<void>((res) => (held = res));
+    let held!: (pid: number) => void;
+    const holding = new Promise<number>((res) => (held = res));
     let release!: () => void;
     const gate = new Promise<void>((res) => (release = res));
     const ruleWrite = db.$transaction(async (tx) => {
       await lockMemoryConfigExclusive(tx, memoryId);
       await tx.nodeRoleRule.update({ where: { id: r.id }, data: { writers: 'ADMIN' } });
-      held();
+      held(await backendPid(tx));
       await gate;
     }, { timeout: 15_000 });
-    await holding;
+    const holderPid = await holding;
     const pending = code(update(contrib, 'p1', { content: 'late' }));
-    await waitForLockWaiters(db);
+    await waitForLockWaitersBlockedBy(db, holderPid);
     release();
     await ruleWrite;
     expect(await pending).toBe(REFUSED);

@@ -262,7 +262,7 @@ describe.skipIf(!caps.superuser)('#6853 the update function pairs old and new ro
    * in the setting test above, which only needs the functions to run). Each statement:
    * its text, how many transition-table scans its plan has, and the nodes that tie one to another (see {@link pairings}).
    * `LOAD 'auto_explain'` needs the contrib module and a superuser (or the module in $libdir/plugins): CI's
-   * pgvector/pgvector:pg17 runs as `postgres`, and orca1's test role is a superuser. A plan that cannot be read fails the
+   * pgvector/pgvector:pg17 runs as `postgres`, a superuser; the merge train's role is not one, so the plan tests skip under it (ROLE_SKIPS). A plan that cannot be read fails the
    * test rather than being skipped.
    */
   async function updatePlans(fn: string | null): Promise<Seen[]> {

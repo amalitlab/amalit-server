@@ -6,7 +6,7 @@
   ],
   [
    "amalit_list_memories",
-   "9f6ac0ce919a4a26698b407e1003fb4f68369ca1a5892fafa37e80db403d14af"
+   "e4f8a95b79f6163f2221999d981ce4f16fc69eabbf72074264d878512e30d62b"
   ],
   [
    "amalit_set_active_memory",
@@ -30,7 +30,7 @@
   ],
   [
    "amalit_list_apps",
-   "d95862a74d621147843ab42f06c19ff5f2c80a2713bd97d12165293d5f396c7f"
+   "fa464a51ec9d468d52f3273df4f74d9f3e5b562d2cce30944e667dcb2a17efbc"
   ],
   [
    "amalit_set_active_app",
@@ -74,11 +74,11 @@
   ],
   [
    "amalit_list_question_logs",
-   "2f57acdfed25afa2b07c0490c43ba879f9595235ba2ef92c6454b375f4760745"
+   "ab0117a7311d2a07609ee28216da60f0a69cbf328772c1f2ff7d4d840d97042a"
   ],
   [
    "amalit_ask_question",
-   "c6d33f4c39ab22ba0abd256ea686acc1c211abc819934c0ff122666d59c6ffad"
+   "55515ec456c7aab4550ddb0320f11725748ea5deffbd7491eb3142f7a39e4d6a"
   ],
   [
    "amalit_get_question",
@@ -86,7 +86,7 @@
   ],
   [
    "amalit_list_questions",
-   "5c64cecb356a303cd4eb85959a2a874756e132851bd2c9dab07160e23483965d"
+   "21248d703abf044d55e58ec404ee7e2e9ca36326266ed5bdca2c538bea119a5d"
   ],
   [
    "amalit_amend_question",
@@ -126,7 +126,7 @@
   ],
   [
    "amalit_agent_ticker_subscription_list",
-   "b38e5b2f3aedd5a07d41f5024e53c1c051c5e1a932c29f015e68149d36fb1d9a"
+   "af83288c3678637da5162e3e2bf7dbd10198af80ad48058e999bc33ca240386c"
   ],
   [
    "amalit_agent_ticker_subscription_add",
@@ -162,7 +162,7 @@
   ],
   [
    "amalit_agent_tasks",
-   "6f7eb4b72db3a23bd9aa933d0704683856385b34b3b89ca93372a4efdce89140"
+   "cd292fa9162ae405f7004e68ec68e95990756a07e2ec80cc7507ca564430ab39"
   ],
   [
    "amalit_agent_task_lint",
@@ -174,7 +174,7 @@
   ],
   [
    "amalit_agent_processes",
-   "43f8b3ec61a8d0c9be9ef306abf2598aa8e9a019befa7f3a5b4212b3f83c0856"
+   "e06a4691566857f321df19e775417a2f3add6ffcbb23920f42207cb9a4870c38"
   ],
   [
    "amalit_agent_boot_prompt",
@@ -206,7 +206,7 @@
   ],
   [
    "amalit_list_scopes",
-   "0a101d99839dfcd5fce4ff05928d70b41802ce0c3e806e1ddc02db30af0fbe44"
+   "9735e2170316fe83c0212672e236243f65a86a88416a3f7e15c1b0057ed67d2f"
   ],
   [
    "amalit_create_scope",
@@ -238,7 +238,7 @@
   ],
   [
    "amalit_find_nodes",
-   "23ed8347c0deb698187f26bee244af7a9bd569ea66ad4b5125c70831870a3568"
+   "114f2d0b92df5bc1b36313aa2c4d37269f752c0487c8449fa34639177c1c0966"
   ],
   [
    "amalit_get_node",
@@ -254,11 +254,11 @@
   ],
   [
    "amalit_list_nodes",
-   "3d99e3076e65d25cacf43087a67ce83251aca4708d5d94c04ff8228b57048135"
+   "3e4cb1990adf1c5f0c177baf89cb7785b5f4ee9b7d339a297cf147cdefe65bd3"
   ],
   [
    "amalit_unlock_memory",
-   "22314939003d340deaa556e0a6127a5787af15ad57858e86a38ef94de8e993fd"
+   "dcfb143066f05aa159bcebfcf5ca997dd0b3f94f5c8f73ed9925a444de9a2b6a"
   ],
   [
    "amalit_lock_memory",
@@ -388,7 +388,7 @@
   ],
   [
    "amalit_list_memories",
-   "9f6ac0ce919a4a26698b407e1003fb4f68369ca1a5892fafa37e80db403d14af"
+   "e4f8a95b79f6163f2221999d981ce4f16fc69eabbf72074264d878512e30d62b"
   ],
   [
    "amalit_set_active_memory",
@@ -412,7 +412,7 @@
   ],
   [
    "amalit_list_apps",
-   "d95862a74d621147843ab42f06c19ff5f2c80a2713bd97d12165293d5f396c7f"
+   "fa464a51ec9d468d52f3273df4f74d9f3e5b562d2cce30944e667dcb2a17efbc"
   ],
   [
    "amalit_set_active_app",
@@ -456,11 +456,11 @@
   ],
   [
    "amalit_list_question_logs",
-   "2f57acdfed25afa2b07c0490c43ba879f9595235ba2ef92c6454b375f4760745"
+   "ab0117a7311d2a07609ee28216da60f0a69cbf328772c1f2ff7d4d840d97042a"
   ],
   [
    "amalit_ask_question",
-   "c6d33f4c39ab22ba0abd256ea686acc1c211abc819934c0ff122666d59c6ffad"
+   "55515ec456c7aab4550ddb0320f11725748ea5deffbd7491eb3142f7a39e4d6a"
   ],
   [
    "amalit_get_question",
@@ -468,7 +468,7 @@
   ],
   [
    "amalit_list_questions",
-   "5c64cecb356a303cd4eb85959a2a874756e132851bd2c9dab07160e23483965d"
+   "21248d703abf044d55e58ec404ee7e2e9ca36326266ed5bdca2c538bea119a5d"
   ],
   [
    "amalit_amend_question",
@@ -508,7 +508,7 @@
   ],
   [
    "amalit_agent_ticker_subscription_list",
-   "b38e5b2f3aedd5a07d41f5024e53c1c051c5e1a932c29f015e68149d36fb1d9a"
+   "af83288c3678637da5162e3e2bf7dbd10198af80ad48058e999bc33ca240386c"
   ],
   [
    "amalit_agent_ticker_subscription_add",
@@ -544,7 +544,7 @@
   ],
   [
    "amalit_agent_tasks",
-   "6f7eb4b72db3a23bd9aa933d0704683856385b34b3b89ca93372a4efdce89140"
+   "cd292fa9162ae405f7004e68ec68e95990756a07e2ec80cc7507ca564430ab39"
   ],
   [
    "amalit_agent_task_lint",
@@ -556,7 +556,7 @@
   ],
   [
    "amalit_agent_processes",
-   "43f8b3ec61a8d0c9be9ef306abf2598aa8e9a019befa7f3a5b4212b3f83c0856"
+   "e06a4691566857f321df19e775417a2f3add6ffcbb23920f42207cb9a4870c38"
   ],
   [
    "amalit_agent_boot_prompt",
@@ -588,7 +588,7 @@
   ],
   [
    "amalit_list_scopes",
-   "0a101d99839dfcd5fce4ff05928d70b41802ce0c3e806e1ddc02db30af0fbe44"
+   "9735e2170316fe83c0212672e236243f65a86a88416a3f7e15c1b0057ed67d2f"
   ],
   [
    "amalit_create_scope",
@@ -620,7 +620,7 @@
   ],
   [
    "amalit_find_nodes",
-   "23ed8347c0deb698187f26bee244af7a9bd569ea66ad4b5125c70831870a3568"
+   "114f2d0b92df5bc1b36313aa2c4d37269f752c0487c8449fa34639177c1c0966"
   ],
   [
    "amalit_get_node",
@@ -636,11 +636,11 @@
   ],
   [
    "amalit_list_nodes",
-   "3d99e3076e65d25cacf43087a67ce83251aca4708d5d94c04ff8228b57048135"
+   "3e4cb1990adf1c5f0c177baf89cb7785b5f4ee9b7d339a297cf147cdefe65bd3"
   ],
   [
    "amalit_unlock_memory",
-   "22314939003d340deaa556e0a6127a5787af15ad57858e86a38ef94de8e993fd"
+   "dcfb143066f05aa159bcebfcf5ca997dd0b3f94f5c8f73ed9925a444de9a2b6a"
   ],
   [
    "amalit_lock_memory",
@@ -770,7 +770,7 @@
   ],
   [
    "amalit_list_memories",
-   "9f6ac0ce919a4a26698b407e1003fb4f68369ca1a5892fafa37e80db403d14af"
+   "e4f8a95b79f6163f2221999d981ce4f16fc69eabbf72074264d878512e30d62b"
   ],
   [
    "amalit_set_active_memory",
@@ -794,7 +794,7 @@
   ],
   [
    "amalit_list_apps",
-   "d95862a74d621147843ab42f06c19ff5f2c80a2713bd97d12165293d5f396c7f"
+   "fa464a51ec9d468d52f3273df4f74d9f3e5b562d2cce30944e667dcb2a17efbc"
   ],
   [
    "amalit_set_active_app",
@@ -838,11 +838,11 @@
   ],
   [
    "amalit_list_question_logs",
-   "2f57acdfed25afa2b07c0490c43ba879f9595235ba2ef92c6454b375f4760745"
+   "ab0117a7311d2a07609ee28216da60f0a69cbf328772c1f2ff7d4d840d97042a"
   ],
   [
    "amalit_ask_question",
-   "c6d33f4c39ab22ba0abd256ea686acc1c211abc819934c0ff122666d59c6ffad"
+   "55515ec456c7aab4550ddb0320f11725748ea5deffbd7491eb3142f7a39e4d6a"
   ],
   [
    "amalit_get_question",
@@ -850,7 +850,7 @@
   ],
   [
    "amalit_list_questions",
-   "5c64cecb356a303cd4eb85959a2a874756e132851bd2c9dab07160e23483965d"
+   "21248d703abf044d55e58ec404ee7e2e9ca36326266ed5bdca2c538bea119a5d"
   ],
   [
    "amalit_amend_question",
@@ -890,7 +890,7 @@
   ],
   [
    "amalit_agent_ticker_subscription_list",
-   "b38e5b2f3aedd5a07d41f5024e53c1c051c5e1a932c29f015e68149d36fb1d9a"
+   "af83288c3678637da5162e3e2bf7dbd10198af80ad48058e999bc33ca240386c"
   ],
   [
    "amalit_agent_ticker_subscription_add",
@@ -926,7 +926,7 @@
   ],
   [
    "amalit_agent_tasks",
-   "6f7eb4b72db3a23bd9aa933d0704683856385b34b3b89ca93372a4efdce89140"
+   "cd292fa9162ae405f7004e68ec68e95990756a07e2ec80cc7507ca564430ab39"
   ],
   [
    "amalit_agent_task_lint",
@@ -938,7 +938,7 @@
   ],
   [
    "amalit_agent_processes",
-   "43f8b3ec61a8d0c9be9ef306abf2598aa8e9a019befa7f3a5b4212b3f83c0856"
+   "e06a4691566857f321df19e775417a2f3add6ffcbb23920f42207cb9a4870c38"
   ],
   [
    "amalit_agent_boot_prompt",
@@ -970,7 +970,7 @@
   ],
   [
    "amalit_list_scopes",
-   "0a101d99839dfcd5fce4ff05928d70b41802ce0c3e806e1ddc02db30af0fbe44"
+   "9735e2170316fe83c0212672e236243f65a86a88416a3f7e15c1b0057ed67d2f"
   ],
   [
    "amalit_create_scope",
@@ -1002,7 +1002,7 @@
   ],
   [
    "amalit_find_nodes",
-   "23ed8347c0deb698187f26bee244af7a9bd569ea66ad4b5125c70831870a3568"
+   "114f2d0b92df5bc1b36313aa2c4d37269f752c0487c8449fa34639177c1c0966"
   ],
   [
    "amalit_get_node",
@@ -1018,11 +1018,11 @@
   ],
   [
    "amalit_list_nodes",
-   "3d99e3076e65d25cacf43087a67ce83251aca4708d5d94c04ff8228b57048135"
+   "3e4cb1990adf1c5f0c177baf89cb7785b5f4ee9b7d339a297cf147cdefe65bd3"
   ],
   [
    "amalit_unlock_memory",
-   "22314939003d340deaa556e0a6127a5787af15ad57858e86a38ef94de8e993fd"
+   "dcfb143066f05aa159bcebfcf5ca997dd0b3f94f5c8f73ed9925a444de9a2b6a"
   ],
   [
    "amalit_lock_memory",
@@ -1152,7 +1152,7 @@
   ],
   [
    "amalit_list_memories",
-   "9f6ac0ce919a4a26698b407e1003fb4f68369ca1a5892fafa37e80db403d14af"
+   "e4f8a95b79f6163f2221999d981ce4f16fc69eabbf72074264d878512e30d62b"
   ],
   [
    "amalit_set_active_memory",
@@ -1176,7 +1176,7 @@
   ],
   [
    "amalit_list_apps",
-   "d95862a74d621147843ab42f06c19ff5f2c80a2713bd97d12165293d5f396c7f"
+   "fa464a51ec9d468d52f3273df4f74d9f3e5b562d2cce30944e667dcb2a17efbc"
   ],
   [
    "amalit_set_active_app",
@@ -1220,11 +1220,11 @@
   ],
   [
    "amalit_list_question_logs",
-   "2f57acdfed25afa2b07c0490c43ba879f9595235ba2ef92c6454b375f4760745"
+   "ab0117a7311d2a07609ee28216da60f0a69cbf328772c1f2ff7d4d840d97042a"
   ],
   [
    "amalit_ask_question",
-   "c6d33f4c39ab22ba0abd256ea686acc1c211abc819934c0ff122666d59c6ffad"
+   "55515ec456c7aab4550ddb0320f11725748ea5deffbd7491eb3142f7a39e4d6a"
   ],
   [
    "amalit_get_question",
@@ -1232,7 +1232,7 @@
   ],
   [
    "amalit_list_questions",
-   "5c64cecb356a303cd4eb85959a2a874756e132851bd2c9dab07160e23483965d"
+   "21248d703abf044d55e58ec404ee7e2e9ca36326266ed5bdca2c538bea119a5d"
   ],
   [
    "amalit_amend_question",
@@ -1272,7 +1272,7 @@
   ],
   [
    "amalit_agent_ticker_subscription_list",
-   "b38e5b2f3aedd5a07d41f5024e53c1c051c5e1a932c29f015e68149d36fb1d9a"
+   "af83288c3678637da5162e3e2bf7dbd10198af80ad48058e999bc33ca240386c"
   ],
   [
    "amalit_agent_ticker_subscription_add",
@@ -1308,7 +1308,7 @@
   ],
   [
    "amalit_agent_tasks",
-   "6f7eb4b72db3a23bd9aa933d0704683856385b34b3b89ca93372a4efdce89140"
+   "cd292fa9162ae405f7004e68ec68e95990756a07e2ec80cc7507ca564430ab39"
   ],
   [
    "amalit_agent_task_lint",
@@ -1320,7 +1320,7 @@
   ],
   [
    "amalit_agent_processes",
-   "43f8b3ec61a8d0c9be9ef306abf2598aa8e9a019befa7f3a5b4212b3f83c0856"
+   "e06a4691566857f321df19e775417a2f3add6ffcbb23920f42207cb9a4870c38"
   ],
   [
    "amalit_agent_boot_prompt",
@@ -1352,7 +1352,7 @@
   ],
   [
    "amalit_list_scopes",
-   "0a101d99839dfcd5fce4ff05928d70b41802ce0c3e806e1ddc02db30af0fbe44"
+   "9735e2170316fe83c0212672e236243f65a86a88416a3f7e15c1b0057ed67d2f"
   ],
   [
    "amalit_create_scope",
@@ -1384,7 +1384,7 @@
   ],
   [
    "amalit_find_nodes",
-   "23ed8347c0deb698187f26bee244af7a9bd569ea66ad4b5125c70831870a3568"
+   "114f2d0b92df5bc1b36313aa2c4d37269f752c0487c8449fa34639177c1c0966"
   ],
   [
    "amalit_get_node",
@@ -1400,11 +1400,11 @@
   ],
   [
    "amalit_list_nodes",
-   "3d99e3076e65d25cacf43087a67ce83251aca4708d5d94c04ff8228b57048135"
+   "3e4cb1990adf1c5f0c177baf89cb7785b5f4ee9b7d339a297cf147cdefe65bd3"
   ],
   [
    "amalit_unlock_memory",
-   "22314939003d340deaa556e0a6127a5787af15ad57858e86a38ef94de8e993fd"
+   "dcfb143066f05aa159bcebfcf5ca997dd0b3f94f5c8f73ed9925a444de9a2b6a"
   ],
   [
    "amalit_lock_memory",

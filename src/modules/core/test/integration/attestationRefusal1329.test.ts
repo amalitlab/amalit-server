@@ -60,8 +60,8 @@ let ruleId: string;
 let apiKey: string;
 let jwt: string;
 
-const READABLE_URN = 'hrn:node:attest-1329:mem:task';
-const HIDDEN_URN = 'hrn:node:attest-1329-other:hidden:task';
+const READABLE_URN = 'ama:node:attest-1329:mem:task';
+const HIDDEN_URN = 'ama:node:attest-1329-other:hidden:task';
 const CREATE = 'mutation($input: CreateNodeInput!) { createNode(input: $input) { id } }';
 type Wire = { data?: unknown; errors?: Array<{ message: string; extensions?: Record<string, unknown> }> };
 
@@ -93,7 +93,7 @@ const viaMcp = async (authoredWith?: { task: string; revision: number }) => {
   try {
     const result = await client.callTool({
       name: 'amalit_create_node',
-      arguments: { urn: 'hrn:node:attest-1329:mem:a', name: 'a', content: 'x', role: 'guide', ...(authoredWith ? { authoredWith } : {}) },
+      arguments: { urn: 'ama:node:attest-1329:mem:a', name: 'a', content: 'x', role: 'guide', ...(authoredWith ? { authoredWith } : {}) },
     });
     return result as { isError?: boolean; content: Array<{ text: string }>; structuredContent?: { error: Record<string, unknown> } };
   } finally {
@@ -209,9 +209,9 @@ describe('#1329 every MCP writer carries the structured refusal', () => {
       await client.close();
     }
   };
-  const A = 'hrn:node:attest-1329:mem:a';
-  const P = 'hrn:node:attest-1329:mem:p';
-  const T = 'hrn:node:attest-1329:mem:t';
+  const A = 'ama:node:attest-1329:mem:a';
+  const P = 'ama:node:attest-1329:mem:p';
+  const T = 'ama:node:attest-1329:mem:t';
   const live = (loc: string) => db.node.findFirstOrThrow({ where: { memoryId, loc, deletedAt: null } });
   const tools: Array<[string, string, () => Record<string, unknown>, () => Promise<unknown>]> = [
     ['amalit_create_node', 'a fresh create', () => ({ urn: `${A}-new`, name: 'n', content: 'x', role: 'guide' }), async () => expect(await live('a-new')).toMatchObject({ name: 'n', content: 'x', authoredByTask: readableTaskId })],
@@ -241,12 +241,12 @@ describe('#1329 every MCP writer carries the structured refusal', () => {
 
 describe('#1329 every MCP writer asks whether the task is readable', () => {
   it.each([
-    ['amalit_update_node', () => ({ urn: 'hrn:node:attest-1329:mem:a', content: 'changed' })],
-    ['amalit_update_node_data', () => ({ nodeUrn: 'hrn:node:attest-1329:mem:a', data: { k: 1 } })],
-    ['amalit_replace_text', () => ({ nodeUrns: ['hrn:node:attest-1329:mem:a'], oldText: 'first', newText: 'second', fields: ['content'] })],
-    ['amalit_create_parent_node', () => ({ urn: 'hrn:node:attest-1329:mem:p', description: 'renamed' })],
-    ['amalit_move_node', () => ({ urn: 'hrn:node:attest-1329:mem:a', targetUrn: 'hrn:node:attest-1329:mem:a-moved', renameToLeaf: true })],
-    ['amalit_create_node', () => ({ urn: 'hrn:node:attest-1329:mem:t', name: 't', content: 'x', role: 'guide' })],
+    ['amalit_update_node', () => ({ urn: 'ama:node:attest-1329:mem:a', content: 'changed' })],
+    ['amalit_update_node_data', () => ({ nodeUrn: 'ama:node:attest-1329:mem:a', data: { k: 1 } })],
+    ['amalit_replace_text', () => ({ nodeUrns: ['ama:node:attest-1329:mem:a'], oldText: 'first', newText: 'second', fields: ['content'] })],
+    ['amalit_create_parent_node', () => ({ urn: 'ama:node:attest-1329:mem:p', description: 'renamed' })],
+    ['amalit_move_node', () => ({ urn: 'ama:node:attest-1329:mem:a', targetUrn: 'ama:node:attest-1329:mem:a-moved', renameToLeaf: true })],
+    ['amalit_create_node', () => ({ urn: 'ama:node:attest-1329:mem:t', name: 't', content: 'x', role: 'guide' })],
   ] as Array<[string, () => Record<string, unknown>]>)('%s, an exact claim on an unreadable task', async (name, args) => {
     await repoint(hiddenTaskId);
     await db.node.create({ data: { id: generateId(), memoryId, loc: 'a', name: 'a', content: 'first', role: 'guide' } });
@@ -314,7 +314,7 @@ describe('#1329 a task the writer cannot read', () => {
       { task: HIDDEN_URN, revision: 5 }, // exact
       { task: hiddenTaskId, revision: 5 }, // exact, by id
       { task: HIDDEN_URN, revision: 4 }, // right task, stale
-      { task: 'hrn:node:attest-1329-other:hidden:nope', revision: 5 }, // wrong task
+      { task: 'ama:node:attest-1329-other:hidden:nope', revision: 5 }, // wrong task
     ]) {
       expect(await projections(claim)).toEqual(none);
     }
@@ -364,7 +364,7 @@ describe('#1329 a failure while judging readability', () => {
  * own gate. The memory here: a holding the writer created, in an App they aren't in.
  */
 describe('#1329 on MCP, readable means amalit_get_node can load it', () => {
-  const HOLDING_URN = 'hrn:node:attest-1329:holding:task';
+  const HOLDING_URN = 'ama:node:attest-1329:holding:task';
   const claim = { task: HOLDING_URN, revision: 4 };
   let holdingMemoryId: string;
   let holdingTaskId: string;
@@ -397,11 +397,11 @@ describe('#1329 on MCP, readable means amalit_get_node can load it', () => {
     fault.mcpWatch = holdingMemoryId;
   });
 
-  it('the surfaces differ on this memory, and each answers for its own read', async () => {
+  it('the surfaces agree on this memory: an App-bound holding is not read by its creator on either', async () => {
     const read = await post(apiKey, 'query($ref: ID!) { node(ref: $ref) { id } }', { ref: HOLDING_URN });
-    expect(read.data).toEqual({ node: { id: holdingTaskId } });
+    expect(read.data).toEqual({ node: null });
     const cli = await viaCliWire();
-    expect(cli.errors?.[0]?.extensions).toEqual(expect.objectContaining({ code: 'AUTHORING_ATTESTATION_MISSING', taskAccess: 'READABLE', task: HOLDING_URN }));
+    expect(cli.errors?.[0]?.extensions).toEqual(expect.objectContaining({ code: 'AUTHOR_TASK_BROKEN', taskAccess: 'UNAVAILABLE', task: null }));
 
     expect((await call('amalit_get_node', { urn: HOLDING_URN })).content[0]!.text).toContain('Memory not found');
     const mcp = await viaMcp();
@@ -418,12 +418,11 @@ describe('#1329 on MCP, readable means amalit_get_node can load it', () => {
     // failed it once). 30 s declares what it costs; the suite-wide default is left alone on purpose.
   }, 30_000);
 
-  it('an exact claim is admitted on GraphQL and refused on MCP: the disclosed admission difference', async () => {
+  it('an exact claim is refused on GraphQL and on MCP alike, and nothing is written', async () => {
     const mcp = await viaMcp(claim);
     expect(mcp.structuredContent?.error.code).toBe('AUTHOR_TASK_BROKEN');
+    expect((await viaCliWire(claim)).errors?.[0]?.extensions).toEqual(expect.objectContaining({ code: 'AUTHOR_TASK_BROKEN', taskAccess: 'UNAVAILABLE' }));
     expect(await db.node.count({ where: { memoryId, loc: 'a' } })).toBe(0);
-    expect((await viaCliWire(claim)).errors).toBeUndefined();
-    expect(await db.node.findFirstOrThrow({ where: { memoryId, loc: 'a' } })).toMatchObject({ authoredByTask: holdingTaskId });
   });
 
   it("is judged on the write's own transaction", async () => {
@@ -454,12 +453,12 @@ describe('#1329 on MCP, readable means amalit_get_node can load it', () => {
     const config = await db.memoryConfig.create({ data: { id: generateId(), memoryId: install.id } });
     await db.nodeRoleRule.create({ data: { id: generateId(), configId: config.id, role: 'guide', authorTaskId: holdingTaskId, authorTaskRequired: true } });
     const result = await call('amalit_create_node', {
-      urn: 'hrn:node:attest-1329:install:new', name: 'n', content: 'x', role: 'guide', install: { app: app.id, agent: agent.id }, authoredWith: claim,
+      urn: 'ama:node:attest-1329:install:new', name: 'n', content: 'x', role: 'guide', install: { app: app.id, agent: agent.id }, authoredWith: claim,
     });
     expect(result.structuredContent?.error ?? result.content[0]!.text).toEqual(expect.objectContaining({ code: 'AUTHOR_TASK_BROKEN', ...NO_RECOVERY }));
   });
 
-  const M = 'hrn:node:attest-1329:mem';
+  const M = 'ama:node:attest-1329:mem';
   const writers: Array<[string, string, Record<string, unknown>]> = [
     ['amalit_create_node', 'a fresh create', { urn: `${M}:new`, name: 'n', content: 'x', role: 'guide', authoredWith: claim }],
     ['amalit_create_node', 'over a tombstone', { urn: `${M}:t`, name: 't', content: 'x', role: 'guide', authoredWith: claim }],

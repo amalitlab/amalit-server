@@ -11,13 +11,13 @@ import { toNaiveUtc } from './sessionActivity.js';
 
 export async function storeWorkerTerminals(
   tx: Prisma.TransactionClient,
-  writes: readonly { id: string; terminal: object }[],
+  writes: readonly { id: string; terminal: object; lockedSince: Date | null }[],
   now: Date,
 ): Promise<void> {
   if (writes.length === 0) return;
   // Raw, so it sets `updated_at` itself (Prisma's `@updatedAt`), from the caller's `now`.
   await tx.$executeRaw`
-    UPDATE workers w SET terminal = r.terminal, updated_at = ${toNaiveUtc(now)}::timestamp
-    FROM jsonb_to_recordset(${JSON.stringify(writes)}::jsonb) AS r(id text, terminal jsonb)
+    UPDATE workers w SET terminal = r.terminal, terminal_locked_since = r."lockedSince", updated_at = ${toNaiveUtc(now)}::timestamp
+    FROM jsonb_to_recordset(${JSON.stringify(writes)}::jsonb) AS r(id text, terminal jsonb, "lockedSince" timestamp)
     WHERE w.id = r.id`;
 }

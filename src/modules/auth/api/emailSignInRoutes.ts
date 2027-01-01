@@ -1,11 +1,12 @@
 /**
  * Sign-in by an emailed link: `POST /auth/email` sends it, `GET /auth/email/verify` redeems it (hadron-server#6899).
+ * For the App Review demo address only (`../auth/reviewDemo.ts`), `/auth/email/code` takes a fixed code instead.
  * The handlers stood in `src/composition/server.ts` and moved here unchanged; `auth`'s manifest names the mount
  * (`module.ts`, `routes.emailSignIn`) and the composition calls it where the routes stood.
  */
 import crypto from 'crypto';
 import * as Sentry from '@sentry/node';
-import type { Express } from 'express';
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { decodeJwt } from 'jose';
 import { db } from '../../../shared/integrations/db/client.js';
 import { respondInternalFault } from '../../../shared/lib/internalFault.js';
@@ -13,14 +14,42 @@ import { setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 import { buildAuthRateAdmission } from '../auth/authRate.js';
 import { AUTH_COOKIE_NAME } from '../auth/cookieName.js';
 import { verifiedLoginEvidence } from '../auth/loginEvidence.js';
-import { sendMagicLink, signJwt, validateEmailSendRequest, verifyMagicLink } from '../auth/index.js';
+import { readMagicLink, sendMagicLink, signJwt, useMagicLink, validateEmailSendRequest } from '../auth/index.js';
+import { PORTAL_REVIEW_CODE_TEMPLATE } from '../auth/email-entry.template.js';
+import { buildAuthorizeCsrfProtection, renderTemplate } from '../auth/oauth.js';
+import { isReviewDemoActive, isReviewDemoEmail, reviewDemoUserFor } from '../auth/reviewDemo.js';
 import { requireSignupBotCheck } from '../auth/turnstile.js';
 import { issueLoginCode } from '../auth/authHandoff.js';
 import { isServerLocalPath } from '../auth/server-local-path.js';
-import { provisionEmailUser } from '../auth/userProvision.js';
+import { RegistryUnavailable } from '../lib/registry/registryUnavailable.js';
+import { AccountSuspended, assertMayStartSignIn } from '../lib/registry/signInGate.js';
+import { MagicLinkSpentError, provisionEmailUser } from '../auth/userProvision.js';
 import type { EmailSendLimits } from './emailSendLimits.js';
 
-export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, emailRecipientRateLimit }: EmailSendLimits): void {
+/**
+ * The App Review demo address gets a code page, not mail. Runs before every limiter and the bot check, as in
+ * `POST /oauth/authorize/email`: nothing is sent, so nobody's send budget may be spent. `accessCode` tells the portal to
+ * send the browser to `GET /auth/email/code`.
+ */
+function answerReviewDemoAddress(req: Request, res: Response, next: NextFunction): void {
+  const { emailSend } = req as Request & { emailSend: { email: string } };
+  if (!isReviewDemoEmail(emailSend.email)) {
+    next();
+    return;
+  }
+  res.json({ ok: true, accessCode: true });
+}
+
+/** The portal origin a finished sign-in returns to. */
+const portalCallbackUrl = () => new URL('/auth/callback', process.env.FRONTEND_URL || 'http://localhost:5173');
+
+const localPathOr = (value: unknown, fallback: string): string => (isServerLocalPath(value) ? value : fallback);
+
+/** #505: the portal's browser nonce (64 hex, the form every other sign-in door takes), without which no login handoff code may be minted. */
+const CLIENT_STATE = /^[0-9a-f]{64}$/;
+const clientStateOf = (value: unknown): string | null => (typeof value === 'string' && CLIENT_STATE.test(value) ? value : null);
+
+export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, emailRecipientRateLimit, reviewCodeRateLimit }: EmailSendLimits): void {
   // #4675: the verification navigation may answer a refusal with the page; the API routes never do.
   const authRate = buildAuthRateAdmission(db, { protocol: 'rest', credential: 'none', form: 'page' });
 
@@ -38,6 +67,7 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
     // actually attempt a send. See validateEmailSendRequest for why this
     // ordering is the fix rather than a style choice.
     validateEmailSendRequest,
+    answerReviewDemoAddress,
     emailSendPerIpRateLimit,
     // #2257: bot check after the no-send validation and before the recipient
     // limiter, so a refused request neither burns a token nor a victim's budget.
@@ -72,6 +102,68 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
     },
   );
 
+  // ---------------------------------------------------------------------------
+  // App Review demo code, portal door. The app's door is /oauth/authorize/email/code; without this one a reviewer who
+  // opens the portal from the app, or deletes the account there, waits for a mail they cannot read. While the demo
+  // access is off the page answers 404 and the POST signs nobody in. The page asks for the address again: it is personal
+  // data that must not ride in the URL, and without it anyone could guess codes knowing nothing.
+  // ---------------------------------------------------------------------------
+  const csrf = buildAuthorizeCsrfProtection();
+
+  app.get('/auth/email/code', authRate, (req, res) => {
+    if (!isReviewDemoActive()) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    const clientState = clientStateOf(req.query.client_state);
+    if (!clientState) {
+      res.status(400).json({ error: 'client_state is required — start the sign-in from the portal.' });
+      return;
+    }
+    // `form-action` names the portal too: Chromium enforces it on the redirect that follows the POST.
+    res.status(200).set({
+      'Cache-Control': 'no-store',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'self' ${portalCallbackUrl().origin}; frame-ancestors 'none'`,
+    }).type('html').send(renderTemplate(PORTAL_REVIEW_CODE_TEMPLATE, {
+      csrfToken: csrf.generateCsrfToken(req, res),
+      clientState,
+      redirect: localPathOr(req.query.redirect, '/'),
+    }));
+  });
+
+  // Every refusal is one generic 400. Success mints the same single-use handoff code a verified magic link does, bound
+  // to the portal browser's nonce, with the same login evidence: the reviewer has just proved the demo account's only
+  // credential, so account deletion accepts it as a fresh sign-in.
+  app.post('/auth/email/code', reviewCodeRateLimit, express.urlencoded({ extended: false }), csrf.doubleCsrfProtection, async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const clientState = clientStateOf(body.client_state);
+    const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+    try {
+      const user = clientState ? await reviewDemoUserFor(text(body.email), text(body.code)) : null;
+      if (!user) {
+        res.status(400).json({ error: 'Sign-in failed' });
+        return;
+      }
+      // amalit-server#8929: the code is proven; a suspended account may not start a sign-in on a server that blocks.
+      if (await answerIfSuspended(res, user.id)) return;
+      const callbackUrl = portalCallbackUrl();
+      callbackUrl.searchParams.set('code', await issueLoginCode({
+        login: await verifiedLoginEvidence(db, 'email'),
+        userId: user.id,
+        redirect: localPathOr(body.redirect, '/'),
+        isNew: false,
+        clientState,
+      }));
+      res.redirect(303, callbackUrl.toString());
+    } catch (err) {
+      Sentry.captureException(err);
+      respondInternalFault(res, 'auth/email/code', err);
+    }
+  });
+
   app.get('/auth/email/verify', authRate, async (req, res) => {
     const { token, redirect: redirectParam, return_to: returnToRaw } = req.query as {
       token?: string;
@@ -103,7 +195,9 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
       // #627 / spec 048: `isNew` derived from user-creation time (see the GitHub
       // callback). Captured before the upsert.
       const startedAt = Date.now();
-      const result = await verifyMagicLink(token, db);
+      // amalit-server#8924: read here, spent by `provisionEmailUser` (inside the creating transaction for a new account), so a
+      // sign-up the registry refuses leaves the link unspent.
+      const result = await readMagicLink(token, db);
       if (!result) {
         res.status(400).json({ error: 'Invalid or expired token' });
         return;
@@ -112,8 +206,7 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
       // that skipped the clientState requirement — carries no binding hash.
       // Refuse it rather than mint an UNBOUND, transferable handoff code (which
       // would leave the email fixation gap open for still-valid legacy tokens).
-      // Fail closed: the user re-requests and gets a bound link. verifyMagicLink
-      // has already consumed the token, so there's nothing to clean up.
+      // Fail closed: the user re-requests and gets a bound link. the refusal below spends the token, so a refused one cannot be retried.
       //
       // #804 Option-C exemption: a token minted via /oauth/authorize/email
       // carries NO clientStateHash by design — the magic link opens out-of-band
@@ -127,12 +220,21 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
       // appending return_to to a portal link cannot bypass the #505 binding.
       const isOptionC = !result.clientStateHash && returnTo !== undefined;
       if (!result.clientStateHash && !isOptionC) {
+        await useMagicLink(token, db); // the refusal spends the link, as it did when the read spent it
         res.status(400).json({ error: 'Invalid or expired token' });
         return;
       }
 
       // Upsert user by email (+ pool principal, #692; one retry on a lost email-unique race, #442).
-      const user = await provisionEmailUser(db, result.email);
+      let user;
+      try {
+        user = await provisionEmailUser(db, result.email, { spend: (d) => useMagicLink(token, d) });
+      } catch (err) {
+        // Another request spent the link between the read and the use: the same answer as an expired one.
+        if (!(err instanceof MagicLinkSpentError)) throw err;
+        res.status(400).json({ error: 'Invalid or expired token' });
+        return;
+      }
 
       // #627 / spec 048: no workspace provisioned at signup; `isNew` is an
       // onboarding hint only.
@@ -151,11 +253,14 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
       // standard code+PKCE dance. Cookie maxAge derived from the JWT exp so
       // both expire together (see the GitHub callback for the full
       // rationale). Option-C honors return_to regardless of isNew.
+      // amalit-server#8929: the link is proven (and spent); a suspended account may not start a sign-in on a server that blocks.
+      if (await answerIfSuspended(res, user.id)) return;
       const login = await verifiedLoginEvidence(db, 'email');
       if (isOptionC) {
         const jwt = await signJwt({
           login,
           sub: user.id,
+          ae: user.accessEpoch,
           roles: user.roles,
           ...(user.email ? { email: user.email } : {}),
         });
@@ -194,14 +299,29 @@ export function mountEmailSignInRoutes(app: Express, { emailSendPerIpRateLimit, 
         isNew,
         clientStateHash: result.clientStateHash,
       });
-      const frontendUrl =
-        process.env.FRONTEND_URL || 'http://localhost:5173';
-      const callbackUrl = new URL('/auth/callback', frontendUrl);
+      const callbackUrl = portalCallbackUrl();
       callbackUrl.searchParams.set('code', code);
       res.redirect(callbackUrl.toString());
     } catch (err) {
+      // amalit-server#8924: the registry is down and this sign-up needed it. Nothing was created and the link is unspent.
+      if (err instanceof RegistryUnavailable) {
+        res.status(503).json({ error: err.message, code: 'REGISTRY_UNAVAILABLE' });
+        return;
+      }
       Sentry.captureException(err);
       respondInternalFault(res, 'auth/email/verify', err);
     }
   });
+}
+
+/** Answers 403 `ACCOUNT_SUSPENDED` and returns true when the account is suspended and this server blocks (amalit-server#8929); false otherwise. */
+async function answerIfSuspended(res: express.Response, userId: string): Promise<boolean> {
+  try {
+    await assertMayStartSignIn(db, userId);
+    return false;
+  } catch (err) {
+    if (!(err instanceof AccountSuspended)) throw err;
+    res.status(403).json({ error: 'This account is suspended.', code: 'ACCOUNT_SUSPENDED' });
+    return true;
+  }
 }

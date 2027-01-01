@@ -21,7 +21,7 @@ import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../
 import { embedNode } from '../../../jobs/embedNodes.js';
 import { getRetrievalProvider } from '../../../lib/retrieval/postgres.js';
 import { hnswEfSearchFor, setIterativeScanSupportForTests, vectorSearchChunks, vectorSearchNodes } from '../../../services/embedding/vectors.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 import { setVectorSmallScopeRowsForTests as __smallScope } from '../../../services/embedding/vectors.js';
 import { beforeEach as __be, afterEach as __ae } from 'vitest';
 // #2772: these pins are about the ITERATIVE index scan; their small fixtures would otherwise be ranked exactly

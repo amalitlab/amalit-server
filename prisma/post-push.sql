@@ -363,15 +363,15 @@ ALTER TABLE memory_config_template_rules
   CHECK (char_length(role) BETWEEN 1 AND 64
      AND role ~ '^[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)*$');
 
--- #974 Worker model (cor:dmo:050:11, cor:agt:020:02 v0.0.3): a worker's name
--- is unique per App, case-insensitively — a functional unique, so it lives
--- here and in the 20260814130000_worker_model migration (Prisma cannot
--- express it). Deliberately NOT filtered on retirement: a name binds to one
--- casting forever (PR trailers and chat archives reference it), so a retired
--- worker — and an uninstalled agent's surviving casting — keep the name
--- reserved.
-CREATE UNIQUE INDEX IF NOT EXISTS workers_app_name_uniq
-  ON workers (app_id, lower(name));
+-- #974 Worker model (cor:dmo:050:11, cor:agt:020:02): a worker's name is unique per App, case-insensitively — a
+-- functional unique, so it lives here and in the migrations (Prisma cannot express it).
+-- #8884 (#6382 W10; QAFO = a, D-2026-12-11-005): among LIVE workers only (`retired_at IS NULL`, migration
+-- 20261227010000_worker_names_history_8884): a retired worker's name is free again. Dropped and rebuilt on every push,
+-- so a dev database that still has the full index from before gets the partial one (the manifest parser takes no DO
+-- block; the table is small on a dev database).
+DROP INDEX IF EXISTS workers_app_name_uniq;
+CREATE UNIQUE INDEX workers_app_name_uniq
+  ON workers (app_id, lower(name)) WHERE retired_at IS NULL;
 
 -- The mention-token unique that briefly followed here
 -- (workers_app_mention_token_uniq, PR #978 review) was REMOVED by decision
@@ -480,6 +480,13 @@ ALTER TABLE principals
   ADD CONSTRAINT chk_principals_name_lower
   CHECK (name = lower(name));
 
+-- amalit-server#8926 (QAIL): only a released principal carries a release reason (rename | deletion | displacement); a takeover clears it.
+ALTER TABLE principals
+  DROP CONSTRAINT IF EXISTS chk_principals_release_reason;
+ALTER TABLE principals
+  ADD CONSTRAINT chk_principals_release_reason
+  CHECK (release_reason IS NULL OR (status = 'released' AND release_reason IN ('rename', 'deletion', 'displacement')));
+
 -- ─── cor:api:090 (findNodes) + cor:rag:010:02: lexical FTS substrate ─────
 -- STORED generated tsvector (weighted A/B/C/D = name/alias > loc/tags >
 -- description/abstract > content/data) + GIN index. Prisma models neither.
@@ -539,6 +546,11 @@ CREATE INDEX IF NOT EXISTS app_runs_organization_id_duration_ms_idx ON app_runs 
 -- (keep in lockstep). The expression is PARENT_LOC_SQL in src/lib/childLoc.ts; a filter must compare it unchanged.
 CREATE INDEX IF NOT EXISTS nodes_memory_parent_loc_idx
   ON nodes (memory_id, (regexp_replace(loc, '(^|:)[^:]*$', '')));
+
+-- #8826: a Channel under a write's loc (protectedLocsCovering, src/modules/core/lib/protectedLoc.ts). Mirrors
+-- prisma/migrations/20261226120000_channels_memory_loc_prefix_idx (keep in lockstep). text_pattern_ops serves the
+-- `loc LIKE '<loc>:%'` arm under any collation; a plain btree on loc does not under en_US.UTF-8.
+CREATE INDEX IF NOT EXISTS channels_memory_loc_prefix_idx ON channels (memory_id, loc text_pattern_ops);
 
 -- #3456: loc-segment skip-scan (memoryLocSegments). Mirrors prisma/migrations/20261106030000_nodes_segment_key_index
 -- (keep in lockstep). The expression is SEGMENT_KEY_SQL in src/lib/memoryLocSegments.ts.
@@ -873,6 +885,11 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- src/modules/proj/lib/agentTasks/stallWaiting6207.test.ts).
 \ir agent-task-waiting-invariants.sql
 
+-- #9338: the App's optional wait before a queued task goes up a model tier (0 to 10080 minutes, null = none). Built validated
+-- here; migration 20261229110000_agent_task_escalation_wait carries the same text with the CHECK NOT VALID, and 20261229110100
+-- validates it (pinned by src/modules/proj/lib/agentTasks/escalationWait9338.test.ts).
+\ir agent-task-escalation-wait-invariants.sql
+
 -- #6834: an edge's type is never blank. Built validated here; migration 20261222120000_edge_type_not_blank carries the same text
 -- with both CHECKs NOT VALID and 20261222120100 validates them (pinned by src/composition/test/edgeTypeCheck6834.test.ts).
 \ir edge-type-invariants.sql
@@ -933,6 +950,8 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- #1631 PR1b slice 2: fresh sign-ins bound to the ceremony browser. One source, shared verbatim with migration
 -- 20261021080000_fresh_sign_ins (pinned by src/lib/passkeys/freshSignIn1631.test.ts).
 \ir fresh-sign-in-invariants.sql
+-- amalit-server#9061: the provider sign-in records' closed sets.
+\ir provider-sign-in-invariants.sql
 
 -- #2204: OIDC nonce hash on pending logins. One source, shared verbatim with migration
 -- 20261023120000_pending_login_provider_nonce (pinned by src/auth/providerNonce.test.ts).
@@ -1073,6 +1092,8 @@ CREATE TRIGGER agent_purge_audits_immutable
 
 -- #1162: newly introduced typed Worker/session references fence hard deletion.
 \ir worker-reference-invariants.sql
+
+\ir app-member-holding-invariants.sql
 
 -- #4222: host worker assignments and the App's setup-source switch. One source, shared verbatim with migration
 -- 20261115140000_host_worker_assignments (pinned by src/api/graphql/schema/resolvers.hostAssignment4222.test.ts). After
@@ -1290,6 +1311,31 @@ COMMIT;
 -- After worker-reference-invariants.sql, whose fence function its trigger uses.
 \ir worker-session-credential-invariants.sql
 
+-- amalit-server#8996 (S5 of #1880): a person's host launch permission (its CHECK, one live per App, host and person, the
+-- write-once guard). One source, shared verbatim with migration 20261227120000_host_launch_consent.
+\ir host-launch-consent-invariants.sql
+
+-- amalit-server#8885 (#6382 C1): a participant's membership of a Channel (its two CHECKs and the Worker fence). One source, shared
+-- verbatim with migration 20261228040000_channel_member. After worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir channel-member-invariants.sql
+
+-- amalit-server#8886 (#6382 C3a): the read mark on the member row, dual-written from channel_read_states until C8. One source, shared
+-- verbatim with migration 20261228120000_channel_member_marks. After channel-member-invariants.sql.
+\ir channel-member-marks-invariants.sql
+
+-- amalit-server#8887 (#6382 C3b): the register's rules as member rows (and the mark function's replacement: a mark-made row is a left row).
+-- One source, shared verbatim with migration 20261228180000_channel_member_register. After channel-member-marks-invariants.sql.
+\ir channel-member-register-invariants.sql
+
+-- amalit-server#9212: who paused a Channel member (the trigger that clears the record on an active row). One source, shared verbatim
+-- with migration 20261229170000_channel_member_paused_by_9212.
+\ir channel-member-pause-invariants.sql
+
+-- amalit-server#6332 Slice A (A1): the chatbot's saved values (the place rules, the key charset, one value per place, the
+-- Worker fence). One source, shared verbatim with migration 20261229150000_chatbot_values. After
+-- worker-reference-invariants.sql, whose fence function its trigger uses.
+\ir chatbot-value-invariants.sql
+
 -- #5899: a worker's own ticker opt-out. One source, shared verbatim with migration 20261203030000_worker_ticker_exclusions.
 \ir worker-ticker-exclusion-invariants.sql
 \ir account-login-invariants.sql
@@ -1298,13 +1344,26 @@ COMMIT;
 -- 20261215180000_pii_access_records. After worker-reference-invariants.sql, whose fence function its trigger uses.
 \ir pii-access-invariants.sql
 
--- #1077: the names a worker has had (their uniqueness, the triggers that record them, the backfill and the #1162 fence). One
--- source, shared verbatim with migration 20261215210000_worker_names. After worker-reference-invariants.sql.
+-- #1077, #8884: the names a worker has had (their history indexes, the triggers that record them, the backfill and the #1162
+-- fence). One source, shared verbatim with migration 20261227010000_worker_names_history_8884. After
+-- worker-reference-invariants.sql.
 \ir worker-name-invariants.sql
+
+-- #8876 (#6382 W3): a retired Worker records why (the backfill, the expand-safety default and the CHECK). One source, shared
+-- verbatim with migration 20261227130000_worker_retired_reason_8876.
+\ir worker-retirement-invariants.sql
+
+-- #8881 (#6382 W7): whose choice a Worker's boot-prompt pointer is (the OWN backfill, the expand-safety default and the CHECK).
+-- One source, shared verbatim with migration 20261228160000_worker_boot_prompt_source_8881. After boot-prompt-pointer-invariants.sql.
+\ir worker-boot-prompt-source-invariants.sql
 
 -- #6737: the owner of a deleted App that has such a record. One source, shared verbatim with migration
 -- 20261216010000_pii_access_app_owners.
 \ir pii-access-app-owner-invariants.sql
+
+-- #8875 (#6382 W2): the App's main Agent, its backfill and the triggers that keep it in step with the installation rows.
+-- One source, shared verbatim with migration 20261226230000_app_main_agent_8875.
+\ir app-main-agent-invariants.sql
 
 -- #7169: the mention keys of every live team-chat message: the triggers, then a refill no node write can fall into.
 -- One DO block, so one transaction, with no COMMIT of its own (the #5078 test reads its fill up to the file's last COMMIT).
@@ -1326,6 +1385,25 @@ ALTER TABLE "act_confirmation_requests" ADD CONSTRAINT "chk_act_confirmation_req
   AND "state" IN ('open', 'completed')
   AND (("state" = 'open') = ("ended_at" IS NULL))
 );
+
+-- hadron-internal#267: the trigger detachment record's kind, re-attach pair and one-open-row index.
+\ir trigger-detachment-invariants.sql
+
+-- amalit-server#8922: registry storage checks. One source, shared verbatim with migration 20261229040000_registry_storage.
+\ir registry-invariants.sql
+
+-- amalit-server#8923: an address change empties the email-verified stamp. One source, shared verbatim with migration
+-- 20261229050000_email_verified_stamp.
+\ir registry-stamp-invariants.sql
+
+-- #9576: the App's default question deciders (CHECK) and the move of the logs' lists. One source, shared verbatim with migration
+-- 20261230170000_app_question_default_deciders_9576.
+\ir question-app-deciders-invariants.sql
+
+-- amalit-server#9637: End access's audit (CHECK, append-only trigger) and the access number's floor. One source, shared verbatim
+-- with migration 20261231090000_user_access_end.
+\ir user-access-end-invariants.sql
+\ir user-access-epoch-invariants.sql
 
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql

@@ -11,3 +11,4 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - '@hadron-memory/access-control'
   - '@amalit/urn-lib-js'
+  - '@amalit/registry-client'

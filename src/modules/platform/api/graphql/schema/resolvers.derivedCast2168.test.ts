@@ -12,6 +12,7 @@ import { computeApprovalHash } from '../../../../core/lib/approvalHash.js';
 import { loadOfferedMemberRoles } from '../../../lib/memberRoles.js';
 import { lockAppInstallation, listUnfilteredAppInstallations, readInstallBootPrompt } from '../../../lib/appInstallations.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 const M = resolvers.Mutation as any;
 let user: { id: string },
   org: { id: string },
@@ -319,6 +320,8 @@ it('an explicit install later writes its row and survives removal', async () => 
 });
 
 it('compiles and serves an App-level prompt for a derived Agent, retaining it on explicit install', async () => {
+  // #8881: the derived install's own Worker (W5 makes it) holds the App-level pointer the compile writes.
+  await addInstallWorker(db, app.id, role.id);
   const own = await db.agent.findUniqueOrThrow({ where: { id: role.id } });
   await db.node.create({
     data: {
@@ -532,6 +535,8 @@ it('reports a derived Worker live session through the existing activity gate', a
 it.each(['node', 'memory'] as const)(
   'never falls through when a derived App prompt target %s is deleted',
   async (deleted) => {
+    // #8881: the derived install's own Worker (W5 makes it) holds the App-level pointer the compile writes.
+    await addInstallWorker(db, app.id, role.id);
     const own = await db.agent.findUniqueOrThrow({ where: { id: role.id } });
     await db.node.create({
       data: {
@@ -892,18 +897,18 @@ it.each(['deleted-app','uninstalled-app','deleted-org'] as const)('raw witnesses
 });
 
 it('held installation witnesses fence App lifecycle writes until the deciding transaction ends',async()=>{
-  let release!:()=>void,held!:()=>void,started!:()=>void;
+  let release!:()=>void,held!:(pid:number)=>void,started!:()=>void;
   const wait=new Promise<void>(resolve=>{release=resolve;});
-  const ready=new Promise<void>(resolve=>{held=resolve;});
+  const ready=new Promise<number>(resolve=>{held=resolve;});
   const updating=new Promise<void>(resolve=>{started=resolve;});
-  let holderPid=0,updaterPid=0;
+  let updaterPid=0;
   const holding=db.$transaction(async(tx)=>{
-    holderPid=(await tx.$queryRaw<Array<{pid:number}>>`SELECT pg_backend_pid() AS pid`)[0].pid;
+    const pid=(await tx.$queryRaw<Array<{pid:number}>>`SELECT pg_backend_pid() AS pid`)[0].pid;
     expect(await lockAppInstallation(tx,app.id,role.id)).not.toBeNull();
-    held();
+    held(pid);
     await wait;
   },{timeout:15000});
-  await ready;
+  const holderPid=await ready;
   const update=db.$transaction(async(tx)=>{
     updaterPid=(await tx.$queryRaw<Array<{pid:number}>>`SELECT pg_backend_pid() AS pid`)[0].pid;
     started();

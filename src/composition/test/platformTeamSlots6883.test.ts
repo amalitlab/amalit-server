@@ -251,7 +251,10 @@ describe('where the slots are asked (cor:agt:070:04 for the launch grant)', () =
     });
     // hadron-server#6891 (slice 27): `proj`'s roster shows a worker's terminal through the calls (`workerTerminalView`).
     // hadron-server#7497: the task write transaction moved to platform and asks the stop fence through the calls.
-    expect(importers.sort()).toEqual([SESSION, WORKER, TASK_DOORS, 'modules/platform/api/graphql/schema/taskWriteTx.ts', 'modules/proj/api/graphql/schema/resolvers.agentTaskMatching.ts'].sort());
+    // hadron-server#8876 (#6382 W3): the install reconcile retires Workers at an uninstall with retireWorker's side effects, so it
+    // and the uninstall (which takes the stop fence and the App ticker lock first) ask through the calls too.
+    expect(importers.sort()).toEqual([SESSION, WORKER, TASK_DOORS, 'modules/platform/api/graphql/schema/taskWriteTx.ts', 'modules/proj/api/graphql/schema/resolvers.agentTaskMatching.ts',
+      'modules/platform/api/graphql/schema/resolvers.helpers.agentInstall.ts', 'modules/platform/lib/installWorkers.ts'].sort());
   });
 
   it('the launch grant is asked in the same three places of a session start, with the same arguments, and failed in one', () => {
@@ -265,8 +268,10 @@ describe('where the slots are asked (cor:agt:070:04 for the launch grant)', () =
       ['failOperation', 'failOperation(tx, grant.operationId, new Date(), reason)'],
     ] as const) {
       expect(count(session, call), call).toBe(1);
-      expect((session.match(new RegExp(`\\b${fn}\\(`, 'g')) ?? []).length, fn).toBe(1);
+      // amalit-server#8996: `redeemLaunchGrant` reads the grant once more, itself, before it has a holder to act as.
+      expect((session.match(new RegExp(`\\b${fn}\\(`, 'g')) ?? []).length, fn).toBe(fn === 'loadLiveGrant' ? 2 : 1);
     }
+    expect(count(session, 'await loadLiveGrant(ctx.db, given.launchGrant, new Date())')).toBe(1);
     // `sameHold` is `team`'s function out of the slot's record, read just before, and it answers at once.
     expect(count(session, "const { sameHold } = await platformNeeds.use('launchGrants')();")).toBe(1);
     // No other file of `platform` asks about a launch grant.

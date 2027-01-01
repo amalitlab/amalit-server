@@ -82,7 +82,7 @@ import {
   WAKE_BUDGET_EVENT_TYPE,
 } from '../../../../platform/lib/agentTasks/events.js';
 import { recordInEffect } from '../../../lib/agentTasks/availability.js';
-import { effectiveWindows, STALL_WINDOW_DEFAULTS, type StallWindows } from '../../../lib/agentTasks/stall.js';
+import { effectiveWindows, ESCALATION_WAIT_MAX_MINUTES, ESCALATION_WAIT_ROOM_MINUTES, maxEscalationWaitMinutes, STALL_WINDOW_DEFAULTS, type StallWindows } from '../../../lib/agentTasks/stall.js';
 import { matchAfterChange } from '../../../lib/agentTasks/matcher.js';
 import { APP_ROLE_PURPOSES, isAppRolePurpose, normalizeRoleList, type AppRoleListsView } from '../../../lib/agentTasks/appRoleLists.js';
 import { normalizeWakeRoles, SATURATION_EVENT_TYPE, SATURATION_WAKE_ROLE_MAX_LENGTH, SATURATION_WAKE_ROLES_MAX } from '../../../lib/agentTasks/saturation.js';
@@ -441,11 +441,11 @@ export const agentTaskAlarmMutations = {
    */
   setAgentTaskStallSchedule: async (
     _: unknown,
-    { appRef, input, instruction }: { appRef: string; input: Partial<Record<keyof StallWindows | 'hostLapseCheckIns' | 'sessionEndGraceMinutes' | 'hostReportTimeoutMinutes' | 'relaunchAlarmMinutes', number | null>>; instruction?: ActInstruction | null },
+    { appRef, input, instruction }: { appRef: string; input: Partial<Record<keyof StallWindows | 'hostLapseCheckIns' | 'sessionEndGraceMinutes' | 'hostReportTimeoutMinutes' | 'relaunchAlarmMinutes' | 'escalationWaitMinutes', number | null>>; instruction?: ActInstruction | null },
     ctx: Context,
   ) => {
     if (!input) throw badInput('input is required.');
-    const data: Partial<Record<keyof StallWindows | 'hostLapseCheckIns' | 'sessionEndGraceMinutes' | 'hostReportTimeoutMinutes' | 'relaunchAlarmMinutes', number | null>> = {};
+    const data: Partial<Record<keyof StallWindows | 'hostLapseCheckIns' | 'sessionEndGraceMinutes' | 'hostReportTimeoutMinutes' | 'relaunchAlarmMinutes' | 'escalationWaitMinutes', number | null>> = {};
     for (const key of Object.keys(STALL_WINDOW_DEFAULTS) as (keyof StallWindows)[]) {
       if (!(key in input)) continue;
       const v = input[key];
@@ -498,6 +498,15 @@ export const agentTaskAlarmMutations = {
       }
       data.relaunchAlarmMinutes = v ?? null;
     }
+    // #9338 (cor:agt:060:06, Holger QAOA): the wait before a queued task goes up a model tier, 0 to 10080; null is 0, no wait.
+    // Its bound against the alarm window needs the row it leaves, so that half is judged in the transaction below.
+    if ('escalationWaitMinutes' in input) {
+      const v = input.escalationWaitMinutes;
+      if (v != null && (!Number.isInteger(v) || v < 0 || v > ESCALATION_WAIT_MAX_MINUTES)) {
+        throw badInput(`escalationWaitMinutes is a whole number of minutes from 0 to ${ESCALATION_WAIT_MAX_MINUTES}, or null for no wait.`);
+      }
+      data.escalationWaitMinutes = v ?? null;
+    }
     const participated = await resolveParticipatedApp(ctx, appRef);
     const { app } = participated;
     const actor = withInstruction(participated.actor, instruction);
@@ -505,6 +514,21 @@ export const agentTaskAlarmMutations = {
     await inTaskWriteTx(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, freshApp) => {
       if (!(await actorManagesApp(txCtx, freshApp, actor, 'manage', actor.instructed))) {
         throw taskError('APP_MANAGER_REQUIRED', "Only whoever manages the App sets its stall windows.");
+      }
+      // #9338: the wait must end before the couldn't-be-assigned alarm, whichever of the two values this edit changes: judge
+      // the row the edit leaves (stored plus input). The row is locked first, so a second writer judges against this one's
+      // commit; the matcher limits the wait on read as well (`effectiveEscalationWaitMinutes`), for a row that breaks it anyway.
+      if ('escalationWaitMinutes' in data || 'assignmentMinutes' in data) {
+        await tx.$queryRaw`SELECT 1 FROM agent_task_stall_schedule WHERE app_id = ${freshApp.id} FOR UPDATE`;
+        const stored = await tx.agentTaskStallSchedule.findUnique({ where: { appId: freshApp.id }, select: { escalationWaitMinutes: true, assignmentMinutes: true } });
+        const wait = 'escalationWaitMinutes' in data ? data.escalationWaitMinutes : stored?.escalationWaitMinutes;
+        const window = (('assignmentMinutes' in data ? data.assignmentMinutes : stored?.assignmentMinutes) ?? STALL_WINDOW_DEFAULTS.assignmentMinutes) as number;
+        if (wait != null && wait > maxEscalationWaitMinutes(window)) {
+          throw badInput(
+            `escalationWaitMinutes must end before the couldn't-be-assigned alarm: at most assignmentMinutes less ${ESCALATION_WAIT_ROOM_MINUTES} ` +
+              `(${maxEscalationWaitMinutes(window)} with an alarm window of ${window}); this change would leave ${wait}.`,
+          );
+        }
       }
       // #1863: a lapse decision in flight either finishes under the old count or waits for this one.
       // #1881: so is a report-timeout decision, which reads the timeout under the same lock shared.
@@ -691,6 +715,7 @@ async function stallWindowsView(ctx: Context, appId: string) {
     sessionEndGraceMinutes: row?.sessionEndGraceMinutes ?? SESSION_END_GRACE_DEFAULT_MINUTES,
     hostReportTimeoutMinutes: row?.hostReportTimeoutMinutes ?? HOST_REPORT_TIMEOUT_DEFAULT_MINUTES,
     relaunchAlarmMinutes: row?.relaunchAlarmMinutes ?? RELAUNCH_ALARM_DEFAULT_MINUTES,
+    escalationWaitMinutes: row?.escalationWaitMinutes ?? 0,
     updatedAt: row?.updatedAt ?? null,
   };
 }

@@ -10,6 +10,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 const anchorRequests = vi.hoisted(() => [] as Array<{ anchors: unknown; mode: string }>);
 vi.mock('../../../../auth/lib/auth/authorityAnchors.js', async importOriginal => {
   const real = await importOriginal<typeof import('../../../../auth/lib/auth/authorityAnchors.js')>();
@@ -186,6 +187,8 @@ describe('#3608 items 1 and 2: the prologue matches the real delete', () => {
     const app = await db.app.create({ data: { ownerUserId: owner.id, name: 'Mine', urn: `${owner.handle}.test:mine` } });
     const agent = await db.agent.create({ data: { ownerUserId: owner.id, name: 'Mine', personaRole: 'server-engineer', urn: `${owner.handle}.test:agent` } });
     await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+    // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+    await addInstallWorker(db, app.id, agent.id);
     const c: Context = { workerCredential: null, db, userId: owner.id, roles: ['READER'] };
     const target = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Miscast' }, c);
     anchorRequests.length = 0;

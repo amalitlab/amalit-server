@@ -21,7 +21,7 @@ import { normalizeUrnForLookup } from '../../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../../shared/lib/entityRef/workerUrn.js';
 import { emitEntityUrnV2, emitEventCodeUrnV2, registerEntryCode } from '../../../shared/lib/urnEmit.js';
 import { portalUrlForUrn } from '../../../shared/lib/portalUrl.js';
-import { userUrn } from '../../auth/lib/userHandle.js';
+import { personUrn } from '../../auth/lib/userHandle.js';
 import { signingSurfacePolicy } from '../../auth/lib/signing/surface.js';
 import { openThreadCounts, type CommentCounts } from '../lib/comments/summary.js';
 import { loadSignatureStatuses, type NodeSignatureStatusView } from '../lib/signing/status.js';
@@ -257,12 +257,22 @@ export async function batchReadableTaskRefs(
   return new Map(refs);
 }
 
+const PERSON_URN_ROW = { id: true, handle: true, deletedAt: true, mergedInto: { select: { sourceUserId: true } } } as const;
+type PersonUrnRow = { id: string; handle: string | null; deletedAt: Date | null; mergedInto: object | null };
+const personUrnMap = (users: readonly PersonUrnRow[]): Map<string, string> =>
+  new Map(users.flatMap((u): Array<[string, string]> => { const urn = personUrn(u); return urn ? [[u.id, urn]] : []; }));
+async function personUrnOfId(id: string): Promise<string | null> {
+  const user = await db.user.findFirst({ where: { id, deletedAt: null }, select: PERSON_URN_ROW });
+  return user ? personUrn(user) : null;
+}
+
+/** The user ids to person URNs (#9817): a person with no URN (erased, merged away, or a legacy handle that cannot form one) is left out. */
 export async function batchHumanNames(nodes: readonly ReadProjectionNode[], extraUserIds: readonly string[] = []): Promise<Map<string, string>> {
   // #1591: approvers render by handle too, from the same lookup; #1632 signers too.
   const ids = [...new Set([...nodes.flatMap((n) => [n.authoredByHuman, n.approvedBy]), ...extraUserIds].filter((id): id is string => !!id))];
   if (ids.length === 0) return new Map();
-  const users = await db.user.findMany({ where: { id: { in: ids }, deletedAt: null }, select: { id: true, handle: true } });
-  return new Map(users.filter((user) => !!user.handle).map((user) => [user.id, user.handle!]));
+  const users = await db.user.findMany({ where: { id: { in: ids }, deletedAt: null }, select: PERSON_URN_ROW });
+  return personUrnMap(users);
 }
 
 export const SIGNATURE_LINE_ORDER = ['CURRENT', 'PENDING', 'EARLIER', 'CANCELLED'] as const;
@@ -278,13 +288,9 @@ export async function renderSignatureLine(status: NodeSignatureStatusView, names
   if (status.signatures.length === 0 && status.integrityProblems === 0) return 'Signatures: none';
   const missing = status.signatures.map((sig) => sig.signerId).filter((id) => !names?.has(id));
   const looked = missing.length
-    ? new Map((await db.user.findMany({ where: { id: { in: missing }, deletedAt: null }, select: { id: true, handle: true } }))
-      .filter((u) => !!u.handle).map((u) => [u.id, u.handle!]))
+    ? personUrnMap(await db.user.findMany({ where: { id: { in: missing }, deletedAt: null }, select: PERSON_URN_ROW }))
     : new Map<string, string>();
-  const who = (id: string) => {
-    const handle = names?.get(id) ?? looked.get(id);
-    return (handle ? userUrn(handle) : null) ?? 'a former user';
-  };
+  const who = (id: string) => names?.get(id) ?? looked.get(id) ?? 'a former user';
   const parts: string[] = [];
   for (const state of SIGNATURE_LINE_ORDER) {
     const sigs = status.signatures.filter((sig) => sig.state === state);
@@ -400,10 +406,14 @@ export async function resolveShownEdges<N extends {
     const canRead = (memoryId: string) =>
       auth ? canReadMemory(db, auth, memoryId, EXPLICIT_REF) : Promise.resolve(false);
     const resolve = (direction: 'out' | 'in') => via
-      ? inheritedEdges(db, { nodeId: node.id, via, direction, canReadMemory: canRead, ...(opts.maxResults !== undefined ? { maxResults: opts.maxResults, concealFrom: { nodeMemoryId: node.memoryId } } : {}) })
+      ? inheritedEdges(db, { nodeId: node.id, via, direction, canReadMemory: canRead, ...(opts.maxResults !== undefined ? { maxResults: opts.maxResults } : {}) })
       : Promise.resolve([]);
     const [outgoing, incoming] = await Promise.all([resolve('out'), resolve('in')]);
-    node = {
+    // hadron-internal#82 (cor:dmo:050:14, Decided): whoever may read the child reads its inherited nodes, and their edges, through it. The
+    // walk has already asked `canRead` for every holder and endpoint OUTSIDE the chain, and keeps the chain's own (the child, the middle
+    // links and the base come through the child), so nothing is concealed after it: a second pass asking whether the reader may read a
+    // chain memory in their own right dropped an edge GraphQL shows. The walk's count is therefore the shown set, with no `concealFrom`.
+    return {
       ...(inheritedReadRow(node as unknown as ReadProjectionNode) as object),
       outgoingEdges: outgoing.map(({ edge, endpoint }) => ({ ...edge, target: endpoint })),
       incomingEdges: incoming.map(({ edge, endpoint }) => ({ ...edge, source: endpoint })),
@@ -427,8 +437,8 @@ export async function batchShownLinkCount(
   const { remaining } = opts;
   try {
     // An inherited node's edges cost several queries each, so the walk is bounded at what the budget still allows (as
-    // nodeBatch bounds it). `concealFrom` makes the walk judge the same concealment `concealUnreadableEdgeEnds` applies
-    // BEFORE an edge counts, so a bound hit means "more shown links than the budget", never hidden ones.
+    // nodeBatch bounds it). The walk's own gates are the whole of what an inherited node shows (see `resolveShownEdges`), so a bound
+    // hit means "more shown links than the budget", never hidden ones.
     const shown = await resolveShownEdges(auth, node, remaining === undefined ? {} : { maxResults: remaining });
     return shown.outgoingEdges.length + shown.incomingEdges.length;
   } catch (e) {
@@ -624,12 +634,10 @@ export async function renderNodeReadProjection(
       ? `Authored by task: ${taskRef} @ revision ${node.authoredByRevision}`
       : 'Authored by task: restricted';
   } else if (node.authorshipKind === 'HUMAN' && node.authoredByHuman) {
-    const handle = opts.batch
+    const humanUrn = opts.batch
       ? opts.batch.humanNames.get(node.authoredByHuman)
-      : (await db.user.findFirst({
-          where: { id: node.authoredByHuman, deletedAt: null }, select: { handle: true },
-        }))?.handle;
-    authorshipLine = handle ? `Authored by human: ${userUrn(handle)}` : 'Authored by human';
+      : await personUrnOfId(node.authoredByHuman);
+    authorshipLine = humanUrn ? `Authored by human: ${humanUrn}` : 'Authored by human';
   }
   const report = opts.batch
     ? (opts.batch.reports.get(node.id) ?? null)
@@ -650,13 +658,11 @@ export async function renderNodeReadProjection(
   // the stored principal info.
   let approvalLine = opts.encryptedMemory ? 'Approval: not applicable (encrypted memory)' : `Approval: not approved (r${revision})`;
   if (!opts.encryptedMemory && node.approvedRevNo != null && node.approvedAt && node.approvalHash !== null) {
-    const handle = node.approvedBy
-      ? (opts.batch
-        ? opts.batch.humanNames.get(node.approvedBy)
-        : (await db.user.findFirst({ where: { id: node.approvedBy, deletedAt: null }, select: { handle: true } }))?.handle)
+    const approverUrn = node.approvedBy
+      ? (opts.batch ? opts.batch.humanNames.get(node.approvedBy) : await personUrnOfId(node.approvedBy))
       : null;
-    // userUrn is null for a grandfathered, non-URN-legal handle (@copilot, PR #1592).
-    const approver = (handle ? userUrn(handle) : null) ?? node.approvedByInfo ?? 'a former user';
+    // No URN for a grandfathered, non-URN-legal handle (@copilot, PR #1592), nor an erased or merged-away approver (#9817).
+    const approver = approverUrn ?? node.approvedByInfo ?? 'a former user';
     const record = `r${node.approvedRevNo} by ${approver} at ${node.approvedAt.toISOString()}`;
     // #1611: valid until the hashed text changes; metadata-only revisions keep it.
     approvalLine = node.contentRevSeq <= node.approvedRevNo

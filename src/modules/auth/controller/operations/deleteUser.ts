@@ -1,4 +1,5 @@
 import { randomBytes } from 'crypto';
+import { forgetSignIns } from '../../lib/signIns/records.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
@@ -158,8 +159,8 @@ async function assertUserGrantSnapshotFresh(
  *    tokens; their ConnectionGrants cascade), grantor-side ConnectionGrants,
  *    PrincipalGrants, MemoryShares (granted and received), MemoryMembers,
  *    AppMembers, AgentSubscriptions, DashboardWidgets, DashboardWidgetPresets,
- *    user-owned MemoryConfigTemplates (with their rules), PendingSetup, and
- *    user-scoped Secrets are deleted.
+ *    user-owned MemoryConfigTemplates (with their rules), PendingSetup, the
+ *    chatbot values about the person (#6332), and user-scoped Secrets are deleted.
  * 4. **Scrubs + soft-deletes the User row:** identity/PII fields nulled, the
  *    handle replaced with a fresh non-identifying `deleted-<12 hex>` value (so
  *    the old handle frees up under the case-insensitive unique index), the
@@ -272,8 +273,8 @@ async function runDeletionTxn(
       // Lock + liveness re-check under the lock (mergeUsers precedent):
       // resolution happened in the GraphQL layer, so a concurrent delete
       // could otherwise slip between resolve and act.
-      const locked = await tx.$queryRaw<{ principal_id: string | null }[]>`
-        SELECT principal_id FROM users
+      const locked = await tx.$queryRaw<{ principal_id: string | null; identity_id: string | null }[]>`
+        SELECT principal_id, identity_id FROM users
         WHERE id = ${targetUserId} AND deleted_at IS NULL FOR UPDATE
       `;
       if (locked.length === 0) throw new Error('User not found');
@@ -351,6 +352,11 @@ async function runDeletionTxn(
       // Shares and memberships of memories that survive, App memberships, subscriptions, the dashboard, config
       // templates and pending setups (`platform` and `core`), then the person's own secrets.
       await authNeeds.use('erasePersonMemberships')(tx, targetUserId);
+      // amalit-server#6332 (slot ruling, issue comment 8195079814): every chatbot value about the person, in every App
+      // (`platform`). Here, beside the person's other links to Apps that survive, and before the user row is scrubbed
+      // (step 4), while `userId` still names the person. The values in the person's own Apps and memories went with
+      // them in step 2. A hard delete, so a rerun of the transaction deletes nothing twice; the count is not logged.
+      await authNeeds.use('erasePersonChatbotValues')(tx, targetUserId);
       await authNeeds.use('deleteOwnerSecrets')(tx, 'user', targetUserId);
       limitChanges.push(...(await deleteOwnerLimits(tx, { userId: targetUserId }, 'owner-deleted')));
 
@@ -373,6 +379,8 @@ async function runDeletionTxn(
       }
 
       // ── 4. Scrub + soft-delete the User row ─────────────────────────
+      // #8923: the account's registry rows (`fed`), while its principal id and identity id are still on the row.
+      await authNeeds.use('erasePersonRegistryRows')(tx, targetUserId, locked[0].principal_id, locked[0].identity_id);
       // Release the #692 pool principal (tombstone — the root name stays
       // reserved so a dead account's handle can't be re-minted by a stranger;
       // same shape updateMyProfile applies on a handle change).
@@ -399,6 +407,10 @@ async function runDeletionTxn(
           externalAppId: null,
           linkedAt: null,
           policy: Prisma.DbNull,
+          identityId: null,
+          registrySuspendedAt: null,
+          localSuspendedAt: null,
+          emailCodeVerifiedAt: null,
           // releasePrincipal tombstones the pool row but leaves detaching to
           // the caller — clear the FK so the scrubbed user no longer points
           // at a released principal.
@@ -431,11 +443,22 @@ async function runDeletionTxn(
         WHERE owner_id = ${targetUserId}`;
       // Ceremony state carries no history worth keeping: a deleted user can't confirm, register or revoke.
       await tx.freshSignIn.deleteMany({ where: { userId: targetUserId } });
+      // amalit-server#9061: when and how each sign-in came to the account goes with the account.
+      await forgetSignIns(tx, targetUserId);
+      await tx.providerLinkLeg.deleteMany({ where: { userId: targetUserId } });
       await tx.passkeyCeremony.deleteMany({ where: { userId: targetUserId } });
       // An unsent notice can no longer be delivered (the address is erased); settle it without its cancel token.
       await tx.passkeyRegistrationNotice.updateMany({
         where: { userId: targetUserId, sentAt: null, failedAt: null },
         data: { failedAt: now, cancelTokenEnc: null, leaseUntil: null, claimToken: null },
+      });
+      // amalit-server#9839 (cor:aut:020:05): an access-ended notice that still waits is not sent once the person is erased, and the
+      // address in it goes: the notices whose audit names the person are settled FAILED with the encrypted address, the lease and the
+      // claim cleared. The audit row stays (it outlives the account). A merge does not run this transaction and leaves a waiting notice alone.
+      // A send already in flight is the one exception: it cannot be recalled, so it is delivered and its own acknowledgement ends the row SENT (no address is left).
+      await tx.userAccessEndNotice.updateMany({
+        where: { status: 'PENDING', audit: { targetUserId } },
+        data: { status: 'FAILED', recipientCiphertext: null, leaseUntil: null, claimToken: null },
       });
 
       return { afterConnections, afterOrganizations, limitChanges, afterOwnedData };

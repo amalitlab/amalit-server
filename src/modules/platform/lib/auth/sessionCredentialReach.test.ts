@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { AccessOperation } from '../../../core/needs.js';
-import { sessionCredentialAllows, sessionCredentialReachesApp } from './sessionCredentialReach.js';
+import { sessionCredentialAllows, sessionCredentialOrganizationId, sessionCredentialReachesApp } from './sessionCredentialReach.js';
 import { platformMemoryAccessRules } from './memoryAccessRules.js';
 
 type Row = { id: string; class: string; userId: string | null; organizationId: string | null; ownerUserId: string | null; visibility: string; deletedAt?: Date | null };
@@ -106,5 +106,21 @@ describe('#1880 S4: sessionCredentialAllows', () => {
     expect([...await ask()]).toEqual(['home']);
     app.organizationId = 'away';
     expect([...await ask()]).toEqual([]);
+  });
+});
+
+describe('hadron-internal#213: sessionCredentialOrganizationId, the one organization whose scopes a credential reads', () => {
+  const rule = platformMemoryAccessRules.sessionCredentialReach;
+  it('is the organization of the credential\'s App', async () => {
+    const db = fakeDb({ organizationId: 'home', ownerUserId: null }, []);
+    expect(await sessionCredentialOrganizationId(db, 'cred')).toBe('home');
+    expect(await rule.organizationReached({ db, caller: { workerCredential: { id: 'cred' } } as any })).toBe('home');
+  });
+  it('is none for a person-owned App, a missing credential, a missing App, and a caller with no credential id', async () => {
+    expect(await sessionCredentialOrganizationId(fakeDb({ organizationId: null, ownerUserId: 'pat' }, []), 'cred')).toBeNull();
+    expect(await sessionCredentialOrganizationId(fakeDb({ organizationId: 'home', ownerUserId: null }, []), 'other')).toBeNull();
+    expect(await sessionCredentialOrganizationId(fakeDb(null, []), 'cred')).toBeNull();
+    expect(await sessionCredentialOrganizationId(fakeDb({ organizationId: 'home', ownerUserId: null, deletedAt: new Date() } as never, []), 'cred')).toBeNull();
+    expect(await rule.organizationReached({ db: fakeDb({ organizationId: 'home', ownerUserId: null }, []), caller: {} as any })).toBeNull();
   });
 });

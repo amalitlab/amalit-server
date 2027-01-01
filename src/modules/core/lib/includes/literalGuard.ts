@@ -11,6 +11,15 @@ export function makeLiteralGuard(): string {
   return `\u0001hrn-lit-${randomBytes(16).toString('hex')}\u0001`;
 }
 
+/**
+ * amalit-server#9015 — a per-render stand-in for the place of an included literal node's text, which the render never
+ * sees (`SpliceOptions.literalBodies`). Its own prefix, so it never equals or contains `makeLiteralGuard`'s; like that
+ * guard it is never stored, cached or shared between renders.
+ */
+export function makeLiteralBodyGuard(): string {
+  return `\u0001hrn-body-${randomBytes(16).toString('hex')}\u0001`;
+}
+
 /** Thrown when text meeting the render already contains the guard: the caller draws a fresh one and starts over. */
 export class LiteralGuardCollision extends Error {
   constructor() {

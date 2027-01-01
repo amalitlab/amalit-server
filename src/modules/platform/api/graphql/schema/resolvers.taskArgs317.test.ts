@@ -218,7 +218,7 @@ describe('#317 — an encrypted memory\'s data.args (SECURITY P3)', () => {
 
   it('with the session key cached the encrypted data.args is read and a missing required argument is refused', async () => {
     const { urn, memoryId, key } = await mkEncryptedTask();
-    sessionKeyCache.set('s-317', memoryId, key);
+    sessionKeyCache.set('s-317', memoryId, key, { memoryClass: 'private' });
     try {
       await expect(resolvers.Mutation.runTask({}, { nodeRef: urn, args: {} }, adminCtx())).rejects.toMatchObject({
         extensions: { code: 'BAD_USER_INPUT' },

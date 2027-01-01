@@ -19,7 +19,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../workerSignature.js';
-import { DB_NOW, dbNowPlus, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../grants/grantFixtures3668.js';
+import { DB_NOW, dbNowPlus, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../../test/grantFixtures3668.js';
 import { amalitListGrants, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
 import { listGrantsForRunAgent } from '../../grants/read.js';
 import type { AppRun } from '../../../../../generated/prisma/index.js';

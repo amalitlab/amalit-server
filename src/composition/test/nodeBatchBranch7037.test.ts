@@ -18,8 +18,8 @@ import { emitNodeUrnV2 } from '../../shared/lib/urnEmit.js';
 import { BATCH_READ_MAX_NODES } from '../../modules/core/lib/batchRead.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node, rig } from '../../modules/platform/lib/grants/branchReadFixtures5982.js';
-import { DB_NOW, dbNowPlus, raw, insertGrantUnguarded, type World } from '../../modules/platform/lib/grants/grantFixtures3668.js';
+import { seedBranchRig, keyAuth, alicesMemory, activeGrant, node, rig } from '../../modules/platform/test/branchReadFixtures5982.js';
+import { DB_NOW, dbNowPlus, raw, insertGrantUnguarded, type World } from '../../modules/platform/test/grantFixtures3668.js';
 vi.setConfig({ testTimeout: 60_000 });
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });

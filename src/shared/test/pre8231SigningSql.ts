@@ -65,3 +65,27 @@ export function pre8528GrantSigningSql(source: string): string {
   if (out.includes('secret_deleted_at')) throw new Error('pre8528GrantSigningSql: secret_deleted_at is left in the file');
   return out;
 }
+
+/**
+ * amalit-server#8365 widened the two CHECKs of `prisma/grant-signing-invariants.sql` with the v2 one-grant tag (four
+ * `payload_version` lists) and added the attempt-nonce rule to the signature CHECK (three lines). The older migrations that carry
+ * the file or its CHECK blocks keep the text they shipped with: this reverses exactly those additions, counted (a different count
+ * throws), so any other drift still fails the older parity tests. Apply it before `pre8231SigningSql` and `pre8528GrantSigningSql`.
+ */
+export function pre8365GrantSigningSql(source: string): string {
+  const steps: Array<[from: string, to: string, count: number]> = [
+    [",'amalit-grant-signature-v2')", ')', 4],
+    [`  -- #8365 (cor:acl:140:09 v2): a v2 record keeps its attempt's nonce, the signing ceremony's id; no other record has one.
+  AND ((attempt_nonce IS NOT NULL) = (payload_version = 'amalit-grant-signature-v2'))
+  AND (attempt_nonce IS NULL OR attempt_nonce ~ '^[A-Za-z0-9_-]{43}$')
+`, '', 1],
+  ];
+  let out = source;
+  for (const [from, to, count] of steps) {
+    const found = out.split(from).length - 1;
+    if (found !== count) throw new Error(`pre8365GrantSigningSql: expected ${count} of ${JSON.stringify(from.slice(0, 60))}, found ${found}`);
+    out = out.split(from).join(to);
+  }
+  if (out.includes('attempt_nonce') || out.includes('grant-signature-v2')) throw new Error('pre8365GrantSigningSql: a v2 addition is left in the file');
+  return out;
+}

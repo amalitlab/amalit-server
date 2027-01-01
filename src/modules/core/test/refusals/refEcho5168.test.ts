@@ -41,7 +41,7 @@ describe('#5168: GraphQL formatter legs', () => {
     expect(out.extensions).not.toHaveProperty('offendingValue');
     expect(carries(out)).toBe(false);
     // The remedy (the expected shape) survives the concealment.
-    expect(out.message).toBe('The ref is not a fully qualified memory URN. Expected a memory URN with at least 2 hierarchy segments (org:memory, e.g., "hrn:mem:acme.com:mmdata"). The v1 double-colon form is still accepted on input.');
+    expect(out.message).toBe('The ref is not a fully qualified memory URN. Expected a memory URN with at least 2 hierarchy segments (org:memory, e.g., "ama:mem:acme.com:mmdata"). The v1 double-colon form is still accepted on input.');
   });
 
   it('a value containing the library phrase cannot shift the cut', () => {
@@ -52,7 +52,7 @@ describe('#5168: GraphQL formatter legs', () => {
   });
 
   it('a URN parse error: BAD_USER_INPUT with its reason, no offending segment and no value', () => {
-    const err = thrown(() => parseUrn(`hrn:${SECRET}`)) as UrnParseError;
+    const err = thrown(() => parseUrn(`ama:${SECRET}`)) as UrnParseError;
     expect(err).toBeInstanceOf(UrnParseError);
     const out = wire(err);
     expect(out.extensions).toMatchObject({ code: 'BAD_USER_INPUT', reason: err.reason });
@@ -99,7 +99,7 @@ describe('#5168: MCP boundary legs', () => {
 
   it('refusalText conceals both library refusals and leaves any other message as it is', () => {
     expect(refusalText(thrown(() => assertFullyQualifiedUrn(SECRET, 'secret')))).not.toContain('SECRET_5168');
-    expect(refusalText(thrown(() => parseUrn(`hrn:${SECRET}`)))).not.toContain('SECRET_5168');
+    expect(refusalText(thrown(() => parseUrn(`ama:${SECRET}`)))).not.toContain('SECRET_5168');
     expect(refusalText(new Error('plain text'))).toBe('plain text');
   });
 

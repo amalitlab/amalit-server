@@ -6,7 +6,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { createNode } from '../../../controller/operations/createNode.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { withFsProjectionRollback } from '../../../lib/fsProjectionRollback.js';
-import * as defaults from './resolvers.memoryConfigOrgDefault.js';
+import { failOrgDefaultStage } from '../../../test/orgDefaultStageFailure.js';
 
 // Database atomicity remains; old projection ownership/snapshot restoration is
 // retired rather than ported to a replacement filesystem layout.
@@ -77,8 +77,10 @@ for (const door of ['memory', 'installed', 'app'] as const) describe(`database r
   // memory write only the memory row, so they have nothing to roll back.
   it.runIf(door === 'memory')('a later failure rolls its memory back, and a retry creates exactly one', async () => {
     const before = await db.memory.count();
-    vi.spyOn(defaults, 'applyOrgDefaultsAtCreation').mockRejectedValueOnce(new Error('synthetic database failure'));
+    const fail = failOrgDefaultStage('synthetic database failure');
     await expect(create()).rejects.toThrow('synthetic database failure');
+    fail.restore();
+    fail.expectStage({ orgId: org.id, actor: admin.id, memoryName: `Root-${door}` }); // #8857 item 2
     expect(await db.memory.count()).toBe(before);
     await create();
     expect(await db.memory.count()).toBe(before + 1);

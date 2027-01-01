@@ -1,5 +1,5 @@
 /**
- * #3878 (cor:urn:010:01, the Agent task row; ruling 0278): an agent task's URN `hrn:agenttask:<root>:<app-slug>:<handle>`
+ * #3878 (cor:urn:010:01, the Agent task row; ruling 0278): an agent task's URN `ama:agenttask:<root>:<app-slug>:<handle>`
  * is COMPUTED at read time (no column) and EMITTED ENTIRELY IN LOWER CASE, the handle leaf included (`…:at3.405`), while
  * input stays case-insensitive. `resolveUrn` resolves it through the App's reference (rename alias map) and then
  * `Query.agentTask`'s own read gate (`withReadableTask`: an App participant or the App's own key), and every refusal is
@@ -53,7 +53,7 @@ const user = (githubId: number) => db.user.create({ data: { id: generateId(), gi
 const urnOf = (t: any, c: Context = as(alice)) => T.urn!(t, {}, c) as Promise<string | null>;
 const resolve = (urn: string, c: Context) => Q.resolveUrn({}, { urn }, c);
 /** The task's URN as the gate composes it, upper-case handle (the spelling ruling 0065 emitted). */
-const upper = (app: { urn: string }, handle: string) => `hrn:agenttask:${app.urn}:${handle}`;
+const upper = (app: { urn: string }, handle: string) => `ama:agenttask:${app.urn}:${handle}`;
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -93,11 +93,11 @@ describe('#3878 AgentTask.urn: computed, all lower case', () => {
     expect(block).toMatch(/\n {4}urn: String\n/);
   });
 
-  it('emits hrn:agenttask:<root>:<app-slug>:<handle> with the handle in lower case, for AT0 and a nested handle', async () => {
+  it('emits ama:agenttask:<root>:<app-slug>:<handle> with the handle in lower case, for AT0 and a nested handle', async () => {
     const { at0, nested, loose } = await seed();
-    expect(await urnOf(at0)).toBe(`hrn:agenttask:${org.urn}:x:at0`);
-    expect(await urnOf(nested)).toBe(`hrn:agenttask:${org.urn}:x:at1.1`);
-    expect(await urnOf(loose)).toBe(`hrn:agenttask:${org.urn}:x:at0.1`);
+    expect(await urnOf(at0)).toBe(`ama:agenttask:${org.urn}:x:at0`);
+    expect(await urnOf(nested)).toBe(`ama:agenttask:${org.urn}:x:at1.1`);
+    expect(await urnOf(loose)).toBe(`ama:agenttask:${org.urn}:x:at0.1`);
   });
 
   it('the emitted urn carries no upper-case character, and the displayed handle stays upper case', async () => {
@@ -121,9 +121,9 @@ describe('#3878 resolveUrn agenttask arm', () => {
   it('resolves the lower-case URN and the upper-case input alike to the task, with its organization', async () => {
     const { nested } = await seed();
     const want = { kind: 'agenttask', id: nested.id, organizationId: org.id };
-    expect(await resolve(`hrn:agenttask:${org.urn}:x:at1.1`, as(alice))).toMatchObject(want);
+    expect(await resolve(`ama:agenttask:${org.urn}:x:at1.1`, as(alice))).toMatchObject(want);
     expect(await resolve(upper(appX, 'AT1.1'), as(alice))).toMatchObject(want);
-    expect(await resolve(`hrn:agenttask:${org.urn}:x:At1.1`, as(bob))).toMatchObject(want);
+    expect(await resolve(`ama:agenttask:${org.urn}:x:At1.1`, as(bob))).toMatchObject(want);
   });
 
   it('round-trips: the emitted URN resolves to the same task, AT0 included', async () => {
@@ -150,10 +150,10 @@ describe('#3878 resolveUrn agenttask arm', () => {
     for (const granted of [true, false]) {
       await (granted ? grantTeamSnapshot : revokeTeamSnapshot)(db, run, alice.id);
       const direct = await Q.agentTask({}, { ref: nested.id }, runCtx);
-      const byUrn = await resolve(`hrn:agenttask:${org.urn}:x:at1.1`, runCtx);
+      const byUrn = await resolve(`ama:agenttask:${org.urn}:x:at1.1`, runCtx);
       expect(direct?.id ?? null).toBe(granted ? nested.id : null);
       expect(byUrn?.id ?? null).toBe(granted ? nested.id : null);
-      expect(await resolve(`hrn:agenttask:${org.urn}:y:at0.1`, runCtx), 'another App').toBeNull();
+      expect(await resolve(`ama:agenttask:${org.urn}:y:at0.1`, runCtx), 'another App').toBeNull();
     }
     expect(onY.appId).toBe(appY.id);
 
@@ -164,20 +164,20 @@ describe('#3878 resolveUrn agenttask arm', () => {
     await grantTeamSnapshot(db, other, alice.id);
     const otherCtx: Context = { workerCredential: null, db, appId: appX.id, organizationId: org.id, clientId: `run:${other.runId}`, roles: [] };
     expect((await Q.agentTask({}, { ref: nested.id }, runCtx))?.id ?? null, "S6: another automation's grant, direct").toBeNull();
-    expect((await resolve(`hrn:agenttask:${org.urn}:x:at1.1`, runCtx))?.id ?? null, "S6: another automation's grant, by URN").toBeNull();
+    expect((await resolve(`ama:agenttask:${org.urn}:x:at1.1`, runCtx))?.id ?? null, "S6: another automation's grant, by URN").toBeNull();
     // The other automation's grant is live: its own run reads the App's task (S5), so the refusals above are the gate's.
     expect((await Q.agentTask({}, { ref: nested.id }, otherCtx))?.id ?? null, 'S5: the granted automation reads').toBe(nested.id);
     // cor:agt:050:23 S7: the granted run reads no task of ANOTHER App, directly or by URN. App scoping refuses this as
     // well as the gate, so it does not isolate the gate (platform's runTeamRead.test.ts does).
     expect((await Q.agentTask({}, { ref: onY.id }, otherCtx))?.id ?? null, 'S7: another App, direct').toBeNull();
-    expect(await resolve(`hrn:agenttask:${org.urn}:y:at0.1`, otherCtx), 'S7: another App, by URN').toBeNull();
+    expect(await resolve(`ama:agenttask:${org.urn}:y:at0.1`, otherCtx), 'S7: another App, by URN').toBeNull();
   });
 
   it('a URN through the App\'s rename alias resolves to the same task', async () => {
     const { nested } = await seed();
     const renamed = `renamed-${generateId().slice(0, 8)}.test:old`;
     await db.urnAlias.create({ data: { urn: renamed, entityType: 'APP', entityId: appX.id, reason: 'RENAME', replacedByUrn: appX.urn } });
-    expect(await resolve(`hrn:agenttask:${renamed}:at1.1`, as(alice))).toMatchObject({ kind: 'agenttask', id: nested.id });
+    expect(await resolve(`ama:agenttask:${renamed}:at1.1`, as(alice))).toMatchObject({ kind: 'agenttask', id: nested.id });
   });
 
   it('every refusal is the one null: outsider, other org, wrong App, nonexistent, malformed, task-id leaf, fragment', async () => {
@@ -189,13 +189,13 @@ describe('#3878 resolveUrn agenttask arm', () => {
       [good, as(eve)],                                                  // org member, no App
       [good, as(zed)],                                                  // another org
       [(await urnOf(onY))!, as(bob)],                                   // bob is not in Y
-      [`hrn:agenttask:${org.urn}:y:at1.1`, as(alice)],                  // Y has no AT1.1; X's handle under Y names nothing
-      [`hrn:agenttask:${org.urn}:x:at9.9`, as(alice)],                  // nonexistent
-      [`hrn:agenttask:${org.urn}:nosuchapp:at1.1`, as(alice)],          // no such App
-      [`hrn:agenttask:${org.urn}:at1.1`, as(alice)],                    // wrong arity (no App slug)
-      [`hrn:agenttask:${org.urn}:x:extra:at1.1`, as(alice)],            // wrong arity (extra segment)
-      [`hrn:agenttask:${org.urn}:x:${nested.id}`, as(alice)],           // task-id leaf is not built
-      [`hrn:agenttask:${org.urn}:x:at01`, as(alice)],                   // not a handle
+      [`ama:agenttask:${org.urn}:y:at1.1`, as(alice)],                  // Y has no AT1.1; X's handle under Y names nothing
+      [`ama:agenttask:${org.urn}:x:at9.9`, as(alice)],                  // nonexistent
+      [`ama:agenttask:${org.urn}:nosuchapp:at1.1`, as(alice)],          // no such App
+      [`ama:agenttask:${org.urn}:at1.1`, as(alice)],                    // wrong arity (no App slug)
+      [`ama:agenttask:${org.urn}:x:extra:at1.1`, as(alice)],            // wrong arity (extra segment)
+      [`ama:agenttask:${org.urn}:x:${nested.id}`, as(alice)],           // task-id leaf is not built
+      [`ama:agenttask:${org.urn}:x:at01`, as(alice)],                   // not a handle
       [`${good}#data`, as(alice)],                                      // no fragment on a task
     ];
     for (const [urn, c] of nulls) expect(await resolve(urn, c), urn).toBeNull();
@@ -208,13 +208,13 @@ describe('#3878 resolveUrn agenttask arm', () => {
     // Positive control: the task is readable to alice by id, so the null below is the arity rule, not the gate.
     expect((await Q.agentTask({}, { ref: t.id }, as(alice)))?.id).toBe(t.id);
     expect(await urnOf(t)).toBeNull();
-    expect(await resolve(`hrn:agenttask:${org.urn}:x:extra:at0.1`, as(alice))).toBeNull();
+    expect(await resolve(`ama:agenttask:${org.urn}:x:extra:at0.1`, as(alice))).toBeNull();
   });
 
   it('an outsider gets the same null for a real task and a nonexistent one', async () => {
     const { nested } = await seed();
     const real = await resolve((await urnOf(nested))!, as(eve));
-    const missing = await resolve(`hrn:agenttask:${org.urn}:x:at7.7`, as(eve));
+    const missing = await resolve(`ama:agenttask:${org.urn}:x:at7.7`, as(eve));
     expect(real).toBeNull();
     expect(missing).toBeNull();
   });
@@ -222,7 +222,7 @@ describe('#3878 resolveUrn agenttask arm', () => {
   it('an App alias that names two Apps is the one null, not an error (ambiguity is concealed)', async () => {
     const { loose } = await seed();
     const old = `${org.urn}:old`;
-    const viaAlias = `hrn:agenttask:${old}:at0.1`;
+    const viaAlias = `ama:agenttask:${old}:at0.1`;
     // Positive control: while the old spelling names App X alone, it resolves X's AT0.1.
     await db.app.update({ where: { id: appX.id }, data: { legacyUrn: old } });
     expect(await resolve(viaAlias, as(alice))).toMatchObject({ kind: 'agenttask', id: loose.id });
@@ -261,7 +261,7 @@ describe('#3878 a legacy App urn, and the hint texts\' placeholder spelling', ()
     const task: any = await M.createAgentTask({}, { input: { appRef: legacyApp.id, title: 'legacy' } }, as(alice));
     // Positive control: the stored bare form emits an address that resolves to the task.
     const good = await urnOf(task);
-    expect(good).toBe(`hrn:agenttask:${org.urn}:lg:at0.1`);
+    expect(good).toBe(`ama:agenttask:${org.urn}:lg:at0.1`);
     expect(await resolve(good!, as(alice))).toMatchObject({ id: task.id });
     await db.app.update({ where: { id: legacyApp.id }, data: { urn: `${org.urn}::lg` } });
     // The single-colon rewrite would not find a row stored as org::lg, so it is not emitted.
@@ -274,8 +274,9 @@ describe('#3878 a legacy App urn, and the hint texts\' placeholder spelling', ()
     let e: GraphQLError | undefined;
     try { await Q.agentTask({}, { ref: 'AT0.1' }, as(alice)); } catch (err) { e = err as GraphQLError; }
     expect(e?.extensions?.code).toBe('TASK_HANDLE_QUALIFY');
-    expect(e?.message).toContain('hrn:agenttask:<app-urn>:at<number>');
-    expect(typeDefs).not.toMatch(/hrn:agenttask:<app-urn>:AT/);
+    expect(e?.message).toContain('ama:agenttask:<app-urn>:at<number>');
+    expect(typeDefs).not.toMatch(/(?:ama|hrn):agenttask:<app-urn>:AT/);
+    expect(typeDefs).not.toContain('hrn:agenttask:');
   });
 });
 
@@ -283,7 +284,7 @@ describe('#3878 MCP task read carries the URN', () => {
   it('renderTask prints a urn line with the emitted URN', async () => {
     const { nested } = await seed();
     const text = await renderTask(nested, as(alice));
-    expect(text).toContain(`  urn: hrn:agenttask:${org.urn}:x:at1.1`);
+    expect(text).toContain(`  urn: ama:agenttask:${org.urn}:x:at1.1`);
   });
 
   it('omits the urn line when the App urn cannot compose the fixed-arity URN, and the read still renders', async () => {

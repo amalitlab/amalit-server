@@ -15,7 +15,7 @@ const PAGE_ROUTES: Array<[string, string]> = [
   ['GET', '/auth/github'], ['GET', '/auth/github/callback'],
   ['GET', '/auth/google'], ['GET', '/auth/google/callback'],
   ['GET', '/auth/apple'], ['POST', '/auth/apple/callback'],
-  ['GET', '/auth/email/verify'], ['GET', '/oauth/authorize'],
+  ['GET', '/auth/email/code'], ['GET', '/auth/email/verify'], ['GET', '/oauth/authorize'],
 ];
 /** Every other guarded route: never a page, whatever the Accept header says. */
 const JSON_ROUTES: Array<[string, string]> = [

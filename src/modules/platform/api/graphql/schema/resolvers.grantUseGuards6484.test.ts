@@ -13,7 +13,7 @@ import { requestActorStorage } from '../../../../../shared/lib/requestActor.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
-import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from '../../../test/grantFixtures3668.js';
 import { grantUseMutations } from './resolvers.grantUse.js';
 
 const TERMS = { target: 'logs', 'query-shape': 'counts' };

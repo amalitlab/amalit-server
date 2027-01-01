@@ -13,6 +13,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import { advanceReadState } from '../../../lib/channelReadState.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -34,6 +35,8 @@ beforeEach(async () => {
   const agent = await M.createAgent({}, { orgRef: org.id, name: 'Role', personaRole: 'server-engineer' }, context);
   agentId = agent.id;
   await db.appAgent.create({ data: { appId, agentId } });
+  // #8876: the install's own Worker, so retiring/deleting the cast one is not retiring the Agent's last (WORKER_LAST_OF_INSTALL)
+  await addInstallWorker(db, appId, agentId);
   const memory = await db.memory.create({ data: { organizationId: org.id, urn: `${org.urn}:team-shared`, name: 'shared', class: 'app', appId } });
   channelId = (await ensureChannelWithRoot(db, { memoryId: memory.id, loc: 'chats:team', name: 'team', createdBy: user.id, asDefaultOfAppId: appId })).channel.id;
 });
@@ -122,6 +125,7 @@ describe('#4312 controls: a real reference still refuses WORKER_IN_USE', () => {
     await release(worker.id);
     await db.agentTeamEvent.create({ data: { appId, type: 'worker.reports-to', actorUserId: userId, subjectWorkerId: worker.id, payload: { from: null, to: null } } });
     await db.channelReadState.deleteMany({ where: { workerId: worker.id } }); // leave the event as the only reference
+    await db.channelMember.deleteMany({ where: { workerId: worker.id } }); // #8886: the mark's other home goes too
     await refused(worker.id);
   });
 

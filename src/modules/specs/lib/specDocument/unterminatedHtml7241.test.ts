@@ -151,7 +151,12 @@ describe('#7241 item 1: what stays as authored', () => {
     }
   });
   it('leaves a body with no such shape as it was', () => {
-    for (const body of ['plain', '- a\n\n  ```\n\nx\n  ```', '```\n\nx\n```', 'x\n\n\n']) expect(neutraliseBodyEnd(body)).toBe(body);
+    for (const body of ['plain', '```\n\nx\n```', 'x\n\n\n']) expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+  // #9514: this body is no #6204 shape and gets no escape, but its last run opens a top-level fence (the item and its fence ended at `x`) that
+  // swallowed the anchor in all three readers; it is now closed by the same run.
+  it('closes the top-level fence after an item\'s fence (#9514)', () => {
+    expect(neutraliseBodyEnd('- a\n\n  ```\n\nx\n  ```')).toBe('- a\n\n  ```\n\nx\n  ```\n```');
   });
 });
 
@@ -180,7 +185,7 @@ describe('#7241 item 2: outerFenceOpenAtEnd', () => {
     ['a backtick in the info string', '```a`b\nx'],
     ['an indented opener', '  ```\nx'],
     ['an opener after markup', '- a\n```\nx'],
-    ['a line that is not plain prose before the opener', '# h\n```\nx'],
+    ['a line that is not plain prose before the opener', '> q\n```\nx'],
     ['a bare-CR body', '```\rx\r```'],
   ])('cannot tell: %s', (_name, text) => {
     expect(outerFenceOpenAtEnd(text)).toBe('cannot-tell');
@@ -193,7 +198,9 @@ describe('#7241 item 3: cannot-tell is handled as not-open', () => {
   it.each([
     ['```a`b\nx\n  ```', 'cannot-tell', '```a`b\nx\n  ```\n```'],
     ['- a\n  ```\nx', 'cannot-tell', '- a\n  ```\nx'],
-    ['# h\n```\nx', 'cannot-tell', '# h\n```\nx\n```'],
+    // #9527: a heading or a rule above the opener is a line of its own, no container: the answer is 'open' (it was 'cannot-tell'), the output the same.
+    ['# h\n```\nx', 'open', '# h\n```\nx\n```'],
+    ['> q\n```\nx', 'cannot-tell', '> q\n```\nx\n```'],
     ['```a`b\nx', 'cannot-tell', '```a`b\nx'],
     ['x\n\n```a`b\ny\n\n```\nz', 'cannot-tell', 'x\n\n```a`b\ny\n\n```\nz\n```'],
     ['- a\n#x\n  ```\nhello', 'cannot-tell', '- a\n#x\n  &#96;&#96;&#96;\nhello'],

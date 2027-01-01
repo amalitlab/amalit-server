@@ -22,6 +22,16 @@
  *     is the boolean `true`. Matched case-insensitively.
  *   - every job's `runs-on` as a string, a list, a `labels` map, or `${{ matrix.<k> }}`
  *     resolved against the job's literal matrix (`<k>` values and `include` entries).
+ *   - one more `runs-on` expression, and only as the WHOLE value (not inside a list or a
+ *     `labels` map): `${{ github.event.repository.private && 'team2-private' || '<hosted>' }}`,
+ *     where `<hosted>` is `ubuntu-latest` or `ubuntu-24.04` (hadron-internal#264). Both
+ *     branches are literals from those fixed lists, so the gate reads both labels and still
+ *     checks each against `self-hosted`. On this public repository `private` is false: a
+ *     pull request from a fork runs in the BASE repository's event context, and its
+ *     `github.event.repository` is this repository, so a fork resolves to the hosted label.
+ *     Only a private copy of the tree, whose own runners carry `team2-private`, takes the
+ *     other branch. Any other spelling (another context, `!`, swapped or other labels,
+ *     double quotes, `fromJson`, extra text) is refused like every other expression.
  *
  * ## Refusal, not a pass
  *
@@ -40,7 +50,8 @@
  *     putting these two files under CODEOWNERS, is a repository setting and is out of
  *     scope here; this header and the PR say so rather than imply otherwise.
  *   - Only the literal `self-hosted` label is prohibited. A job that targets a
- *     self-hosted runner by a custom label alone would not be named here.
+ *     self-hosted runner by a custom label alone would not be named here. The one custom
+ *     label this gate knows, `team2-private`, it admits only inside the form above.
  *   - The workflow files of THIS repository are scanned; a job-level `uses:` of a reusable
  *     workflow in another repository is refused because its runner choice is unreadable.
  *
@@ -55,6 +66,11 @@ const PROHIBITED_TRIGGERS = new Set(['pull_request_target', 'workflow_run']);
 const PROHIBITED_RUNNER = 'self-hosted';
 const EXPRESSION = /\$\{\{/;
 const MATRIX_REF = /^\$\{\{\s*matrix\.([A-Za-z_][\w-]*)\s*\}\}$/;
+// hadron-internal#264: the one admitted runner choice by repository visibility. The labels are
+// captured as written and checked against the fixed lists below, never trusted from the pattern.
+const PRIVATE_SPLIT = /^\$\{\{ github\.event\.repository\.private && '([^']*)' \|\| '([^']*)' \}\}$/;
+const PRIVATE_LABEL = 'team2-private';
+const HOSTED_LABELS = new Set(['ubuntu-latest', 'ubuntu-24.04']);
 
 const isMap = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -130,6 +146,16 @@ function runnerLabels(job, jobId, out) {
     if (vals === null) return (out.push(`refused: ${where} runs-on \`${s}\` is dynamic and cannot be resolved statically`), []);
     return vals;
   };
+  if (typeof ro === 'string') {
+    const split = PRIVATE_SPLIT.exec(ro);
+    if (split) {
+      const [, priv, hosted] = split;
+      if (priv !== PRIVATE_LABEL || !HOSTED_LABELS.has(hosted)) {
+        return (out.push(`refused: ${where} runs-on \`${ro}\` chooses by visibility between labels other than '${PRIVATE_LABEL}' and a hosted label`), []);
+      }
+      return [priv, hosted];
+    }
+  }
   if (isMap(ro)) {
     if ('group' in ro) return (out.push(`refused: ${where} runs-on names a runner group`), []);
     return 'labels' in ro ? flat(ro.labels) : (out.push(`refused: ${where} runs-on map has no labels`), []);

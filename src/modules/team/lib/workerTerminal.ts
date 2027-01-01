@@ -6,9 +6,10 @@
  * object from the validated fields; nothing is stored as received, and no screen text of any kind is accepted or
  * stored (cor:agt:050:11; D-2026-10-16-005 amended, Holger R65). `reason` is therefore a closed code, never a line.
  *
- * The field decides ONE thing (#4933): the desired-start loop issues no start for a worker whose agent this host already
- * runs (`agentRunsOnAnyHost` in src/lib/desiredState/desiredStart.ts). It feeds no `checkStatus` (cor:agt:100:03 stays derived), no availability
- * (cor:agt:060:08), no matcher, no stall rule and no server alarm.
+ * The field decides TWO things. #4933: the desired-start loop issues no start for a worker whose agent this host already
+ * runs (`agentRunsOnAnyHost` in src/lib/desiredState/desiredStart.ts). #9208 (cor:agt:100:06, Proposed): a lock that counts
+ * (`countsAsLock`), reported over longer than the App's dark window, raises the dark-worker alarm (`terminal-locked`).
+ * It feeds no `checkStatus` (cor:agt:100:03 stays derived), no availability (cor:agt:060:08), no matcher and no stall rule.
  *
  * #4225 S4a (epic #4229) — the report also carries the worker's context size: `contextTokens` (a count the host
  * measured locally) and `contextMeasuredAt`. Both or neither. A family the host cannot measure reports null, never 0,
@@ -40,7 +41,10 @@ export type TerminalPrompt = (typeof TERMINAL_PROMPTS)[number];
  * #6402 (hadron-cli#3782): `draft_held` joins — the host holds a chat delivery because the prompt holds a draft. The
  * roster shows the hold. The host reports it with status locked, as it does `no_screen` and `multiple_terminals`;
  * with dark it does not hold back a desired start (#7646). The server still accepts it with `locked` or `dark`. An
- * agent is on the terminal, so it is NOT in `AGENT_ABSENT_REASONS`. The same list lives in the
+ * agent is on the terminal, so it is NOT in `AGENT_ABSENT_REASONS`.
+ * #6513 (hadron-cli#3880): `plan_mode` joins — the host holds delivery to a Claude Code session held in plan mode. The roster
+ * shows why the worker is not getting messages; nothing alarms (QGO = B). An agent is on the terminal, so it is NOT in
+ * `AGENT_ABSENT_REASONS`. The same list lives in the
  * SDL enum `WorkerTerminalReason`, the CHECK on `workers.terminal` (`prisma/host-operation-invariants.sql` and its
  * migration copy) and the CLI contract — all change together.
  */
@@ -59,11 +63,62 @@ export const TERMINAL_REASONS = [
   'no_screen',
   'multiple_terminals',
   'draft_held',
+  'plan_mode',
+  // #9208: named dialogs (amalit-cli#4604 sends them).
+  'account_mismatch',
+  'login_required',
+  'permission_prompt',
+  'trust_folder',
 ] as const;
 export type TerminalReason = (typeof TERMINAL_REASONS)[number];
 
 /** Terminal reasons that say no agent is on the terminal, whatever the status (hadron-cli#1187 codes; #4941 moved here). */
 export const AGENT_ABSENT_REASONS: ReadonlySet<string> = new Set<TerminalReason>(['no_terminal', 'bare_shell', 'no_agent']);
+
+/**
+ * #9208 (cor:agt:100:06, Proposed): the reasons whose `locked` report says a dialog or a question is holding the terminal.
+ * `unrecognized` counts too, but only with prompt `unknown`: with `not_empty` it is a typed draft and with `empty` the agent
+ * is at its prompt. A reason added later does NOT count until it is listed here.
+ */
+export const LOCK_REASONS: ReadonlySet<string> = new Set<TerminalReason>([
+  'account_mismatch',
+  'login_required',
+  'permission_prompt',
+  'trust_folder',
+  'menu_or_question',
+]);
+
+/** #9208: does this report show a lock that counts towards the `terminal-locked` alarm? */
+export function countsAsLock(t: { status?: string | null; reason?: string | null; prompt?: string | null }): boolean {
+  if (t.status !== 'locked' || !t.reason) return false;
+  return LOCK_REASONS.has(t.reason) || (t.reason === 'unrecognized' && t.prompt === 'unknown');
+}
+
+/**
+ * #9208: how old (by the server's `reportedAt`) a report may be and still be current: several missed health sweeps, the
+ * figure the CLI marks a report stale at. The sweep's interval is the host's own and the server is not told it.
+ */
+export const TERMINAL_LOCK_CURRENT_MS = 30 * 60_000;
+
+export function isCurrentReport(t: { reportedAt?: string | null }, now: Date): boolean {
+  const at = t.reportedAt ? Date.parse(t.reportedAt) : NaN;
+  return Number.isFinite(at) && now.getTime() - at <= TERMINAL_LOCK_CURRENT_MS;
+}
+
+/**
+ * #9208: the "locked since" time to store with a new report. It runs on while each report shows a lock that counts, whatever
+ * the reason; any other report clears it, and so does a gap longer than a current report's age (nothing is known of the gap).
+ */
+export function lockedSinceAfter(
+  previous: { status?: string; reason?: string | null; prompt?: string; reportedAt?: string } | null,
+  previousSince: Date | null,
+  report: { status: string; reason: string | null; prompt: string },
+  now: Date,
+): Date | null {
+  if (!countsAsLock(report)) return null;
+  const runsOn = previousSince !== null && previous !== null && countsAsLock(previous) && isCurrentReport(previous, now);
+  return runsOn ? previousSince : now;
+}
 
 /**
  * The keys of the stored object, exactly. The DB CHECK on `workers.terminal` lists the same keys; it lets the two

@@ -5,10 +5,12 @@
  * `routes.session`) and the composition calls it where the routes stood.
  */
 import type { Express } from 'express';
+import { ACCOUNT_SUSPENDED_BODY, isSuspendedHere } from '../lib/registry/credentialSuspension.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { buildAuthRateAdmission } from '../auth/authRate.js';
-import { signJwt, verifyAuthenticatedJwt } from '../auth/index.js';
+import { signInTokenEnded, signJwt, verifyAuthenticatedJwt } from '../auth/index.js';
 import { redeemLoginCode } from '../auth/authHandoff.js';
+import { AccountSuspended, assertMayStartSignIn } from '../lib/registry/signInGate.js';
 import { isBillingOnlyPrincipal } from '../lib/auth/billingRole.js';
 
 export function mountSessionRoutes(app: Express): void {
@@ -44,12 +46,22 @@ export function mountSessionRoutes(app: Express): void {
       return;
     }
 
+    // amalit-server#8929: the code is proven; the suspension may have arrived since it was issued. A suspended account may not start a sign-in on a server that blocks.
+    try {
+      await assertMayStartSignIn(db, user.id);
+    } catch (err) {
+      if (!(err instanceof AccountSuspended)) throw err;
+      res.status(403).json({ error: 'This account is suspended.', code: 'ACCOUNT_SUSPENDED' });
+      return;
+    }
+
     // Rebuild the same claim set the GitHub/email flows used to mint, from the
     // authoritative user row (roles may have changed since the code was issued).
     const jwt = await signJwt({
       login: redeemed.login,
       ...(redeemed.signInId ? { sid: redeemed.signInId } : {}),
       sub: user.id,
+      ae: user.accessEpoch,
       roles: user.roles,
       ...(user.githubUsername ? { githubUsername: user.githubUsername } : {}),
       ...(user.githubId != null ? { githubId: user.githubId } : {}),
@@ -82,6 +94,16 @@ export function mountSessionRoutes(app: Express): void {
       const user = await db.user.findFirst({ where: { id: payload.sub, deletedAt: null } });
       if (!user) {
         res.status(404).json({ error: 'User not found' });
+        return;
+      }
+      // amalit-server#9637 (End access): a token signed before the access was ended gets the answer any invalid token gets.
+      if (signInTokenEnded(payload, user)) {
+        res.status(401).json({ error: 'Invalid or expired token' });
+        return;
+      }
+      // amalit-server#9623: the session of a person the registry suspended is refused, from the row just read.
+      if (isSuspendedHere(user)) {
+        res.status(403).json(ACCOUNT_SUSPENDED_BODY);
         return;
       }
       // #5097 (cor:api:010:01): a BILLING-only user does the ledger writes and nothing else, judged on the stored row.

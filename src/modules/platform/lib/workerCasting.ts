@@ -12,7 +12,8 @@
  * Read-only: it returns the grants a caller must provision and never writes, so the preview can run it too. A caller
  * that writes runs it again inside its deciding transaction and provisions with `provisionCastGrants`.
  */
-import { resolveUnfilteredAppInstallation, readInstallBootPrompt } from './appInstallations.js';
+import { resolveUnfilteredAppInstallation } from './appInstallations.js';
+import { currentAppPointer } from './bootPrompt/appPointer.js';
 import { isLifecycleActive } from '@hadron-memory/access-control';
 import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
@@ -22,7 +23,7 @@ import { personalOrgAgentLicenseHolds } from './auth/personalOrgAgentInstall.js'
 import { bootPromptRefusal } from './bootPrompt/refusal.js';
 import { parseCompiledProvenance } from './bootCompile/provenance.js';
 
-type Db = Pick<PrismaClient, 'app' | 'appAgentCustomization' | 'agentImport' | 'agent' | 'agentOrgGrant' | 'agentSubscription' | 'appAgent' | 'compiledPromptRevision' | 'node'> | Prisma.TransactionClient;
+type Db = Pick<PrismaClient, 'app' | 'appAgentCustomization' | 'agentImport' | 'agent' | 'agentOrgGrant' | 'agentSubscription' | 'appAgent' | 'compiledPromptRevision' | 'node' | 'worker'> | Prisma.TransactionClient;
 
 export type CastingApp = { id: string; organizationId: string | null; ownerUserId: string | null; uninstalledAt: Date | null };
 export type CastingAgent = { id: string; name: string; urn: string; personaRole: string | null };
@@ -101,13 +102,14 @@ async function planLicence(db: Db, app: CastingApp, agentId: string, include: bo
 
 /**
  * The Agents whose system memory holds a node the boot prompt served to (App, agent) was compiled from: the App's
- * APP_AGENT pointer, else the Agent's own pointer, at its newest compiled revision (its provenance row is the
+ * pointer, else the Agent's own pointer, at its newest compiled revision (its provenance row is the
  * authority for what that revision read). No pointer, no compiled prompt, no includes. The agent itself is excluded.
+ * #8881 (#6382 W7): the App's pointer is the one a Worker cast or moved into the pair now takes (`currentAppPointer`).
  */
 async function includedAgentIds(db: Db, appId: string, agentId: string): Promise<string[]> {
-  const appAgent = await readInstallBootPrompt(db, appId, agentId);
+  const app = await currentAppPointer(db as never, appId, agentId);
   const agent = await db.agent.findUnique({ where: { id: agentId }, select: { bootPromptNodeId: true } });
-  const pointer = appAgent?.bootPromptNodeId ?? agent?.bootPromptNodeId ?? null;
+  const pointer = app?.bootPromptNodeId ?? agent?.bootPromptNodeId ?? null;
   if (!pointer) return [];
   const newest = await db.compiledPromptRevision.findFirst({
     where: { compiledNodeId: pointer }, orderBy: { compiledRevNo: 'desc' }, select: { provenance: true, compiledRevNo: true },

@@ -46,10 +46,11 @@ async function maySeeThroughWrite(ctx: ContextBase, memoryId: string, loc: strin
  * historical URN is refused as it was before #48, never judged more leniently.
  * The answer is exact, not timed: an unreadable node costs more queries than a missing one, as every concealing door here does.
  *
- * `concealUnreadable: false` is the opt-out, for three doors that decide for themselves. Two run doors (runTask,
- * importNode(taskRef:)) keep their own ruled refusal order (#5077 acceptance 2 and 3, #7701). deleteComment resolves with no read gate on purpose (the
- * author's right to delete their own comment survives losing all access, #1765, cor:dmo:110:16) and answers every miss with its own
- * concealed COMMENT_NOT_FOUND. Do not copy the opt-out to a new caller.
+ * `concealUnreadable: false` is the opt-out, for doors that decide for themselves. The two run doors that take a node ref
+ * (runTask with an appRef, importNode(taskRef:)) judge it once they know the run (`assertLaunchEntryVisible`, QAEY).
+ * deleteComment resolves with no read gate on purpose (the author's right to delete their own comment survives losing all
+ * access, #1765, cor:dmo:110:16) and answers every miss with its own concealed COMMENT_NOT_FOUND. Do not copy the opt-out
+ * to a new caller.
  */
 export async function resolveNodeRefForCaller(
   ctx: ContextBase,

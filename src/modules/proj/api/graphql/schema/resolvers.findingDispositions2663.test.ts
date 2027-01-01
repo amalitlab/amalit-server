@@ -24,6 +24,8 @@ beforeEach(async()=>{
  org=await db.organization.create({data:{name:'Disposition',urn:`disposition-${generateId()}.test`}});
  [owner,assignee,manager,sibling,outsider]=await Promise.all(['owner','assignee','manager','sibling','outsider'].map(handle=>db.user.create({data:{handle}})));
  app=await db.app.create({data:{organizationId:org.id,name:'Disposition',urn:`${org.urn}:disposition`}});
+ // hadron-internal#125: an owner of an org App is a live member of it
+ await db.orgMember.create({data:{organizationId:org.id,userId:manager.id,role:'CONTRIBUTOR'}});
  for(const [u,role] of [[owner,'member'],[assignee,'member'],[manager,'owner'],[sibling,'member']]) await db.appMember.create({data:{appId:app.id,userId:u.id,role}});
  const memory=await db.memory.create({data:{organizationId:org.id,name:'System',urn:`${org.urn}:system`,class:'system'}});
  agent=await db.agent.create({data:{organizationId:org.id,name:'Team',urn:`${org.urn}:team`,systemMemoryId:memory.id}});

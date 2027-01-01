@@ -10,7 +10,7 @@
   "count": 8000,
   "maxLen": 8,
   "bodies": 24000,
-  "fixedPairs": 670,
+  "fixedPairs": 671,
   "newOverEscapes": 64,
   "regressions": [
     {
@@ -22,21 +22,6 @@
       "body": "=\r<div/\r<![CDATA[```](/>",
       "reader": "markdown-it",
       "lfTwin": "=\n<div/\n<![CDATA[```](/>"
-    },
-    {
-      "body": "=\r    <script><pre>[",
-      "reader": "commonmark.js",
-      "lfTwin": "=\n    <script><pre>["
-    },
-    {
-      "body": "=\r    <script><pre>[",
-      "reader": "markdown-it",
-      "lfTwin": "=\n    <script><pre>["
-    },
-    {
-      "body": "=\r    <script><pre>[",
-      "reader": "marked",
-      "lfTwin": "=\n    <script><pre>["
     },
     {
       "body": "\r<!x<!<script><?><plaintext><b>\r    <!--",
@@ -59,21 +44,6 @@
       "lfTwin": "</style></pre></<style><!<title>\n<script>\n<!x\n\n<xmp>"
     },
     {
-      "body": "=\r    </div></<style><p><!<script>\r<!x<!DOCTYPE html>",
-      "reader": "commonmark.js",
-      "lfTwin": "=\n    </div></<style><p><!<script>\n<!x<!DOCTYPE html>"
-    },
-    {
-      "body": "=\r    </div></<style><p><!<script>\r<!x<!DOCTYPE html>",
-      "reader": "markdown-it",
-      "lfTwin": "=\n    </div></<style><p><!<script>\n<!x<!DOCTYPE html>"
-    },
-    {
-      "body": "=\r    </div></<style><p><!<script>\r<!x<!DOCTYPE html>",
-      "reader": "marked",
-      "lfTwin": "=\n    </div></<style><p><!<script>\n<!x<!DOCTYPE html>"
-    },
-    {
       "body": "\"<style><!<textarea><b>\r<!x\n\n\r<style></<style>",
       "reader": "marked",
       "lfTwin": "\"<style><!<textarea><b>\n<!x\n\n\n<style></<style>"
@@ -89,11 +59,6 @@
       "lfTwin": "<div/- \n<!x    \n\n<plaintext>- "
     },
     {
-      "body": "=\r<!x<!--<xmp></template><!-\n\n<?",
-      "reader": "marked",
-      "lfTwin": "=\n<!x<!--<xmp></template><!-\n\n<?"
-    },
-    {
       "body": "x--><!-[\r<?<!<template><!<style>",
       "reader": "commonmark.js",
       "lfTwin": "x--><!-[\n<?<!<template><!<style>"
@@ -117,21 +82,6 @@
       "body": "\r\r<div/</style></xmp>- </<script>",
       "reader": "marked",
       "lfTwin": "\n\n<div/</style></xmp>- </<script>"
-    },
-    {
-      "body": "= \r    <!<script>'# <a ",
-      "reader": "commonmark.js",
-      "lfTwin": "= \n    <!<script>'# <a "
-    },
-    {
-      "body": "= \r    <!<script>'# <a ",
-      "reader": "markdown-it",
-      "lfTwin": "= \n    <!<script>'# <a "
-    },
-    {
-      "body": "= \r    <!<script>'# <a ",
-      "reader": "marked",
-      "lfTwin": "= \n    <!<script>'# <a "
     },
     {
       "body": "\r<?><noscript>?><!<textarea><pre><textarea>",
@@ -142,11 +92,6 @@
       "body": "<?><!<style></div>](<![CDATA[\r    <div/",
       "reader": "marked",
       "lfTwin": "<?><!<style></div>](<![CDATA[\n    <div/"
-    },
-    {
-      "body": "=\r<!x- \\</<script># <a </xmp>",
-      "reader": "marked",
-      "lfTwin": "=\n<!x- \\</<script># <a </xmp>"
     },
     {
       "body": "<?# \r<!x\r\n<title><!<script>",

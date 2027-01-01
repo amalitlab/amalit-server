@@ -15,9 +15,10 @@ import { Client } from 'pg';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
+import { EXPIRY_MARGIN_SECONDS, EXPIRY_WAIT_BUDGET_MS } from '../../../../shared/test/expiryWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
-import { DB_NOW, dbNowPlus, dropTestActions, insertGrant, seedWorld, type World } from '../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, dbNowPlus, dropTestActions, insertGrant, seedWorld, type World } from '../grantFixtures3668.js';
 import { newSigningRequestId } from '../../../core/lib/signing/requests.js';
 import {
   createGrantSigningRequestInTransaction, GrantSigningRefusal, withdrawGrantSigningRequestInTransaction,
@@ -135,12 +136,12 @@ async function waitPastExpiry(grantId: string): Promise<void> {
 
 describe('the activation arm refuses on its own, whatever path writes', () => {
   it('a grant past its expiry by the DB clock', async () => {
-    const { g, s } = await signed({ expires_at: dbNowPlus('4 seconds') });
+    const { g, s } = await signed({ expires_at: dbNowPlus(`${EXPIRY_MARGIN_SECONDS} seconds`) });
     await waitPastExpiry(g);
     await refused(activate(g, s), /append-only|activat/);
     const [row] = await query<{ activated_at: Date | null }>('SELECT activated_at FROM grants WHERE id = $1', g);
     expect(row.activated_at).toBeNull();
-  });
+  }, EXPIRY_WAIT_BUDGET_MS);
 
   it('a grant whose holder has departed', async () => {
     // A real departure (Gloria P3, #3805 delta: no DISABLE TRIGGER, which takes ACCESS EXCLUSIVE on grants): the worker holder

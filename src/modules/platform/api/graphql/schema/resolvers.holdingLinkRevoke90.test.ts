@@ -64,7 +64,7 @@ beforeEach(async () => {
   const seedApp = await db.app.create({ data: { name: 'Seed app', urn: 'link90.test:seed', organizationId: orgId, appAgents: { create: { agentId } } } });
   const started = await M.startChat({}, { agentRef: agentId, appRef: seedApp.id, scope: 'private', conversationName: 'flow' }, as('creator'));
   holdingId = (await chatNodeByLocOrThrow(db, started.chatId)).memoryId;
-  await db.memory.update({ where: { id: holdingId }, data: { class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
+  await db.memory.update({ where: { id: holdingId }, data: { appMemberHolding: false, class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
   await db.app.delete({ where: { id: seedApp.id } });
   expect(await db.memory.findUniqueOrThrow({ where: { id: holdingId } })).toMatchObject({ class: 'knowledge', ownerUserId: null, appId: null, userMemoryOfAgentId: agentId, createdBy: u.creator });
   plainId = (await db.memory.create({ data: { id: generateId(), name: 'Plain90', urn: 'link90.test:plain', organizationId: orgId, class: 'knowledge', visibility: 'ORGANIZATION', createdBy: u.creator } })).id;
@@ -181,7 +181,7 @@ describe('an admin may switch a holding\'s public link OFF, never ON (hadron-int
     expect(out.ok).toMatchObject({ memoryId: '' });
     const fields = (resolvers as any).Asset;
     const urn = await fields.urn(out.ok, {}, as('orgadmin'));
-    expect(urn).toBe(`hrn:asset:unknown:assets:${asset}`);
+    expect(urn).toBe(`ama:asset:unknown:assets:${asset}`);
     expect(await fields.publicUrl(out.ok, {}, as('orgadmin'))).toBeNull();
     expect(await fields.canManagePublicLink(out.ok, {}, as('orgadmin'))).toBe(false);
     const text = JSON.stringify(out) + urn;

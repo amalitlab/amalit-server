@@ -5,7 +5,7 @@ import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.j
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';
 // nodeMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
-import { attachReverseEdgeWarning, attachReverseEdgeWarnings, linkKey, liveOutgoingLinks, recordNewLinks, reverseEdgeWarning, reverseEdgeWarnings, type NewLink } from '../../../lib/reverseEdgeWarning.js';
+import { attachReverseEdgeWarning, attachReverseEdgeWarnings, linkKey, liveOutgoingLinks, recordNewLinks, reverseEdgeWarning, reverseEdgeWarnings, type WrittenLink } from '../../../lib/reverseEdgeWarning.js';
 import { edgeQueries, edgeMemoriesReadable } from './resolvers.query.edge.js';
 import { edgeDisplayOrder, outgoingEdgeRows } from '../../../lib/edgeOrder.js';
 import { foreignEdgeMemoryIds } from '../../../lib/foreignEdgeMemories.js';
@@ -33,11 +33,14 @@ import {
   lockMemoryConfigShared,
   mergedGovernedState,
   mayChangeGovernance,
+  coordinationSetOf,
+  outsideCoordinationSet,
   governedKindsOf,
   GOVERNED_KINDS,
   type GovernedKind,
   type GovernedContext,
   type GovernedMerge,
+  type NodeWriteMode,
 } from '../../../lib/governedRole.js';
 import { taskIndexEdge, withTaskSkillExport } from '../../../lib/taskCreateExtras.js';
 import type { TaskIndexInput, TaskSkillExportInput } from '../../../needs.js';
@@ -146,7 +149,7 @@ import {
   type NodeMergeField,
 } from '../../../lib/nodeMerge.js';
 import { mapChatSeqConflict, isNodeIdUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
-import { assertStorableText, edgeTextFields } from '../../../../../shared/lib/unstorableTextInput.js';
+import { assertStorableText, edgeTextFields, findUnstorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { requireCallerIdentity,
   type Context,
@@ -180,13 +183,18 @@ import { concealWriteBeyondRead, INSTALL_CONCEALED } from './installConcealment.
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { liveReadSnapshotContext, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { attachIncludePinWarnings, carryIncludePinWarnings, captureIncludePinWarningLifetime } from '../../../lib/includes/plainPinWarnings.js';
-import { assertIncludesWritable, includeRefusal, syncDerivedIncludesEdges } from '../../../lib/includes/writeIncludes.js';
+import { assertRunCreateIncludePolicy, assertRunIncludePolicy, includesJudgedBy, type IncludeTagPolicy } from '../../../lib/includes/runWriteTags.js';
+import { isUserlessRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
+import { assertIncludesWritable, includeRefusal, dropIncludeEdgesIfLiteral, storedRowIsLiteral, syncDerivedIncludesEdges, writtenRowOptions } from '../../../lib/includes/writeIncludes.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCounts } from '../../../lib/pendingEdgePromotion.js';
 import { memoryIsVectorIndexed } from '../../../lib/embedding/indexing.js';
 import { ownerLimitCaller, requireNodeHeadroom, type NodeOwnerLimit } from '../../../../auth/lib/ownerLimits/nodes.js';
 import { assertNodeContentSize, resultingNodeContent, withEncryptedSizes, type NodeContentFields, type NodeSizeCeiling } from '../../../lib/nodeContentLimit.js';
 import { recordEdgeRemovals } from '../../../lib/edgeRemovalTrace.js';
 
+
+/** #9139: the write transaction of `searchReplaceInNodes` (the reason is at its use). */
+const SEARCH_REPLACE_WRITE_TX_TIMEOUT_MS = 120_000;
 
 /**
  * #1606 (cor:dmo:110:01/04) — no generic edge write alters or removes a
@@ -324,7 +332,6 @@ export async function deleteEdgeInDoorTx(
 // the GraphQL surface. Every single-write invariant lives here once:
 // per-memory write auth, encryption (decrypt→mutate→re-encrypt), NodeRevision
 // snapshot, abstractOriginHash recompute, re-embed enqueue, git mirror.
-type NodeWriteMode = 'create' | 'update' | 'upsert';
 /** NodeInput with `name` optional — update mode preserves it on omit (D4). */
 type NodeWriteInput = Omit<NodeInput, 'name'> & { name?: string };
 
@@ -372,7 +379,7 @@ export async function classifyFailedUpdate(
  * #6948: the reverse-link lookup behind the caller's GraphQL read gate, the one #6762's createEdge door uses (the
  * caller's readable memories, then edgeQueries.edge per link). Post-commit only; never fails the write.
  */
-export function graphqlReverseEdgeWarnings(ctx: Context, links: NewLink[]) {
+export function graphqlReverseEdgeWarnings(ctx: Context, links: WrittenLink[]) {
   return reverseEdgeWarnings(ctx.db, links, tx => getAccessibleMemoryIds(withoutRequestCaches(ctx, tx)),
     async (tx, id) => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx, tx)),
     (tx, memories) => edgeMemoriesReadable(withoutRequestCaches(ctx, tx), memories));
@@ -431,6 +438,21 @@ async function writeNodeCoreRaw(
       afterCommit: (effect: () => void) => void;
     };
     targetNodeId?: string;
+    /**
+     * #9012 (QAJA = refuse): set by the RUN write paths only (`core` knows no runs). A write into an existing node is then
+     * judged on the locked row by `assertRunIncludePolicy`: no live include tag a run adds to a page that is not literal,
+     * no making a page literal, no turning a literal node non-literal while its text holds a live tag. Absent for every
+     * other writer. On a create (#9109) the written row is judged: a run stamps its node literal, and one that is not
+     * literal takes no live tag (`assertRunCreateIncludePolicy`). Set, it also names the grant destination with
+     * `includesJudged`, so a run under a `memory.write` grant reaches these rules instead of a blanket refusal.
+     */
+    includeTagPolicy?: IncludeTagPolicy;
+    /**
+     * #9096 (cor:agt:010:03): on an update, `input.data`'s entries are laid over what the LOCKED row's `data` holds, so the
+     * write removes none of it. A stored `data` that is not an object gives just the input's. Set by the run output writer,
+     * which never writes an encrypted memory (there the stored `data` is ciphertext).
+     */
+    keepStoredData?: boolean;
     guardRevSeq?: number;
     /**
      * #332 — an OUT parameter of the update arm: set to whether the write that committed (or, in a caller-owned transaction,
@@ -495,6 +517,15 @@ async function writeNodeCoreRaw(
     /** #1326 — an internal clone carries the source's already-stored stamp. */
     copiedAuthorship?: NodeAuthorshipStamp;
     /**
+     * #9642 (cor:acl:010:01's exception for a private question, Holger's QAQV a) — the question door has judged, by its own
+     * predicate, that this caller may write THIS question in a member's personal memory they cannot otherwise write: the
+     * asker of a private question. It stands in for the memory write gate on both of its runs (the preflight and the
+     * in-transaction re-check), and for nothing else: every other check of the core still runs. Accepted only together with
+     * `ownsKind: 'question'` (anything else is a server fault, thrown loudly), so no other door can lend it out, and it adds
+     * nothing to `requireMemoryWriteAccess`, which every other write still asks.
+     */
+    doorWriteGate?: { kind: 'question'; target: { memoryId: string; loc: string; nodeId?: string }; authorize: (authCtx: ContextBase) => Promise<void> };
+    /**
      * #1330 — a node the SERVER writes on its own account, exempt from the
      * strict-sub-role refusal (`assertRoleDeclaredForWrite`). Only server code
      * can pass it, never a client, which is what makes the exemption
@@ -545,18 +576,42 @@ async function writeNodeCoreRaw(
       // memory without record-read access. Internal callers pass no
       // concealUnreadable and keep the bare denial.
       const conceal = opts?.concealUnreadable;
+      const doorGate = opts?.doorWriteGate;
+      if (doorGate && (doorGate.kind !== 'question' || opts?.ownsKind !== 'question' || conceal)) {
+        throw new Error('doorWriteGate is the question door\'s alone (ownsKind: question, no concealUnreadable)');
+      }
+      // #9642: the gate stands in only for the one write the door judged: this memory, this loc, and on an update this node.
+      if (doorGate && (doorGate.target.memoryId !== resolvedMemoryId || doorGate.target.loc !== input.loc
+        || (mode === 'create' ? doorGate.target.nodeId != null : (doorGate.target.nodeId == null || opts?.targetNodeId !== doorGate.target.nodeId)))) {
+        throw new Error('doorWriteGate names another write than this one (memory, loc or node)');
+      }
       // #2484: the destination an App's write grant for its userless runs is judged against — this create or update, at
       // this loc. Named only when the write carries no inline edges: a grant permits node create/update under a
       // prefix and "no edges outside the prefix", and an `edges` list (even an empty one, which replaces the node's
       // edges) reaches beyond it. Content with an include tag is the same thing by another road: the write derives an
       // INCLUDE edge to every node the tag names (#2040), wherever it lives. Without a destination the grant arm
       // never answers.
+      //
+      // #9109 (cor:dmo:150:04): a run door's write (`includeTagPolicy`) is the exception. Its tags are judged here, after the gate,
+      // by the run's own rules on the locked row (#9104), a literal node takes them as text (#9105), and a run with no
+      // on-behalf-of user creates no INCLUDE edge (`noNewIncludeEdges`). So it names its destination with `includesJudged`,
+      // whatever its text holds: the grant judges the place first, and only then is the stored row read.
       const carriesIncludeTag = typeof input.content === 'string' && input.content.includes('{{>');
+      const includesJudged = includesJudgedBy(opts?.includeTagPolicy);
       const grantDestination: WriteDestination | undefined =
-        input.edges === undefined && !carriesIncludeTag && !opts?.taskIndex ? { loc: input.loc, verb: mode } : undefined;
+        input.edges === undefined && (!carriesIncludeTag || includesJudged) && !opts?.taskIndex
+          ? { loc: input.loc, verb: mode, ...(includesJudged ? { includesJudged: true as const } : {}) }
+          : undefined;
+      // #9287: meant for EVERY write a userless run principal (`isUserlessRunPrincipal`) makes through this core, whether or not it
+      // passes `includeTagPolicy` or holds a grant: such a run never adds an INCLUDE edge, so a tag the node holds (kept, or taken
+      // as text in a literal node) stays as it is, with its edge or without one (pinned by "keeps a held tag that has no edge yet",
+      // grantRunIncludeTags9109.test.ts). Dropping a tag still drops its edge.
+      const noNewIncludeEdges = isUserlessRunPrincipal(ctx);
       const authorizeWrite = async (authCtx: ContextBase) => {
         const gate = () => requireMemoryWriteAccess(authCtx, resolvedMemoryId, grantDestination);
-        if (!conceal) {
+        if (doorGate) {
+          await doorGate.authorize(authCtx);
+        } else if (!conceal) {
           await gate();
         } else if (conceal.entity === 'node') {
           await concealUnreadableNodeDenial(authCtx, resolvedMemoryId, () => nodeNotFoundError(conceal.ref), gate);
@@ -565,6 +620,12 @@ async function writeNodeCoreRaw(
         }
       };
       await authorizeWrite({ ...ctx, installWritePreflight: true });
+      // #8911: text no node can hold (a NUL byte, a lone surrogate) in the loc is refused BAD_USER_INPUT BEFORE the Channel
+      // lookup below, which throws a database error for it, in every mode; the check reads no row. A loc with white space
+      // is a different matter and stays as #8898 left it (an update names a node that already exists, so only a create,
+      // or an upsert landing on no live node, is held to the grammar, further on).
+      if (findUnstorableText({ loc: input.loc })) validateLocOrThrow(input.loc, 'loc');
+
       // Spec 049 S4 / #1180: a protected address is written by its owning
       // operation only. Since #1201 the ONLY source is the Channel table, and
       // only a Channel's own operations pass the bypass; every node-authoring
@@ -590,7 +651,15 @@ async function writeNodeCoreRaw(
       // MCP, tests, future — gets the same typed answer instead of a downstream
       // Prisma constraint failure leaking as INTERNAL_SERVER_ERROR (#4461: one
       // shared BAD_USER_INPUT answer, field + reason, the value never echoed).
-      validateLocOrThrow(input.loc, 'loc');
+      //
+      // #8898: an UPDATE, or an UPSERT that lands on a live node, names a node that already exists, and its loc is that
+      // node's own address, never a new one: the update doors take a node by id, by memoryRef + loc, or by URN, the id path
+      // reads the stored loc, and the write below never sets `loc` (it holds `input.loc` as a predicate, so a loc that
+      // differs from the stored one finds no row). A rename is `moveNode`, which checks its own `destLoc`. A stored loc that
+      // predates the loc rule (white space inside) must keep taking edits until it is rewritten, so those modes are
+      // checked only where no live node holds the address, further down, and that answer is the one this check gave before.
+      // A create always writes a new address, so it is checked here.
+      if (mode === 'create') validateLocOrThrow(input.loc, 'loc');
 
       // #4096: caller text a NUL or unpaired surrogate would fail the write (Postgres 22021 / encoding) is a typed BAD_USER_INPUT naming the field, here at the one
       // writer every node door shares, after authorization and before any write. NOT in `mapChatSeqConflict` (see unstorableTextInput.ts).
@@ -713,6 +782,9 @@ async function writeNodeCoreRaw(
           ? { id: opts.targetNodeId }
           : { loc_memoryId: { loc: input.loc, memoryId: input.memoryId } },
       });
+      // #8898: the check an update or an upsert skipped above, for every case that is not the node's OWN address: no live node
+      // holds it, or the one that does (a write aimed at a node by id) holds a different loc.
+      if (mode !== 'create' && !(existing && !existing.deletedAt && existing.loc === input.loc)) validateLocOrThrow(input.loc, 'loc');
 
       // #1200 (Holger's ruling A, 2026-10-24): an update by address means "the
       // node I found there". Anchor the rest of the write on the probed row's
@@ -1200,11 +1272,12 @@ async function writeNodeCoreRaw(
       const participatesInGovernance = mayChangeGovernance(mode, input, opts?.ownsKind);
       async function lockWriteMemories(tx: Prisma.TransactionClient): Promise<void> {
         if (resolvedEdges === null && !participatesInGovernance) return;
-        const memoryIds = [input.memoryId, ...inlineEdgeTargets.map((target) => target.memoryId)];
+        const memoryIds = coordinationSetOf(input.memoryId, inlineEdgeTargets.map((target) => target.memoryId));
         const declared = opts?.transaction?.coordinationMemories;
-        if (declared && memoryIds.some(id => !declared.includes(id))) {
+        if (declared && outsideCoordinationSet(declared, memoryIds).length > 0) {
           // An endpoint moved after the outer preflight. Never append a key after the caller's loc/node locks.
-          throw new GraphQLError('An inline edge target moved while the write waited; re-read and retry.', {
+          // #4676 F4: the text names what happened (outside the declared set); the code is unchanged and pinned.
+          throw new GraphQLError('An inline edge target is now in a different memory than when this write started (it moved while the write waited); re-read and retry.', {
             extensions: { code: 'NODE_WRITE_CONFLICT' },
           });
         }
@@ -1222,24 +1295,36 @@ async function writeNodeCoreRaw(
       let includeWarningContentSaved = false;
       let includeWarningStoredContent: string | null = null;
       // #6948: the links this write made new (set by replaceInlineEdges, read after the commit).
-      let inlineNewLinks: NewLink[] = [];
+      let inlineWrittenLinks: WrittenLink[] = [];
       // #2041 S2b — `storedPlaintext` is the includer's plaintext from the row
       // this write locked and revalidated, before its update; null for a create
       // or a resurrected tombstone, whose old text is not the includer's.
+      // `created`: this write made the node (a fresh insert or a revive), so a run door's tags are judged on the written row (#9109).
+      // Required, no default (#9287): a default of `false` let a create call site that left it out skip the create check silently.
       async function finalizeNodeWrite<T extends { id: string; loc: string; memoryId: string }>(
         tx: Prisma.TransactionClient,
         writtenNode: T,
         storedPlaintext: string | null,
+        created: boolean,
       ): Promise<T> {
         writeEmbeddingWorkToken = await stampEmbeddingObligation(tx, writtenNode.id, writtenNode.memoryId);
         if (input.content !== undefined) {
-          const stored = { storedPlaintext };
+          // #9109: before the writer's own checks, so a refused tag gets the run's refusal, which never looks at its target.
+          if (opts?.includeTagPolicy && created) {
+            assertRunCreateIncludePolicy(await storedRowIsLiteral(tx, writtenNode.id), input.content);
+          }
+          const stored = writtenRowOptions(storedPlaintext);
           const tags = await assertIncludesWritable(tx, writtenNode, input.content, readableForIncludes, undefined, stored);
           const result = await replaceInlineEdges(tx, writtenNode);
-          await syncDerivedIncludesEdges(tx, writtenNode, tags, readableForIncludes, stored);
+          await syncDerivedIncludesEdges(tx, writtenNode, tags, readableForIncludes, { ...stored, noNewEdges: noNewIncludeEdges });
           includeWarningContentSaved = true;
           includeWarningStoredContent = storedPlaintext;
           return result;
+        }
+        // #9105 (BLIND F4): a page retyped to a literal, or stamped by a run, with no new text. A literal node makes no
+        // derived include edge, so the ones it had as a page go. Only a write that can flip the literal status looks.
+        if (input.nodeType !== undefined || input.data !== undefined) {
+          await dropIncludeEdgesIfLiteral(tx, writtenNode);
         }
         return replaceInlineEdges(tx, writtenNode);
       }
@@ -1271,7 +1356,7 @@ async function writeNodeCoreRaw(
         // a save that sends its links again makes none of them new. Only a GraphQL operation gets advice (afterCommit).
         if (includeWarningLifetime.graphql) {
           const before = await liveOutgoingLinks(tx, writtenNode.id);
-          inlineNewLinks = resolvedEdges.map((edge, i) => ({
+          inlineWrittenLinks = resolvedEdges.map((edge, i) => ({
             sourceId: writtenNode.id, targetId: edge.targetNodeId, name: edge.name, memoryId: writtenNode.memoryId, loc: inlineLocs[i]!,
             heldIn: before.get(linkKey(edge.targetNodeId, edge.name)),
           }));
@@ -1551,9 +1636,17 @@ async function writeNodeCoreRaw(
               ? decryptNodeFields({ ...current }, memEncInfo)
               : current;
             const lockedAbstractHash = hashAgainstLockedContent(current.content);
+            // #9096 — merged here, on the row this write holds, so an edit made since the caller's read is kept too.
+            const stored = current.data;
+            const keptData = opts?.keepStoredData && input.data !== undefined && !memEncInfo.isEncrypted
+              && stored !== null && typeof stored === 'object' && !Array.isArray(stored)
+              ? { ...stored, ...(input.data as Prisma.JsonObject) }
+              : undefined;
+            const writtenData = keptData ?? input.data;
             // #5647: a type a boot-prompt source or rule never takes is not a change.
             const changes = diffNodeChanges(currentForDiff, {
               ...asStoredByFamily(suppliedForDiff, current.role), abstractOriginHash: lockedAbstractHash,
+              ...(keptData ? { data: keptData } : {}),
             });
             const changesUnversionedField =
               input.ownerRepo !== undefined && input.ownerRepo !== current.ownerRepo;
@@ -1609,6 +1702,20 @@ async function writeNodeCoreRaw(
             }, opts.authoring);
             await recordTaskUsed(tx, current.id);
 
+            // #9012 — a run's write into an existing node, judged on the locked row and before anything is written.
+            if (opts?.includeTagPolicy) {
+              assertRunIncludePolicy(
+                opts.includeTagPolicy,
+                { nodeType: current.nodeType, data: current.data, content: currentForDiff.content },
+                {
+                  nodeType: input.nodeType === undefined ? current.nodeType : input.nodeType,
+                  data: writtenData === undefined ? current.data : writtenData,
+                  content: input.content === undefined ? currentForDiff.content : input.content,
+                },
+                input.content !== undefined,
+              );
+            }
+
             // #5019 — an edit that leaves the node over the ceiling is refused, whichever field it changes; inline edges
             // are not node content. #5223: after the role and authoring gates — a size refusal counts stored fields, so a
             // writer those gates refuse must not learn the over/under bit.
@@ -1657,6 +1764,7 @@ async function writeNodeCoreRaw(
 
             const data = {
               ...updatePayload,
+              ...(keptData ? { data: keptData } : {}),
               // The snapshot above keeps the old author. The new live content
               // has the author just verified, or none (a person's stamp is #1336).
               ...(authoredContentChanged(changes) ? (authoredStamp ?? clearNodeAuthorship()) : {}),
@@ -1680,7 +1788,7 @@ async function writeNodeCoreRaw(
             const updated = await tx.node.update({ where, data, include });
             if (opts?.outcome) opts.outcome.revised = needsRevision;
             if (opts?.transaction) await markNodeWrittenInTx(tx);   // #443: a shared transaction's later root allocation is refused
-            return { conflict: false, node: await finalizeNodeWrite(tx, updated, currentForDiff.content ?? null) };
+            return { conflict: false, node: await finalizeNodeWrite(tx, updated, currentForDiff.content ?? null, false) };
           });
           if (result.conflict) {
             throw new GraphQLError(
@@ -1989,6 +2097,10 @@ async function writeNodeCoreRaw(
             // `prompts:<name>`), under the ancestor keys held above; #6153: which ones is asked of the slot
             // `containerParents` (`core/needs.ts`), and none without it. They are live nodes, so the owner-limit check
             // counts them with this one (cor:acl:150:04, FIT pin (a)).
+            // #8898: a fresh insert or a revive writes a NEW address, whatever mode asked for it. An update or an upsert was
+            // exempted from the shape check when its probe found a live node at this loc; if that row moved or went between the
+            // probe and these locks, this is where the write becomes an insert, and the loc is checked here, under the locks.
+            if (!authoritative || reviving) validateLocOrThrow(input.loc, 'loc');
             const containers = !authoritative || reviving ? await missingContainerParents(tx, input.memoryId, [input.loc]) : [];
             if ((!authoritative || reviving) && opts.ownerLimit === 'refuse') {
               await requireNodeHeadroom(tx, {
@@ -2034,7 +2146,7 @@ async function writeNodeCoreRaw(
             // took (cause TARGET), never ones an admin deleted.
             if (reviving) await restoreThreadsOfTargets(tx, [upserted.id]);
             if (opts?.transaction) await markNodeWrittenInTx(tx);   // #443: see the update arm
-            return finalizeNodeWrite(tx, upserted, storedForIncludes);
+            return finalizeNodeWrite(tx, upserted, storedForIncludes, !authoritative || reviving);
           });
         }
       } catch (e) {
@@ -2097,16 +2209,17 @@ async function writeNodeCoreRaw(
       // skip for it, whatever key this request carries.
       // When the caller owns the transaction, delay every effect until its
       // commit succeeds. The callback uses the pooled client, never the tx.
-      // Resolved here, before the commit, so a context that is a transaction fails the write and not its response
-      // (#7771 BLIND N3): with no caller transaction this call opened its own, which needed a full client already.
+      // Resolved inside the write's transaction body, after the write and still before its commit when this call owns
+      // it, so a context that is a transaction fails the write and not its response (#7771 BLIND N3): with no caller
+      // transaction this call opened its own, which needed a full client already.
       const pooledDb = opts?.transaction?.pooledDb ?? requireClient(ctx.db);
       const afterCommit = () => {
         if (includeWarningContentSaved) attachIncludePinWarnings(includeWarningContext, finalNode, input.content, includeWarningStoredContent, { ...ctx, db: pooledDb }, includeWarningLifetime);
         // #6948: reverse-link advice for the links this write made new, looked up once per operation at the response.
         // A write with no GraphQL operation (an MCP or internal caller) has no response path, so it gives none.
-        if (inlineNewLinks.length && includeWarningLifetime.graphql) {
+        if (inlineWrittenLinks.length && includeWarningLifetime.graphql) {
           const readCtx = { ...ctx, db: pooledDb };
-          recordNewLinks(includeWarningContext, includeWarningLifetime.path, inlineNewLinks, links => graphqlReverseEdgeWarnings(readCtx, links));
+          recordNewLinks(includeWarningContext, includeWarningLifetime.path, inlineWrittenLinks, links => graphqlReverseEdgeWarnings(readCtx, links));
         }
         void publishNodeWritten({
           nodeId: finalNode.id,
@@ -2355,7 +2468,7 @@ async function updateNodeCore(
 async function nodeWriteCoordinationMemories(ctx: ContextBase, memoryId: string, input: Pick<UpdateNodeInput, 'role' | 'isRunnable' | 'edges'>,
   ownsKind?: GovernedKind): Promise<string[]> {
   if (!mayChangeGovernance('update', input, ownsKind) && input.edges === undefined) return [];
-  const ids = new Set([memoryId]);
+  const endpointMemoryIds: string[] = [];
   for (const edge of input.edges ?? []) {
     let id: string;
     try {
@@ -2375,9 +2488,9 @@ async function nodeWriteCoordinationMemories(ctx: ContextBase, memoryId: string,
         extensions: { code: 'NODE_NOT_FOUND' },
       });
     }
-    ids.add(target.memoryId);
+    endpointMemoryIds.push(target.memoryId);
   }
-  return [...ids];
+  return coordinationSetOf(memoryId, endpointMemoryIds); // #4676 F4: the one definition, shared with the writer
 }
 
 /**
@@ -3518,7 +3631,8 @@ export const nodeMutations = {
 
       // Spec 049 S4: a node under a Channel's address is SKIPPED, never
       // rewritten — the bulk surface reports rather than failing the batch.
-      // One Channel-table read per memory, not per node (Copilot on PR #1165).
+      // One Channel-table read per memory, not per node (Copilot on PR #1165). Stays on protectedLocsIn, not
+      // protectedLocsCovering (#8826): a `memoryRefs` selection with no prefix is every node of the memory.
       const protectedByMemory = new Map<string, ProtectedLoc[]>();
       const isProtectedLoc = async (memoryId: string, loc: string) => {
         let locs = protectedByMemory.get(memoryId);
@@ -3790,6 +3904,7 @@ export const nodeMutations = {
         const channelMemoryIds = [...new Set([...nodeById.values()].map((row) => row.memoryId))].sort();
         await lockMemoryStructures(tx, channelMemoryIds);
         const newlyProtected = new Set<string>();
+        // protectedLocsIn, not protectedLocsCovering (#8826): the rows can be every node of a memory, as above.
         const currentProtected = new Map<string, ProtectedLoc[]>();
         for (const row of scannedNodes) {
           let locs = currentProtected.get(row.memoryId);
@@ -3975,12 +4090,18 @@ export const nodeMutations = {
           if (p.contentChanged) {
             const text = p.plaintext.content;
             readableForIncludes ??= text?.includes('{{>') ? await getAccessibleMemoryIds(txCtx) : null;
-            const stored = { storedPlaintext: p.storedContent };
+            const stored = writtenRowOptions(p.storedContent);
             const tags = await assertIncludesWritable(tx, raw, text, readableForIncludes, undefined, stored);
             await syncDerivedIncludesEdges(tx, raw, tags, readableForIncludes, stored);
           }
         }
-      }));
+        // #9139: the write pass costs about 11 ms a node on an idle host (a 101-node replace: 1.1 s, measured) in roughly ten
+        // statements per node, so Prisma's 5 s default (the cause: "Transaction already closed ... timeout was 5000 ms") ends it
+        // at about 450 nodes idle and at about 100 on a runner 4-5 times slower, and the whole write rolls back. 120 s is what the
+        // other bulk writes here carry (the recursive delete, #1619; the spec search-replace): about 100 times the 101-node
+        // measure. The cost, accepted there too: a stuck write holds a pool connection and its row locks up to that long. This is
+        // not a retry: the write stays all-or-nothing and still refuses on conflict.
+      }, { timeout: SEARCH_REPLACE_WRITE_TX_TIMEOUT_MS }));
 
       // ── Post-commit side effects (best-effort, mirror upsertNode) ──
       // #1061 — one `write` event per node the bulk edit actually rewrote. The
@@ -4181,7 +4302,9 @@ export const nodeMutations = {
           }
 
           // #1468 — the complete removal scope, under the address lock taken
-          // above (no row can join it now). A hard delete also removes
+          // above (a door that takes an ancestor's address key cannot join it
+          // now; one that takes none, a comment, can, so the write below
+          // removes these ids, not the subtree: #8896). A hard delete also removes
           // tombstones, so they count; a soft delete removes live rows only.
           // Hard deletes reuse these ids for the cross-memory edge gate +
           // PendingEdge cleanup — the safeguards amalit_delete_node applies.
@@ -4203,6 +4326,11 @@ export const nodeMutations = {
           // the kind's door: the whole affected set is judged here, on locked
           // rows, before any write.
           const removed = await assertNoGovernedRemoval(tx, memoryId, affectedIds, 'graphql', { hard: !!hard });
+          // #8860: the owner-written refusal above read the subtree without a row lock. A role committed on a descendant after that
+          // read and before the locks just taken is seen by this fresh statement, and the locks hold what it reads until commit, so
+          // the refusal is judged on the locked rows too. A governed refusal has already been thrown (it keeps priority). The early
+          // call stays: it is the refusal an unmoved state gets. A single-node delete is serialised by its own loc lock (above).
+          if (useSubtree) await assertNoOwnerWrittenNodes(tx, affectedIds, 'delete');
           // cor:acl:130:07 — removing a node writes it: each removed row's role
           // and runnable state needs its writer level, judged on the rows locked
           // above, so one row of an ADMIN role refuses the whole removal.
@@ -4247,7 +4375,10 @@ export const nodeMutations = {
             pendingSourceMemories = await deletePendingEdgesTargetingNodes(tx, affectedIds);
 
             if (useSubtree) {
-              await tx.node.deleteMany({ where: subtree });
+              // #8896: the ids judged above, not the subtree filter. A door that takes no address key this delete holds
+              // (a comment, at `comments:<id>`) can put a row under the root after the scope read; it was not judged, so
+              // the write does not reach it.
+              await tx.node.deleteMany({ where: { id: { in: affectedIds }, memoryId } });
             } else {
               // Scope the write to the authorized memory: if the node was moved
               // to another memory between the access check and here, this yields
@@ -4262,8 +4393,9 @@ export const nodeMutations = {
           } else if (useSubtree) {
             // Soft-delete the whole subtree; only touch live rows so an
             // already-deleted node keeps its original audit stamp (idempotent).
+            // #8896: only the judged ids (see the hard branch).
             await tx.node.updateMany({
-              where: { ...subtree, deletedAt: null },
+              where: { id: { in: affectedIds }, memoryId, deletedAt: null },
               data: { deletedAt: now, deletedBy },
             });
           } else {
@@ -5119,7 +5251,7 @@ export const nodeMutations = {
       // ── Atomic write: revision snapshot → target update → edge re-point →
       //    source delete ──────────────────────────────────────────────────
       let pendingSourceMemories: string[] = []; // #449
-      let movedLinks: NewLink[] = []; // #6948: the links whose source or target this merge changed
+      let movedLinks: WrittenLink[] = []; // #6948: the links whose source or target this merge changed
       await mapDeadlockToWriteConflict(target.memoryId, () => ctx.db.$transaction(async (tx) => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [...authedMemories] });
         // #1213: an owning merge joins regardless of its earlier signal snapshots.
@@ -5288,7 +5420,7 @@ export const nodeMutations = {
             // The target's text before the fold: tgtPt, revalidated against the
             // locked row above (revisionStateMatches), so only the source's tags
             // and any the fold changes count as added (#2041 S2b).
-            const stored = { storedPlaintext: tgtPt.content ?? null };
+            const stored = writtenRowOptions(tgtPt.content ?? null);
             const tags = await assertIncludesWritable(tx, target, text, readable, undefined, stored);
             await syncDerivedIncludesEdges(tx, target, tags, readable, stored);
           }
@@ -5843,7 +5975,7 @@ export const nodeMutations = {
         {
           const text = plaintextFields.content as string | null;
           const readable = text?.includes('{{>') ? await getAccessibleMemoryIds(ctx) : null;
-          const stored = { storedPlaintext: (logicalCurrent.content as string | null) ?? null };
+          const stored = writtenRowOptions((logicalCurrent.content as string | null) ?? null);
           const tags = await assertIncludesWritable(tx, current, text, readable, undefined, stored);
           await syncDerivedIncludesEdges(tx, current, tags, readable, stored);
         }

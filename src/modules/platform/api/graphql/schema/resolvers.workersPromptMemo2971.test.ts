@@ -17,6 +17,8 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { composeWorkerPrompt } from './resolvers.worker.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { validateSessionBinding } from '../../../lib/requestSessionBinding.js';
+import { expandRulesToMembers } from '../../../test/expandRules.js';
+import { setAppBootPromptPointer } from '../../../test/appBootPrompt.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -27,6 +29,7 @@ const adminCtx = (extra: Partial<Context> = {}) => ctxOf(admin.id, extra);
 
 const cast = async (name: string) => {
   const made = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name }, adminCtx());
+  await expandRulesToMembers(db); // #8887: a cast joins the default Channel only; the rule that registers it elsewhere makes its member row
   return db.worker.findUniqueOrThrow({ where: { id: made.id } });
 };
 const page = (ctx: Context, extra: Record<string, unknown> = {}) => Q.workers({}, { appRef: app.id, limit: 200, ...extra }, ctx);
@@ -117,6 +120,7 @@ describe('#2971 parity: every item of the page equals its single read', () => {
     await serveAgentBootPrompt(db, mine.id, 'PRIVATE {{worker.name}}');
     await db.appAgent.create({ data: { appId: app.id, agentId: mine.id } });
     const w = await db.worker.create({ data: { id: generateId(), appId: app.id, agentId: mine.id, name: 'Priv', slug: 'priv', signature: 's', trailer: 't', role: 'private' } });
+    await expandRulesToMembers(db); // #8887
     const first = await expectParity(adminCtx());
     expect(first.Priv?.text).toBeNull();
     expect(first.Ada?.text).toContain('SHARED Ada');
@@ -159,8 +163,9 @@ describe('#2971 parity: every item of the page equals its single read', () => {
     const other = await M.createAgent({}, { orgRef: org.id, name: 'Other', personaRole: 'other' }, adminCtx());
     const custom = await serveAgentBootPrompt(db, other.id, 'CUSTOM {{worker.name}}');
     const installNode = await serveAgentBootPrompt(db, other.id, 'INSTALL {{worker.name}}');
-    await db.appAgent.update({ where: { appId_agentId: { appId: app.id, agentId: agent.id } }, data: { bootPromptNodeId: installNode, bootPromptUrn: `test:${installNode}` } });
-    await db.worker.update({ where: { id: ada.id }, data: { bootPromptNodeId: custom, bootPromptUrn: `test:${custom}` } });
+    // #8881: the App-level pointer lives on the pair's Workers (source APP); Ada's own is source OWN.
+    await setAppBootPromptPointer(db, app.id, agent.id, installNode);
+    await db.worker.update({ where: { id: ada.id }, data: { bootPromptNodeId: custom, bootPromptUrn: `test:${custom}`, bootPromptSource: 'OWN' } });
     await db.node.delete({ where: { id: installNode } });
     const got = await expectParity(adminCtx());
     expect(got.Ada?.text).toContain('CUSTOM Ada');

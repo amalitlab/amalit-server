@@ -37,6 +37,7 @@
 // (tick and dormancy are decided once, in src/modules/team/lib/tickers). NOT BUILT: the owner
 // succession of cor:agt:080:18 (Proposed).
 
+import { workerDisplayName } from '../../../../platform/lib/workerDisplayName.js';
 import { effectiveLifecycle } from '../../../../platform/lib/workerLifecycle.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { managesApp } from '../../../../platform/lib/auth/appManagement.js';
@@ -100,7 +101,7 @@ import {
   type AppGrantName,
 } from '../../../lib/tickers/bounds.js';
 import { decideSubscribe, mayChangeWakeSettings, mayEditTicker, type PolicyActor } from '../../../lib/tickers/policy.js';
-import { defaultWakeBudget } from '../../../lib/tickers/dueWakes.js';
+import { defaultWakeBudget, wakeBudgetRosterWhere } from '../../../lib/tickers/dueWakes.js';
 import { resolveRoleAgentTickers } from '../../../lib/tickers/roleAgentSubscriptions.js';
 import { validateQuietHours } from '../../../lib/tickers/quietHours.js';
 import { currentTick, nextTickAfter, tickTime } from '../../../lib/tickers/ticks.js';
@@ -110,7 +111,7 @@ import { nextFreeTickerSlug } from '../../../lib/tickers/tickerSlug.js';
 import { TickerNotFoundError, composeTickerUrn, resolveTickerRef } from '../../../lib/tickers/tickerRef.js';
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { canSeeUserPersonalFieldsMany } from '../../../../auth/lib/auth/userVisibility.js';
-import { userUrn } from '../../../../auth/lib/userHandle.js';
+import { personUrn } from '../../../../auth/lib/userHandle.js';
 import {
   GeneratedAgentNotInstalledError, GeneratedNameTooLongError, GeneratedTickerLimitError, GeneratedTickerNameTakenError,
   applyAgentTickerTemplates,
@@ -222,6 +223,10 @@ export function checkAlarmReasons(list: unknown): string[] {
   return ALARM_REASONS.filter((k) => out.has(k));
 }
 
+/** #9339: `eventOwnTasksOnly` is meaningful only for `assignment:matched` as the ticker's one event code. */
+const OWN_TASKS_ONLY_NEEDS = 'eventOwnTasksOnly needs eventReasons of exactly assignment:matched.';
+const ownTasksOnlyAllowed = (eventReasons: readonly string[]): boolean => eventReasons.length === 1 && eventReasons[0] === 'assignment:matched';
+
 /** #6311: event reasons are exact `task:<type>` / `assignment:<type>` strings from {@link EVENT_REASONS}; nothing is normalized. */
 export function checkEventReasons(list: unknown): string[] {
   if (!Array.isArray(list)) throw badInput('eventReasons must be a list.');
@@ -287,8 +292,9 @@ async function checkChannels(ctx: Context, refs: unknown): Promise<string[]> {
   // an id and a URN. The ticker stores the resolved ids, so the column is unchanged.
   const resolved = await Promise.all(uniqueRefs.map((r) => resolveChannelRefId(ctx.db, r)));
   const unique = [...new Set(resolved.filter((id): id is string => id !== null))];
+  // #8890: a team Channel only; a chatbot chat is the same single refusal (no oracle).
   const rows = await ctx.db.channel.findMany({
-    where: { id: { in: unique }, deletedAt: null },
+    where: { id: { in: unique }, deletedAt: null, kind: 'CHAT' },
     select: { id: true, memoryId: true },
   });
   const accessible = await getAccessibleMemoryIds(ctx);
@@ -385,6 +391,8 @@ type TickerInput = {
   eventTag?: string | null;
   /** #6311: limit the event codes to tasks whose assignee holds this role. */
   eventAssigneeRole?: string | null;
+  /** #9339: with `eventReasons` of exactly `assignment:matched`, wake a subscriber only for a task it owns that the matcher gave to another worker. */
+  eventOwnTasksOnly?: boolean | null;
   enabled?: boolean | null;
 };
 type TickerPatch = Partial<TickerInput> & { clearQuietHours?: boolean | null; clearChannels?: boolean | null; clearEventTag?: boolean | null; clearEventAssigneeRole?: boolean | null };
@@ -563,10 +571,10 @@ function readTickerEntry(ctx: Context, appId: string, code: string): Promise<Reg
 }
 
 /** #3321: what an edit can change on a ticker; an edit leaving these as they were is a no-op and writes no record. */
-const tickerTerms = (t: Pick<TickerRow, 'name' | 'cadenceSeconds' | 'anchorAt' | 'quietHours' | 'channelIds' | 'relevance' | 'reasons' | 'eventReasons' | 'eventTag' | 'eventAssigneeRole' | 'enabled'>) => ({
+const tickerTerms = (t: Pick<TickerRow, 'name' | 'cadenceSeconds' | 'anchorAt' | 'quietHours' | 'channelIds' | 'relevance' | 'reasons' | 'eventReasons' | 'eventTag' | 'eventAssigneeRole' | 'eventOwnTasksOnly' | 'enabled'>) => ({
   name: t.name, cadenceSeconds: t.cadenceSeconds, anchorAt: t.anchorAt, quietHours: t.quietHours,
   channelIds: t.channelIds, relevance: t.relevance, reasons: t.reasons, eventReasons: t.eventReasons, eventTag: t.eventTag,
-  eventAssigneeRole: t.eventAssigneeRole, enabled: t.enabled,
+  eventAssigneeRole: t.eventAssigneeRole, eventOwnTasksOnly: t.eventOwnTasksOnly, enabled: t.enabled,
 });
 
 const crudMutations = {
@@ -583,6 +591,8 @@ const crudMutations = {
     if ((eventTag !== null || eventAssigneeRole !== null) && eventReasons.length === 0) {
       throw badInput('eventTag and eventAssigneeRole limit eventReasons: name at least one event reason with them.');
     }
+    const eventOwnTasksOnly = input.eventOwnTasksOnly === true;
+    if (eventOwnTasksOnly && !ownTasksOnlyAllowed(eventReasons)) throw badInput(OWN_TASKS_ONLY_NEEDS);
     const reasons = combineReasons(input, undefined, eventReasons.length);
     const anchorAt = input.anchorAt == null ? new Date() : parseDate(input.anchorAt, 'anchorAt');
     const ticker = await writeInApp(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, fresh) => {
@@ -603,7 +613,7 @@ const crudMutations = {
         data: {
           appId: fresh.id, name, slug, tickCode: tickCodeOfSlug(slug), cadenceSeconds: cadence, anchorAt,
           quietHours: quiet ?? Prisma.DbNull, channelIds, relevance,
-          reasons, eventReasons, eventTag, eventAssigneeRole, eventSince: eventReasons.length > 0 ? new Date() : null,
+          reasons, eventReasons, eventTag, eventAssigneeRole, eventOwnTasksOnly, eventSince: eventReasons.length > 0 ? new Date() : null,
           enabled: input.enabled ?? true,
           // The owner is whoever made the call, never an argument (cor:agt:080:18).
           ownerWorkerId: actor.kind === 'worker' ? actor.workerId : null,
@@ -651,6 +661,8 @@ const crudMutations = {
       if ((tagAfter !== null || roleAfter !== null) && eventsAfter.length === 0) {
         throw badInput('eventTag and eventAssigneeRole limit eventReasons: name at least one event reason with them.');
       }
+      const ownAfter = input.eventOwnTasksOnly ?? t.eventOwnTasksOnly;
+      if (ownAfter && !ownTasksOnlyAllowed(eventsAfter)) throw badInput(OWN_TASKS_ONLY_NEEDS);
       const reasons = reasonsGiven ? combineReasons(input, t.reasons, eventsAfter.length) : undefined;
       const settings = await tx.app.findUniqueOrThrow({ where: { id: fresh.id }, select: SETTINGS_SELECT });
       let cadence: number | undefined;
@@ -664,7 +676,9 @@ const crudMutations = {
         // (a different exact tag, a different role), so it widens too. Roles compare case-insensitively, as they match.
         || (eventsAfter.length > 0 && (
           (t.eventTag !== null && tagAfter !== t.eventTag)
-          || (t.eventAssigneeRole !== null && roleAfter?.toLowerCase() !== t.eventAssigneeRole.toLowerCase())));
+          || (t.eventAssigneeRole !== null && roleAfter?.toLowerCase() !== t.eventAssigneeRole.toLowerCase())
+          // #9339: dropping "only my own tasks" admits every task.
+          || (t.eventOwnTasksOnly && !ownAfter)));
       const faster = cadence !== undefined && cadence < t.cadenceSeconds;
       const wider = (relevance === 'ALL' && t.relevance !== 'ALL') || (reasons !== undefined && (['every-tick', 'live-check'] as const).some((r) => reasons.includes(r) && !t.reasons.includes(r))) || (reasons !== undefined && reasons.some((r) => isAlarmReason(r) && !t.reasons.includes(r)))
         // #6311: a new event code, or a filter dropped, wakes subscribers for more than they agreed to.
@@ -687,6 +701,7 @@ const crudMutations = {
           ...(widensEvents ? { eventSince: new Date() } : {}),
           ...(tagAfter !== t.eventTag ? { eventTag: tagAfter } : {}),
           ...(roleAfter !== t.eventAssigneeRole ? { eventAssigneeRole: roleAfter } : {}),
+          ...(ownAfter !== t.eventOwnTasksOnly ? { eventOwnTasksOnly: ownAfter } : {}),
           ...(input.enabled != null ? { enabled: input.enabled } : {}),
           // #2429: any accepted edit of a generated ticker, even a no-op, takes it out of the miscast repair's bookkeeping.
           ...(t.generatedForWorkerId !== null ? { editedAt: new Date() } : {}),
@@ -770,7 +785,7 @@ async function requireSubscribersCovered(
       target: { id: w.id, heldByUserId: w.heldByUserId },
       hasGrant,
     });
-    if (!d.allow) refused.push(w.name);
+    if (!d.allow) refused.push(workerDisplayName(w, app.urn));
   }
   // The manager arm covers every subscriber, so it is asked only for those no other arm covers: asked last, and once.
   if (refused.length && !(await actorManagesApp(txCtx, app, actor, 'manage', actor.instructed))) {
@@ -926,9 +941,9 @@ async function settingsOut(db: Pick<Context['db'], 'app' | 'worker'>, appId: str
   let budget = s.wakeDailyBudget;
   const derived = budget === null;
   if (derived) {
-    // cor:agt:080:05 (Decided, Q11): the roster (workers not retired) x (86,400 / self-subscribe cadence) x 2.
-    // The same number the wake enforcement uses (src/lib/tickers/dueWakes.ts), so the settings never disagree with it.
-    const roster = await db.worker.count({ where: { appId, retiredAt: null } });
+    // cor:agt:080:05 (Decided, Q11): the roster (staffed workers: not retired, run by a HOST, #8876) x (86,400 / self-subscribe
+    // cadence) x 2. The same number the wake enforcement uses (src/lib/tickers/dueWakes.ts), so the settings never disagree with it.
+    const roster = await db.worker.count({ where: wakeBudgetRosterWhere(appId) });
     budget = defaultWakeBudget(roster, s.tickerSelfSubscribeCadenceSeconds);
   }
   return {
@@ -959,8 +974,8 @@ type SubscribeOutcome = {
   /** #5899: the worker's live opt-out from this ticker when the call returned (null after any subscribe). */
   exclusion: ExclusionRow | null;
   ticker: TickerRow;
-  worker: { id: string; name: string; heldByUserId: string | null };
-  grantee: { id: string; name: string; heldByUserId: string | null } | null;
+  worker: { id: string; name: string | null; slug: string; heldByUserId: string | null };
+  grantee: { id: string; name: string | null; slug: string; heldByUserId: string | null } | null;
 };
 
 /** End a worker's live subscription row, keeping it as history (reason UNSUBSCRIBED). */
@@ -1006,7 +1021,7 @@ async function changeSubscription(
     const grantId = await liveGrantFor(tx, fresh.id, actor);
     const grantee =
       grantId && actor.kind === 'worker'
-        ? await tx.worker.findUnique({ where: { id: actor.workerId }, select: { id: true, name: true, heldByUserId: true } })
+        ? await tx.worker.findUnique({ where: { id: actor.workerId }, select: { id: true, name: true, slug: true, heldByUserId: true } })
         : null;
     const decide = (manages: boolean) => decideSubscribe({
       actor: toPolicyActor(actor), manages, op,
@@ -1031,7 +1046,7 @@ async function changeSubscription(
     const s = stamp(txCtx);
     const viaGrant = decision.authority === 'grant';
     const person = viaGrant && actor.kind === 'worker' ? actor.userId : null;
-    const worker = { id: w.id, name: w.name, heldByUserId: w.heldByUserId };
+    const worker = { id: w.id, name: w.name, slug: w.slug, heldByUserId: w.heldByUserId };
     // The opt-out is the worker's OWN act (cor:agt:080:20): only a call made as that worker makes one. A holder, a
     // manager or the grant ending the worker's subscription is the other-worker authority, unchanged by this rule.
     const selfAct = actor.kind === 'worker' && actor.workerId === w.id;
@@ -1135,8 +1150,8 @@ async function announceGrantUse(
     // name reaches its holder. An unheld worker (or an unaddressable name) is
     // named and mentions nobody (cor:agt:080:25, Proposed).
     const token = o.worker.heldByUserId ? mentionTokenOf(o.worker.name) : null;
-    const who = token ? `@${token}` : `**${plainly(o.worker.name)}**`;
-    const by = o.grantee ? `**${plainly(o.grantee.name)}**` : 'A worker';
+    const who = token ? `@${token}` : `**${plainly(workerDisplayName(o.worker, app.urn))}**`;
+    const by = o.grantee ? `**${plainly(workerDisplayName(o.grantee, app.urn))}**` : 'A worker';
     const verb = op === 'subscribe' ? 'subscribed' : 'unsubscribed';
     const prep = op === 'subscribe' ? 'to' : 'from';
     const body =
@@ -1205,6 +1220,8 @@ const subscriptionMutations = {
         if (!(await actorManagesApp(txCtx, fresh, actor, 'manage', actor.instructed))) {
           throw taskError('FORBIDDEN', 'Only whoever manages this App can apply an Agent\'s ticker templates to a worker.');
         }
+        // #8827: a generated ticker is named after its worker; a nameless Worker (from #6382 W3) gets none (B2).
+        if (w.name == null) throw taskError('WORKER_NAMELESS', 'This worker has no name, so it takes no generated tickers.');
         const r = await applyAgentTickerTemplates(tx, {
           appId: fresh.id, agentId: w.agentId, worker: { id: w.id, name: w.name }, createdBy: txCtx.userId ?? null,
         });
@@ -1362,14 +1379,16 @@ async function actorRef(ctx: Context, workerId: string | null, userId: string | 
     return { id: w.id, name: w.name, handle: null, urn };
   }
   if (userId) {
-    const u = await ctx.db.user.findUnique({ where: { id: userId }, select: { id: true, name: true, handle: true } });
+    const u = await ctx.db.user.findUnique({ where: { id: userId }, select: { id: true, name: true, handle: true, deletedAt: true, mergedInto: { select: { sourceUserId: true } } } });
     if (!u) return null;
     // hadron-internal#139 (cor:acl:070:01): a person's name is the person's, a platform admin's and a co-member's; null for
     // anyone else, with no handle in its place (the field is TickerActorRef.name, nullable).
     const nameVisible = await canSeeUserPersonalFieldsMany(ctx, [u.id]);
-    // #5319: a person is addressed as hrn:user:<handle> (cor:urn:010:01). userUrn is null for a person with no handle
+    // #5319: a person is addressed as hrn:user:<handle> (cor:urn:010:01). personUrn is null for a person with no handle
     // (or a legacy handle that is not URN-legal), so a URN that does not resolve is never emitted.
-    return { id: u.id, name: nameVisible.has(u.id) ? (u.name ?? u.handle) : null, handle: u.handle, urn: userUrn(u.handle) };
+    // #9817: an erased or merged-away person has no URN and no name, never the tombstone handle in the name's place.
+    const tombstone = !!(u.deletedAt || u.mergedInto);
+    return { id: u.id, name: nameVisible.has(u.id) && !tombstone ? (u.name ?? u.handle) : null, handle: u.handle, urn: personUrn(u) };
   }
   return null;
 }

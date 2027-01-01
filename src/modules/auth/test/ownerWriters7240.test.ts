@@ -43,8 +43,6 @@ const WRITERS: Record<string, Entry> = {
   'src/modules/platform/controller/operations/ensureAppMember.ts#requireOwnerIsOrgMember': { exempt: `${CANNOT}SET id = id, a row lock`, writes: 1 },
   'scripts/e2e/seed.ts#seed': { exempt: 'not a runtime path: the disposable E2E stack\'s seed', writes: 1 },
   'prisma/seed.ts#main': { exempt: 'not a runtime path: the dev database seed', writes: 1 },
-  'src/modules/platform/lib/grants/branchReadFixtures5982.ts#alicesMemory': { exempt: 'not a runtime path: a test fixture', writes: 1 },
-  'src/modules/platform/lib/grants/triggerGrantFixtures3483.ts#seedTriggerWorld': { exempt: 'not a runtime path: a test fixture', writes: 1 },
 };
 
 const REPO_ROOT = process.cwd();

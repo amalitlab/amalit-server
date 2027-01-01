@@ -37,12 +37,14 @@ import { includeUrnTarget } from '../../../core/lib/includes/includeUrnTarget.js
 import { splitNodeUrn } from '../../../../shared/lib/urn.js';
 import { isLifecycleActive } from '@hadron-memory/access-control';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
+import Mustache from 'mustache';
 import { agentBaseChain } from '../agentBase.js';
 import { isBootPromptItselfRole } from '../bootPrompt.js';
 import { IncludeSyntaxError, locateIncludeTags, type IncludeTag } from '../../../core/lib/includes/parseIncludeTags.js';
 import {
   effectiveIncludeSettings,
   IncludeReadMemo,
+  isIncludeLiteralNode,
   MAX_RESOLVE_DEPTH,
   selectIncludeRevision,
   type IncludeDb,
@@ -59,6 +61,14 @@ export type BootCompileRefusalCode =
   | 'BOOT_PROMPT_INCLUDE_SOURCE_DISALLOWED'
   | 'BOOT_PROMPT_GRANT_REQUIRED'
   | 'BOOT_PROMPT_INCLUDE_MALFORMED'
+  /**
+   * amalit-server#9015 (QAIS = A; the refusal is Proposed in hrn:node:hadronmemory.com:specs:cor:dmo:150:03, for
+   * Holger to confirm): an included literal node (`isIncludeLiteralNode`: record, chat-message, run-written) whose
+   * selected text holds `{{`, or starts or ends with `{` (it could join a neighbour's brace), or one placed in a compile
+   * whose text changes the Mustache delimiters (`{{=`), at the first literal include. Placed as stored, its tag would resolve when the compiled prompt is read and its variable
+   * would be filled at bind, so the text would act after all. Judged on the live node, whatever revision is pinned.
+   */
+  | 'BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE'
   | 'BOOT_PROMPT_COMPILE_LIMIT_EXCEEDED';
 
 /** A typed refusal. `position` is the includer tag's 1-based line/column, never the target's identity. */
@@ -122,6 +132,51 @@ function positionOf(text: string, index: number): { line: number; column: number
   const before = text.slice(0, index);
   const line = before.split('\n').length;
   return { line, column: index - before.lastIndexOf('\n') };
+}
+
+type PlacedLiteral = { start: number; end: number; position: { line: number; column: number } };
+
+/**
+ * #9015 (Lorenzo LOCAL F1 and F2, Ruth SECURITY P2-1 at a97ff58c): the bind renders the compiled text as a Mustache
+ * template, so a placed literal body must stay plain text to that parser. The compiled text is parsed once with
+ * Mustache's own parser (default tags, no retained parse), so every spelling it accepts ('{{ =', a tab, a newline) is judged as it reads it. A compile
+ * that placed a literal body refuses, at the first literal include, when the text holds a delimiter change anywhere
+ * (text with no '{{' could act under new delimiters) or does not parse; and, at that body's include, when any tag
+ * (a section's closing tag too) overlaps the body: an include placed inside a tag.
+ */
+function refuseActingLiteral(text: string, literals: readonly PlacedLiteral[]): void {
+  if (literals.length === 0) return;
+  const refuse = (at: PlacedLiteral): never => {
+    throw new BootCompileRefusal('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE', at.position);
+  };
+  let tokens: unknown[];
+  try {
+    // A writer of its own with no template cache: the shared one would keep every compiled text for good (#40).
+    const writer = new Mustache.Writer();
+    (writer as unknown as { templateCache?: unknown }).templateCache = undefined;
+    tokens = writer.parse(text, ['{{', '}}']);
+  } catch {
+    return refuse(literals[0]);
+  }
+  const overlapping = (start: number, end: number) => literals.find((l) => l.end > l.start && l.start < end && start < l.end);
+  const visit = (list: unknown[]): void => {
+    for (const raw of list) {
+      const token = raw as [string, string, number, number, unknown[]?, number?];
+      const [type, , start, end] = token;
+      if (type === '=') refuse(literals[0]);
+      if (type === 'text') continue;
+      const inTag = overlapping(start, end);
+      if (inTag) refuse(inTag);
+      if ((type === '#' || type === '^') && typeof token[5] === 'number') {
+        // No '=' came before (it refuses above), so the closing tag ends at the next '}}'.
+        const closeEnd = text.indexOf('}}', token[5]);
+        const inClose = overlapping(token[5], closeEnd < 0 ? text.length : closeEnd + 2);
+        if (inClose) refuse(inClose);
+      }
+      if (Array.isArray(token[4])) visit(token[4]);
+    }
+  };
+  visit(tokens);
 }
 
 export async function assembleBootPrompt(
@@ -261,7 +316,10 @@ export async function assembleBootPrompt(
     return { memories: [includerMemoryId], installFirst: false, viaTargetChain: false };
   }
 
-  type Found = { node: { id: string; memoryId: string; content: string | null; revSeq: number; role: string | null }; replacesNodeId?: string };
+  type Found = {
+    node: { id: string; memoryId: string; content: string | null; revSeq: number; role: string | null; nodeType: string | null; data: unknown };
+    replacesNodeId?: string;
+  };
 
   /**
    * Nearest live node at `loc` along the chain; RETIRED when only tombstones exist there.
@@ -283,7 +341,7 @@ export async function assembleBootPrompt(
       }
       const rows = await db.node.findMany({
         where: { memoryId, loc },
-        select: { id: true, memoryId: true, content: true, revSeq: true, role: true, deletedAt: true },
+        select: { id: true, memoryId: true, content: true, revSeq: true, role: true, nodeType: true, data: true, deletedAt: true },
       });
       if (!found && rows.some((r) => r.deletedAt)) sawTombstone = true;
       const row = rows.find((r) => !r.deletedAt);
@@ -322,7 +380,7 @@ export async function assembleBootPrompt(
     const row = await db.node.findFirst({
       where: resolved ? { id: resolved.id, memoryId: resolved.memoryId, deletedAt: null, memory: { deletedAt: null } } : { memoryId: memory.id, loc: parts.loc, deletedAt: { not: null } },
       orderBy: { deletedAt: { sort: 'asc', nulls: 'first' } },
-      select: { id: true, memoryId: true, content: true, revSeq: true, role: true, deletedAt: true },
+      select: { id: true, memoryId: true, content: true, revSeq: true, role: true, nodeType: true, data: true, deletedAt: true },
     });
     if (!row) throw new BootCompileRefusal('BOOT_PROMPT_INCLUDE_UNAVAILABLE', position);
     if (row.deletedAt) throw new BootCompileRefusal('BOOT_PROMPT_INCLUDE_RETIRED', position);
@@ -340,8 +398,12 @@ export async function assembleBootPrompt(
    * (a character boundary), so the sum of chunk byte lengths IS the final UTF-8 length, and
    * the compile stops at the first chunk that crosses the bound instead of building past it.
    */
+  /** #9015: each placed literal body, as a range of the compiled text, for the parse after assembly. */
+  const literals: PlacedLiteral[] = [];
+  let emittedChars = 0;
   let emitted = 0;
   const emit = (chunk: string): string => {
+    emittedChars += chunk.length;
     emitted += Buffer.byteLength(chunk, 'utf8');
     if (emitted > limits.maxBytes) throw new BootCompileRefusal('BOOT_PROMPT_COMPILE_LIMIT_EXCEEDED');
     return chunk;
@@ -393,6 +455,12 @@ export async function assembleBootPrompt(
           settings.approved || settings.signed ? 'BOOT_PROMPT_INCLUDE_REVISION_UNAVAILABLE' : 'BOOT_PROMPT_INCLUDE_UNAVAILABLE', position,
         );
       }
+      // #9015: a literal node is placed as stored, so it may hold no template syntax at all (encrypted memories
+      // never reach assembly, so `data` is plaintext here). A brace at either end is refused too: placed beside
+      // another brace (the includer's text, or another literal body) it would form '{{' across the boundary.
+      if (isIncludeLiteralNode(found.node) && (selected.text.includes('{{') || selected.text.startsWith('{') || selected.text.endsWith('{'))) {
+        throw new BootCompileRefusal('BOOT_PROMPT_INCLUDE_LITERAL_TEMPLATE', position);
+      }
       const order = occurrences.length;
       occurrences.push({
         order, depth: level, parent, kind: found.replacesNodeId ? 'replacement' : 'include',
@@ -403,7 +471,9 @@ export async function assembleBootPrompt(
       });
       checkOccurrences();
       out += emit(text.slice(cursor, tag.index));
+      const start = emittedChars;
       out += await expand(selected.text, found.node.memoryId, order, level, new Set([...trail, found.node.id]));
+      if (isIncludeLiteralNode(found.node)) literals.push({ start, end: emittedChars, position });
       cursor = tag.index + tag.raw.length;
     }
     return out + emit(text.slice(cursor));
@@ -428,6 +498,7 @@ export async function assembleBootPrompt(
     hash: sha256Hex(rootText), selection: { ...LATEST },
   });
   const text = await expand(rootText, root.memoryId, 0, 0, new Set([root.id]));
+  refuseActingLiteral(text, literals);
 
   const grants = await Promise.all([...grantPlans.keys()].sort().map((id) => grantPlans.get(id)!));
   return { text, contentHash: sha256Hex(text), occurrences, grants };

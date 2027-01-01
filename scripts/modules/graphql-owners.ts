@@ -38,6 +38,8 @@
  *
  * Run through `pnpm modules:surface` only: the imports below need tsx.
  */
+import { unguardedResolver } from '../../src/modules/core/lib/auth/metadataOnlyRecord.js';
+import { PAGE_OF } from '../../src/shared/api/graphql/pageBounds.js';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -425,11 +427,19 @@ export async function collectOwners(input: OwnerInput): Promise<Owners> {
   for (const root of [schema.getQueryType(), schema.getMutationType(), schema.getSubscriptionType()]) if (root) roots.set(root.name, root.name);
 
   const attribute = (type: string, field: string): FieldOwner | null => {
-    const fn = (input.resolvers as Resolvers)[type]?.[field];
+    // #8700: the metadata-record guard wraps every Memory and App field and owns none of them. A field is the module's whose
+    // map holds the guarded function (core guards its own map in place) or the field's own resolver under the guard; a field
+    // that had only the default resolver has none.
+    const served = (input.resolvers as Resolvers)[type]?.[field];
+    const fn = unguardedResolver(served);
     if (typeof fn !== 'function') return null;
+    // #9342: a page of a list (`pageOfField`) is the list itself cut into a page, served wherever the list is: its module is
+    // the list's. Read from the function, never from the field's name.
+    const pageOf = (fn as unknown as Record<string, unknown>)[PAGE_OF];
+    if (typeof pageOf === 'string' && pageOf !== field) return attribute(type, pageOf) ?? { module: '', composition: true };
     const composed = input.manifests.filter((m) => (m.composedResolvers as Record<string, Record<string, unknown>> | undefined)?.[type]?.[field] !== undefined);
     const modules = new Set<string>(composed.map((m) => m.name));
-    for (const module of index.get(fn) ?? []) modules.add(module);
+    for (const module of [...(index.get(fn) ?? []), ...(served === fn ? [] : index.get(served) ?? [])]) modules.add(module);
     if (modules.size > 1) throw new Error(`The field ${type}.${field} is answered by more than one module (${[...modules].sort().join(', ')}): it cannot be attributed.`);
     if (modules.size === 1) return { module: [...modules][0] };
     let module: string | null;

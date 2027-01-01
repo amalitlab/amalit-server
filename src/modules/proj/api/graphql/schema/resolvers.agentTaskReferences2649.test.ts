@@ -51,6 +51,8 @@ beforeEach(async () => {
     ['owner', 'manager', 'member', 'assignee', 'outsider'].map(h => db.user.create({ data: { handle: `refs2649-${h}` } })));
   app = await db.app.create({ data: { organizationId: org.id, name: 'Refs', urn: `${org.urn}:refs` } });
   other = await db.app.create({ data: { organizationId: org.id, name: 'Other', urn: `${org.urn}:other` } });
+  // hadron-internal#125: an owner of an org App is a live member of it
+  await db.orgMember.create({ data: { organizationId: org.id, userId: manager.id, role: 'CONTRIBUTOR' } });
   for (const [u, role] of [[owner, 'member'], [manager, 'owner'], [member, 'member'], [assignee, 'member']] as const) {
     await db.appMember.create({ data: { appId: app.id, userId: u.id, role } });
   }

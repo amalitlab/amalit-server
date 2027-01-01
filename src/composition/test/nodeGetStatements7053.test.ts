@@ -80,7 +80,7 @@ describe('#7053 statements of one node get', () => {
     const read = await nodeGet();
     const [resolved, byUrn, node, byId, comments] = read.requests.map((r) => r.data);
     expect(resolved!.resolveUrn.id).toBe(NODE_ID);
-    expect(node!.node).toMatchObject({ id: NODE_ID, content: 'A small node.', memory: { urn: 'hrn:mem:org7053:notes' } });
+    expect(node!.node).toMatchObject({ id: NODE_ID, content: 'A small node.', memory: { urn: 'ama:mem:org7053:notes' } });
     for (const batch of [byUrn, byId, comments]) expect(batch!.nodeBatch.nodes.map((n: { id: string }) => n.id)).toEqual([NODE_ID]);
     expect(read.outside).toBeLessThanOrEqual(MAX_OUTSIDE_TRANSACTIONS);
     expect(read.authentication + read.outside + read.inside).toBeLessThanOrEqual(MAX_STATEMENTS);

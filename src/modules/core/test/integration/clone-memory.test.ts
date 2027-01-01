@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { computeContentHash } from '../../lib/contentHash.js';
 import { deriveEdgeLoc } from '../../lib/edgeLoc.js';
@@ -500,7 +500,7 @@ describe('cloneMemory', () => {
         { ref: 'org-a::src-mem', targetUrn: 'org-a::clone-mem' },
         adminCtx(),
       ),
-    ).rejects.toThrow(/already exists/);
+    ).rejects.toMatchObject({ extensions: { code: 'MEMORY_NAME_UNAVAILABLE' } }); // hadron-internal#71
   });
 
   // ── #604: cross-org clone ────────────────────────────────────────────────

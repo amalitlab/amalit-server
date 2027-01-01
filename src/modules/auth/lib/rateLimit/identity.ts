@@ -9,13 +9,17 @@ export interface RateIdentity {
   readonly ip?: string;
   readonly internal: boolean;
 }
+/** The form an address takes as a rate-limit subject: IPv4-mapped unwrapped, IPv6 reduced to its /56; undefined for no address. */
+export function normalizeRateAddress(address?: string): string | undefined {
+  let ip = address;
+  if (ip?.startsWith('::ffff:') && isIP(ip.slice(7)) === 4) ip = ip.slice(7);
+  return ip && isIP(ip) ? ipKeyGenerator(ip, 56) : undefined;
+}
 export function transportRateIdentity(auth: AuthContext, trustedIP?: string): Readonly<RateIdentity> {
   const principal = auth.impersonation?.actorUserId
     ? `USER:${auth.impersonation.actorUserId}`
     : auth.userId ? `USER:${auth.userId}` : auth.appId ? `APP:${auth.appId}` : undefined;
-  let ip = trustedIP;
-  if (ip?.startsWith('::ffff:') && isIP(ip.slice(7)) === 4) ip = ip.slice(7);
-  ip = ip && isIP(ip) ? ipKeyGenerator(ip, 56) : undefined;
+  const ip = normalizeRateAddress(trustedIP);
   return Object.freeze({ principal, key: auth.apiKeyId ? `USER_KEY:${auth.apiKeyId}` : auth.appKeyId ? `APP_KEY:${auth.appKeyId}` : undefined, ip, internal: false });
 }
 /** Only a trusted run/job factory may supply this; no missing transport is inferred to be internal. */

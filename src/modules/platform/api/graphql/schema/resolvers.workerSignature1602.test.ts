@@ -82,6 +82,7 @@ describe('#1602 signature/trailer', () => {
     expect(await row()).toEqual(before);
   });
   it('owner-role App member and unbound org/platform managers may edit', async () => {
+    await db.orgMember.create({ data: { organizationId: org.id, userId: member.id, role: 'CONTRIBUTOR' } }); // hadron-internal#125: an owner of an org App is a live member of it
     await db.appMember.update({ where: { appId_userId: { appId: app.id, userId: member.id } }, data: { role: 'owner' } });
     await expect(update({ signature: 'owner' }, ctx(member))).resolves.toMatchObject({ signature: 'owner' });
     await db.user.update({ where: { id: outsider.id }, data: { roles: ['ADMIN'] } });

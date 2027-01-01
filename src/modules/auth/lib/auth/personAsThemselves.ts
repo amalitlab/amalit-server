@@ -65,12 +65,17 @@ export async function notPersonShape(ctx: PersonGateContext): Promise<NotPersonS
  *    reaches, and revoking one ends the person's own sign-ins (hadron-internal#127; QABC and QABM, Holger, 2026-12-24;
  *    the mint is cor:dmo:050:12's "creating a login token or key for the person"). Deleting one is already person-only on
  *    its own door (#2659). Revoking an App key stays off the list.
+ *  - `host-launch-consent.give`, `host-launch-consent.withdraw`: a person's standing permission for one host of one App to
+ *    start the workers they hold with no personal token on it (amalit-server#8996, S5 of #1880). Giving it hands access
+ *    out; both are built person-only as Proposed (Victor's FIT 8119483730, Xan's gate item 7), the stricter reading.
+ *  - `worker-credential.reissue`: issuing a worker session's credential again (#8997, S6 of #1880; QMF, Decided): the old
+ *    credential never earns a new one, and no worker session credential asks for one, its own session's or another's.
  * The rule's older person-only acts (adoption, passkeys, impersonation) have their own doors on
  * {@link requirePersonAsThemselves} and are not repeated here; so has account merge, whose person-only rule is
  * hrn:node:hadronmemory.com:specs:cor:api:010:02 ('Who May Call It'), not this one (#8299). CLOSED: a new door joins by naming one of these acts.
  */
 export const PERSON_ONLY_ACTS = ['app-key.mint', 'app-key.rotate', 'grant.give', 'agent-webhook.rotate', 'secret.delete', 'secret.change', 'secret.issue-read-client', 'agent-team-host.remove',
-  'user-key.mint', 'user-key.revoke'] as const;
+  'user-key.mint', 'user-key.revoke', 'host-launch-consent.give', 'host-launch-consent.withdraw', 'worker-credential.reissue'] as const;
 export type PersonOnlyAct = (typeof PERSON_ONLY_ACTS)[number];
 
 /**

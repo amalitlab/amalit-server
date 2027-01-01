@@ -14,7 +14,7 @@ let server: ReturnType<typeof createTestableMcpServer>;
 
 const oldPrefix = 'rename278.example:before';
 const newPrefix = 'rename278.example:after';
-const nodeUrn = (prefix: string, loc: string) => `hrn:node:${prefix}:${loc}`;
+const nodeUrn = (prefix: string, loc: string) => `ama:node:${prefix}:${loc}`;
 const graphCtx = (): Context => ({ workerCredential: null, db, userId: adminId, roles: ['ADMIN'] });
 const adminAuth = (): AuthContext => ({
   workerCredential: null,
@@ -63,7 +63,7 @@ describe('#278 fresh MCP memory URNs', () => {
     const beforeEdge = await render('amalit_update_edge', { edgeRef: edgeId, description: 'before' });
     const beforeBundle = await render('amalit_run_action', { urn: nodeUrn(oldPrefix, 'tasks:run') });
     expect(beforeRead).toContain(nodeUrn(oldPrefix, 'docs:target'));
-    expect(beforeEdge).toContain(`hrn:edge:${oldPrefix}:${'tasks:run:depends-on:docs:target'}`);
+    expect(beforeEdge).toContain(`ama:edge:${oldPrefix}:${'tasks:run:depends-on:docs:target'}`);
     expect(beforeBundle).toContain(nodeUrn(oldPrefix, 'docs:target'));
 
     await resolvers.Mutation.updateMemory({}, { ref: memoryId, urn: 'after' }, graphCtx());
@@ -77,15 +77,15 @@ describe('#278 fresh MCP memory URNs', () => {
     const batch = await render('amalit_get_nodes', { refs: [nodeUrn(newPrefix, 'tasks:run')] });
     expect(batch).toContain(nodeUrn(newPrefix, 'tasks:run'));
     expect(batch).not.toContain(oldPrefix);
-    const list = await render('amalit_list_nodes', { memoryUrn: `hrn:mem:${newPrefix}`, depth: 2 });
+    const list = await render('amalit_list_nodes', { memoryUrn: `ama:mem:${newPrefix}`, depth: 2 });
     expect(list).toContain(nodeUrn(newPrefix, 'tasks:run'));
     expect(list).not.toContain(oldPrefix);
-    const search = await render('amalit_find_nodes', { query: '*', memoryUrn: `hrn:mem:${newPrefix}` });
+    const search = await render('amalit_find_nodes', { query: '*', memoryUrn: `ama:mem:${newPrefix}` });
     expect(search).toContain(nodeUrn(newPrefix, 'tasks:run'));
     expect(search).not.toContain(oldPrefix);
 
     const afterEdge = await render('amalit_update_edge', { edgeRef: edgeId, description: 'after' });
-    expect(afterEdge).toContain(`hrn:edge:${newPrefix}:tasks:run:depends-on:docs:target`);
+    expect(afterEdge).toContain(`ama:edge:${newPrefix}:tasks:run:depends-on:docs:target`);
     expect(afterEdge).not.toContain(oldPrefix);
 
     const afterBundle = await render('amalit_run_action', { urn: nodeUrn(newPrefix, 'tasks:run') });

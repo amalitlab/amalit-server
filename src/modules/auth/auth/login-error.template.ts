@@ -18,7 +18,8 @@
  * unreadable combination. Keep that property when editing.
  */
 
-import { HADRON_HEADER, HADRON_HEADER_STYLE } from './hadron-header.template.js';
+import { HADRON_HEADER_STYLE, withBrandHeader } from './hadron-header.template.js';
+import { brandNameHtml } from '../../../shared/lib/brandName.js';
 
 import type { Response } from 'express';
 
@@ -69,13 +70,18 @@ ${HADRON_HEADER_STYLE}
 </head>
 <body>
   <main>
-    ${HADRON_HEADER}
+    {{brandHeader}}
     <h1>Sign-in didn&#39;t complete</h1>
     <p>Your sign-in session expired or was interrupted. Please return to the app and try again.</p>
   </main>
 </body>
 </html>
 `;
+
+/** The page for the configured brand (amalit-server#8950): the header token and `{{brandName}}` resolved, escaped. */
+export function renderLoginErrorPage(): string {
+  return withBrandHeader(LOGIN_ERROR_TEMPLATE).replace(/\{\{brandName\}\}/g, () => brandNameHtml());
+}
 
 /**
  * Short, stable reason codes for the server log — the ONLY diagnostic
@@ -90,6 +96,8 @@ export type LoginFailureReason =
   | 'exchange_failed'
   | 'verify_failed'
   | 'org_membership_denied'
+  | 'account_deleted'
+  | 'account_suspended'
   | 'internal_error';
 
 /**
@@ -110,5 +118,5 @@ export function failLoginCallback(
       ? ''
       : ` — ${opts.err instanceof Error ? opts.err.message : String(opts.err)}`;
   console.error(`[auth] ${provider} login callback failed: ${reason}${detail}`);
-  res.status(opts.status ?? 400).type('html').send(LOGIN_ERROR_TEMPLATE);
+  res.status(opts.status ?? 400).type('html').send(renderLoginErrorPage());
 }

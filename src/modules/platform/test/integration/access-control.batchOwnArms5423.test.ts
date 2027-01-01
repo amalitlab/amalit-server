@@ -13,7 +13,7 @@ import { cleanDb, createDbOrgAndGraph } from '../../../../shared/test/helpers.js
 import { generateId } from '../../../../shared/lib/id.js';
 import { canReadMemory, filterReadableMemoryIds, getMemoryAccess } from '../../../core/mcp/access-control.js';
 import { upsertPlatformActions } from '../../lib/grants/actions.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../grantFixtures3668.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 
 let org: { id: string; urn: string };

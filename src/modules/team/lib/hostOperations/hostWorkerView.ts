@@ -27,6 +27,7 @@
  * Reads only: nothing is written, and no lock is taken (the caller runs it on one repeatable-read snapshot).
  */
 
+import { workerDisplayName } from '../../../platform/lib/workerDisplayName.js';
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { composeWorkerUrn } from '../../../../shared/lib/entityRef/workerUrn.js';
 import { normalizeUrnForLookup } from '../../../../shared/lib/urn.js';
@@ -155,7 +156,7 @@ export async function loadHostWorkerView(
     const listedTotal = listedRows[0]?.total ?? 0;
     return {
       workerId: w.id,
-      workerName: w.name,
+      workerName: workerDisplayName(w, appRow?.urn ?? null),
       workerUrn: workerUrnOf(appRow?.urn, w.slug),
       placedHosts: placedRows.map((p) => {
         const reg = registration.get(p.hostId);

@@ -20,7 +20,7 @@ import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../test/grantFixtures3668.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 
 const M = resolvers.Mutation as any;
@@ -381,7 +381,7 @@ describe('the reach of a link, on both surfaces', () => {
   it('amalit_get_node through the key reads a node of the linked memory only once a grant names it', async () => {
     const m = await memory({});
     await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'note', name: 'N', content: 'linked-body-5185' } });
-    const urn = `hrn:node:${m.urn.replace(/^hrn:mem:/, '')}:note`;
+    const urn = `hrn:node:${m.urn.replace(/^(?:ama|hrn):mem:/, '')}:note`;
     const key = await scopedKey(orgApp.id);
     expect(await createTestableMcpServer(key).callToolText('amalit_get_node', { urn })).not.toContain('linked-body-5185');
     await attach(asUser(alice), m.id, orgApp.id);
@@ -528,7 +528,7 @@ describe('detachMemoryFromApp', () => {
     expect(await links(m.id)).toHaveLength(2);
     expect(await detach(asUser(bob), m.id, orgApp.id)).toBe(true);
     expect(await links(m.id)).toEqual([]);
-    // no link left: the App's manager has no link to remove, and reads the memory in their own right, so FORBIDDEN (#221)
+    // no link left: the App's manager has no link to remove, and reads the memory in their own right, so FORBIDDEN
     expect(await refusal(detach(asUser(bob), m.id, orgApp.id))).toMatchObject({ code: 'FORBIDDEN' });
     expect(await links(m.id)).toEqual([]);
   });

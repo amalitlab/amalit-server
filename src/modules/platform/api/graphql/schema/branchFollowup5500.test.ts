@@ -10,7 +10,7 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { rig, seedBranchRig, keyAuth, alicesMemory, activeGrant } from '../../../lib/grants/branchReadFixtures5982.js';
+import { rig, seedBranchRig, keyAuth, alicesMemory, activeGrant } from '../../../test/branchReadFixtures5982.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { isBranchOnlyMemory } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -36,6 +36,8 @@ const EMPTY: Record<string, unknown> = {
   signatureStatus: { state: null, signatures: [], integrityProblems: 0 },
   signingRequests: [],
   signingRequestsPage: { items: [], total: 0, hasMore: false, nextCursor: null },
+  outgoingEdgesPage: { items: [], total: 0, hasMore: false },
+  incomingEdgesPage: { items: [], total: 0, hasMore: false },
   contentValidation: { state: 'UNVALIDATED', latestReport: null },
   validationTasks: null,
   content: 'see {{> other:secret}}',

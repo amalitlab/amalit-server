@@ -41,6 +41,7 @@
 //
 // Spec: hadron-portal/specs/001-asset-upload/contracts/http-endpoints.md.
 
+import { createHash } from 'node:crypto';
 import {
   S3Client,
   HeadObjectCommand,
@@ -305,6 +306,34 @@ export async function listObjectsPage(opts: {
     objects,
     nextToken: out.IsTruncated ? (out.NextContinuationToken ?? null) : null,
   };
+}
+
+/**
+ * The SHA-256 and byte size of a whole object, streamed so no object is held in memory; null when it is missing or the
+ * store returned no body. A provider-neutral operation for the offline App/member split (internal#5), which proves a
+ * copy byte-for-byte; it reads the object once, bounded by `timeoutMs`.
+ */
+export async function digestObject(key: string, timeoutMs: number): Promise<{ sha256: string; size: number } | null> {
+  if (!(await headObject(key)).exists) return null;
+  const out = await getObjectStoreClient().send(
+    new GetObjectCommand({ Bucket: getObjectStoreBucket(), Key: key }),
+    { abortSignal: AbortSignal.timeout(timeoutMs) },
+  );
+  if (!out.Body) return null;
+  const reader = out.Body.transformToWebStream().getReader();
+  const hash = createHash('sha256');
+  let size = 0;
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      size += next.value.byteLength;
+      hash.update(next.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return { sha256: hash.digest('hex'), size };
 }
 
 export async function deleteObject(key: string): Promise<void> {

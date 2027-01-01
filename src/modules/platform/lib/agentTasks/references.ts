@@ -8,6 +8,7 @@
  */
 import { parseUrnV2 } from '../../../../shared/lib/urn.js';
 import { hasCurrentUrnPrefix } from '../../../../shared/lib/urnScheme.js';
+import { UrnTextBudgetError } from '../../../../shared/lib/urnTextBudget.js';
 
 export const TASK_REFERENCE_KINDS = ['issue', 'pull_request', 'node', 'task', 'url'] as const;
 export type TaskReferenceKind = typeof TASK_REFERENCE_KINDS[number];
@@ -71,6 +72,7 @@ function urnOfType(target: string, type: string): boolean {
   try {
     return parseUrnV2(target).type === type;
   } catch (e) {
+    if (e instanceof UrnTextBudgetError) throw e;
     if (e instanceof Error) return false;
     throw e;
   }
@@ -141,8 +143,8 @@ export function normalizeTaskReferences(input: unknown): TaskReference[] {
 const KIND_FORM: Record<TaskReferenceKind, string> = {
   issue: 'an absolute https URL',
   pull_request: 'an absolute https URL',
-  node: 'a node URN (hrn:node:…)',
-  task: 'an agent-task URN (hrn:agenttask:…)',
+  node: 'a node URN (ama:node:…)',
+  task: 'an agent-task URN (ama:agenttask:…)',
   url: 'an absolute http or https URL',
 };
 

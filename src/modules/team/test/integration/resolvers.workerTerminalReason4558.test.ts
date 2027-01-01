@@ -186,11 +186,11 @@ describe('#4558 a reason outside the list is still refused at both layers (gate 
 });
 
 describe('#4558 the four homes of the list stay one list (gate d)', () => {
-  it('the SDL enum and TERMINAL_REASONS are the same 14 values: the eleven, the two of #4558 and draft_held (#6402)', () => {
+  it('the SDL enum and TERMINAL_REASONS are the same 19 values: the eleven, the two of #4558, draft_held (#6402), plan_mode (#6513) and the four dialogs of #9208', () => {
     const schema = buildASTSchema(parse(typeDefs));
     const sdl = (schema.getType('WorkerTerminalReason') as any).getValues().map((v: { name: string }) => v.name);
     expect([...sdl].sort()).toEqual([...TERMINAL_REASONS].sort());
-    expect(TERMINAL_REASONS).toHaveLength(14);
+    expect(TERMINAL_REASONS).toHaveLength(19);
     expect(TERMINAL_REASONS).toContain('no_screen');
     expect(TERMINAL_REASONS).toContain('multiple_terminals');
   });

@@ -77,6 +77,9 @@ export default defineConfig({
       // #4534/#7575 — the former names are still read, so a dev machine's .env would reach any test that blanks or unsets the
       // new name. Blank is unset for readRenamedEnv; tests that need a former name set it explicitly.
       HADRON_ENCRYPTION_KEY: '',
+      // #8950 — the brand name is read from either name; a dev machine's .env must not reach a page pin.
+      AMALIT_BRAND_NAME: '',
+      HADRON_BRAND_NAME: '',
       HADRON_MULTIPLE_APPS_DOCS_URL: '',
       HADRON_PORT_FILE: '',
       HADRON_LOG_DETAIL: '',

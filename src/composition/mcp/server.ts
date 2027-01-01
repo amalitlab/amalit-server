@@ -1,78 +1,74 @@
 import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
-import { LIST_APPS_DESCRIPTION, NO_ACTIVE_APP_HINT } from './appConfigText.js';
+import { chargeToolClass } from '../rateClassCharge.js';
+import { NO_ACTIVE_APP_HINT } from './appConfigText.js';
 import { emitNodeWriteWarnings, renderTaskWarnings, type TaskWarningsContext } from '../../modules/proj/api/graphql/schema/resolvers.taskWarnings.js';
-import { MCP_WORKER_BINDING_UNSUPPORTED, offTeamTool } from '../../shared/mcp/disabledTools.js';
 import { registerAutomationTeamSnapshotGrantTools } from '../../modules/proj/mcp/automationTeamSnapshotGrantTools.js';
 import { appendDeliveryPending } from '../../modules/team/lib/tickers/deliveryPending.js';
 import { mcpAppKeyBindingRefused, mcpContextSessionFields, mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
-import { unrelatedPublicWhere } from '../../modules/core/lib/auth/unrelatedPublicMemory.js';
 import { forgetMemoizedMemoryAccess, withMemoryAccessMemo } from '../../modules/core/lib/auth/memoryAccessMemo.js';
 import { isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
-import { sessionEndReason } from '../../modules/platform/lib/sessionEndReason.js';
-import { GraphQLError } from 'graphql';
-import { writeResumeClaim, type ResumeCandidate } from '../../modules/platform/lib/resumeClaims.js';
 import { registerAutomationPinTools } from '../../modules/platform/mcp/automationPinTools.js';
 import { registerAgentDefinitionTools } from '../../modules/platform/mcp/agentDefinitionTools.js';
-import { chatByline } from '../../modules/platform/mcp/chatByline.js';
-import { boundSessionPrivacyFilter } from '../../modules/platform/lib/auth/sessionPrivacy.js';
-import { whoamiSessionFilter } from '../../modules/platform/mcp/whoamiSessionFilter.js';
-import { appPrincipalSessionWriteAllowed } from '../../modules/platform/lib/sessionOwnership.js';
-import { createHmac } from 'crypto';
 // Spec 049 S4 — the protected-loc gate on amalit_update_node (no lock on that path).
 import { McpServer } from '@modelcontextprotocol/server';
 import { registerLegacyTool, type AmalitMcpServer } from '../../shared/mcp/amalitMcpServer.js';
-import { log } from '../../shared/lib/log/index.js';
-import { currentToolName, listedAnswer } from '../../shared/mcp/renamedToolNames.js';
-import { generateId } from '../../shared/lib/id.js';
 import { recordedMcpToolCall, recordHostKeyUseApart, refuseHostKeyOnMcp } from '../../modules/team/lib/hostOperations/hostKey.js';
-import { collectNodeWriteWarnings, type AuthoredWithInput } from '../../modules/core/lib/taskUsed.js';
+import { collectNodeWriteWarnings } from '../../modules/core/lib/taskUsed.js';
 import { mcpDoorCtx, mcpRecoveryCtx, mcpScopeCtx } from '../../modules/core/mcp/callContext.js';
 import { scopeErrorResult } from '../../modules/core/mcp/scopeErrorResult.js';
 import {
-  parseUrnInput,
-  normalizeUrnForLookup,
   hasSchemePrefix,
   parseUrnV2,
   composeUrnV2,
 } from '../../shared/lib/urn.js';
-import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
-import { nameWork, runInChildWorkScope, setWorkOutcome } from '../../shared/lib/telemetry/workScope.js';
-import { jsonRpcErrorOutcome, noteJsonRpcSent, noteToolCallReached, observeTransportSends, toolResultOutcome } from './requestWorkName.js';
-import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
-import { runInFlightCall } from './sessionlessInFlight.js';
+import { currentActorAmbiguity, publishActor, publishKeyOwner, runInChildActorScope } from '../../shared/lib/requestActor.js';
+import { publishRequestCaller } from '../../modules/core/lib/auth/requestCaller.js';
+import { installToolServing } from './toolServing.js';
+import { testableOf, type TestableMcpServer } from './testableTools.js';
+import {
+  ACTOR_NEUTRAL_TOOLS,
+  namedSessionRefusalResult,
+  SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS,
+  unboundSessionWriteRefusal,
+  withReadSessionField,
+  withSessionField,
+} from './sessionArgument.js';
+export { SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS };
 import {
   emitNodeUrnV2,
-  nodeUrnRoundTrips,
   safeEntityUrnV2,
-  safeNodeUrnV2,
 } from '../../shared/lib/urnEmit.js';
-import { urnPrefix } from '../../shared/lib/urnScheme.js';
 import { portalUrlForUrn } from '../../shared/lib/portalUrl.js';
 import { registerQuestionTools } from '../../modules/platform/mcp/questionTools.js';
-import { switchCapabilities } from '../../modules/auth/lib/signing/surface.js';
 import { registerAgentTaskTools } from '../../modules/proj/mcp/agentTaskTools.js';
 import { registerTickerTools } from '../../modules/team/mcp/tickerTools.js';
 import { registerStopSignalTools } from '../../modules/team/mcp/stopSignalTools.js';
 import { registerChannelTools } from './channelTools.js';
 import { registerChatRegisterTools } from './registerTools.js';
 import { registerRunTools } from './runTools.js';
+import { registerStartSessionTool, registerEndSessionTool } from './sessionTools.js';
+import { registerSearchTool, registerCreateAppMemoryTool } from './searchAndAppMemoryTools.js';
+import { registerResumeAndCastTools } from './resumeAndCastTools.js';
+import { registerTeamChatTools } from './teamChatTools.js';
+import { registerWorkerRosterTools } from './workerRosterTools.js';
+import { registerWorkRecordTools } from './workRecordTools.js';
+import { registerActiveMemoryTool, registerServerAppOrgTools, registerActiveScopeTool, registerWhoamiTool, oneLineText, workerPortalUrl } from './selectionTools.js';
 import { registerSyncGraphTool } from './syncGraphTool.js';
 import { registerWebPollTools } from '../../modules/platform/mcp/webPollTools.js';
 import { registerGrantTools } from '../../modules/platform/mcp/grantTools.js';
 import { registerGrantUseTools } from '../../modules/platform/mcp/grantUseTools.js';
 import { registerSecretTools } from '../../modules/platform/mcp/secretTools.js';
-import { normalizeObjectType } from '../../modules/core/lib/enforceNodeSchema.js';
 // @modelcontextprotocol/node is pinned at 2.1.2 beside client and server at 2.4.0 on purpose: it is released on its own
 // version line, 2.1.2 is its newest release (#5474), and its peer range (@modelcontextprotocol/server ^2.4.0) accepts 2.4.0.
-import { z } from 'zod';
 import { db } from '../../shared/integrations/db/client.js';
 import { type AuthContext } from '../../modules/auth/middleware/auth.js';
 import { workerCredentialToolRefusal } from '../workerCredentialSurface.js';
+import { readOnlyKeyToolRefusal } from '../readOnlyKeySurface.js';
 import { resolveNamedSessionOutcome, validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
 import { holdKeyOnNamedSession, saveSessionSelection, type SessionSelectionPatch } from '../../modules/platform/lib/mcpNamedSession.js';
+import { bindCallSessionApp, withCallSessionApp } from '../../shared/lib/callSessionApp.js';
+import { attachSessionApp } from './sessionApp.js';
 import {
-  resolveAppIdentifier,
-  resolveUserAppsWithMeta,
   type AppResolution,
 } from '../../modules/auth/auth/user-app-resolution.js';
 import {
@@ -82,63 +78,20 @@ import {
 } from '../../modules/platform/mcp/app-selection-errors.js';
 import { mcpLog } from './mcp-log.js';
 import {
-  createMemoryRefusalText,
   refusalResult,
-  toolErrorResult,
   withToolErrorBoundary,
 } from '../../modules/core/mcp/toolError.js';
 import { EVENT_CODE_REF_RE, RETIRED_ACTION_REF_RE } from '../../modules/core/mcp/eventCodeRef.js';
-import { scopeNoteLine } from '../../modules/core/mcp/searchScopeNote.js';
-import { unstorableTextText } from '../../shared/lib/unstorableTextInput.js';
 import { refNamesNothing } from '../../shared/lib/entityRef/refNamesNothing.js';
 import { textResult } from '../../shared/mcp/textResult.js';
 import { moduleManifests } from '../modules.js';
 import type { MemoryKeyHolder } from '../../modules/core/mcp/coreTools.js';
 import {
   EDGE_DESCRIPTION_DOC,
-  SHAPE_HADRON_SET_ACTIVE_MEMORY,
-  SHAPE_HADRON_LIST_SCOPES,
-  SHAPE_HADRON_CREATE_SCOPE,
-  SHAPE_HADRON_UPDATE_SCOPE,
-  SHAPE_HADRON_DELETE_SCOPE,
-  SHAPE_HADRON_SCOPE_EXPLAIN,
-  SHAPE_HADRON_SET_ACTIVE_SCOPE,
 } from '../../modules/core/mcp/coreToolShapes.js';
-import {
-  TEAM_CHAT_MONITOR_MAX_TARGETS,
-  SHAPE_HADRON_SEARCH,
-  SHAPE_HADRON_CREATE_APP_MEMORY,
-  SHAPE_HADRON_SET_ACTIVE_APP,
-  SHAPE_HADRON_SET_ACTIVE_ORG,
-  SHAPE_HADRON_LIST_CHANNELS,
-  SHAPE_HADRON_START_SESSION,
-  SHAPE_HADRON_CREATE_RESUME_CLAIM,
-  SHAPE_HADRON_RESUME_SESSION,
-  SHAPE_HADRON_END_SESSION,
-  SHAPE_HADRON_WHOAMI,
-  SHAPE_HADRON_CAST_WORKER,
-  SHAPE_HADRON_CHANNEL_POST,
-  SHAPE_HADRON_CHANNEL_READ,
-  SHAPE_HADRON_TEAM_CHAT_POST,
-  SHAPE_HADRON_TEAM_CHAT_READ,
-  SHAPE_HADRON_TEAM_CHAT_SEARCH,
-  SHAPE_HADRON_TEAM_CHAT_MARK_READ,
-  SHAPE_HADRON_LIST_WORKERS,
-  SHAPE_HADRON_GET_WORKER,
-  SHAPE_HADRON_DELETE_WORKER,
-  SHAPE_HADRON_UPDATE_WORKER,
-  SHAPE_HADRON_CHANGE_WORKER_AGENT,
-  SHAPE_HADRON_SET_WORKER_REPORTS_TO,
-  SHAPE_HADRON_RECORD_WORK,
-  SHAPE_HADRON_TEAM_WORK_ITEMS,
-} from '../../modules/platform/mcp/platformToolShapes.js';
 export { EDGE_DESCRIPTION_DOC };
 
-/**
- * #6070: `amalit_start_session`'s refusal when its `app` argument and the session the request names (X-Amalit-Session,
- * sessionless) are in different Apps (cor:acl:020:01: two references that disagree are refused with both named).
- */
-export const SESSION_APP_CONFLICT = 'session_app_conflict';
+export { SESSION_APP_CONFLICT } from './sessionTools.js';
 
 /**
  * The way out that the more-than-one-App refusal names. It links a page about App selection only where the operator has
@@ -151,102 +104,46 @@ function multipleAppsWayOut(): string {
 import {
   canReadMemory,
   EXPLICIT_REF,
-  getAccessibleMemoryIds,
 } from '../../modules/core/mcp/access-control.js';
-import { globalSearch } from '../../modules/platform/lib/global-search/index.js';
-import { searchCredentialOwner } from '../../modules/platform/lib/global-search/credentialOwner.js';
-import {
-  normalizeEntityTypes,
-  normalizeFields,
-  type SearchPrincipal,
-} from '../../modules/platform/lib/global-search/index.js';
-import { getMemberOrgIds } from '../../modules/auth/lib/auth/memberOrgIds.js';
 import {
   isSessionLive,
   loadLastEventBySession,
-  recentlyTouchedFilter,
-  sessionLapsesAt,
-  OPEN_SESSION_SCAN_CAP,
 } from '../../modules/platform/lib/sessionActivity.js';
-import { resolveChannelRefId } from '../../modules/platform/lib/entityRef/channelRef.js';
 import {
   AmbiguousLegacyUrnError,
 } from '../../shared/lib/entityRef/errors.js';
 import { isId } from '../../shared/lib/entityRef/shape.js';
-import { resolveAppRef } from '../../modules/platform/lib/entityRef/appRef.js';
 import { resolveAgentRef } from '../../modules/platform/lib/entityRef/agentRef.js';
 import { readAgentBindBriefing } from '../../modules/platform/lib/bootPrompt/agentBind.js';
 import { resolveWorkerRef } from '../../modules/platform/lib/entityRef/workerRef.js';
 import {
-  AgentNotFoundError,
   WorkerNotFoundError,
 } from '../../shared/lib/entityRef/errors.js';
 import {
   renderWorkerContinuity,
   type RenderableContinuity,
 } from '../../modules/team/lib/workerHandoff.js';
-import {
-  writeSessionHandoff,
-  endSessionFirstWins,
-  resolveStartSessionAppRef,
-} from '../../modules/platform/api/graphql/schema/resolvers.mutation.session.js';
-import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, buildCommit, getDeploymentInfo, mayReadBuildCommit } from './deploymentInfo.js';
+import { HADRON_SERVER_VERSION } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { locateTeamChatChannel } from '../../modules/platform/api/graphql/schema/resolvers.teamChat.js';
 import { lintWarningPageForNodeId, renderLintWarnings } from '../../modules/platform/lib/bootPromptLint.js';
 
-import { isOwnerOrOrgMember, withoutRequestCaches } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
-import { readStateMutations } from '../../modules/team/api/graphql/schema/resolvers.register.js';
+import { isOwnerOrOrgMember } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 // #1005: the SHARED App-participation predicate (#943) — reused here so
 // reconnect recovery admits exactly whom startSession admitted, rather than a
 // narrower member-row copy that would drift from it.
 import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
-import { sessionCredentialAppsReached } from '../../modules/platform/lib/auth/sessionCredentialReach.js';
-import { credentialIsNarrowed } from '../../modules/core/lib/auth/credentialReach.js';
 import {
   composeWorkerPrompt,
-  describeServedWorker,
-  loadAppWorkerActivity,
-  loadAppWorkerCheckStatuses,
-  maySeeWorkerInternals,
 } from '../../modules/platform/api/graphql/schema/resolvers.worker.js';
-import { renderCheckStatusLong, renderCheckStatusShort, type WorkerCheckStatus } from '../../modules/platform/lib/workerCheckStatus.js';
-import { safeEqual } from '../../shared/lib/constantTime.js';
 // #1012 — durable per-client MCP selections (active App / active memory).
-import {
-  saveActiveApp,
-  saveActiveMemory,
-  saveActiveOrg,
-  saveActiveScope,
-} from '../../modules/platform/lib/mcpSessionState.js';
 // Spec 049 Phase 1 — the active-organization ladder (D-2026-09-13-003).
 import { resolveActiveOrg, type ActiveOrgResolution } from '../../modules/auth/lib/auth/activeOrg.js';
-// Spec 049 Phase 2 — the scope tools translate resolver refusals by their code.
-import { GraphQLError as ScopeGraphQLError } from 'graphql';
 // Spec 049 Phase 3 — the search ladder on MCP.
-import { resolveSearchScope, canReadScope, resolveScopeByNameInApp, type SearchScopeResolution } from '../../modules/core/lib/scopes.js';
-// Spec 049 Phase 6 — the register block on amalit_whoami's bound rows.
-import { resolveRegister, renderDerivedBlocks } from '../../modules/platform/lib/resolveRegister.js';
-import { collapseLineBreaks } from '../../shared/lib/collapseLineBreaks.js';
-import { attendeeMentionTokens } from '../../modules/platform/lib/channelReadState.js';
-import { mentionReach } from '../../modules/platform/lib/mentionReach.js';
-import {
-  markOwnTeamChatRead,
-  reportOwnChannelRead,
-  describeReadMark,
-  READ_MARK_CHANNEL_CHANGED,
-  READ_MARK_FAILED,
-  READ_MARK_NOT_APPLICABLE,
-  type ReadMarkReport,
-  resumableOwnWorkerIds,
-} from '../../modules/platform/lib/ownWorkerSessions.js';
-import { isOrgRefResolutionFailure, resolveOrgRef } from '../../modules/auth/lib/entityRef/orgRef.js';
-import { type PrismaClient } from '../../generated/prisma/index.js';
+import { resolveSearchScope, type SearchScopeResolution } from '../../modules/core/lib/scopes.js';
 import {
   resolveNodeRefForAuth,
   safeEmitEntityUrnV2,
   loadMemoryUrn,
-  resolveVisibleMemoryByUrn,
 } from '../../modules/core/mcp/urnResolution.js';
 import {
   type ResolvedEdge,
@@ -285,125 +182,13 @@ export type { McpSessionReservation } from './transportRegistry.js';
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** A duration as "Nd Nh", "Nh Nm" or "Nm", for a human reading a deadline. */
-function formatDuration(ms: number): string {
-  const minutes = Math.max(0, Math.floor(ms / 60_000));
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.floor((minutes % 1440) / 60);
-  const mins = minutes % 60;
-  if (days > 0) return `${days}d ${hours}h`;
-  if (hours > 0) return `${hours}h ${mins}m`;
-  return `${mins}m`;
-}
-
-/**
- * #1617 — one open session's liveness, as `amalit_whoami` prints it: live with
- * the instant it lapses, or lapsed since when. `lapsesAt` comes from
- * `sessionLapsesAt`, the computation the post and bind gates enforce.
- */
-function renderSessionLiveness(lapsesAt: Date | null, now: Date, expiresAt?: Date | null): string {
-  if (expiresAt && now.getTime() >= expiresAt.getTime()) {
-    return `liveness: EXPIRED at ${expiresAt.toISOString()} — its holder must start a new session for this worker; no force override is required for their own session`;
-  }
-  if (!lapsesAt) return 'liveness: not live';
-  const delta = lapsesAt.getTime() - now.getTime();
-  return delta >= 0
-    ? `liveness: LIVE until ${lapsesAt.toISOString()} (${formatDuration(delta)} left) unless driven first; ` +
-        (expiresAt ? `driving it may renew the idle deadline, never its hard expiry ${expiresAt.toISOString()}` :
-          'any attributed read, post or mark-read through it renews it')
-    : `liveness: LAPSED at ${lapsesAt.toISOString()} (${formatDuration(-delta)} ago) — nothing drove it inside its ` +
-        'idle window. It is still OPEN. If you hold this worker\'s name and no other session on it is live, your next ' +
-        'team-chat post, read or mark-read through it RESUMES it (#1617); otherwise start a new session for this ' +
-        'worker, which ends this one as superseded';
-}
-
-
-interface TeamChatMonitorCheckpoint {
-  v: 1;
-  appId: string;
-  channelId: string;
-  workerId: string;
-  seq: number;
-}
-
-/** Sign the exact attendee/Channel watermark the server scanned and returned. */
-function signTeamChatMonitorCheckpoint(payload: TeamChatMonitorCheckpoint): string {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) throw new Error('JWT_SECRET is required for team-chat monitor checkpoints.');
-  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const signature = createHmac('sha256', secret).update(body).digest('base64url');
-  return `${body}.${signature}`;
-}
-
-/** Verify a server-bound checkpoint; caller-authored or damaged values are null. */
-function verifyTeamChatMonitorCheckpoint(token: string): TeamChatMonitorCheckpoint | null {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) throw new Error('JWT_SECRET is required for team-chat monitor checkpoints.');
-  const parts = token.split('.');
-  if (parts.length !== 2) return null;
-  const [body, suppliedSignature] = parts;
-  const expectedSignature = createHmac('sha256', secret).update(body).digest('base64url');
-  if (!safeEqual(suppliedSignature, expectedSignature)) return null;
-  try {
-    const value = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Partial<TeamChatMonitorCheckpoint>;
-    if (
-      value.v !== 1 ||
-      typeof value.appId !== 'string' ||
-      typeof value.channelId !== 'string' ||
-      typeof value.workerId !== 'string' ||
-      !Number.isInteger(value.seq) ||
-      (value.seq ?? -1) < 0
-    ) return null;
-    return value as TeamChatMonitorCheckpoint;
-  } catch {
-    return null;
-  }
-}
 
 // Server-identity / deployment-info surface lives in ./deploymentInfo.js so
 // the GraphQL resolvers (which this module imports, line ~77) can read it
 // without a circular import. Imported above for the internal MCP uses below;
 // other modules import the symbols straight from ./deploymentInfo.js.
 
-/**
- * Test-only harness — invoke a registered MCP tool by name without
- * spinning up an HTTP transport. Behavioral tests use this to exercise
- * the full closure inside `createMcpServerInstance` (including `auth`
- * binding) while skipping the transport, JSON-RPC framing, and zod
- * validation that the SDK does in production.
- *
- * The SDK's `_registeredTools` is `private` at the type level but is a
- * plain object at runtime. Coupling is deliberately narrow — if the SDK
- * renames the field, this single helper breaks loudly, rather than
- * every behavioral test in the suite.
- */
-export interface TestableMcpServer {
-  callTool(
-    name: string,
-    args?: unknown,
-  ): Promise<{ content: Array<{ type: string; text: string }> }>;
-  callToolText(name: string, args?: unknown): Promise<string>;
-  /**
-   * A registered tool's DESCRIPTION — the prose an LLM reads when choosing the
-   * tool, which is the only part of a tool that can rot with nothing going red
-   * (#1034). Throws on an unregistered name rather than returning undefined, so
-   * a renamed tool fails the assertion loudly instead of vacuously passing.
-   */
-  toolDescription(name: string): string;
-  /** A parameter's registered zod schema — see the implementation (#1301). */
-  toolParamSchema(name: string, param: string): { parse: (v: unknown) => unknown };
-  toolParamDescription(name: string, param: string): string;
-  /**
-   * Every registered tool name (#1141).
-   *
-   * Exists so a test can assert an ABSENCE across the whole manifest rather
-   * than name-by-name: `toolDescription` throws on an unregistered name, which
-   * pins the eleven removed chatbot tools but says nothing about a twelfth one
-   * being added later. A removal that can be undone by writing a new tool with
-   * a new name is not a removal.
-   */
-  toolNames(): string[];
-}
+export type { TestableMcpServer } from './testableTools.js';
 
 /**
  * #1301: the replay check of the governed MCP doors is `core`'s, beside its doors (#7499); tests read it from here.
@@ -440,127 +225,7 @@ export function createTestableMcpServer(
       restoredScopeId: opts?.restoredScopeId,
     },
   );
-  const tools = (server as unknown as {
-    _registeredTools: Record<
-      string,
-      {
-        handler: (
-          args: unknown,
-          extra: unknown,
-        ) => Promise<{ content: Array<{ type: string; text: string }> }>;
-        enabled: boolean;
-        description?: string;
-      }
-    >;
-  })._registeredTools;
-
-  return {
-    async callTool(name: string, args: unknown = {}) {
-      const tool = tools[name];
-      if (!tool) throw new Error(`Tool not registered: ${name}`);
-      if (!tool.enabled) throw new Error(`Tool disabled: ${name}`);
-      return tool.handler(args, {});
-    },
-    toolDescription(name: string) {
-      const tool = tools[name];
-      if (!tool) throw new Error(`Tool not registered: ${name}`);
-      return tool.description ?? '';
-    },
-    toolNames() {
-      return Object.keys(tools);
-    },
-    /**
-     * A single PARAMETER's description (#1100).
-     *
-     * Tool descriptions were already testable; parameter descriptions were not,
-     * and this repo leans on them heavily — `amalit_end_session.summary` read
-     * "Summary of what was accomplished" while being display-only, which is a
-     * footgun no test could see. Reads the registered zod shape rather than the
-     * source text, so it tests what the CLIENT receives.
-     *
-     * Tolerates both shapes the SDK has used: an `inputSchema` ZodObject (has
-     * `.shape`) and a bare raw-shape record. Throws rather than returning ''
-     * for an unknown param — an empty string would make a missing description
-     * indistinguishable from a wrong one, and this exists to catch wrong ones.
-     */
-    toolParamDescription(name: string, param: string) {
-      const tool = tools[name] as unknown as {
-        inputSchema?: { shape?: Record<string, { description?: string }> } & Record<
-          string,
-          unknown
-        >;
-      };
-      if (!tool) throw new Error(`Tool not registered: ${name}`);
-      const schema = tool.inputSchema;
-      const shape = (schema?.shape ?? schema) as
-        | Record<string, { description?: string }>
-        | undefined;
-      const entry = shape?.[param];
-      if (!entry) throw new Error(`Tool "${name}" has no parameter "${param}"`);
-      return entry.description ?? '';
-    },
-    /**
-     * A single parameter's registered zod SCHEMA. `callTool` invokes the
-     * handler directly and skips the SDK's argument parsing, so a test that
-     * needs to know what a tool ACCEPTS (a preprocessed shape such as
-     * comma-separated tags) asks the schema instead (#1301).
-     */
-    toolParamSchema(name: string, param: string): { parse: (v: unknown) => unknown } {
-      const tool = tools[name] as unknown as { inputSchema?: { shape?: Record<string, unknown> } & Record<string, unknown> };
-      if (!tool) throw new Error(`Tool not registered: ${name}`);
-      const shape = (tool.inputSchema?.shape ?? tool.inputSchema) as Record<string, { parse: (v: unknown) => unknown }> | undefined;
-      const entry = shape?.[param];
-      if (!entry) throw new Error(`Tool "${name}" has no parameter "${param}"`);
-      return entry;
-    },
-    async callToolText(name: string, args: unknown = {}) {
-      const result = await this.callTool(name, args);
-      return result.content
-        .filter((c) => c.type === 'text')
-        .map((c) => c.text)
-        .join('\n');
-    },
-  };
-}
-
-/**
- * Tenant-editable text (an org, App or memory name) inside a line-parsed answer: control characters (CR, LF, the
- * Unicode line separators) collapse to a space so a name can never forge an extra `signed in as:` or `active memory:`
- * line, and it is cut at `max` characters. Shared by the #1412 org block, the #4290 whoami header and the whoami
- * session rows (worker name, role and App name, #4587).
- */
-function oneLineText(name: string, max = 100): string {
-  const flat = collapseLineBreaks(name);
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
-}
-
-/**
- * The portal link for a worker URN, or null (#1026).
- *
- * ONE resolver for every MCP surface that prints a worker URN — the cast
- * receipt, the bind receipt, the roster, the single read, and `amalit_whoami`.
- * The rule those surfaces now share is flat: **wherever a worker URN is
- * printed, the link that opens it is printed with it**, so an agent never has
- * to assemble `<origin>/app/u/<urn>` itself. That is the same instruction every
- * role-agent prompt already gives for node reads (#881), and #1008's identity
- * signature was the one place the platform could not honour it.
- *
- * Takes the URN the caller ALREADY has rather than re-resolving through
- * `Worker.portalUrl`: the field resolver would repeat the App lookup that
- * produced that URN, and `portalUrlForUrn` is the same pure function it ends in
- * — so this cannot drift from the GraphQL field, and costs nothing.
- *
- * Null for a null URN (an App URN the fixed arity cannot take) and for an unset
- * or malformed `FRONTEND_URL`. Callers omit the line entirely rather than emit
- * a guess: a link to the wrong host is worse than no link (lib/portalUrl.ts).
- *
- * Returns the URL rather than a formatted line because the surfaces disagree on
- * framing — the block reads print `URL: <x>` on its own line, the list reads
- * indent it under their item — and a helper that owned both shapes would take a
- * format argument to save nothing.
- */
-function workerPortalUrl(urn: string | null | undefined): string | null {
-  return urn ? portalUrlForUrn(urn) : null;
+  return testableOf(server);
 }
 
 export function createMcpServerInstance(
@@ -662,73 +327,13 @@ export function createMcpServerInstance(
     }
   };
 
-  // ── #1701: the caller-session gate on every writing tool ─────────────────
-  //
-  // The connection binding (DAC) credits writes to the worker a connection is
-  // bound to. A host that multiplexes several chat sessions over ONE
-  // connection breaks that silently: every chat session's writes went to
-  // whichever worker bound last. So every tool that can write takes an
-  // optional `session` — the caller saying who it is, validated by the same
-  // shared gate as the X-Amalit-Session header — and, on a connection bound
-  // to more than one actor, a writing call that does not say is REFUSED
-  // instead of guessed at.
-  //
-  // FAIL-CLOSED by construction: a tool is gated unless it is listed below as
-  // one that writes nothing on the caller's behalf. A new tool therefore gets
-  // the gate without anyone remembering to add it; forgetting the other way
-  // only costs an ambiguous caller one `session` argument.
-  const ACTOR_NEUTRAL_TOOLS = new Set([
-    // Reads and searches.
-    'amalit_search', 'amalit_list_memories', 'amalit_server_info', 'amalit_list_apps', 'amalit_list_scopes',
-    'amalit_scope_explain', 'amalit_list_channels', 'amalit_register_list', 'amalit_find_nodes', 'amalit_get_node',
-    'amalit_get_nodes', 'amalit_get_next_node', 'amalit_match_paths', 'amalit_agent_boot_prompt', 'amalit_list_nodes', 'amalit_get_object', 'amalit_find_objects',
-    'amalit_get_run', 'amalit_whoami', 'amalit_channel_read', 'amalit_team_chat_read', 'amalit_team_chat_search',
-    'amalit_list_workers', 'amalit_get_worker', 'amalit_team_work_items',
-    'amalit_list_comments', 'amalit_get_comment', 'amalit_team_chat_mark_read',
-    'amalit_list_recovery_nodes', 'amalit_list_recovery_edges', 'amalit_get_recovery_node',
-    // #1705 — agent-task reads (each takes its own optional session).
-    'amalit_task_get', 'amalit_task_list', 'amalit_team_events',
-    // #1706 — availability read (its own optional session).
-    'amalit_team_availability',
-    // #1707 — the team roster read (its own optional session).
-    'amalit_team_roster',
-    // #1926 — the stall schedule read (its own optional session).
-    'amalit_stall_schedule_get',
-    // #1747 — ticker reads (each takes its own optional session; wake settings enforces the write rule itself).
-    'amalit_ticker_list', 'amalit_worker_wake_settings', 'amalit_due_wakes', 'amalit_delivery_settings_get',
-    // #2024 — the Agent ticker-template list (a read through the Agent's own gate).
-    'amalit_agent_ticker_template_list', 'amalit_agent_ticker_subscription_list',
-    // #2022 — the stop-signal list (its own optional session).
-    'amalit_stop_signal_list',
-    // #1562 — the page-monitor watch list (acts as the connection's user; writes nothing).
-    'amalit_web_poll_list',
-    // #3711 — amalit_create_grant acts as the person and clears any worker binding itself (src/mcp/grantTools.ts); no session argument.
-    'amalit_create_grant',
-    'amalit_list_secrets', 'amalit_get_secret', // #3998: metadata reads, never a reveal or write.
-    // Per-connection selections and key handling: nothing authored.
-    'amalit_set_active_memory', 'amalit_set_active_app', 'amalit_set_active_org', 'amalit_set_active_scope',
-    'amalit_unlock_memory', 'amalit_lock_memory',
-    // Binding itself: it is how a caller SAYS who it is.
-    'amalit_start_session',
-    // #1956 — recovering a binding is binding: it is how a fresh context says who it is.
-    'amalit_resume_session',
-  ]);
   /**
    * #5857 (H2): the actor-neutral tools that do NOT take `session` on the sessionless path, and why. Everything else in
    * the neutral list takes it; a test walks the registered tools, so a tool added without the argument and not listed
    * here fails (the rule is fail-closed, like the writer gate above).
    */
   const SESSIONLESS_NO_SESSION_ARGUMENT = SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS;
-  /** The answer to every tool call of a request that named a session that is not one of the caller's open sessions. */
-  const namedSessionRefusal = (toolName: string) => ({
-    isError: true as const,
-    content: [{
-      type: 'text' as const,
-      text:
-        `[session_not_bound] ${toolName}: the named session is not one of your open sessions (it may have ended, gone dormant, ` +
-        'or belong to someone else). Nothing was read or written. amalit_whoami lists your open sessions and their handles.',
-    }],
-  });
+  const namedSessionRefusal = namedSessionRefusalResult;
   /**
    * #7757: a session NAMED in a tool's own argument (`session`, or `amalit_end_session`'s `id`) by handle is turned into its
    * id here, through the one resolver ({@link resolveNamedSessionOutcome}: id first), before the gate or the tool judges
@@ -778,6 +383,29 @@ export function createMcpServerInstance(
    * never writes as the connection's worker. With no session named, an
    * ambiguous connection refuses. Returns a refusal, or null to proceed.
    */
+  /**
+   * amalit-server#9074 (QGV = A; cor:aut:020:02): before each tool call, a user's call inside a session of an App is marked
+   * with that App (held per call in the dispatch-boundary holder, `shared/lib/callSessionApp.ts`; never a field of the shared
+   * `auth`), which the MCP memory gates read to refuse the person's own personal and private memory of
+   * another App. The session is the one the request is in (named on it, or stored on the connection); a request that names none
+   * is credited to the one session the connection started and still holds. A connection that holds several is not credited
+   * (the #1701 gate already refuses its unnamed writes) and the call stays as it was. MCP only: nothing sets this for GraphQL.
+   */
+  const attachCallSessionApp = async (named?: string | null): Promise<void> => {
+    if (!auth.userId) { bindCallSessionApp(undefined); return; }
+    let credited: string | null = null;
+    if (!named && !mcpRequestSessionContext(auth).sessionId) {
+      const mcpSessionId = getSessionId();
+      if (mcpSessionId) {
+        // #9126 (choice: a note, no cache): one indexed read of the connection's live bindings per call that names no session.
+        // Cache it per request only if it is ever measured as a cost.
+        const live = await liveConnectionBindings(mcpSessionId, auth);
+        if (live.length === 1 && !connectionIsAmbiguous(mcpSessionId, live)) credited = live[0].sessionId;
+      }
+    }
+    await attachSessionApp(db, auth, { named, credited });
+  };
+
   const settleCallerSession = async (
     toolName: string,
     named: unknown,
@@ -802,17 +430,7 @@ export function createMcpServerInstance(
       }
       publishActor({ workerId: null, agentId: null });
       if (toolOwnsArgument) return null;
-      return {
-        isError: true as const,
-        content: [{
-          type: 'text' as const,
-          text:
-            `[session_not_bound] ${toolName}: session "${named}" is not one of your open sessions that can ` +
-            'attribute a write (it may have ended, gone dormant, or belong to someone else). Nothing was ' +
-            'written. Check amalit_whoami for your open sessions, or omit session to write as yourself on a ' +
-            'connection that is not shared.',
-        }],
-      };
+      return unboundSessionWriteRefusal(toolName, named);
     }
     const ambiguous = currentActorAmbiguity();
     if (!ambiguous) return null;
@@ -846,21 +464,36 @@ export function createMcpServerInstance(
       // session is its own by either spelling and any other session's handle still resolves to another id and is refused.
       // Only a credential's call pays the read; the handler still gets the input as sent.
       const guarded = withToolErrorBoundary(toolName, async (input, extra) => {
+        // #9074: inside the error boundary, so a fault reading the session answers the generic internal error, never its raw text.
+        await attachCallSessionApp();
         let judged = input;
         if (auth.workerCredential) {
           judged = await canonicalSessionArgument(judged, 'session');
           if (SESSION_ARGUMENT[toolName]) judged = await canonicalSessionArgument(judged, SESSION_ARGUMENT[toolName]);
         }
-        return workerCredentialToolRefusal(auth, toolName, judged) ?? handler(input, extra);
+        const refused = workerCredentialToolRefusal(auth, toolName, judged);
+        if (refused) return refused;
+        // #9906: the App key that reads private memory calls the tools of one closed list and no other; the refusal runs before anything else reads or writes.
+        const readOnlyRefused = readOnlyKeyToolRefusal(auth, toolName);
+        if (readOnlyRefused) return readOnlyRefused;
+        // #9611: a tool whose row of the rate class table is `charged` charges its class here, once, before the handler. LOG_ONLY: a call
+        // over the limit runs as before; a closed class (CREDENTIALS, OUTBOUND) that cannot read its policy store refuses, a count-only row of a busy class is served. A busy-class row that can refuse (not count-only) and cannot be counted, on an outage of the policy store or with no context, throws and the handler does not run. Any other row is a lookup in memory.
+        await chargeToolClass(auth, db, toolName, { args: input, table: opts.rateTable });
+        return handler(input, extra);
       });
       // #5814 (cor:agt:070:07): every tool call an App key makes is a use of it, answered or refused. This is the one
       // dispatch boundary, outside the error boundary, so a refusal result and a thrown fault both reach it.
       // Read per call: `auth` is the connection's, refreshed per request.
       // #6715 fix forward: each call opens its own access-map memo (memoryAccessMemo.ts), here and nowhere else, so a map
       // never outlives the call that built it.
-      args[cbIndex] = (...callArgs: [unknown, unknown]) => withMemoryAccessMemo(() => auth.appKeyId && auth.appId
-        ? recordedMcpToolCall(db, { appKeyId: auth.appKeyId, appId: auth.appId }, async () => guarded(...callArgs))
-        : guarded(...callArgs));
+      // #9074: and its own session-App holder, so a call in a batch never reads a sibling's.
+      // The request's own session App is bound here, for EVERY tool, before any wrapper runs (a fail-safe default: a tool that
+      // reaches the gates by some other path still sees the session the request is in); the wrappers refine it for a session the call names.
+      args[cbIndex] = (...callArgs: [unknown, unknown]) => withCallSessionApp(async () => {
+        return withMemoryAccessMemo(() => auth.appKeyId && auth.appId
+          ? recordedMcpToolCall(db, { appKeyId: auth.appKeyId, appId: auth.appId }, async () => guarded(...callArgs))
+          : guarded(...callArgs));
+      });
       return sdkRegisterTool(...args);
     };
     (server as unknown as { tool: (...args: unknown[]) => unknown }).tool = (...args: unknown[]) => {
@@ -882,6 +515,13 @@ export function createMcpServerInstance(
         args[index] = async (input: unknown, extra: unknown) => {
           if (namedSessionRefused || mcpAppKeyBindingRefused(auth)) return namedSessionRefusal(name);
           if (!addsSession && shape && 'session' in shape) input = await canonicalSessionArgument(input, 'session');
+          // #9074: a session this read names in its own `session` argument decides for the call, when the caller holds it.
+          const namedRead = !addsSession && shape && 'session' in shape ? (input as Record<string, unknown> | undefined)?.session : undefined;
+          const namedReadSession = typeof namedRead === 'string' && namedRead.length > 0 ? (await validateSessionBinding(db, auth, namedRead))?.sessionId ?? null : null;
+          await attachCallSessionApp(namedReadSession);
+          // #6909: a read that names a session acts in it, not as the person: it is served no held personal key (fail closed;
+          // the request layer published the caller, `bindPresentedSession`).
+          if (namedReadSession) publishKeyOwner(null);
           if (addsSession && input && typeof input === 'object') {
             const { session: _named, ...rest } = input as Record<string, unknown>;
             input = rest;
@@ -940,12 +580,16 @@ export function createMcpServerInstance(
           if (namedSessionRefused || mcpAppKeyBindingRefused(auth)) return namedSessionRefusal(name);
           // #2176: this tool call's own validated user (auth is the connection's, refreshed per request),
           // published in the call's own scope like its Worker, so a batch sibling cannot overwrite it.
-          publishUser(auth.userId ?? null);
+          // #6909: with it, the caller a held personal key may be served to (none for a bound or refused session).
+          publishRequestCaller(auth);
           input = await canonicalSessionArgument(input, argumentName);
           const named = (input as Record<string, unknown> | undefined)?.[argumentName];
           const humanArgument = EXPLICIT_HUMAN_ARGUMENT[name];
           const asHuman = humanArgument !== undefined && (input as Record<string, unknown> | undefined)?.[humanArgument] === true;
           if (asHuman && !(typeof named === 'string' && named.length > 0)) {
+            // #9126: this early return skips this wrapper's own attachCallSessionApp below. The call is still bound: the dispatch
+            // boundary attaches the request's session App before any wrapper runs (pinned in sessionAlone9126.test.ts). Both tools
+            // are registered off today; an issue that re-enables them must keep a case for an asMe post in a session of another App.
             publishActor({ workerId: null, agentId: null });
             return await callWarned(input, extra);
           }
@@ -953,12 +597,16 @@ export function createMcpServerInstance(
           let boundByArgument = false;
           const refusal = await settleCallerSession(name, named, toolOwnsArgument, id => { footerSession = id; boundByArgument = true; });
           if (refusal) return refusal;
+          // #6909: a call bound to a session by its own argument acts in that session, not as the person: no personal key.
+          if (boundByArgument) publishKeyOwner(null);
           // #7757 (ruling QVC, "refuse with a typed error"): a write whose session HEADER names no resolvable session is
           // refused, never credited to nobody. A session named in the call's own argument that resolves answers for the
           // call. The one tool exempted HERE is `amalit_end_session` (its late-metrics path for an ended session). Reads,
           // `amalit_start_session` and `amalit_resume_session` are neutral tools: they take the other wrapper and never
           // reach this gate, so a stale header cannot lock a caller out of them.
           if (!boundByArgument && name !== 'amalit_end_session' && auth.requestSession?.headerRefused === true) return namedSessionRefusal(name);
+          // #9074: the session the call is in, bound for this call only: the one it named (accepted just above), else the request's.
+          await attachCallSessionApp(boundByArgument ? footerSession ?? null : null);
           // #1769: the gate's own argument is spent once the actor is settled.
           // A tool that spreads its args into a write (the governed doors) would
           // otherwise carry it into the node row. Only when the gate added it:
@@ -984,101 +632,16 @@ export function createMcpServerInstance(
   // (the client reads an `Input validation error` result). (2) It throws a JSON-RPC invalid-params error from `tools/call` itself
   // for an unknown or disabled tool. Both record `mcp` / `INVALID_PARAMS` (the JSON-RPC code the client reads) and rethrow, so the
   // client's answer is unchanged. The SDK methods are patched through casts and checked here, so a rename fails at once, loudly.
-  {
-    const INVALID_PARAMS_CODE = -32602; // JSON-RPC invalid params (the SDK's ProtocolErrorCode.InvalidParams)
-    const refusedBeforeAnyHandler = async () => {
-      if (auth.appKeyId && auth.appId) await recordHostKeyUseApart(db, { appKeyId: auth.appKeyId, appId: auth.appId }, 'mcp', { refusedCode: 'INVALID_PARAMS' });
-    };
-    const sdk = server as unknown as { validateToolInput?: (tool: unknown, args: unknown, name: string) => Promise<unknown> };
-    if (typeof sdk.validateToolInput !== 'function') throw new Error('#5814: the MCP SDK no longer has validateToolInput; the invalid-arguments use record must be re-pointed');
-    const validate = sdk.validateToolInput.bind(sdk);
-    sdk.validateToolInput = async (tool, args, name) => {
-      try {
-        return await validate(tool, args, name);
-      } catch (e) {
-        await refusedBeforeAnyHandler();
-        throw e;
-      }
-    };
-    // The SDK installed its `tools/call` handler when the server was built (capabilities.tools), before any patch could see it:
-    // wrap setRequestHandler, then ask the SDK to install its handlers again so the wrapped one is the one that serves.
-    const mcp = server as unknown as { server: { setRequestHandler: (method: string, handler: (request: unknown, ctx: unknown) => Promise<unknown>) => unknown; removeRequestHandler?: (method: string) => void }; _toolHandlersInitialized?: boolean; setToolRequestHandlers?: () => void };
-    if (typeof mcp.setToolRequestHandlers !== 'function' || typeof mcp.server?.setRequestHandler !== 'function' || typeof mcp.server.removeRequestHandler !== 'function') throw new Error('#5814: the MCP SDK no longer exposes setToolRequestHandlers; the unknown-tool use record must be re-pointed');
-    const setHandler = mcp.server.setRequestHandler.bind(mcp.server);
-    const serveCall = async (handler: (request: unknown, ctx: unknown) => Promise<unknown>, request: unknown, ctx: unknown) => {
-      // #6716 (cor:agt:070:04, QMV = A): a key that holds or ever held host:operate gets no MCP tool. Here, in front of the
-      // SDK's own handler, so bad arguments, an unknown or disabled tool and every tool registered later get the same typed
-      // refusal and one use row. Read per call: `auth` is refreshed per request, and a scope granted on an open
-      // connection refuses its next call. tools/list is not wrapped.
+  installToolServing(server, {
+    inFlight: opts.inFlight,
+    refuseHostKey: async () => {
       if (auth.appKeyId && auth.appId) await refuseHostKeyOnMcp(db, { appKeyId: auth.appKeyId, appId: auth.appId });
-      try {
-        return await handler(request, ctx);
-      } catch (e) {
-        // Only a thrown protocol error reaches here (the SDK answers handler faults as results): an unknown or disabled tool.
-        // A URL-elicitation request is no refusal.
-        if ((e as { code?: unknown } | null)?.code === INVALID_PARAMS_CODE) await refusedBeforeAnyHandler();
-        throw e;
-      }
-    };
-    // #6356: on the sessionless path each call runs under its own in-flight slot and the call deadline, outside every
-    // other wrapper, so the deadline bounds the whole call and its typed refusal reaches the caller as a JSON-RPC error
-    // (a throw from inside the tool's callback would become a tool result). The tool sees the combined abort signal in
-    // place of the SDK's own.
-    const inFlight = opts.inFlight;
-    // #7097: each call is a child work scope of its request (batch siblings run concurrently), named after the tool only
-    // when it is registered, with the call's outcome; the request line is written when the response closes.
-    const registeredTools = (server as unknown as { _registeredTools?: Record<string, unknown> })._registeredTools;
-    if (!registeredTools || typeof registeredTools !== 'object') throw new Error('#7097: the MCP SDK no longer exposes _registeredTools; the request line cannot name tool calls');
-    // #4534 step 4: the one place a call's tool name is translated. A former name becomes the current one here, in front
-    // of the in-flight slot, the host-key refusal, the SDK's lookup and every gate a tool was registered with, so none of
-    // them can answer the two names differently.
-    const serveCallByName = (handler: (request: unknown, ctx: unknown) => Promise<unknown>) => async (sent: unknown, ctx: unknown) => runInChildWorkScope(async () => {
-      const params = (sent as { params?: { name?: unknown } } | null)?.params;
-      const translated = currentToolName(params?.name);
-      // #7861 item 2: a tool this deployment does not serve (signing off) stays under the name the caller sent, so its
-      // refusal names that name, as a switched-off tool's does; the code is the SDK's -32602 for both spellings.
-      const name = typeof translated === 'string' && Object.hasOwn(registeredTools, translated) ? translated : params?.name;
-      const request = name === params?.name ? sent : { ...(sent as object), params: { ...params, name } };
-      // #7861 item 1: one line per call made by a former name (evidence for the alias-removal PR, which the client repos
-      // shipping their rename decides, not this count: cor:api:020, QUB A). The name is one of the closed table's, never a caller's string.
-      if (typeof params?.name === 'string' && translated !== params.name) log.info({ event: 'mcp.former_tool_name', tool: params.name });
-      noteToolCallReached((ctx as { mcpReq?: { id?: unknown } } | null)?.mcpReq?.id);
-      nameWork(typeof name === 'string' && Object.hasOwn(registeredTools, name) ? name : 'tools/call (unknown tool)', 'tools/call');
-      try {
-        const result = !inFlight ? await serveCall(handler, request, ctx) : await (() => {
-          const mcpReq = (ctx as { mcpReq?: { signal?: AbortSignal } } | null)?.mcpReq;
-          return runInFlightCall(inFlight, typeof name === 'string' ? name : '(unnamed)', mcpReq?.signal, (signal) =>
-            serveCall(handler, request, mcpReq ? { ...(ctx as object), mcpReq: { ...mcpReq, signal } } : ctx));
-        })();
-        setWorkOutcome(toolResultOutcome(result));
-        return result;
-      } catch (e) {
-        setWorkOutcome(jsonRpcErrorOutcome(e));
-        throw e;
-      }
-    });
-    const serveList = (handler: (request: unknown, ctx: unknown) => Promise<unknown>) => async (request: unknown, ctx: unknown) => {
-      return listedAnswer(await handler(request, ctx));
-    };
-    mcp.server.setRequestHandler = (method, handler) =>
-      setHandler(method, method === 'tools/call' ? serveCallByName(handler) : method === 'tools/list' ? serveList(handler) : handler);
-    // #7097: every answer goes out through the transport's `send`, refusals the SDK makes before any handler included;
-    // each is noted (its error code only) for the request line. Wrapped at connect, for both serving modes.
-    const protocol = mcp.server as unknown as { connect: (transport: { send: (message: unknown, options?: unknown) => Promise<void> }) => Promise<void> };
-    if (typeof protocol.connect !== 'function') throw new Error('#7097: the MCP SDK no longer exposes connect; the request line cannot see refused calls');
-    const connectProtocol = protocol.connect.bind(protocol);
-    protocol.connect = async (transport) => {
-      observeTransportSends(transport, noteJsonRpcSent);
-      return connectProtocol(transport);
-    };
-    mcp.server.removeRequestHandler('tools/list');
-    mcp.server.removeRequestHandler('tools/call');
-    mcp._toolHandlersInitialized = false;
-    mcp.setToolRequestHandlers();
-  }
-
-  /** #3082: the 25 disabled team tools of this file register through `off` (see src/shared/mcp/disabledTools.ts). */
-  const off = offTeamTool(server);
+    },
+    recordInvalidParams: async () => {
+      if (auth.appKeyId && auth.appId) await recordHostKeyUseApart(db, { appKeyId: auth.appKeyId, appId: auth.appId }, 'mcp', { refusedCode: 'INVALID_PARAMS' });
+    },
+    appId: () => auth.appId ?? null,
+  });
 
   // Per-session state — this server instance is built once per MCP session
   // (see the createMcpServerInstance call sites), so this closure variable is
@@ -1521,7 +1084,7 @@ export function createMcpServerInstance(
         workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
-      } as Context,
+      } satisfies Context,
       app,
     );
   }
@@ -1565,7 +1128,7 @@ export function createMcpServerInstance(
         workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
-      } as Context,
+      } satisfies Context,
       app,
     );
     if (!participates) return false;
@@ -1640,7 +1203,7 @@ export function createMcpServerInstance(
         workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
-      } as Context,
+      } satisfies Context,
       app,
     );
     if (!participates) return;
@@ -1648,77 +1211,7 @@ export function createMcpServerInstance(
     pinActiveApp(app.id, app.organizationId, 'session');
   }
 
-  // ── amalit_search ─────────────────────────────────────────────────────────────
-
-  server.tool(
-    'amalit_search',
-    "Global cross-entity search across organizations, memories, nodes, agents, apps, AI service configs, and users — returns one ranked, flat list. By default the query shape is smart-sniffed: a PK-shaped input does an exact id lookup, a URN-shaped input matches URNs, free text matches name + URN. Pass `fields` to force which fields to match (overrides the sniff) and `entityTypes` to restrict the kinds. `pk` is exact-match; the rest are case-insensitive substring — including `content` (node bodies), which is a LITERAL substring match (NOT stemmed): 'report abuse' won't match 'reports abusive behavior'. `content` is opt-in and skips encrypted memories. For a stemmed, ranked, concept/multi-word search over node text — and the cross-memory 'does anyone know about X?' probe — use amalit_find_nodes (keyword mode, allMemories: true) instead; this tool is best for locating a known entity by name/URN/id across kinds. A search leaves out the PUBLIC memories you have no tie to (your organization owns or subscribes to them, or an App you take part in reaches them); a platform role is not a tie. Reading one by URN is unchanged.",
-    SHAPE_HADRON_SEARCH,
-    async ({ query, entityTypes, fields, limit, scope }) => {
-      if (!auth.clientId && !auth.appId && !auth.userId) return refusalResult('Not authenticated.');
-
-      // createTestableMcpServer bypasses zod — normalize args defensively.
-      const q = typeof query === 'string' ? query : '';
-      const types = normalizeEntityTypes(entityTypes);
-      const flds = normalizeFields(fields);
-      const lim = typeof limit === 'number' ? limit : undefined;
-
-      // Same access gates as the GraphQL globalSearch resolver — see the
-      // rationale there. App-Key callers (no userId) get no org-read → [].
-      const isPlatformAdmin = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER');
-      const accessibleMemoryIds = await getAccessibleMemoryIds(db, auth);
-      // The caller's own member orgs (admin or not) — the org allow-list for
-      // non-admins, and the #609 hidden-org carve-out for admins.
-      const memberOrgIds = auth.userId ? await getMemberOrgIds(db, auth.userId, auth.impersonation?.orgId) : [];
-      const orgIds = isPlatformAdmin ? null : memberOrgIds;
-      // Spec 049 Phase 3 — the ladder narrows the memory + node slices; a
-      // scope's list is already ∩ access (S2), so handing it over narrows only.
-      let scopeRes: SearchScopeResolution | null = null;
-      try {
-        scopeRes = await mcpSearchScope(scope, false);
-      } catch (e) {
-        if (e instanceof ScopeGraphQLError) return refusalResult(`[${String(e.extensions?.code ?? 'error').toLowerCase()}] ${e.message}`);
-        throw e;
-      }
-      const principal: SearchPrincipal = {
-        viewerUserId: auth.userId ?? null,
-        isPlatformAdmin,
-        accessibleMemoryIds: scopeRes?.memoryIds ?? accessibleMemoryIds,
-        orgIds: scopeRes?.kind === 'global' && scopeRes.orgScopeId ? [scopeRes.orgScopeId] : orgIds,
-        viewerOrgIds: memberOrgIds,
-        orgScopeId: scopeRes?.kind === 'global' ? scopeRes.orgScopeId : null,
-        // #470: the same leave-out as the GraphQL surface; with no scope the set above is the whole accessible list (an admin's
-        // too, since #6715 it is never `null`), so the engine applies it.
-        leaveOutWhere: scopeRes?.memoryIds ? null : await unrelatedPublicWhere(db, auth),
-        // Same bound as the GraphQL surface: an impersonated session reads only its one org.
-        impersonationOrgId: auth.impersonation?.orgId ?? null,
-        // hadron-internal#207: the same owner bound as the GraphQL surface for a worker session's credential.
-        credentialOwner: await searchCredentialOwner(db, auth),
-      };
-
-      const { hits, degraded } = await globalSearch(
-        db,
-        { query: q, entityTypes: types, fields: flds, limit: lim },
-        principal,
-      );
-
-      const scopeNote = scopeRes ? `${scopeNoteLine(scopeRes)}\n\n` : '';
-      const note = degraded.length
-        ? `\n\n${degraded.map((d) => `[degraded] ${d}`).join('\n')}`
-        : '';
-      if (hits.length === 0) {
-        return textResult(`${scopeNote}No results for "${q}".${note}`);
-      }
-      const lines = hits.map((h) => {
-        const label = h.urn ?? h.id;
-        const name = h.name ? ` — ${h.name}` : '';
-        return `- [${h.entityType}] **${label}**${name} (matched ${h.matchedField}, score ${h.score.toFixed(2)})`;
-      });
-      return textResult(
-        `${scopeNote}${hits.length} result${hits.length === 1 ? '' : 's'} for "${q}":\n\n${lines.join('\n')}${note}`,
-      );
-    },
-  );
+  registerSearchTool(server, { auth, searchScope: mcpSearchScope }); // #46 slice 3
 
   // core's tools register through its manifest, each group where the pinned tool list has it (#7499).
   const coreTools = moduleManifests.core.mcpTools;
@@ -1741,428 +1234,29 @@ export function createMcpServerInstance(
 
   coreTools.memories(coreMcpHost); // amalit_list_memories (#7499)
 
-  // ── amalit_set_active_memory ──────────────────────────────────────────────────
-
-  server.tool(
-    'amalit_set_active_memory',
-    'Set the active memory for this session. Subsequent tree tools will use this as the default scope. Scoped to THIS MCP connection and not persisted: if the connection is re-established (which clients do transparently, e.g. after a server restart), the selection is reset and must be set again — tools will behave as though none was ever chosen rather than erroring.',
-    SHAPE_HADRON_SET_ACTIVE_MEMORY,
-    async ({ memoryUrn }) => {
-      // #100 #3: Memory.urn is stored bare — 'hadronmemory.com:dev' in
-      // grammar v2, though pre-flip rows may still hold the v1
-      // 'hadronmemory.com::dev' form, which is why resolveMemoryByUrn above
-      // matches BOTH separators rather than assuming a normalized DB. Storing
-      // the caller-supplied string verbatim makes every downstream
-      // findFirst({urn:activeMemoryUrn}) silently miss when the caller passed
-      // the canonical 'urn:memory:' form. Writes have fallback paths
-      // (single-writable-memory, parent-node lookup) and so still land on
-      // the right memory; reads do not. Result: writes succeed, reads see
-      // an inconsistent / empty scope, which is the read-after-write
-      // asymmetry reported in issue #100.
-      const parsed = parseUrnInput(memoryUrn.trim());
-      if (parsed.type !== 'memory' && parsed.type !== 'unknown') {
-        const prefix = parsed.type === 'loc' ? 'loc:' : urnPrefix(parsed.type);
-        return textResult(
-          `Expected a memory URN, got '${prefix}'. Pass 'hadronmemory.com:dev' or 'hrn:mem:hadronmemory.com:dev'.`,
-        );
-      }
-
-      // Resolve via the shared helper — soft-delete filtering, trimming, and
-      // bare-URN normalization all live in one place so every read-side
-      // scoping point behaves consistently.
-      // #1316: an unreadable memory takes the missing branch, not "Access denied".
-      const mem = await resolveVisibleMemoryByUrn(auth, memoryUrn, 'read');
-      if (!mem) {
-        return refusalResult(`Memory not found. Use amalit_list_memories to see what's available.`);
-      }
-
-      // Store the bare URN from the DB row (the canonical form for downstream
-      // findFirst({urn:activeMemoryUrn}) lookups).
-      activeMemoryUrn = mem.urn;
-      // #1012: persist by PK, not URN — a rename must not strand the selection.
-      // This is the surface with no other remedy: unlike the App selection,
-      // active-memory has no Amalit session to recover from (#1009), so before
-      // this a reconnect meant re-selecting, every restart, forever.
-      await saveActiveMemory(db, auth, clientKey, mem.id);
-      if (namedSessionId) { const notStored = await persistNamed({ memoryId: mem.id }); if (notStored) return notStored; }
-
-      // #187 / #190 — include the bound deployment URL + server version
-      // in the success message so an agent (or a transcript reader) can
-      // notice they've reached the wrong hadron-server when two
-      // namespaces (`mcp__hadron__*` vs `mcp__claude_ai_Hadron__*`) are
-      // bound to different deployments. Cheap to surface, hard to
-      // ignore in transcripts. Full diagnostic dump lives on
-      // amalit_server_info; this is the inline hint.
-      const dep = getDeploymentInfo();
-      return textResult(
-        `Active memory set to: ${safeEmitEntityUrnV2('memory', mem.urn)} ` +
-          `(server: ${dep.baseUrl}, version: ${dep.version}).` + requestOnlyNote,
-      );
-    },
-  );
+  // #46 slice 1: every field here is a `const` of this function (or its parameter, never reassigned: `auth` is mutated in place by
+  // `pinActiveApp`, which the tools see by reference), so passing them by value cannot go stale. State that IS reassigned
+  // (`activeMemoryUrn`, `activeOrgId`, `activeScopeId`, `engagedWithNewSurface`) reaches the tools only through accessors.
+  const selectionBase = { auth, getSessionId, namedSessionId, clientKey, requestOnlyNote, persistNamed };
+  registerActiveMemoryTool(server, { ...selectionBase, setActiveMemoryUrn: (urn) => { activeMemoryUrn = urn; } }); // #46 slice 1
 
   coreTools.createMemory(coreMcpHost); // amalit_create_memory (#7499)
 
-  // #2661: one creation policy, delegated to the GraphQL resolver.
-  server.tool(
-    'amalit_create_app_memory',
-    'Create a NEW app-class memory in an App with an installed Agent. Requires the owning org ADMIN/OWNER or the actual owner of a user-owned App acting as themselves, outside a worker session. App keys, runs and impersonation are refused. No existing-memory attachment. App participants read and write it; the Agent owner gains no access. Does not select the new memory.',
-    SHAPE_HADRON_CREATE_APP_MEMORY,
-    async ({ app, name, shortDescription, description, tags }) => {
-      const ctx: Context = {
-        db, userId: auth.userId,
-        workerCredential: auth.workerCredential,
-        clientId: auth.clientId,
-        appId: auth.appId, appKeyId: auth.appKeyId,
-        ...mcpRequestSessionContext(auth),
-        apiKeyId: auth.apiKeyId, signInId: auth.signInId,
-        roles: auth.roles, organizationId: auth.organizationId,
-        impersonation: auth.impersonation,
-      };
-      try {
-        const created = await resolvers.Mutation.createAppMemory({}, { appRef: app, name, shortDescription, description, tags }, ctx);
-        return textResult(`Memory created: ${safeEmitEntityUrnV2('memory', created.urn)} (class: app, id: ${created.id}).`);
-      } catch (e) {
-        return toolErrorResult(e, () => unstorableTextText(e) ?? createMemoryRefusalText(e), 'amalit_create_app_memory:resolver');
-      }
-    },
-  );
+  registerCreateAppMemoryTool(server, { auth }); // #46 slice 3
 
   coreTools.contentValidation(coreMcpHost); // amalit_record_content_validation (#7499)
 
   // ── amalit_server_info ────────────────────────────────────────────────────────
   //
-  // #187 / #190 — exposes the bound deployment URL + hadron-server
-  // version so an agent can answer "which server am I talking to?"
-  // without needing to issue any other tool calls. Doesn't require an
-  // active App, doesn't require an active memory, doesn't even require
-  // read access on any memory — it returns server identity only, never
-  // any per-tenant data. The one #1372 exception: an authenticated
-  // caller with memberships and no resolved active org also gets their
-  // OWN selectable organizations (urn + display name, the same
-  // authorized candidate set amalit_set_active_org refuses with), so
-  // discovery doesn't require a deliberately wrong selection.
-  //
-  // Auth layering — the tool itself does NOT add gating because the MCP
-  // transport already requires a valid AuthContext (App Key, User API Key,
-  // or JWT bearer) to reach any tool invocation. handleMcpRequest at the
-  // /mcp boundary rejects requests with no auth principal via a 401 +
-  // RFC 9728 protected-resource metadata. So "no tool-level auth gate" is
-  // a deliberate layering choice (gate at the transport, not per-tool),
-  // not an exposure. The unit test pinning the "works for unauthenticated-
-  // shape caller" case bypasses the transport on purpose — it pins that a
-  // future "require active App" decoration on this tool can't silently
-  // break the transcript-reader use case after auth succeeds upstream.
-  //
-  // Intentionally does NOT include DATABASE_URL (may carry credentials).
-  // If a future need arises to disambiguate two deployments that share
-  // a BASE_URL but point at different DBs, the helper's docstring
-  // explains how to add a path-only `dbName` field.
-
-  server.tool(
-    'amalit_server_info',
-    'Returns the identity of the hadron-server this MCP session is bound to: deployment URL, server version, the commit the server was built from (`commit:`, a full SHA, or `none` when the build recorded none, when the recorded value is not a full lowercase SHA, or when the caller is not signed in; it identifies a build, never a feature), the CAPABILITY tokens this build supports, and whether this connection was re-established. Useful when a caller has two MCP namespaces wired up and needs to know which one a tool call landed on (#190), and to check a feature is actually present BEFORE relying on it — a deployment behind the docs silently ignores arguments it does not know (#1006). Test for a capability token, not a version number; if the capabilities line is missing entirely the server predates this field and should not be trusted to bind workers. No arguments. Returns plain key:value lines — plus, for an authenticated caller whose active organization is unresolved (several memberships, none selected), a `Your memberships:` block listing the selectable organizations as `- <org URN> (<display name>)` per line: the happy-path discovery surface feeding amalit_set_active_org (#1372). Does NOT require an active App or any memory access.',
-    {},
-    async () => {
-      const dep = getDeploymentInfo();
-      const lines = [
-        `server: ${dep.baseUrl}`,
-        `version: ${dep.version}`,
-        // #5961: the build commit, for an authenticated principal only, as GraphQL's ServerInfo.commit; `none` otherwise.
-        `commit: ${(mayReadBuildCommit(auth) ? buildCommit() : null) ?? 'none'}`,
-        `capabilities: ${[
-          ...MCP_SURFACE_CAPABILITIES,
-          // #1925: the same function GET /capabilities answers from, so the two cannot disagree.
-          ...switchCapabilities(),
-          // #3082: `team-attention` and `team-attention-paged` are gone with the tools they described.
-        ].join(', ')}`,
-      ];
-      // Spec 049 Phase 1: the resolved active organization and which rung of
-      // the ladder chose it — the one place a caller can ASK which tenancy the
-      // scope ladder (Phase 3) will run an org-scoped read against, rather than
-      // inferring it from results. Phase 1 reports; nothing narrows on it yet.
-      if (auth.userId && !auth.impersonation) {
-        const r = await currentActiveOrg();
-        if (r.kind === 'org') {
-          const o = await db.organization.findUnique({ where: { id: r.organizationId }, select: { urn: true } });
-          lines.push(`active organization: ${o ? safeEmitEntityUrnV2('org', o.urn) : r.organizationId} (via ${r.source})`);
-        } else if (r.kind === 'user-owned') {
-          lines.push('active organization: none — no memberships; the org view is your user-owned memories');
-        } else {
-          // #1372: name the candidates, not just the count — until here, the
-          // only MCP enumeration of a caller's memberships was the
-          // org_not_found refusal of a DELIBERATELY wrong selection.
-          // renderMemberOrgs is the sanctioned renderer (the same authorized
-          // member set amalit_set_active_org refuses with), so this lists
-          // options without widening anything.
-          lines.push(
-            `active organization: unresolved — ${r.memberOrgIds.length} memberships and none selected; the scope ladder will refuse org-scoped reads with org_required until amalit_set_active_org or the call names one. Your memberships:\n${await renderMemberOrgs(r.memberOrgIds)}`,
-          );
-        }
-      } else if (auth.appId && !auth.userId) {
-        // A pure App key cannot call amalit_set_active_org — its organization
-        // IS the credential (cor:api:100) — so it must be able to read it here
-        // (Codex on PR #1158). A user-owned App has none.
-        const app = await db.app.findUnique({
-          where: { id: auth.appId },
-          select: { organization: { select: { urn: true } } },
-        });
-        lines.push(
-          app?.organization
-            ? `active organization: ${safeEmitEntityUrnV2('org', app.organization.urn)} (via credential — the App key's own organization)`
-            : 'active organization: none — this App key belongs to a user-owned App, which has no organization',
-        );
-      }
-      // #1009: the one place an agent can ASK whether its bearings were reset,
-      // rather than inferring it from a tool that stopped working.
-      if (isReconnect) {
-        lines.push(
-          'connection: re-established (the previous MCP session ended; any active App ' +
-            'or active memory selection was reset)',
-        );
-      }
-      return textResult(lines.join('\n'));
-    },
-  );
-
-  // ── amalit_list_apps (spec 026 regime c) ──────────────────────────────────────
-
-  server.tool(
-    'amalit_list_apps',
-    LIST_APPS_DESCRIPTION,
-    {},
-    async () => {
-      // Auth gate first; only then mark the session "engaged" so an
-      // unauthenticated call can't flip the flag and influence a later
-      // re-authed request.
-      if (!auth.userId && !auth.clientId && !auth.appId) {
-        return refusalResult('Not authenticated.');
-      }
-      engagedWithNewSurface = true;
-      // AppKey callers (appId set, no userId) — list returns the single App
-      // they're scoped to, for parity with the user-credential path.
-      if (auth.appId && !auth.userId) {
-        const app = await db.app.findUnique({
-          where: { id: auth.appId },
-          select: { id: true, urn: true, name: true },
-        });
-        if (!app) return textResult('No accessible apps.');
-        return textResult(
-          `1 accessible app:\n\n- **${safeEmitEntityUrnV2('app', app.urn)}** — ${app.name} (via App Key)`,
-        );
-      }
-
-      // Reaching here means we passed the auth gate AND are not AppKey-
-      // scoped. In all current auth paths, that implies auth.userId is
-      // set (OAuth bearer + portal-issued user-API-key both populate
-      // userId). The clientId-only-no-userId case is unreachable in
-      // production today; guard defensively so a future auth path that
-      // populates clientId without userId can't crash here.
-      if (!auth.userId) return textResult('No accessible apps.');
-      const held = await resolveUserAppsWithMeta(auth.userId, db);
-      // hadron-internal#202 (cor:dmo:050:12): a worker session's credential lists only the Apps of its own App's owner.
-      const apps = !credentialIsNarrowed(auth) ? held : auth.workerCredential?.id ? await sessionCredentialAppsReached(db, auth.workerCredential.id, held) : [];
-      if (apps.length === 0) {
-        return textResult(
-          'No accessible apps. Ask an App owner to add you, or visit the Amalit portal to create one.',
-        );
-      }
-      const lines = apps.map(
-        (a) => `- **${safeEmitEntityUrnV2('app', a.urn)}** — ${a.name} (role: ${a.role})`,
-      );
-      const header =
-        apps.length === 1
-          ? `1 accessible app:`
-          : `${apps.length} accessible apps:`;
-      const trailer =
-        apps.length === 1
-          ? `\n\n(You only have one App, so amalit_set_active_app isn't required — it's already the active one by default.)`
-          : '';
-      return textResult(`${header}\n\n${lines.join('\n')}${trailer}`);
-    },
-  );
-
-  // ── amalit_set_active_app (spec 026 regime c) ─────────────────────────────────
-
-  server.tool(
-    'amalit_set_active_app',
-    "Set the active Amalit App for this session. Subsequent tools (amalit_find_nodes, amalit_create_node, etc.) will use this as the App scope. Pass the App URN (e.g. 'hrn:app:acme-corp:notes') or an App name that matches exactly one App you have access to. Use amalit_list_apps to see options.",
-    SHAPE_HADRON_SET_ACTIVE_APP,
-    async ({ app }) => {
-      // Auth gate first; mark engaged only on real authenticated calls.
-      if (auth.appId && !auth.userId) {
-        // AppKey caller — App identity is in the credential. Return an
-        // error envelope (not a plain text result) so disciplined clients
-        // can programmatically distinguish misuse from a successful no-op.
-        return appSelectionError(
-          APP_SELECTION_ERROR_CODES.APP_NOT_FOUND,
-          'AppKey callers already carry App identity in the credential; amalit_set_active_app is not applicable.',
-        );
-      }
-      if (!auth.userId) {
-        return refusalResult('Not authenticated.');
-      }
-      engagedWithNewSurface = true;
-
-      const r = await resolveAppIdentifier(app, auth.userId, db);
-      const sid = getSessionId();
-
-      switch (r.kind) {
-        case 'resolved': {
-          // #5857: a worker-bound session's App is part of what it was bound as (the worker belongs to that App), so a
-          // selection never moves it. Judged before anything is pinned or written.
-          if (namedSessionId && await db.session.findFirst({ where: { id: namedSessionId, workerId: { not: null } }, select: { id: true } })) {
-            return appSelectionError(
-              APP_SELECTION_ERROR_CODES.APP_UNAVAILABLE,
-              'A worker session\'s App is fixed by the worker it is bound to; amalit_set_active_app does not move it. Nothing was changed.',
-            );
-          }
-          pinActiveApp(r.app.id, r.app.organizationId, 'selection');
-          // #1012: remember it for this client instance, so the next reconnect
-          // restores it instead of silently dropping it.
-          await saveActiveApp(db, auth, clientKey, r.app.id);
-          if (namedSessionId) { const notStored = await persistNamed({ appId: r.app.id }); if (notStored) return notStored; }
-          mcpLog('info', 'regime_c_selection_set', {
-            userId: auth.userId,
-            mcpSessionId: sid,
-            appId: r.app.id,
-            appUrn: r.app.urn,
-          });
-          return textResult(
-            `Active App set to: **${safeEmitEntityUrnV2('app', r.app.urn)}** (${r.app.name}). Subsequent App-scoped tools will operate against this App. Call amalit_set_active_app again with a different identifier to switch, or amalit_list_apps to see other options.` + requestOnlyNote,
-          );
-        }
-        case 'ambiguous': {
-          const candidatesText = r.candidates
-            .map((c) => `  - ${safeEmitEntityUrnV2('app', c.urn)}`)
-            .join('\n');
-          mcpLog('warn', 'app_identifier_ambiguous', {
-            userId: auth.userId,
-            mcpSessionId: sid,
-            submittedIdentifier: app,
-            candidateCount: r.candidates.length,
-          });
-          return appSelectionError(
-            APP_SELECTION_ERROR_CODES.APP_IDENTIFIER_AMBIGUOUS,
-            `Multiple Apps match '${app}'. Try the URN form to disambiguate:\n${candidatesText}`,
-          );
-        }
-        case 'unavailable': {
-          return appSelectionError(
-            APP_SELECTION_ERROR_CODES.APP_UNAVAILABLE,
-            `App '${app}' is no longer available (${r.reason}). Ask the App owner to reinstall, or pick another with amalit_list_apps.`,
-          );
-        }
-        case 'not-member': {
-          return appSelectionError(
-            APP_SELECTION_ERROR_CODES.APP_NOT_FOUND,
-            `No accessible App matches '${app}'. Use amalit_list_apps to see what's available.`,
-          );
-        }
-        case 'not-found': {
-          return appSelectionError(
-            APP_SELECTION_ERROR_CODES.APP_NOT_FOUND,
-            `No accessible App matches '${app}'. Use amalit_list_apps to see what's available.`,
-          );
-        }
-      }
-    },
-  );
-
-  // ── amalit_set_active_org (spec 049 Phase 1, D-2026-09-13-003) ──────────────
-
-  server.tool(
-    'amalit_set_active_org',
-    'Set — or with clear:true, drop — the active ORGANIZATION for this client (spec 049 / D-2026-09-13-003): the tenancy an org-scoped read runs against (the cor:api:100 org view), persisted per client instance like amalit_set_active_app. You need it only when you belong to SEVERAL organizations and neither the call nor an org-owned active App names one; the resolution ladder is: an org named in the call › the active App\'s organization when that App is org-owned (a personal App has none) › this selection › your single membership › no membership at all ⇒ your own user-owned memories. With two or more memberships and none of those, org-scoped reads refuse with ORG_REQUIRED and list your memberships. Selecting an organization is not a search scope and attaches nothing: the org picks the tenancy, a scope (spec 049 Phase 3) picks the view. AppKey callers carry their org in the credential and cannot use this. amalit_server_info reports the currently resolved organization and which rung chose it — and, while yours is unresolved, lists your selectable organizations (#1372).',
-    SHAPE_HADRON_SET_ACTIVE_ORG,
-    async ({ org, clear }) => {
-      if (auth.appId && !auth.userId) {
-        return appSelectionError(
-          APP_SELECTION_ERROR_CODES.ORG_NOT_FOUND,
-          'AppKey callers carry their organization in the credential; amalit_set_active_org is not applicable.',
-        );
-      }
-      if (!auth.userId) return refusalResult('Not authenticated.');
-      // A support view sees into ONE org already and must not re-point itself
-      // (belt and braces — /mcp rejects impersonation at session init).
-      if (auth.impersonation) {
-        return refusalResult('Not available in an impersonation session.');
-      }
-      const sid = getSessionId();
-
-      if (!org) {
-        if (clear) {
-          activeOrgId = undefined;
-          await saveActiveOrg(db, auth, clientKey, null);
-          if (namedSessionId) { const notStored = await persistNamed({ selectedOrganizationId: null }); if (notStored) return notStored; }
-          mcpLog('info', 'active_org_cleared', { userId: auth.userId, mcpSessionId: sid });
-          const now = await currentActiveOrg();
-          return textResult(
-            `Active organization selection cleared. ` +
-              (now.kind === 'org'
-                ? `The ladder now resolves to ${await renderOrgLine(now.organizationId)} (via ${now.source}).`
-                : now.kind === 'user-owned'
-                  ? 'You belong to no organization, so org-scoped reads use your own user-owned memories.'
-                  : `You belong to ${now.memberOrgIds.length} organizations and none is selected, so the scope ladder will refuse org-scoped reads with org_required until one is named or selected:\n${await renderMemberOrgs(now.memberOrgIds)}`),
-          );
-        }
-        return appSelectionError(
-          APP_SELECTION_ERROR_CODES.ORG_NOT_FOUND,
-          'Pass org (an organization URN or id you are a member of), or clear: true.',
-        );
-      }
-
-      // Resolve the ref, then gate on CURRENT membership through the shared
-      // ladder — the same predicate the org-scoped queries use, so a caller can
-      // select exactly the orgs those queries would admit. A nonexistent org and
-      // a foreign one answer identically: no existence disclosure.
-      let namedOrgId: string | null = null;
-      try {
-        ({ id: namedOrgId } = await resolveOrgRef(db, org));
-      } catch (e) {
-        // #6213: the four reference failures (isOrgRefResolutionFailure) read as
-        // org_not_found, the ambiguous legacy alias and a parser-refused ref
-        // included: surfacing the alias told any caller that two organizations
-        // carry it. A database fault still surfaces (Copilot on PR #1158).
-        if (!isOrgRefResolutionFailure(e)) throw e;
-        namedOrgId = null;
-      }
-      const r = namedOrgId
-        ? await currentActiveOrg(namedOrgId)
-        : ({ kind: 'required', reason: 'named_not_member', memberOrgIds: [] } as const);
-      if (r.kind !== 'org') {
-        mcpLog('warn', 'active_org_not_member', { userId: auth.userId, mcpSessionId: sid, submitted: org });
-        const members = await getMemberOrgIds(db, auth.userId);
-        return appSelectionError(
-          APP_SELECTION_ERROR_CODES.ORG_NOT_FOUND,
-          `No organization you are a member of matches '${org}'. Your memberships:\n${await renderMemberOrgs(members)}`,
-        );
-      }
-
-      activeOrgId = r.organizationId;
-      await saveActiveOrg(db, auth, clientKey, r.organizationId);
-      if (namedSessionId) { const notStored = await persistNamed({ selectedOrganizationId: r.organizationId }); if (notStored) return notStored; }
-      mcpLog('info', 'active_org_set', { userId: auth.userId, mcpSessionId: sid, organizationId: r.organizationId });
-
-      // Say when the selection is NOT what decides — an org-owned active App
-      // outranks it, and a caller who just selected B while App-pinned to A
-      // would otherwise read A's results as B's.
-      const effective = await currentActiveOrg();
-      const outranked =
-        effective.kind === 'org' && effective.organizationId !== r.organizationId
-          ? ` Note: your active App is owned by ${await renderOrgLine(effective.organizationId)}, which outranks this selection while it is active — the ladder resolves to that organization until you switch or clear the App.`
-          : '';
-      return textResult(
-        `Active organization set to ${await renderOrgLine(r.organizationId)}${requestOnlyNote ? ' for this request.' : namedSessionId ? ' and stored on your named session.' : ' and stored for this client.'} It is the ladder's third rung: a call that names an organization, or an org-owned active App, outranks it. amalit_server_info reports what currently resolves; the scope ladder (spec 049 Phase 3) is the read surface that consumes it.${outranked}${requestOnlyNote}`,
-      );
-    },
-  );
-
-  /** `<urn> (<name>)` for one org, for receipts. */
-  async function renderOrgLine(orgId: string): Promise<string> {
-    const o = await db.organization.findUnique({ where: { id: orgId }, select: { urn: true, name: true } });
-    return o ? `**${safeEmitEntityUrnV2('org', o.urn)}** (${o.name})` : orgId;
-  }
+  registerServerAppOrgTools(server, {
+    ...selectionBase,
+    isReconnect,
+    currentActiveOrg,
+    renderMemberOrgs,
+    pinActiveApp,
+    setActiveOrgId: (id) => { activeOrgId = id; },
+    markEngaged: () => { engagedWithNewSurface = true; },
+  }); // #46 slice 1
 
   coreTools.comments(coreMcpHost);
   registerQuestionTools(server, { db, auth }); // #4430: Questions S6
@@ -2197,43 +1291,12 @@ export function createMcpServerInstance(
 
   registerChatRegisterTools(server, { auth, scopeCtx, scopeErrorResult }); // #46 seam B
 
-  // ── amalit_set_active_scope (spec 049 Phase 3, D-2026-09-13-002) ────────────
-
-  server.tool(
-    'amalit_set_active_scope',
-    'Set — or with clear:true, drop — the ACTIVE SCOPE for this client (spec 049): the named search scope amalit_find_nodes / amalit_search run under when the call names no scope and no memory. Rung 2 of the ladder: a scope named in the call › this › the active App (`app`, its attached memories) › the active organization (`global`) › your user-owned memories. Persisted per client instance like amalit_set_active_app and re-authorized on restore. A scope never grants: results are its memories ∩ what you may read, and every result says which scope it ran under.',
-    SHAPE_HADRON_SET_ACTIVE_SCOPE,
-    async ({ scope, clear }) => {
-      if (!auth.userId) return refusalResult('Not authenticated — an App key\'s scope is its App.');
-      if (auth.impersonation) return refusalResult('Not available in an impersonation session.');
-      const ctx = scopeCtx();
-      if (!scope) {
-        if (!clear) return refusalResult('[bad_user_input] Pass scope (an id or a name), or clear: true.');
-        activeScopeId = undefined;
-        await saveActiveScope(db, auth, clientKey, null);
-        if (namedSessionId) { const notStored = await persistNamed({ selectedScopeId: null }); if (notStored) return notStored; }
-        const now = await mcpSearchScope(undefined, false).catch(() => null);
-        return textResult(`Active scope cleared.${now ? ` Searches now run under: ${scopeNoteLine(now)}` : ''}`);
-      }
-      let row = await db.scope.findFirst({ where: { id: scope.trim(), deletedAt: null } });
-      if (!row && auth.appId) {
-        const r = await resolveScopeByNameInApp(ctx, scope.trim(), auth.appId);
-        if (r.ambiguousAmong.length) {
-          return refusalResult(`[scope_name_ambiguous] "${scope}" is owned by ${r.ambiguousAmong.length} Agents installed in this App; pass an id: ${r.ambiguousAmong.map((s) => s.id).join(', ')}.`);
-        }
-        row = r.winner;
-      }
-      if (!row || !(await canReadScope(ctx, row))) {
-        return refusalResult(`[not_found] No readable scope matches${auth.appId ? '' : ' — a bare name needs an active App; pass the scope id or select an App first'}. See amalit_list_scopes.`);
-      }
-      activeScopeId = row.id;
-      await saveActiveScope(db, auth, clientKey, row.id);
-      if (namedSessionId) { const notStored = await persistNamed({ selectedScopeId: row.id }); if (notStored) return notStored; }
-      mcpLog('info', 'active_scope_set', { userId: auth.userId, mcpSessionId: getSessionId(), scopeId: row.id });
-      const now = await mcpSearchScope(undefined, false);
-      return textResult(`Active scope set to "${row.name}" (id ${row.id})${requestOnlyNote ? ' for this request.' : namedSessionId ? ' and stored on your named session.' : ' and stored for this client.'}${now ? `\n${scopeNoteLine(now)}` : ''}${requestOnlyNote}`);
-    },
-  );
+  registerActiveScopeTool(server, {
+    ...selectionBase,
+    scopeCtx,
+    mcpSearchScope,
+    setActiveScopeId: (id) => { activeScopeId = id; },
+  }); // #46 slice 1
 
   coreTools.parentNode(coreMcpHost); // amalit_create_parent_node (#7499)
 
@@ -2560,747 +1623,15 @@ export function createMcpServerInstance(
     return `${sharedConnectionNote}\n${sessionLabel}: ${session.id} (pass as \`session\` on a write to attribute it)${workerLine}`;
   }
 
-  /** #7430: the refusal of a bind to an Agent, the same for one that does not exist, one hidden and one not installed. */
-  const AGENT_NOT_BINDABLE_TEXT =
-    '[AGENT_NOT_FOUND] No Agent you may bind to matches. You may bind to an Agent installed in the session\'s App or one ' +
-    'you manage. The session\'s App is the one `app` names (an App id or URN), else the selected one. Nothing was changed.';
+  registerStartSessionTool(server, { auth, requireAppScope, adoptAppFromSession, namedSessionId, restoreSelectedApp, bindReceipt }); // #46 slice 2
 
-  // ── amalit_start_session ──────────────────────────────────────────────────────
+  registerResumeAndCastTools(server, { auth, bindReceipt, heartbeatSession, adoptAppFromSession, requireAppScope }); // #46 slice 4
 
-  server.tool(
-    'amalit_start_session',
-    'Start a session: a record of this stint that later tool calls can name for attribution. Pass `agent` to work as an Agent in this chat (#7430, cor:agt:020:03): the answer carries the Agent\'s boot prompt, which you adopt for the rest of the session, and names its tasks and processes; every write that names the session is credited to you and the Agent. Any number of chats may be bound to one Agent. You may bind to an Agent installed in the session\'s App or one you manage; any other answers AGENT_NOT_FOUND, exactly like one that does not exist. Pass `workerRef` instead to work as a named worker, a WORKER SESSION, as the CLI\'s bind does: a worker has one live session, so a taken one refuses WORKER_TAKEN. With neither it is a plain session, credited to nobody but you. Your CHAT SESSION (the Claude Desktop window, the Claude Code session, the IDE chat) is not this session; ending the chat does not end it, so end it with amalit_end_session. Starting a session PINS its App as the active App for this session, so no amalit_set_active_app is needed afterwards. Pass `app` (an App id or qualified URN) to name the App in this call (#6070): it outranks a selection, which on a sessionless connection lasts only for the request that made it. A host\'s launchGrant is refused with MCP_WORKER_BINDING_UNSUPPORTED before anything is read or written.',
-    SHAPE_HADRON_START_SESSION,
-    async ({ description, app: givenApp, agent: givenAgent, type, repo, branch, prNumber, customerId, language, llmModel, family, accountLabel, parentSessionId, prevSessionId, workerRef: givenWorkerRef, reportsTo, force, launchGrant }) => {
-      // #3082 (V7 R2), narrowed by #7430: a launch grant is the host's, and MCP does not redeem one. The FIRST statement, so
-      // the answer is the same whether the grant exists and nothing is read or consumed. It counts even when empty, because
-      // the resolver keys on `!= null`.
-      if (launchGrant != null) {
-        return {
-          ...refusalResult(
-            `[${MCP_WORKER_BINDING_UNSUPPORTED}] MCP does not redeem a launch grant. The host redeems it with the CLI: ` +
-              '`amalit team session start --as <worker> --tool <tool>`. Nothing was changed.',
-          ),
-          structuredContent: { error: { code: MCP_WORKER_BINDING_UNSUPPORTED, message: 'MCP does not redeem a launch grant.' } },
-        };
-      }
-      // A blank reference reads as absent, as the resolver reads it.
-      const agentArg = givenAgent?.trim() || undefined;
-      const workerArg = givenWorkerRef?.trim() || undefined;
-      restoreSelectedApp();
-      // #6070 (cor:acl:020:01 step 0): an App named in the call needs no selection, and outranks one. It is judged by the
-      // resolver's appRef gate below (the participation gate as the caller stands now; an App key only its own App), so
-      // skipping the selection check here admits nothing the GraphQL door does not. A blank argument reads as absent.
-      const appArg = givenApp != null && givenApp.trim() !== '' ? givenApp.trim() : undefined;
-      // Spec 026 / D-2026-05-21-003 strict tool: a PLAIN session needs its App named or selected. A bind does not: a worker
-      // belongs to one App (#1005, #1597), and an Agent the caller manages binds in no App (#7430). An Agent that only an
-      // install would admit is refused by the bind gate, with the hint below.
-      if (!appArg && !agentArg && !workerArg) {
-        const appScopeError = requireAppScope();
-        // #6070: the ambiguity refusal says the in-call argument exists, so a caller whose selection cannot outlive its
-        // request (sessionless, no stored selection) is not left with only the route that cannot work for it.
-        if (appScopeError) {
-          return {
-            ...appScopeError,
-            content: appScopeError.content.map((c, i) => (i === 0
-              ? { ...c, text: `${c.text} amalit_start_session also takes \`app\` (an App id or URN) to name the App in this call.` }
-              : c)),
-          };
-        }
-      }
+  registerEndSessionTool(server, { auth, requireAppScope, adoptAppFromSession }); // #46 slice 2
 
-      // #940: delegate to the GraphQL resolver (findings:node-write-surface-
-      // invariants — MCP tools delegate, never re-implement), so the worker
-      // binding runs the ONE gated path: App-membership checks, WORKER_RETIRED,
-      // SESSION_WORKER_NOT_IN_APP, and the WORKER_TAKEN informed-takeover
-      // refusal (cor:agt:020:03) are all the server's, and this surface can
-      // never drift from the GraphQL one. The direct db.session.create this
-      // replaces predated the worker model; the resolver stamps the same
-      // appId/userId attribution (#931) from the same ctx fields.
-      // Hoisted so the briefing lookup below resolves Worker.prompt under the
-      // SAME principal that started the session — the prompt is gated, and
-      // re-deriving a context risks the two diverging.
-      const mcpCtx: Context = {
-        db,
-        clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
-        workerCredential: auth.workerCredential,
-        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-        appId: auth.appId ?? undefined,
-        ...mcpContextSessionFields(auth),
-        roles: auth.roles as Context['roles'],
-        organizationId: auth.organizationId ?? undefined,
-        // #7430: the bind gate judges these. Dropped, an App key would read as nobody and a support view as its target.
-        appKeyId: auth.appKeyId ?? undefined,
-        impersonation: auth.impersonation ?? undefined,
-      };
-      try {
-        // #6070 (cor:acl:020:01: two references that disagree are refused with both named, never silently picked): a
-        // session this sessionless request NAMES (X-Amalit-Session) is a reference that carries its App. An `app`
-        // naming another App is refused before anything is written. Judged AFTER the argument's own gate, so an App the
-        // caller cannot reach answers the one unknown-App refusal and is never named back.
-        if (appArg && namedSessionId) {
-          const argAppId = await resolveStartSessionAppRef(mcpCtx, appArg);
-          const named = await db.session.findUnique({ where: { id: namedSessionId }, select: { id: true, handle: true, appId: true } });
-          if (named?.appId && named.appId !== argAppId) {
-            const apps = await db.app.findMany({ where: { id: { in: [argAppId, named.appId] } }, select: { id: true, urn: true } });
-            const urnOf = (id: string) => apps.find((a) => a.id === id)?.urn ?? id;
-            const namedLabel = named.handle ? `${named.id} (${named.handle})` : named.id;
-            return {
-              ...refusalResult(
-                `[${SESSION_APP_CONFLICT}] The app argument names ${urnOf(argAppId)}, but this request also names session ` +
-                  `${namedLabel}, which is in ${urnOf(named.appId)}. Name one App: drop \`app\` to start in the named session's App, ` +
-                  'or send this call without the session name to start in the App you named. Nothing was written.',
-              ),
-              structuredContent: { error: { code: SESSION_APP_CONFLICT, message: 'The app argument and the named session name different Apps.' } },
-            };
-          }
-        }
-        const session = await resolvers.Mutation.startSession(
-          {},
-          {
-            input: {
-              id: generateId(),
-              appRef: appArg,
-              agentRef: agentArg,
-              workerRef: workerArg,
-              type: type ?? undefined,
-              plan: description,
-              repo: repo ?? undefined,
-              branch: branch ?? undefined,
-              prNumber: prNumber ?? undefined,
-              customerId: customerId ?? undefined,
-              language: language ?? undefined,
-              llmModel: llmModel ?? undefined,
-              family: family ?? undefined,
-              accountLabel: accountLabel ?? undefined,
-              parentSessionId: parentSessionId ?? undefined,
-              prevSessionId: prevSessionId ?? undefined,
-              reportsTo: reportsTo ?? undefined,
-              force: force ?? undefined,
-            },
-            agentBindGate: true,
-          },
-          mcpCtx,
-        );
+  registerWhoamiTool(server, { ...selectionBase, getActiveMemoryUrn: () => activeMemoryUrn, scopeCtx }); // #46 slice 1
 
-        const receipt = await bindReceipt(session, mcpCtx);
-        // #5857: the friendly handle the server minted, so a chat on a sessionless connection can name this session
-        // (`session`, or the X-Amalit-Session header) without carrying the id.
-        const handleLine = (session as { handle?: string | null }).handle
-          ? `\nHandle: ${(session as { handle?: string | null }).handle} (the id or this handle names the session in \`session\`)`
-          : '';
-        return textResult(`Session started: ${session.id}${handleLine}\n> ${collapseLineBreaks(description)}${receipt}`);
-      } catch (e) {
-        // #7430: ONE answer for every Agent the caller may not bind to, whatever the reason or the form of the reference.
-        // The hint is part of the constant, so it says nothing about the Agent named.
-        if (e instanceof AgentNotFoundError) return refusalResult(AGENT_NOT_BINDABLE_TEXT);
-        const code = (agentArg || workerArg) && e instanceof ScopeGraphQLError ? String(e.extensions?.code ?? '') : '';
-        return toolErrorResult(e, () => `Error${code ? ` [${code}]` : ''}: ${e instanceof Error ? e.message : 'session start failed'}`, 'amalit_start_session');
-      }
-    },
-  );
-
-  // ── #1956: resume claims ──────────────────────────────────────────────────────
-
-  off(
-    'amalit_create_resume_claim',
-    '#1956 (cor:agt:020:03): before a deliberate context reset that KEEPS your worker session open (a shed, a /clear), write a resume claim so the fresh context recovers this worker with amalit_resume_session and no arguments — no binding file, no worker name to remember. The claim is single use, lives 60 seconds from this call, and is redeemable only by you (judged by your credential; it has no id to copy). Write it as the LAST step before the reset, after your handoff or shed note. For a rotation that ENDS the session, pass resumeClaim: true to amalit_end_session instead.',
-    SHAPE_HADRON_CREATE_RESUME_CLAIM,
-    async ({ session }) => {
-      const mcpCtx: Context = {
-        db,
-        clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
-        workerCredential: auth.workerCredential,
-        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
-        appId: auth.appId ?? undefined,
-        ...mcpContextSessionFields(auth),
-        roles: auth.roles as Context['roles'],
-        organizationId: auth.organizationId ?? undefined,
-        impersonation: auth.impersonation ?? undefined,
-      } as Context;
-      try {
-        const r = await resolvers.Mutation.createResumeClaim({}, { sessionId: session }, mcpCtx);
-        return textResult(
-          `Resume claim written for session ${r.sessionId}. After the reset, call amalit_resume_session with no arguments ` +
-            `before ${r.expiresAt.toISOString()} (60 seconds, once). Only you can redeem it.`,
-        );
-      } catch (e) {
-        const code = e instanceof ScopeGraphQLError ? String(e.extensions?.code ?? '') : '';
-        return toolErrorResult(e, () => `Error${code ? ` [${code}]` : ''}: ${e instanceof Error ? e.message : 'the claim could not be written'}`, 'amalit_create_resume_claim');
-      }
-    },
-  );
-
-  off(
-    'amalit_resume_session',
-    '#1956 (cor:agt:020:03): recover your worker binding after a context reset — call this FIRST, with no arguments, when you do not know which worker session you are. One unused resume claim of yours binds it and returns the boot briefing and handoff, exactly as amalit_start_session would: the same open session after a shed, or the worker\'s next session after a rotation that ended the last one. Several claims are LISTED (worker name, description, session id) and nothing is bound: ask the human which, then call again with session. With no claim, if exactly one of your worker sessions is live it is resumed; several are listed, never guessed. Nothing to resume refuses NOTHING_TO_RESUME and binds nothing — then ask the human which worker you are and use amalit_start_session. A claim never overrides the worker\'s current state: if the name moved, you lost the App, or another session of the worker is live, it refuses RESUME_REFUSED. This never posts or records anything as you or anyone else. #8433: this tool sends neither `host` nor `force`, so it never takes part in the cross-host guard; the GraphQL resumeSession refuses SESSION_DRIVEN_ELSEWHERE when a live open session was last driven from another host (a stop-gap, not fencing, until the per-session credential is in effect).',
-    SHAPE_HADRON_RESUME_SESSION,
-    async ({ session, description, llmModel, family }) => {
-      const mcpCtx: Context = {
-        db,
-        clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
-        workerCredential: auth.workerCredential,
-        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
-        appId: auth.appId ?? undefined,
-        ...mcpContextSessionFields(auth),
-        roles: auth.roles as Context['roles'],
-        organizationId: auth.organizationId ?? undefined,
-        impersonation: auth.impersonation ?? undefined,
-      } as Context;
-      let r: Awaited<ReturnType<typeof resolvers.Mutation.resumeSession>>;
-      try {
-        r = await resolvers.Mutation.resumeSession(
-          {},
-          { input: { session: session ?? null, description: description ?? null, llmModel: llmModel ?? null, family: family ?? null, tool: 'mcp' } },
-          mcpCtx,
-        );
-      } catch (e) {
-        const code = e instanceof ScopeGraphQLError ? String(e.extensions?.code ?? '') : '';
-        return toolErrorResult(e, () => `Error${code ? ` [${code}]` : ''}: ${e instanceof Error ? e.message : 'resume failed'}`, 'amalit_resume_session');
-      }
-      if (r.outcome === 'CHOOSE') {
-        const lines = (r.candidates as ResumeCandidate[]).map(
-          (c) =>
-            `- ${c.workerName}: session ${c.sessionId}${c.description ? ` — ${collapseLineBreaks(c.description)}` : ''}` +
-            (c.source === 'CLAIM' ? ` (resume claim, until ${c.expiresAt?.toISOString()})` : ' (live session)'),
-        );
-        return textResult(
-          `Several workers could be yours, so nothing was bound. Ask the human which one you are, then call ` +
-            `amalit_resume_session with session set to its id:\n${lines.join('\n')}`,
-        );
-      }
-      const bound = r.session!;
-      const receipt = await bindReceipt(bound, mcpCtx);
-      return textResult(
-        `${r.outcome === 'STARTED' ? 'Session started' : 'Session resumed'}: ${bound.id}` +
-          (bound.plan ? `\n> ${collapseLineBreaks(bound.plan)}` : '') +
-          receipt,
-      );
-    },
-  );
-
-  // ── amalit_end_session ────────────────────────────────────────────────────────
-
-  server.tool(
-    'amalit_end_session',
-    'End a session, and for a worker-bound one write its closing HANDOFF (#1029) — the record the next stint of this worker inherits automatically at bind. This is the CLIENT operation that ends a WORKER SESSION. The reaper can also end a session whose non-null hard expiry passes, but amalit_start_session does not set one: its worker sessions remain OPEN until this tool is called. Ending your CHAT SESSION does not end a worker session (#1034). It ends the SESSION, not any HOLD: if a person bound the worker, the name stays theirs until released (#1050) and only they can bind it again. An App-key BIND takes no hold — a fact about the bind, not a promise about the worker afterwards, since an eligible user may have forced a binding meanwhile and taken the name. Archiving the Desktop window, closing the Claude Code session, or losing the conversation any other way leaves this binding open server-side until you call this tool. While open and recently active inside its idle window, it reads LIVE and adds the WORKER_TAKEN bind block. After the idle window, that session block falls away; any human HOLD remains independent until explicit release. Call this tool deliberately when you stop working, not when the window closes — by then it is too late to write a handoff, because the context that would compose one has gone. Pass `handoff` whenever you are stopping deliberately: what landed, what is open, what is blocked, what the next driver should not repeat. Route rather than restate — point at the live artifacts instead of summarizing them, since a restatement drifts while a pointer does not. The server owns where it goes; you supply the prose. A failed handoff write REFUSES the end and leaves the session open, so retrying is safe; ending with no handoff is a deliberate choice, and the next driver is told the stint ended without one.',
-    SHAPE_HADRON_END_SESSION,
-    async ({ id, summary, handoff, resumeClaim, inputTokens, outputTokens, turnCount, errorCount }) => {
-      // Spec 026 / D-2026-05-21-003 strict tool: paired with amalit_start_session.
-      //
-      // #1009: `id` IS the session, so scope is recoverable here with no new
-      // argument at all. This is the tool the gap stranded most sharply — after
-      // a reconnect a multi-App caller could neither continue the session nor
-      // END it, leaving the worker session open and blocking another bind while
-      // it still read live.
-      await adoptAppFromSession(id);
-      const appScopeError = requireAppScope();
-      if (appScopeError) return appScopeError;
-
-      const session = await db.session.findUnique({ where: { id } });
-      if (!session) return refusalResult('Session not found.');
-      // #931: same write gate as the GraphQL endSession — previously this raw
-      // update was ungated, so any App-scoped caller holding a session id
-      // could end another App's (or user's) session. Allowed: a PURE App-key
-      // principal for its own App's sessions, or the authenticated user the
-      // session is attributed to. The App branch requires the ABSENCE of a
-      // userId (#932 Codex P1): for OAuth/user callers requireAppScope()
-      // fills auth.appId from the user's active-App SELECTION, and that must
-      // not let co-members of an App end each other's sessions.
-      // #1934 (cor:agt:070:04): the App branch is the SHARED predicate the
-      // GraphQL gate uses — an App key ends only user-less sessions (#11860),
-      // never a host-launched one, and a key that ever held host:operate ends
-      // none — so the two cannot drift again.
-      const mayEnd = auth.userId
-        ? session.userId === auth.userId
-        : await appPrincipalSessionWriteAllowed(db, auth, session); // #1969: a host key's refusal is recorded
-      if (!mayEnd) {
-        return refusalResult(`Forbidden: session "${id}" belongs to a different App or user.`);
-      }
-
-      // #1956: a resume claim needs the caller's own open worker session. Judged BEFORE the handoff is written, so a
-      // refused claim leaves the session open with no handoff behind it; the claim is written after the handoff.
-      const claimRefused =
-        !!resumeClaim &&
-        (!auth.userId || !!auth.impersonation || session.userId !== auth.userId || !session.workerId || !session.appId || !!session.endedAt || !!session.deletedAt);
-      if (claimRefused) {
-        return textResult(
-          `No resume claim was written, so the session is STILL OPEN and was not ended: a claim needs your own open worker session. ` +
-            'End it without resumeClaim, or start the next stint by naming the worker.',
-        );
-      }
-
-      // #1029: the handoff goes through the SAME writer the GraphQL endSession
-      // uses, so the loc convention, the parent bootstrap and the session
-      // stamping cannot drift between the two surfaces. This tool does its own
-      // raw update rather than delegating to that resolver, which is exactly
-      // how two surfaces come apart — sharing the writer is what stops it here.
-      //
-      // Ordering is the safety property: written BEFORE the end, so a failure
-      // leaves the session open and retryable. Ending first and losing the
-      // prose is unrecoverable — the context that composed it ends with the
-      // stint.
-      const handoffBody = handoff?.trim();
-      if (handoffBody) {
-        if (!session.workerId) {
-          return textResult(
-            `Session "${id}" is not bound to a worker, so there is no continuity sequence to write a handoff to. ` +
-              'End it without one, or bind a worker next time.',
-          );
-        }
-        const mcpCtx: Context = {
-          db,
-          clientId: auth.clientId ?? undefined,
-          userId: auth.userId ?? undefined,
-          workerCredential: auth.workerCredential,
-          apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-          appId: auth.appId ?? undefined,
-          ...mcpContextSessionFields(auth),
-          roles: auth.roles as Context['roles'],
-          organizationId: auth.organizationId ?? undefined,
-        };
-        try {
-          await writeSessionHandoff(mcpCtx, session.id, session.workerId, handoffBody);
-        } catch (e) {
-          // The session-still-open guidance stays; the Cause is shown only for a typed refusal, never a fault's detail (#1789).
-          const failure = toolErrorResult(e, () => e instanceof Error ? e.message : 'unknown', 'amalit_end_session:handoff');
-          return {
-            ...failure,
-            content: [{ type: 'text' as const, text:
-              `The handoff could not be written, so the session is STILL OPEN and was not ended — retry, or end without a handoff. ` +
-              `Cause: ${failure.content[0].text}` }],
-          };
-        }
-      }
-
-      // #1956: the resume claim, after the handoff and before the end, through the same writer as the GraphQL
-      // endSession. Eligibility was judged above, before the handoff.
-      let claimNote = '';
-      if (resumeClaim && auth.userId && session.workerId && session.appId) {
-        const { expiresAt } = await writeResumeClaim(db, { sessionId: id, appId: session.appId, workerId: session.workerId, holderUserId: auth.userId });
-        claimNote = `\nResume claim written: the next context recovers this worker with the CLI (\`amalit team session start\`, no --as) until ${expiresAt.toISOString()} (60 seconds, once).`;
-      }
-
-      // FIRST END WINS, through the SHARED writer the GraphQL resolver uses
-      // (#1050, hardened by PR #1055 review). Two reasons it is shared rather
-      // than reimplemented here: this tool having its own raw update is exactly
-      // how the guard ended up on one surface last time, and the decision
-      // cannot be made from the row read above — the reaper claims sessions
-      // with its own atomic update, so between that read and this write a
-      // session can go from live to reaped. Deciding from the stale read would
-      // report a clean end for a session the server had already expired AND
-      // overwrite the reaper's endedAt while leaving autoExpiredAt set.
-      const closed = await endSessionFirstWins(db as unknown as Context['db'], id, {
-        summary: summary ?? null,
-        inputTokens: inputTokens ?? null,
-        outputTokens: outputTokens ?? null,
-        turnCount: turnCount ?? null,
-        errorCount: errorCount ?? null,
-      });
-
-      // #1053: an ALREADY-ended session must not read as a fresh close —
-      // otherwise the receipt is a second false liveness signal, in the tool
-      // the guidance names as the loud one.
-      return textResult(
-        (!closed.endedByThisCall
-          ? `Session ${id} had ALREADY ended${closed.endedAt ? ` at ${closed.endedAt.toISOString()}` : ''}` +
-            ` (end reason: ${closed.endReason}).` +
-            ' Metrics were updated; the original end time stands. You were not bound when you' +
-            ' made this call — amalit_whoami lists what you are actually driving.'
-          : // #1034: name the KIND of session that just ended. This receipt is
-            // the last thing a driver reads before closing the window, and the
-            // failure it is placed against is the reverse order — closing the
-            // window and assuming this happened.
-            `${session.workerId ? 'Worker session' : 'Session'} ended: ${id} (end reason: ${closed.endReason})`) +
-          (handoffBody
-            ? '\nHandoff written — the next worker session bound to this worker receives it automatically.'
-            : session.workerId && closed.endedByThisCall
-              ? // #1100: a worker-bound end with `summary` set and `handoff`
-                // absent is almost certainly the mistake this receipt exists to
-                // catch — the caller wrote a closing note into a field no
-                // continuity path reads.
-                //
-                // Said HERE because it is the last moment the prose still
-                // EXISTS. This stint can no longer take a handoff (the sequence
-                // is append-only and the session has ended, so re-ending is
-                // refused — pinned by a test), but the caller can still bind
-                // again and end THAT session with it. Once the context goes,
-                // nothing can reconstruct it.
-                //
-                // My first draft of this told the caller to re-end the same
-                // session; the test written to pin that advice is what proved
-                // it refused (PR #1135). A remedy in a message is a promise —
-                // it needs a test like any other.
-                //
-                // Distinguished from an ordinary no-handoff end, which is a
-                // legitimate choice and keeps its quieter wording.
-                summary?.trim()
-                ? '\n⚠ No handoff written, but a `summary` was supplied — and `summary` is display-only.' +
-                  '\n  The next driver of this worker will receive NOTHING.' +
-                  '\n  This stint can no longer take one: the handoff sequence is append-only and this' +
-                  '\n  session has ended, so re-ending it is refused. If that prose was meant for whoever' +
-                  '\n  comes next, bind the worker again and end THAT session with `handoff` — while you' +
-                  '\n  still have the prose. See #1100.'
-                : '\n(No handoff written. The next driver will be told this stint ended without one.)'
-              : '') +
-          claimNote,
-      );
-    },
-  );
-
-  // ── amalit_whoami ─────────────────────────────────────────────────────────────
-
-  server.tool(
-    'amalit_whoami',
-    'Answer "what am I driving right now?" — your own OPEN sessions. Optional app and workerRef filters narrow the complete authorized set before paging; omit both for the existing view. Every successful answer opens with an `active memory:` line naming the memory selected on this connection, or `none` when none is set or it is no longer readable (#2515); a `signed in as:` line follows it naming you: your @handle and the orgs you belong to, or, for an App-key caller, its own App (#4290); the active-memory line describes the connection, not any session row, and is not a guarantee of where a write lands. Each session shows its App, when it started, and the worker it is bound to IF it is bound (#1016). Not every row is a worker session: one bound to an Agent alone names the Agent (#7430), and a plain session says "working as: nobody". A bound row was started by amalit_start_session or by the CLI, and its id passed as `session` on a core write (or sent in the X-Amalit-Session header) attributes that write to the worker or the Agent. For a BOUND row, its session id is the only handle that makes the work attributable, and nothing on the wire carries it, so a host that loses it to a context compaction loses attribution with it: come here for the id. Do NOT read a successful call as evidence your binding is alive: amalit_end_session is idempotent, so neither a live nor a dead binding makes this call fail. Call this whenever you are unsure which session you are driving, or after any context loss. With includeEnded this list also returns bound rows marked [ENDED]. Read-only, and scoped to sessions you started.',
-    SHAPE_HADRON_WHOAMI,
-    async ({ limit, includeEnded, app, workerRef }) => {
-      // Scoped by IDENTITY, deliberately narrower than the GraphQL `sessions`
-      // query's `sessionScopeFilter` — which also admits any org member, and so
-      // answers "sessions I may READ" rather than "sessions I am DRIVING". The
-      // question here is the latter, and the answer must not turn into a roster
-      // of colleagues' activity. Two principal shapes have an honest answer:
-      //
-      //   - a USER caller owns the sessions attributed to them (`userId`), which
-      //     is the same self branch sessionScopeFilter and amalit_end_session's
-      //     write gate use; and
-      //   - a PURE App-key caller (no userId) owns its App's sessions — again
-      //     exactly what amalit_end_session already lets it end.
-      //
-      // A hybrid user+App-selection principal is judged on the USER, never the
-      // selection: an active-App choice must not turn co-members' sessions into
-      // "mine" (the #932 Codex P1 rule that amalit_end_session encodes).
-      //
-      // Impersonation is a read-only support view of someone else's work, so
-      // "what am I driving" has no meaning there — and answering with the
-      // target's sessions would hand a support session the ids needed to post
-      // as their workers. Refused outright. Belt and braces: /mcp already
-      // rejects an impersonation JWT at session init, so this is unreachable
-      // today — it is here so the identity scoping stays self-sufficient rather
-      // than depending on a gate two layers up (the #876 sweep's lesson:
-      // ctx.userId = target fails OPEN against identity-keyed predicates, and
-      // `{ userId: auth.userId }` below is exactly such a predicate).
-      if (auth.impersonation) {
-        return textResult(
-          'Not available in an impersonation session — this answers what YOU are driving, and a support view drives nothing.',
-        );
-      }
-      const scope = auth.userId
-        ? { userId: auth.userId }
-        : auth.appId
-          ? { appId: auth.appId, userId: null }
-          : null;
-      if (!scope) return refusalResult('Not authenticated — no sessions to report.');
-
-      // createTestableMcpServer bypasses zod — normalize defensively (a NaN
-      // would reach Prisma's `take` as a raw driver error rather than a clamp).
-      const take = Math.max(1, Math.min(typeof limit === 'number' && Number.isFinite(limit) ? limit : 10, 50));
-      // #1133 — the count runs under the IDENTICAL where as the rows (one
-      // object, used by both queries), so the truncation disclosure cannot
-      // leak a session count the caller may not read: whatever scopes the
-      // rows scopes the total, by construction rather than by re-statement.
-      const authorizedWhere = {
-        AND: [scope, boundSessionPrivacyFilter(auth)],
-        deletedAt: null,
-        // "Open" is `endedAt IS NULL` — the ONE active predicate the platform
-        // uses everywhere (#930: the reaper stamps endedAt AND autoExpiredAt
-        // together precisely so this stays a single test).
-        ...(includeEnded ? {} : { endedAt: null }),
-      };
-      // Both reads share ONE repeatable-read snapshot (Codex P2 + Copilot on
-      // the first head): as independent READ COMMITTED statements they could
-      // straddle a concurrent amalit_start_session — count sees 10, the insert
-      // lands, findMany then returns a DIFFERENT 10 that quietly drops the
-      // oldest while total === length reports "not truncated". That is the
-      // absence-as-reaped ambiguity this tool exists to kill, reopened in a
-      // race window; one snapshot closes it.
-      const [sessions, total, selectionProblem] = await db.$transaction(
-        async (tx) => {
-          const selection = await whoamiSessionFilter(tx, authorizedWhere, { app, workerRef });
-          if (selection.kind !== 'matched') return [[], 0, selection.kind] as const;
-          const where = selection.where;
-          const rows = await tx.session.findMany({
-            where,
-            orderBy: { startedAt: 'desc' },
-            take,
-            select: {
-              id: true, startedAt: true, endedAt: true, endReason: true, type: true, plan: true,
-              appId: true, workerId: true, agent: { select: { id: true, name: true, urn: true } },
-              // #1617: the liveness inputs, so each open row can say whether it
-              // is live and when it lapses — before a post is refused, not after.
-              updatedAt: true, autoExpiredAt: true, handle: true, expiresAt: true,
-            },
-          });
-          const count = await tx.session.count({ where });
-          return [rows, count, null] as const;
-        },
-        { isolationLevel: 'RepeatableRead' },
-      );
-      if (selectionProblem === 'ambiguous') {
-        return { ...textResult('[ambiguous_ref] More than one match among your sessions. Specify an App or use an exact App/Worker ID or URN.'), isError: true as const };
-      }
-      // #2515 — this connection's active-memory selection, re-authorized now
-      // through the same read gate amalit_set_active_memory uses. Read-only: a
-      // gone or unreadable selection answers `none` and is neither cleared nor
-      // replaced. A genuine infrastructure error propagates as a tool failure.
-      const activeMemoryLine = await (async () => {
-        const mem = activeMemoryUrn ? await resolveVisibleMemoryByUrn(auth, activeMemoryUrn, 'read') : null;
-        if (!mem) return 'active memory: none\n';
-        const named = await db.memory.findUnique({ where: { id: mem.id }, select: { name: true } });
-        return `active memory: ${safeEmitEntityUrnV2('memory', mem.urn)}${named?.name ? ` (${oneLineText(named.name)})` : ''}\n`;
-      })();
-      // #4290 — who this connection is signed in as, on the line AFTER the
-      // `active memory:` line (cor:api:020:01 pins that one first). Only the
-      // caller's OWN identity: a user's handle and live orgs (the same live
-      // membership predicate the org-scoped queries use), or a pure App-key
-      // caller's own App. Email is deliberately left out (personal data in an
-      // answer an agent may log). Refusals returned above name no one.
-      const principalLine = await (async () => {
-        // An App-key credential is the App's, whatever else the context carries: it never prints a person's identity.
-        if (auth.userId && !auth.appKeyId) {
-          const [u, orgIds] = await Promise.all([
-            db.user.findUnique({ where: { id: auth.userId }, select: { handle: true } }),
-            getMemberOrgIds(db, auth.userId),
-          ]);
-          if (!u) return '';
-          const orgWhere = { id: { in: orgIds }, deletedAt: null };
-          const [orgs, orgTotal] = orgIds.length
-            ? await Promise.all([
-                db.organization.findMany({ where: orgWhere, select: { urn: true, name: true }, orderBy: [{ urn: 'asc' }], take: 50 }),
-                db.organization.count({ where: orgWhere }),
-              ])
-            : [[], 0];
-          const more = orgTotal > orgs.length ? ` … and ${orgTotal - orgs.length} more not shown` : '';
-          return `signed in as: @${u.handle}${orgs.length ? ` — orgs: ${orgs.map((o) => `${safeEmitEntityUrnV2('org', o.urn)} (${oneLineText(o.name)})`).join(', ')}${more}` : ' — no orgs'}\n`;
-        }
-        if (auth.appId) {
-          const a = await db.app.findUnique({ where: { id: auth.appId }, select: { urn: true, name: true } });
-          return a ? `signed in as: App ${safeEmitEntityUrnV2('app', a.urn)} (${oneLineText(a.name)}) via App Key\n` : '';
-        }
-        return '';
-      })();
-      const headerLines = activeMemoryLine + principalLine;
-      if (sessions.length === 0 && (app !== undefined || workerRef !== undefined)) {
-        return textResult(`${headerLines}No matching session.`);
-      }
-      if (sessions.length === 0) {
-        return textResult(
-          headerLines +
-          (includeEnded
-            ? 'You have no sessions. Start one with amalit_start_session(description: "<task>"); add agent to work as an Agent, or workerRef to work as a named worker.'
-            : 'You have no open sessions. Start one with amalit_start_session(description: "<task>"); add agent to work as an Agent, or workerRef to work as a named worker. Pass includeEnded to see recent ended ones.'),
-        );
-      }
-
-      // Resolve each distinct worker and App ONCE — a caller with several open
-      // sessions on one App would otherwise repeat identical lookups.
-      const workerRows = new Map(
-        (
-          await db.worker.findMany({
-            where: { id: { in: [...new Set(sessions.map((s) => s.workerId).filter((w): w is string => !!w))] } },
-            select: { id: true, name: true, slug: true, role: true, appId: true },
-          })
-        ).map((w) => [w.id, w]),
-      );
-      const appRows = new Map(
-        (
-          await db.app.findMany({
-            where: { id: { in: [...new Set(sessions.map((s) => s.appId).filter((a): a is string => !!a))] } },
-            select: { id: true, name: true, urn: true },
-          })
-        ).map((a) => [a.id, a]),
-      );
-
-      // Spec 049 Phase 6: the register per BOUND row, rendered through the one
-      // composition point and evaluated for this caller — what each worker
-      // session may read and post, and where the Channels stand.
-      const registerBlocks = new Map<string, string>();
-      for (const workerId of new Set(sessions.map((s) => s.workerId).filter((w): w is string => !!w))) {
-        // #1620: the same composer names the bound worker's own working memory. Looked up on its own, so a failed lookup
-        // drops only this line (undefined omits it) and a failed register drops only the register.
-        let workingMemory: string | null | undefined;
-        try {
-          const memoryRow = await db.worker.findUnique({ where: { id: workerId }, select: { memory: { select: { urn: true } } } });
-          workingMemory = memoryRow?.memory ? safeEntityUrnV2('memory', memoryRow.memory.urn) : null;
-        } catch {
-          workingMemory = undefined;
-        }
-        let view: Awaited<ReturnType<typeof resolveRegister>> | null = null;
-        try {
-          view = await resolveRegister(db, { attendee: { workerId }, actor: scopeCtx() });
-        } catch {
-          // A register that cannot be rendered never fails the identity read.
-        }
-        const block = renderDerivedBlocks(view, { workingMemory });
-        if (block) registerBlocks.set(workerId, block);
-      }
-
-      // #1617 — liveness was invisible until a post was refused. Same
-      // derivation as the post and bind gates (`sessionLapsesAt`, which
-      // `isSessionLive` is defined by), so what this shows is what they enforce.
-      const nowForLiveness = new Date();
-      const lastEventForLiveness = await loadLastEventBySession(
-        db as never,
-        sessions.filter((s) => !s.endedAt).map((s) => s.id),
-      );
-
-      const lines = sessions.map((s) => {
-        const worker = s.workerId ? workerRows.get(s.workerId) : null;
-        const app = s.appId ? appRows.get(s.appId) : null;
-        let urn: string | null = null;
-        if (worker && app) {
-          try {
-            urn = composeWorkerUrn(normalizeUrnForLookup(app.urn), worker.slug);
-          } catch {
-            // An App URN the fixed arity can't take degrades to no URN rather
-            // than failing the whole read (the Worker.urn field resolver's rule).
-            urn = null;
-          }
-        }
-        // #1026 — from the URN just composed, so this row's link and its
-        // identifier cannot disagree.
-        const url = workerPortalUrl(urn);
-        return (
-          `- session ${s.id}${s.endedAt ? ' [ENDED]' : ''}${s.workerId ? ' (worker session id; pass as `session` on a write to attribute it)' : s.agent ? ' (agent session id; pass as `session` on a write to attribute it)' : ' (session id)'}\n` +
-          (s.endedAt ? `    ended: ${s.endedAt.toISOString()} · end reason: ${sessionEndReason(s)}\n` : '') +
-          // #5857: the server-minted handle that names this session on a sessionless connection (open sessions only).
-          (!s.endedAt && s.handle ? `    handle: ${s.handle} (the id or this handle names the session in \`session\`)\n` : '') +
-          // The un-bound case is the one worth calling out: it is the shape in
-          // which a team-chat post silently lands under the human's name.
-          (worker
-            ? `    working as: ${oneLineText(worker.name)}${worker.role ? ` (${oneLineText(worker.role)})` : ''} (worker id: ${worker.id})${urn ? `\n    ${urn}` : ''}${url ? `\n    URL: ${url}` : ''}\n`
-            : s.agent
-              ? `    working as: Agent ${oneLineText(s.agent.name)}, with no worker (agent id: ${s.agent.id})\n    ${safeEntityUrnV2('agent', s.agent.urn)}\n`
-              : '    working as: nobody — this session is NOT bound to a worker, so anything it posts is attributed to you, not a teammate.\n') +
-          (app ? `    app: ${oneLineText(app.name)}\n` : '') +
-          `    started: ${s.startedAt.toISOString()}${s.type ? ` · ${s.type}` : ''}` +
-          (s.endedAt ? '' : `\n    ${renderSessionLiveness(sessionLapsesAt(s, lastEventForLiveness.get(s.id)), nowForLiveness, s.expiresAt)}`) +
-          (s.plan ? `\n    plan: ${collapseLineBreaks(s.plan)}` : '') +
-          (s.workerId && registerBlocks.has(s.workerId)
-            ? `\n${registerBlocks.get(s.workerId)!.split('\n').map((l) => `    ${l}`).join('\n')}`
-            : '')
-        );
-      });
-
-      // #1133 — absence from this list must never be readable as "the session
-      // is gone" (tasks:end-worker-session reads it as "reaped", and a reaped
-      // session writes no handoff). When the list truncated, say so, and give
-      // recovery guidance that is TRUE: `limit` retrieves everything only
-      // while the total fits under its 50 cap — beyond that, say older rows
-      // exist instead of promising a call that cannot return them.
-      const truncated = total > sessions.length;
-      const header = truncated
-        ? total <= 50
-          ? `${sessions.length} session(s) — TRUNCATED, showing the newest ${sessions.length} of ${total}; pass limit: ${total} to see them all:\n`
-          : `${sessions.length} session(s) — TRUNCATED, showing the newest ${sessions.length} of ${total}; limit caps at 50, so ${total - 50} older session(s) lie beyond any single call:\n`
-        : `${sessions.length} session(s):\n`;
-
-      return textResult(
-        `${headerLines}${header}${lines.join('\n')}\n\n` +
-          // #1034: "session id" stays GENERAL here, because this list includes
-          // unbound sessions whose own row says "working as: nobody" — calling
-          // every id a worker session id would contradict the line above it and
-          // invite a reader to infer a binding that does not exist. The
-          // worker-session fact below is scoped to the rows it is true of.
-          // #1034: every clause here is scoped to the rows it is TRUE of. This
-          // list deliberately includes unbound sessions, and team chat REFUSES
-          // one (SESSION_NOT_WORKER_BOUND) — so unconditional "post as the
-          // worker" advice contradicts the "working as: nobody" row directly
-          // above it, and promises a call that cannot succeed.
-          'Pass a row that is BOUND and still OPEN as `session` on a core write to attribute it to that worker or Agent; ' +
-          'an unbound row attributes nothing and an [ENDED] one is refused when passed as the `session` argument ' +
-          '(an ended id in the X-Amalit-Session header is not refused: the write succeeds and is attributed to nobody). Any session id works for ' +
-          'amalit_end_session. Re-fetch a worker\'s boot briefing with `amalit team worker get <name>`. ' +
-          'A row with a worker id is a worker session. One created by amalit_start_session has no hard expiry and ' +
-          'stays open until amalit_end_session, no matter what happened to the chat session that started ' +
-          'it. A session created elsewhere with a non-null hard expiry can also be ended by the reaper ' +
-          'when that deadline passes. While open and recently active ' +
-          'inside its idle window, it reads LIVE and adds the WORKER_TAKEN bind block. After the idle ' +
-          'window, that session block falls away; any human HOLD remains independent until explicit release.',
-      );
-    },
-  );
-
-  // ── amalit_cast_worker ────────────────────────────────────────────────────────
-
-  off(
-    'amalit_cast_worker',
-    'Cast a Worker (#974, spec cor:agt:020 / cor:dmo:050:11): create a named AI team member — the casting of an agent already installed in the team App under a name ("Iris"). The agent carries the persona dressing (personaRole, and the compiled boot prompt every casting of it is served); the Worker is the local named identity that does attributable work. Pass agent to cast a specific installed agent, or role to pick the single installed agent with that personaRole. The name is REQUIRED (#1050): a name stays bound to its worker within the App, so it is chosen, never derived — a nameless cast refuses WORKER_NAME_REQUIRED rather than inventing a permanent identifier nobody picked. Names are unique per App, case-insensitively, FOREVER (two Apps may each have an Iris; a name already taken here — including a retired worker\'s — refuses with WORKER_NAME_TAKEN). NFKC-normalized Unicode 16 UTS #39 skeletons (original-case and caseless) must also be distinct here, retired workers included: WORKER_NAME_CONFUSABLE names the colliding worker; display spelling is preserved. Returns the worker\'s id, name, URN (hrn:worker:<root>:<app-slug>:<slug>, #991) and resolved prompt — print the prompt as the worker\'s boot briefing, and pass the URN (or the id) as workerRef when starting sessions. Casting is a one-time mint, so record the URN: it is the ref that gets you back to this worker later. MCP accepts no instruction argument: a worker session is headless here and needs a live signed workers.staff Grant held by the worker or its role Agent, with no wider right than its holder (#3308).',
-    SHAPE_HADRON_CAST_WORKER,
-    async ({ role, name, agent, app, reportsTo, noTeam, session }) => {
-      // #1081 — the caller just drove this session, so it is alive. The
-      // touch is explicit here rather than a side effect of whichever tool
-      // happens to write the Session row (see heartbeatSession).
-      await heartbeatSession(session);
-      // Delegate to the GraphQL resolver (findings:node-write-surface-
-      // invariants — MCP tools delegate, never re-implement). Auth semantics
-      // live in the resolver's gate: a hybrid user+selection principal is
-      // judged on the user's own rights, a pure App-key principal is denied.
-      //
-      // App default (Codex review): requireAppScope() must run BEFORE reading
-      // auth.appId — for OAuth callers it is what copies the session's
-      // amalit_set_active_app selection into auth.appId.
-      let appRef = app;
-      if (!appRef) {
-        // #1009: same session-as-App-hint recovery as the team tools.
-        await adoptAppFromSession(session);
-        const appScopeError = requireAppScope();
-        if (appScopeError) return appScopeError;
-        appRef = auth.appId;
-        if (!appRef) {
-          return textResult('No App context — pass the app parameter or select one with amalit_set_active_app.');
-        }
-      }
-      try {
-        const ctx = {
-          db,
-          clientId: auth.clientId ?? undefined,
-          userId: auth.userId ?? undefined,
-          workerCredential: auth.workerCredential,
-          apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-          appId: auth.appId ?? undefined,
-          ...mcpContextSessionFields(auth),
-          roles: auth.roles as Context['roles'],
-          organizationId: auth.organizationId ?? undefined,
-        };
-        const worker = await resolvers.Mutation.castWorker(
-          {},
-          { appRef, role: role ?? null, agentRef: agent ?? null, name: name ?? null,
-            ...(reportsTo !== undefined ? { reportsTo } : {}), ...(noTeam !== undefined ? { noTeam } : {}),
-          },
-          ctx,
-        );
-        const prompt = await resolvers.Worker.prompt(worker, {}, ctx);
-        // #991: emit the URN alongside the id. It is the ref a human can read
-        // back later — the cast is a one-time mint, and before the URN existed
-        // an MCP-only client that did not record the cuid had no way back to
-        // the worker (hadron-cli#443).
-        const workerUrn = (await resolvers.Worker.urn(worker, {}, ctx)) as string | null;
-        // #1026: the cast is a one-time mint whose receipt is the record a
-        // human keeps, so the link ships with the URN it is built from.
-        const workerUrl = workerPortalUrl(workerUrn);
-        const placement = await resolvers.Worker.teamPlacement(worker, {}, ctx);
-        const reportingHeadId = await resolvers.Worker.reportsToWorkerId(worker, {}, ctx);
-        return textResult(
-          `Worker cast: **${worker.name}**${worker.role ? ` (${worker.role})` : ''}\n` +
-            `Worker id: ${worker.id}\n` +
-            (placement !== null ? `Team placement: ${placement}\n` : '') +
-            (reportingHeadId ? `Reports to worker: ${reportingHeadId}\n` : '') +
-            (workerUrn ? `Worker URN: ${workerUrn}\n` : '') +
-            (workerUrl ? `URL: ${workerUrl}\n` : '') +
-            `\nBoot briefing:\n\n${prompt ?? ''}`,
-        );
-      } catch (e) {
-        if (e instanceof ScopeGraphQLError) return refusalResult(`Error: [${String(e.extensions?.code ?? 'ERROR')}] ${e.message}`);
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'worker casting failed'}`, 'amalit_cast_worker');
-      }
-    },
-  );
-
-  // ── Channel-addressed chat (spec 049 Phase 8) ─────────────────────────────────
+  // ── Channel-addressed chat ────────────────────────────────────────────────────
 
   const chatCtx = (): Context => ({
     db,
@@ -3314,1616 +1645,9 @@ export function createMcpServerInstance(
     organizationId: auth.organizationId ?? undefined,
   });
 
-  /** Post into a Channel by id or address — the team-chat post's Channel-addressed twin. */
-  const postToChannel = async (channelRef: string, body: string, replyToSeq: number | null, session: string | null) => {
-    try {
-      const msg = await resolvers.Mutation.createChannelMessage({}, { channelRef, body, replyToSeq, sessionRef: session }, chatCtx());
-      const extras: string[] = [];
-      if (msg.mentions.length > 0) extras.push(`mentions: ${msg.mentions.map((m: string) => `@${m}`).join(', ')}`);
-      if (msg.replyToSeq != null) extras.push(`in reply to #${msg.replyToSeq}`);
-      if (msg.authorAppId) extras.push('cross-App post');
-      // Display-only, best-effort: the message is already appended, so a
-      // failed lookup must not turn a successful post into an error the
-      // caller retries (Copilot on PR #1169). Routed through the ref resolver
-      // (#1171) so a post addressed by the chat root's node URN names the
-      // Channel in its receipt instead of echoing the ref back.
-      const ch = await resolveChannelRefId(db, channelRef)
-        .then((id) => (id ? db.channel.findUnique({ where: { id }, select: { name: true, loc: true } }) : null))
-        .catch(() => null);
-      return textResult(
-        `Posted message #${msg.seq} in Channel ${ch ? `${ch.name} (${ch.loc})` : channelRef} as ${msg.authorName ?? 'unknown'}${extras.length ? ` (${extras.join('; ')})` : ''}.`,
-      );
-    } catch (e) {
-      if (e instanceof ScopeGraphQLError) return refusalResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
-      return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'channel post failed'}`, 'amalit_channel_post');
-    }
-  };
-
-  /** Read a Channel by id or address — the team-chat read's Channel-addressed twin. */
-  const readChannel = async (
-    channelRef: string,
-    args: { replyToSeq?: number; sinceSeq?: number; beforeSeq?: number; mentions?: string; teamHeadRef?: string; untagged?: boolean; limit?: number; offset?: number; session?: string; expectedIncarnation?: number },
-  ) => {
-    try {
-      // #1353: capture applies to any user-principal session read — the pilot
-      // operator allowlist that used to bound it is gone. App-key callers
-      // (no userId) keep their resolver isolation and never capture.
-      const pilotRead = !!args.session && !!auth.userId;
-      const channelId = pilotRead ? await resolveChannelRefId(db, channelRef) : null;
-      const captured = channelId
-        ? await db.channel.findFirst({
-            where: { id: channelId, deletedAt: null },
-            select: { id: true, lastSeq: true },
-          })
-        : null;
-      // An explicit Worker session owns cursor attribution for user callers.
-      // Keep a pure App key's header-bound session: the delegated resolver
-      // uses it to isolate reads to that session's memory.
-      const resolverCtx = args.session && auth.userId
-        ? { ...chatCtx(), sessionId: undefined }
-        : chatCtx();
-      const page = await resolvers.Query.channelMessages(
-        {},
-        { channelRef, replyToSeq: args.replyToSeq ?? null, sinceSeq: args.sinceSeq ?? null, beforeSeq: args.beforeSeq ?? null, mentionsRef: args.mentions ?? null, teamHeadRef: args.teamHeadRef ?? null, untagged: args.untagged ?? null, limit: args.limit ?? null, offset: args.offset ?? null, expectedIncarnation: args.expectedIncarnation ?? null },
-        resolverCtx,
-      );
-      let readMark: ReadMarkReport = page.readMark ?? READ_MARK_NOT_APPLICABLE;
-      if (captured && args.session) {
-        try {
-          readMark = await reportOwnChannelRead(chatCtx(), {
-            channelId: captured.id,
-            capturedHead: captured.lastSeq,
-            sessionRef: args.session,
-            replyToSeq: args.replyToSeq,
-            sinceSeq: args.sinceSeq,
-            beforeSeq: args.beforeSeq,
-            mentionsRef: args.mentions,
-            teamHeadRef: args.teamHeadRef,
-            untagged: args.untagged,
-            limit: args.limit,
-            offset: args.offset,
-            expectedIncarnation: args.expectedIncarnation,
-            page,
-          });
-        } catch (error) {
-          // #2181: a pinned read whose final fence refused returns the typed error, never the page.
-          if (args.expectedIncarnation != null && error instanceof ScopeGraphQLError && ['CHANNEL_INCARNATION_CHANGED', 'CHANNEL_NOT_FOUND'].includes(String(error.extensions?.code))) throw error;
-          // The transcript is already authorized and loaded. Cursor ownership
-          // is best-effort bookkeeping: never discard a successful read and
-          // invite the caller to retry it because the follow-up write failed.
-          console.warn('[amalit_channel_read] pilot read-state advance failed:', error);
-          readMark = READ_MARK_FAILED;
-        }
-      }
-      // #2181: the envelope line a caller pins its next read or mark to (additive final line).
-      // #1616: the caller's own mark verdict rides above the envelope line, which stays the final line.
-      const envelope = `\n\n${describeReadMark(readMark)}${page.channelId != null && page.channelIncarnation != null ? `\n\nchannel ${page.channelId} incarnation ${page.channelIncarnation}` : ''}`;
-      if (page.total === 0) return textResult(`The Channel has no matching messages.${envelope}`);
-      const lines = page.items.map((m) => {
-        const reply = m.replyToSeq != null ? ` (reply to #${m.replyToSeq})` : '';
-        const cross = m.authorAppId ? ' [cross-App]' : '';
-        const tags = m.teamTags?.length ? ` [${m.teamTags.map(t => `${t.label} (headId: ${t.headId})`).join(', ')}]` : '';
-        return `#${m.seq} ${chatByline(m)}${cross}${tags} ${m.at.toISOString()}${reply}:\n${m.body}`;
-      });
-      return textResult(`${page.total} message(s) total, showing ${page.items.length}:\n\n${lines.join('\n\n')}${envelope}`);
-    } catch (e) {
-      if (e instanceof ScopeGraphQLError) return refusalResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
-      return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'channel read failed'}`, 'amalit_channel_read');
-    }
-  };
-
-  /**
-   * #1265 — unattended team-chat polling for the Workers THIS user is
-   * currently driving. Register says who attends; ChannelReadState says where
-   * each attendee is up to. Reading never advances either record: the host
-   * acknowledges a returned checkpoint only after it has routed/acted on the
-   * window, so a crash can duplicate attention but cannot skip it.
-   */
-  const monitorTeamChat = async (args: {
-    appRef: string;
-    channel?: string;
-    monitorFor?: string;
-    acknowledge?: Array<{ worker: string; channel: string; seq: number; proof: string }>;
-    limit?: number;
-  }) => {
-    if (!auth.userId || auth.impersonation) {
-      return refusalResult('[forbidden] Team-chat monitoring is available only to an ordinary user driving their own live Worker sessions.');
-    }
-
-    try {
-      const { id: appId } = await resolveAppRef(db, args.appRef);
-      const app = await db.app.findFirst({
-        where: { id: appId, deletedAt: null, uninstalledAt: null },
-        select: { id: true, organizationId: true, ownerUserId: true, defaultChannelId: true },
-      });
-      if (!app) return refusalResult('[app_not_found] App not found.');
-
-      const ctx: Context = {
-        ...chatCtx(),
-        appId: app.id,
-        organizationId: app.organizationId ?? undefined,
-        // A monitor observes liveness; its transcript read must not itself
-        // create a UsageEvent that makes the transport-bound session live.
-        sessionId: undefined,
-      };
-      if (!(await isAppParticipant(ctx, app))) return refusalResult('[forbidden] You do not participate in that App.');
-
-      const resolveWorkerInApp = async (ref: string) => {
-        try {
-          const worker = await resolvers.Query.worker({}, { ref, appRef: app.id }, ctx);
-          return worker.appId === app.id ? worker : null;
-        } catch (e) {
-          if (
-            e instanceof ScopeGraphQLError && ['WORKER_NOT_FOUND', 'FORBIDDEN'].includes(String(e.extensions?.code))
-          ) return null;
-          throw e;
-        }
-      };
-      const requestedWorker = args.monitorFor !== undefined
-        ? await resolveWorkerInApp(args.monitorFor)
-        : null;
-      if (args.monitorFor !== undefined && !requestedWorker) {
-        return refusalResult('[monitor_target_not_live] That Worker is not in one of your live sessions in this App.');
-      }
-
-      // A monitor is an operator-owned relay, not a presence board. Enumerate
-      // only this user's live, Worker-bound sessions in this App. The +1 makes
-      // the resource cap fail closed instead of silently omitting a Worker.
-      const now = new Date();
-      const open = await db.session.findMany({
-        where: {
-          userId: auth.userId,
-          workerId: requestedWorker ? requestedWorker.id : { not: null },
-          endedAt: null,
-          deletedAt: null,
-          worker: { appId: app.id, retiredAt: null },
-          ...recentlyTouchedFilter(now),
-        },
-        orderBy: [{ updatedAt: { sort: 'desc', nulls: 'last' } }, { startedAt: 'desc' }],
-        select: { id: true, workerId: true, type: true, startedAt: true, updatedAt: true, autoExpiredAt: true, endedAt: true, expiresAt: true },
-        take: requestedWorker ? OPEN_SESSION_SCAN_CAP : OPEN_SESSION_SCAN_CAP + 1,
-      });
-      if (!requestedWorker && open.length > OPEN_SESSION_SCAN_CAP) {
-        return refusalResult(`[monitor_scope_too_large] More than ${OPEN_SESSION_SCAN_CAP} recent Worker sessions match. Pass monitorFor to narrow the monitor.`);
-      }
-      const lastEvents = await loadLastEventBySession(db as never, open.map((s) => s.id));
-      const liveWorkerIds = [...new Set(
-        open
-          .filter((s) => s.workerId && isSessionLive(s, lastEvents.get(s.id), now))
-          .map((s) => s.workerId as string),
-      )];
-      // #1617 B: a worker whose own session merely LAPSED is still monitored —
-      // its next read or post resumes it (`reviveOwnLapsedSession`) — so a
-      // quiet stretch past the idle window does not make it unwakeable.
-      // Observing resumes nothing; the worker's own act does.
-      for (const id of await resumableOwnWorkerIds(ctx, {
-        userId: auth.userId!,
-        appId: app.id,
-        workerId: requestedWorker?.id,
-        now,
-      })) {
-        if (!liveWorkerIds.includes(id)) liveWorkerIds.push(id);
-      }
-      const liveWorkerSet = new Set(liveWorkerIds);
-      if (!requestedWorker && liveWorkerIds.length > TEAM_CHAT_MONITOR_MAX_TARGETS) {
-        return textResult(
-          `[monitor_scope_too_large] More than ${TEAM_CHAT_MONITOR_MAX_TARGETS} live Workers match. Pass monitorFor to narrow the monitor.`,
-        );
-      }
-
-      let targetWorkerIds = liveWorkerIds;
-      if (requestedWorker) {
-        if (!liveWorkerSet.has(requestedWorker.id)) {
-          return refusalResult('[monitor_target_not_live] That Worker is not in one of your live sessions in this App.');
-        }
-        targetWorkerIds = [requestedWorker.id];
-      }
-      if (targetWorkerIds.length === 0) {
-        return textResult('No live Worker sessions of yours need team-chat monitoring in this App.');
-      }
-
-      const channelId = args.channel !== undefined
-        ? await resolveChannelRefId(db, args.channel)
-        : app.defaultChannelId;
-      if (!channelId) return refusalResult('[channel_not_found] No matching Channel.');
-      const selectedChannel = await db.channel.findFirst({
-        where: { id: channelId, deletedAt: null },
-        select: { id: true, name: true, loc: true, lastSeq: true },
-      });
-      if (!selectedChannel) return refusalResult('[channel_not_found] No matching Channel.');
-
-      if ((args.acknowledge?.length ?? 0) > TEAM_CHAT_MONITOR_MAX_TARGETS) {
-        return refusalResult(`[bad_user_input] acknowledge accepts at most ${TEAM_CHAT_MONITOR_MAX_TARGETS} checkpoints.`);
-      }
-      const ackByWorker = new Map<string, { workerId: string; seq: number }>();
-      const targetWorkerSet = new Set(targetWorkerIds);
-      for (const ack of args.acknowledge ?? []) {
-        const checkpoint = verifyTeamChatMonitorCheckpoint(ack.proof);
-        if (
-          !checkpoint ||
-          checkpoint.appId !== app.id ||
-          checkpoint.channelId !== selectedChannel.id ||
-          checkpoint.workerId !== ack.worker ||
-          checkpoint.channelId !== ack.channel ||
-          checkpoint.seq !== ack.seq
-        ) {
-          return refusalResult('[invalid_checkpoint] The acknowledgement was not issued for this Worker, Channel and sequence. Poll again.');
-        }
-        if (!liveWorkerSet.has(checkpoint.workerId) || !targetWorkerSet.has(checkpoint.workerId)) {
-          return refusalResult('[monitor_target_not_live] An acknowledgement named a Worker outside this monitor\'s live targets.');
-        }
-        const held = ackByWorker.get(checkpoint.workerId);
-        if (!held || checkpoint.seq > held.seq) {
-          ackByWorker.set(checkpoint.workerId, { workerId: checkpoint.workerId, seq: checkpoint.seq });
-        }
-      }
-      const resolvedAcks = [...ackByWorker.values()];
-      for (const ack of resolvedAcks) {
-        const ackView = await resolveRegister(db, { attendee: { workerId: ack.workerId }, actor: ctx });
-        const ackRow = ackView?.rows.find((candidate) => candidate.channel.id === selectedChannel.id);
-        if (!ackRow) return refusalResult('[channel_not_found] No matching Channel.');
-        if (!ackRow.canRead || ackRow.entry.role === 'POST') {
-          return refusalResult('[forbidden] An acknowledgement named a Channel this Worker cannot watch.');
-        }
-      }
-      // One checkpoint is one act. If any entry is invalid or a write fails,
-      // roll all of them back rather than partially silencing the monitor.
-      const acknowledged = resolvedAcks.length
-        ? await db.$transaction(async (tx) => {
-            const receipts: string[] = [];
-            const txCtx = withoutRequestCaches(ctx, tx);
-            for (const ack of resolvedAcks) {
-              const state = await readStateMutations.advanceChannelReadState(
-                {},
-                { attendeeRef: ack.workerId, appRef: app.id, channelRef: selectedChannel.id, seq: ack.seq },
-                txCtx,
-              );
-              receipts.push(`${state.attendeeUrn ?? ack.workerId} through #${state.lastSeenSeq}`);
-            }
-            return receipts;
-          })
-        : [];
-
-      const views = await Promise.all(targetWorkerIds.map(async (workerId) => ({
-        workerId,
-        view: await resolveRegister(db, { attendee: { workerId }, actor: ctx }),
-      })));
-      const statuses: string[] = [];
-      const watchers: Array<{
-        workerId: string;
-        urn: string;
-        seen: number;
-        mentionOnly: boolean;
-        disclosure: string | null;
-        mentionTokens: Set<string>;
-      }> = [];
-      let registeredTargets = 0;
-
-      for (const { workerId, view } of views) {
-        const urn = view?.attendeeUrn ?? workerId;
-        const row = view?.rows.find((candidate) => candidate.channel.id === selectedChannel.id);
-        if (!row) {
-          statuses.push(`- ${urn}: not registered for this Channel`);
-          continue;
-        }
-        registeredTargets += 1;
-        if (row.entry.role === 'POST') {
-          statuses.push(`- ${urn}: role POST does not watch${row.disclosure ? ` (${row.disclosure})` : ''}`);
-          continue;
-        }
-        if (!row.canRead) {
-          statuses.push(`- ${urn}: ${row.disclosure ?? 'HOST_MEMORY_NOT_READABLE'}`);
-          continue;
-        }
-        const tokens = row.entry.mentionOnly
-          ? await attendeeMentionTokens(db, { workerId })
-          : [];
-        watchers.push({
-          workerId,
-          urn,
-          seen: row.readState?.lastSeenSeq ?? 0,
-          mentionOnly: row.entry.mentionOnly,
-          disclosure: row.disclosure,
-          mentionTokens: new Set(tokens),
-        });
-        if (row.disclosure) statuses.push(`- ${urn}: watching with ${row.disclosure}`);
-      }
-
-      // No applicable register row means the monitor has no legitimate route
-      // to this Channel. Collapse that with absence, matching every other
-      // Channel read surface instead of becoming an id-existence oracle.
-      if (registeredTargets === 0) return refusalResult('[channel_not_found] No matching Channel.');
-
-      const ackLine = acknowledged.length ? `Acknowledged ${acknowledged.join('; ')}.\n` : '';
-      const pollStateLine = acknowledged.length
-        ? 'Acknowledgements were applied; polling made no further read-state changes.'
-        : 'Stored read state was not changed.';
-      if (watchers.length === 0) {
-        return textResult(`${ackLine}No readable WATCH/BOTH register entry applies to your live Worker sessions.${statuses.length ? `\n\nStatus:\n${statuses.join('\n')}` : ''}`);
-      }
-
-      if (watchers.every((watcher) => watcher.seen >= selectedChannel.lastSeq)) {
-        return textResult(
-          `${ackLine}No new registered team-chat attention. Channel is at #${selectedChannel.lastSeq}; ${watchers.length} live Worker${watchers.length === 1 ? '' : 's'} monitored. ${pollStateLine}` +
-          (statuses.length ? `\n\nStatus:\n${statuses.join('\n')}` : ''),
-        );
-      }
-
-      const sinceSeq = Math.min(...watchers.map((watcher) => watcher.seen));
-      const page = await resolvers.Query.channelMessages(
-        {},
-        { channelRef: selectedChannel.id, sinceSeq, beforeSeq: null, mentionsRef: null, limit: args.limit ?? null, offset: null },
-        ctx,
-      );
-      // lastSeq includes tombstones while channelMessages deliberately omits
-      // them. Once the visible page is exhausted, the captured watermark is
-      // nevertheless fully scanned and safe to acknowledge.
-      const pageExhausted = page.total <= page.items.length;
-      const scannedThrough = pageExhausted
-        ? selectedChannel.lastSeq
-        : page.items.reduce((max, message) => Math.max(max, message.seq), sinceSeq);
-      const routed: string[] = [];
-      for (const message of page.items) {
-        const routes = watchers.filter((watcher) => {
-          if (message.seq <= watcher.seen) return false;
-          // A Worker never receives its own post, including a broadcast.
-          if (message.authorWorkerId === watcher.workerId) return false;
-          if (!watcher.mentionOnly) return true;
-          // #2020: its names, or a broadcast stamped at post time.
-          return mentionReach(message, [...watcher.mentionTokens], [watcher.workerId]) !== null;
-        });
-        if (routes.length === 0) continue;
-        const reply = message.replyToSeq != null ? ` (reply to #${message.replyToSeq})` : '';
-        const cross = message.authorAppId ? ' [cross-App]' : '';
-        const mentionLine = message.mentions.length ? `\nmentions: ${message.mentions.map((mention) => `@${mention}`).join(', ')}` : '';
-        routed.push(
-          `#${message.seq} ${chatByline(message)}${cross} ${message.at.toISOString()}${reply}:\n${message.body}` +
-          `${mentionLine}\nroute to: ${routes.map((route) => route.urn).join(', ')}`,
-        );
-      }
-
-      const checkpoints = watchers
-        .map((watcher) => ({ worker: watcher, seq: Math.min(scannedThrough, selectedChannel.lastSeq) }))
-        .filter(({ worker, seq }) => seq > worker.seen)
-        .map(({ worker, seq }) => ({
-          worker: worker.workerId,
-          channel: selectedChannel.id,
-          seq,
-          proof: signTeamChatMonitorCheckpoint({ v: 1, appId: app.id, channelId: selectedChannel.id, workerId: worker.workerId, seq }),
-        }));
-      const more = page.total > page.items.length
-        ? `\nMore messages remain after this page (${page.items.length} of ${page.total} scanned from the oldest stored cursor).`
-        : '';
-      const routing = routed.length
-        ? `${routed.length} message${routed.length === 1 ? '' : 's'} need${routed.length === 1 ? 's' : ''} routing:\n\n${routed.join('\n\n')}`
-        : 'No messages in the scanned window need routing to these attendees.';
-      const checkpoint = checkpoints.length
-        ? `\n\nAfter routing/action succeeds, deliberately acknowledge this checkpoint:\n${JSON.stringify(checkpoints)}`
-        : '';
-      const status = statuses.length ? `\n\nStatus:\n${statuses.join('\n')}` : '';
-      return textResult(
-        `${ackLine}Team-chat monitor: ${selectedChannel.name} (${selectedChannel.loc}), Channel at #${selectedChannel.lastSeq}. ${pollStateLine}\n\n${routing}${more}${checkpoint}${status}`,
-      );
-    } catch (e) {
-      return scopeErrorResult(e);
-    }
-  };
-
-  /**
-   * #1697 — the worker session this request already speaks for, if any: the
-   * validated X-Amalit-Session header, else the connection's one live binding
-   * (DAC, #1610). Null when neither names a Worker. An ambiguous connection
-   * never reaches here unnamed: the #1701 gate refuses it first.
-   */
-  const boundWorkerSession = async (): Promise<string | null> => {
-    if (auth.sessionId) {
-      const valid = await validateSessionBinding(db, auth, auth.sessionId);
-      return valid?.actor.workerId ? valid.sessionId : null;
-    }
-    const mcpSessionId = getSessionId();
-    if (!mcpSessionId) return null;
-    const live = await liveConnectionBindings(mcpSessionId, auth);
-    if (!live.length || connectionIsAmbiguous(mcpSessionId, live)) return null;
-    const bound = live[live.length - 1];
-    return bound.actor.workerId ? bound.sessionId : null;
-  };
-
-  off(
-    'amalit_channel_post',
-    'Post a message into a Channel by id or ADDRESS — the chat-root URN amalit_list_channels prints (spec 049 — Channels are the durable, server-ordered streams amalit_list_channels shows; every App\'s default `team` Channel is what amalit_team_chat_post writes). Same contract as amalit_team_chat_post: mentions extracted server-side, replyToSeq wires a reply, session posts AS that session\'s Worker. AUTHORSHIP IS EXPLICIT (#1697, parity with the CLI\'s `channel post --session | --as-me`): with no session, a connection bound to one worker session (amalit_start_session) posts as that Worker; otherwise pass asMe: true to post as yourself, or the post is refused [authorship_required] — never silently recorded under your name. Item J: a Worker of ANOTHER App authors here only when you (its driver) may write the Channel\'s host memory — the post is then marked cross-App. A Channel you may not read is [channel_not_found].',
-    SHAPE_HADRON_CHANNEL_POST,
-    async ({ channel, body, replyToSeq, session, asMe }) => {
-      await heartbeatSession(session);
-      // #1697 — never default to the human. The server treats sessionRef as
-      // optional, so an omitted one used to record the caller as the author
-      // with no error: wrong provenance that reads as success (cor:agt:020:03).
-      if (session && asMe) {
-        return {
-          isError: true as const,
-          content: [{ type: 'text' as const, text: '[bad_user_input] amalit_channel_post: pass session OR asMe, not both — one says a Worker authors, the other that you do. Nothing was posted.' }],
-        };
-      }
-      let author = session ?? null;
-      if (!author && !asMe) {
-        author = await boundWorkerSession();
-        if (!author) {
-          return {
-            isError: true as const,
-            content: [{
-              type: 'text' as const,
-              text:
-                '[authorship_required] amalit_channel_post: no worker session is named or bound on this connection, ' +
-                'so this post would be recorded under YOUR name. Nothing was posted. Pass session: "<your worker ' +
-                'session id>" (amalit_whoami lists yours) to post as that Worker, or asMe: true to post as yourself (#1697).',
-            }],
-          };
-        }
-      }
-      return postToChannel(channel, body, replyToSeq ?? null, author);
-    },
-  );
-
-  off(
-    'amalit_channel_read',
-    'Read a Channel by id or ADDRESS (the chat-root URN amalit_list_channels prints; spec 049). With no cursor or offset, returns the newest page, ascending by seq; sinceSeq reads forward and beforeSeq pages backward. A Channel you may not read is [channel_not_found].',
-    SHAPE_HADRON_CHANNEL_READ,
-    async ({ channel, replyToSeq, sinceSeq, beforeSeq, mentions, teamHeadRef, untagged, limit, offset, session: rawSession, expectedIncarnation }) => {
-      // A blank session is no session, for every consumer below (#1362 review).
-      const session = typeof rawSession === 'string' ? rawSession.trim() || undefined : rawSession;
-      await heartbeatSession(session);
-      return readChannel(channel, { replyToSeq, sinceSeq, beforeSeq, mentions, teamHeadRef, untagged, limit, offset, session, expectedIncarnation });
-    },
-  );
-
-  // ── amalit_team_chat_post / amalit_team_chat_read ─────────────────────────────
-
-  off(
-    'amalit_team_chat_post',
-    'Post a message into the team App\'s chat (#939). The team chat is one well-known chat per team App (loc chats:team in the Team Agent\'s shared app memory), bootstrapped on first post. Mention teammates as @worker-name or @handle — mentions are extracted server-side into the message envelope. Pass session to post AS the Worker bound to that session (the driving session is recorded; the worker must not be retired). AUTHORSHIP IS EXPLICIT (#1967, the same contract as amalit_channel_post and the CLI\'s `team chat post --session | --as-me`): with no session, a connection bound to one worker session (amalit_start_session) posts as that Worker; otherwise pass asMe: true to post as yourself, or the post is refused [authorship_required] — never silently recorded under your name. A Worker of ANOTHER App authors here only when you (its driver) may write the chat\'s host memory — the post is then marked cross-App (spec 049 item J). Pass replyToSeq to reply to an earlier message. Returns the posted message\'s seq.',
-    SHAPE_HADRON_TEAM_CHAT_POST,
-    async ({ body, replyToSeq, session, asMe, app, channel }) => {
-      // #1967 (cor:agt:020:03 rev 55; Holger #12681): never default to the human, on either path. The contract and
-      // the refusal text are amalit_channel_post's (#1697), so the two tools teach one rule.
-      if (session && asMe) {
-        return {
-          isError: true as const,
-          content: [{ type: 'text' as const, text: '[bad_user_input] amalit_team_chat_post: pass session OR asMe, not both — one says a Worker authors, the other that you do. Nothing was posted.' }],
-        };
-      }
-      let author = session ?? null;
-      if (!author && !asMe) {
-        author = await boundWorkerSession();
-        if (!author) {
-          return {
-            isError: true as const,
-            content: [{
-              type: 'text' as const,
-              text:
-                '[authorship_required] amalit_team_chat_post: no worker session is named or bound on this connection, ' +
-                'so this post would be recorded under YOUR name. Nothing was posted. Pass session: "<your worker ' +
-                'session id>" (amalit_whoami lists yours) to post as that Worker, or asMe: true to post as yourself (#1967).',
-            }],
-          };
-        }
-      }
-      // Presence, not truthiness (Copilot on PR #1169): a supplied '' is a
-      // malformed Channel selector and resolves as CHANNEL_NOT_FOUND, never
-      // a silent fall-through to the default team chat.
-      if (channel !== undefined) {
-        await heartbeatSession(author ?? undefined);
-        return postToChannel(channel, body, replyToSeq ?? null, author);
-      }
-      // #1081 — the caller just drove this session, so it is alive. The
-      // touch is explicit here rather than a side effect of whichever tool
-      // happens to write the Session row (see heartbeatSession).
-      await heartbeatSession(author ?? undefined);
-      // Delegate to the GraphQL resolver (findings:node-write-surface-
-      // invariants — MCP tools delegate, never re-implement). App default
-      // mirrors amalit_cast_worker: requireAppScope() runs BEFORE reading
-      // auth.appId so the omit-app flow honors amalit_set_active_app.
-      let appRef = app;
-      if (!appRef) {
-        // #1005: the session names its App — recover scope from it before
-        // declaring the caller's App set ambiguous.
-        await adoptAppFromSession(author ?? undefined);
-        const appScopeError = requireAppScope();
-        if (appScopeError) return appScopeError;
-        appRef = auth.appId;
-        if (!appRef) {
-          return textResult('No App context — pass the app parameter or select one with amalit_set_active_app.');
-        }
-      }
-      try {
-        const msg = await resolvers.Mutation.createTeamChatMessage(
-          {},
-          { appRef, body, replyToSeq: replyToSeq ?? null, sessionRef: author },
-          {
-            db,
-            clientId: auth.clientId ?? undefined,
-            userId: auth.userId ?? undefined,
-            workerCredential: auth.workerCredential,
-            apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-            appId: auth.appId ?? undefined,
-            ...mcpContextSessionFields(auth),
-            roles: auth.roles as Context['roles'],
-            organizationId: auth.organizationId ?? undefined,
-          },
-        );
-        const extras: string[] = [];
-        if (msg.mentions.length > 0) extras.push(`mentions: ${msg.mentions.map((m: string) => `@${m}`).join(', ')}`);
-        if (msg.replyToSeq != null) extras.push(`in reply to #${msg.replyToSeq}`);
-        // Item J: a cross-App post is visible as one.
-        if (msg.authorAppId) extras.push('cross-App post');
-        // #1037: the receipt NAMES the team it posted into. With a session
-        // passed, the App is unambiguous and a mismatch refuses — but posting
-        // as yourself names no App at all, so the ambient selection decides and
-        // nothing tells you which team heard you. The old receipt printed the
-        // author and the seq, the two things never in doubt, and read as
-        // confirmation whichever team it reached. This is hadron-cli#470's
-        // answer on the surface that has no worktree to warn from: put the
-        // resolved scope in the reader's path rather than add a check.
-        // Resolved through the SHARED ref helper, not a hand-rolled column
-        // match (PR #1049 review, Copilot): `app` accepts every ref form, and
-        // `App.urn` stores the BARE `<root>:<slug>` — so an explicit
-        // `hrn:app:…` matched neither column and the receipt silently dropped
-        // the team name in exactly the case where the caller named an App by
-        // hand. Best-effort: a receipt decorating a post that already succeeded
-        // must never turn it into an error.
-        const postedTo = await resolveAppRef(db, appRef)
-          .then(({ id }: { id: string }) => db.app.findUnique({ where: { id }, select: { urn: true, name: true } }))
-          .catch(() => null);
-        const where = postedTo ? ` in ${postedTo.urn}${postedTo.name ? ` — ${postedTo.name}` : ''}` : '';
-        return textResult(
-          `Posted team-chat message #${msg.seq}${where} as ${msg.authorName ?? 'unknown'}${extras.length ? ` (${extras.join('; ')})` : ''}.`,
-        );
-      } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'team-chat post failed'}`, 'amalit_team_chat_post');
-      }
-    },
-  );
-
-  off(
-    'amalit_team_chat_read',
-    'Read the team App\'s chat (#939), newest page by default, ascending within the page. sinceSeq (including 0) reads forward; beforeSeq pages backward; explicit offset retains oldest-first paging. For unattended routing (#1265), pass monitor:true: the tool derives each of your LIVE Worker sessions\' cursor from ChannelReadState and its WATCH/BOTH + mentionOnly policy from the register, returns each message once with the Workers it concerns, and never routes a message back to its Worker author. It NEVER advances state merely by reading. After routing/action succeeds, call again with monitor:true and the returned acknowledge checkpoint. This makes a restart duplicate work rather than skip it. monitorFor narrows to one of your live Workers; monitoring never wakes sessions or observes another operator\'s sessions.',
-    SHAPE_HADRON_TEAM_CHAT_READ,
-    async ({ replyToSeq, sinceSeq, beforeSeq, mentions, teamHeadRef, untagged, limit, offset, session: rawSession, app, channel, expectedIncarnation, monitor, monitorFor, acknowledge }) => {
-      // A blank session is no session, for every consumer below (#1362 review):
-      // otherwise the MCP layer drops the bound session as "explicit" while
-      // maybeAdvanceOwnChannelRead's trim falls back to it.
-      const session = typeof rawSession === 'string' ? rawSession.trim() || undefined : rawSession;
-      if (!monitor && (monitorFor !== undefined || acknowledge !== undefined)) {
-        return refusalResult('[bad_user_input] monitorFor and acknowledge require monitor:true.');
-      }
-      if (monitor && (replyToSeq !== undefined || teamHeadRef !== undefined || untagged !== undefined || sinceSeq !== undefined || beforeSeq !== undefined || mentions !== undefined || offset !== undefined)) {
-        return refusalResult('[bad_user_input] monitor:true owns the cursor and mention routing; do not pass replyToSeq, sinceSeq, beforeSeq, mentions or offset.');
-      }
-      if (monitor && limit !== undefined && limit < 1) {
-        return refusalResult('[bad_user_input] monitor:true requires a positive limit.');
-      }
-      // Monitoring observes liveness; it never creates it. Ordinary reads keep
-      // the long-standing #1081 heartbeat contract when a session is passed.
-      if (!monitor) await heartbeatSession(session);
-      // A normal Channel-addressed read is self-scoping and keeps its existing
-      // contract: it needs no active App. Monitor mode still needs an App to
-      // decide which of this operator's live Worker sessions participate.
-      if (!monitor && channel !== undefined) {
-        return readChannel(channel, { replyToSeq, sinceSeq, beforeSeq, mentions, teamHeadRef, untagged, limit, offset, session, expectedIncarnation });
-      }
-
-      let appRef = app;
-      if (!appRef) {
-        const scopedBySession = await adoptAppFromSession(session);
-        if (!scopedBySession && monitorFor !== undefined) await adoptAppFromWorker(monitorFor);
-        const appScopeError = requireAppScope();
-        if (appScopeError) return appScopeError;
-        appRef = auth.appId;
-        if (!appRef) {
-          return textResult('No App context — pass the app parameter or select one with amalit_set_active_app.');
-        }
-      }
-      if (monitor) {
-        return monitorTeamChat({ appRef, channel, monitorFor, acknowledge, limit });
-      }
-
-      try {
-        // Suppress the header-bound session only for user principals whose
-        // explicit Worker session owns cursor attribution. A pure App key
-        // needs its binding for the resolver's session-memory isolation.
-        const resolverCtx = session && auth.userId
-          ? { ...chatCtx(), sessionId: undefined }
-          : chatCtx();
-        // Capture the Channel the resolver will actually read (its oldest
-        // team-space root, not necessarily App.defaultChannel), BEFORE the
-        // read, with the context the resolver gets (#1362 review, Codex P2).
-        const pilotAppId = session && auth.userId
-          ? (await resolveAppRef(db, appRef)).id
-          : null;
-        const captured = pilotAppId ? await locateTeamChatChannel(resolverCtx, pilotAppId) : null;
-        const page = await resolvers.Query.teamChatMessages(
-          {},
-          {
-            appRef,
-            replyToSeq: replyToSeq ?? null,
-            sinceSeq: sinceSeq ?? null,
-            beforeSeq: beforeSeq ?? null,
-            mentionsRef: mentions ?? null,
-            teamHeadRef: teamHeadRef ?? null,
-            untagged: untagged ?? null,
-            limit: limit ?? null,
-            offset: offset ?? null,
-          },
-          resolverCtx,
-        );
-        // Advance only if the resolver still serves the root captured above;
-        // a root that changed mid-read is skipped (a duplicate nudge, never a
-        // cursor moved on a Channel whose messages were not read).
-        const stillServed = captured && pilotAppId
-          ? (await locateTeamChatChannel(resolverCtx, pilotAppId))?.rootId === captured.rootId
-          : false;
-        let readMark: ReadMarkReport = page.readMark ?? READ_MARK_NOT_APPLICABLE;
-        // A root that changed mid-read is not "no own session": say the channel changed.
-        if (captured && session && !stillServed) readMark = READ_MARK_CHANNEL_CHANGED;
-        if (captured && session && stillServed) {
-          try {
-            readMark = await reportOwnChannelRead(chatCtx(), {
-              channelId: captured.channelId,
-              capturedHead: captured.lastSeq,
-              sessionRef: session,
-              replyToSeq,
-              sinceSeq,
-              beforeSeq,
-              mentionsRef: mentions,
-              teamHeadRef,
-              untagged,
-              limit,
-              offset,
-              page,
-            });
-          } catch (error) {
-            console.warn('[amalit_team_chat_read] pilot read-state advance failed:', error);
-            readMark = READ_MARK_FAILED;
-          }
-        }
-        // #1616: the caller's own mark verdict rides above the envelope line, which stays the final line.
-        const envelope = `\n\n${describeReadMark(readMark)}${page.channelId != null && page.channelIncarnation != null ? `\n\nchannel ${page.channelId} incarnation ${page.channelIncarnation}` : ''}`;
-        if (page.total === 0) return textResult(`The team chat has no matching messages.${envelope}`);
-        const lines = page.items.map((m) => {
-          const reply = m.replyToSeq != null ? ` (reply to #${m.replyToSeq})` : '';
-          const tags = m.teamTags?.length ? ` [${m.teamTags.map(t => `${t.label} (headId: ${t.headId})`).join(', ')}]` : '';
-          return `#${m.seq} ${chatByline(m)}${tags} ${m.at.toISOString()}${reply}:\n${m.body}`;
-        });
-        return textResult(
-          `${page.total} message(s) total, showing ${page.items.length}:\n\n${lines.join('\n\n')}${envelope}`,
-        );
-      } catch (e) {
-        return toolErrorResult(
-          e,
-          () => e instanceof ScopeGraphQLError
-            ? `[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`
-            : `Error: ${e instanceof Error ? e.message : 'team-chat read failed'}`,
-          'amalit_team_chat_read',
-        );
-      }
-    },
-  );
-
-  // ── #2299 amalit_team_chat_search ────────────────────────────────────────────
-
-  off(
-    'amalit_team_chat_search',
-    'Search ONE chat\'s history (#2299, cor:agt:020:04): the team App\'s chat, or the Channel named by channel. A literal, case-insensitive substring of the message text (% _ and the backslash are ordinary characters); query is 2 to 200 characters, counted as typed. Newest first; limit defaults to 20 and is clamped to 50. Each call scans at most 1,000 messages: the result says whether the search reached the start of the history (complete) or stopped, and gives the cursor to continue with. An empty page that is not complete may continue; "no matches" is only ever a complete search. Returns message references only (seq and URN, no text): read the message with amalit_team_chat_read / amalit_channel_read to see it. It matches what a read shows, goes through the same access as a read, and NEVER moves your read position or counts as attention. A chat in an encrypted memory is refused [team_chat_search_encrypted].',
-    SHAPE_HADRON_TEAM_CHAT_SEARCH,
-    async ({ query, limit, cursor, app, channel }) => {
-      try {
-        let page;
-        if (channel !== undefined) {
-          page = await resolvers.Query.channelMessageSearch({}, { channelRef: channel, query, limit: limit ?? null, cursor: cursor ?? null }, chatCtx());
-        } else {
-          let appRef = app;
-          if (!appRef) {
-            const appScopeError = requireAppScope();
-            if (appScopeError) return appScopeError;
-            appRef = auth.appId ?? undefined;
-            if (!appRef) return textResult('No App context — pass the app parameter or select one with amalit_set_active_app.');
-          }
-          page = await resolvers.Query.teamChatSearch({}, { appRef, query, limit: limit ?? null, cursor: cursor ?? null }, chatCtx());
-        }
-        const envelope = page.channelId != null && page.channelIncarnation != null ? `\nchannel ${page.channelId} incarnation ${page.channelIncarnation}` : '';
-        const state = page.complete
-          ? (page.items.length === 0 ? 'No matches (the search reached the start of the history).' : 'The search reached the start of the history.')
-          : `The search stopped before the start of the history${page.items.length === 0 ? ' with no match yet' : ''}; continue with cursor: ${page.cursor}`;
-        const lines = page.items.map((m: { seq: number; urn: string | null; nodeId: string }) => `#${m.seq} ${m.urn ?? `node ${m.nodeId}`}`);
-        return textResult(`${page.items.length} match(es):\n${lines.join('\n')}${lines.length ? '\n' : ''}\n${state}${envelope}`);
-      } catch (e) {
-        if (e instanceof ScopeGraphQLError) return refusalResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'team-chat search failed'}`, 'amalit_team_chat_search');
-      }
-    },
-  );
-
-  // ── #1353 own-worker mark-read (the attention poll/page/switchover tools that
-  // shared this guard were retired by #2027 S11) ──────────────────────────────
-
-  // #1353: discovery follows the user principal — the pilot operator
-  // allowlist that hid these tools from non-allowlisted connections is
-  // removed. What still bounds them is per-call: resolvePilotApp's live-App
-  // + participation checks (APP_NOT_FOUND parity) and each tool's own
-  // session/consent guards.
-  if (auth.userId && !auth.impersonation) {
-    off(
-      'amalit_team_chat_mark_read',
-      'Explicitly advance the Worker bound to your live session on one registered Channel. Use after filtered reads, which intentionally never auto-advance. Monotonic; a lower seq is a no-op and a seq beyond the Channel head is refused.',
-      SHAPE_HADRON_TEAM_CHAT_MARK_READ,
-      async ({ session, app, channel, seq, expectedIncarnation }) => {
-        await heartbeatSession(session);
-        let appRef = app;
-        if (!appRef) {
-          await adoptAppFromSession(session);
-          const scopeError = requireAppScope();
-          if (scopeError) return scopeError;
-          appRef = auth.appId;
-        }
-        if (!appRef) return textResult('No App context — pass app or select one with amalit_set_active_app.');
-        try {
-          // An omitted channel means the one amalit_team_chat_read SERVES —
-          // its oldest team-space root, which need not be App.defaultChannel
-          // (#1362 review, Copilot). Resolved here, with the read's own
-          // locator, so the mark lands on the Channel that was read.
-          let channelRef: string | null | undefined = channel;
-          if (channelRef === undefined) {
-            channelRef = (await locateTeamChatChannel(chatCtx(), (await resolveAppRef(db, appRef)).id))?.channelId ?? '';
-          }
-          const result = await markOwnTeamChatRead(chatCtx(), { appRef, channelRef, sessionRef: session, seq, expectedIncarnation });
-          return textResult(JSON.stringify(result, null, 2));
-        } catch (error) {
-          return scopeErrorResult(error);
-        }
-      },
-    );
-  }
-
-  // ── amalit_list_workers ───────────────────────────────────────────────────────
-
-/**
- * Compact relative age for the roster — "3d ago" (hadron-cli#487).
- *
- * Coarse on purpose: a coordinator is asking "has anyone touched this in a
- * while?", and minute-precision on a two-week-old session invites a reader to
- * treat it as presence. Rounds DOWN, so it never overstates recency.
- */
-function ageOf(at: Date, now: Date = new Date()): string {
-  const mins = Math.floor((now.getTime() - at.getTime()) / 60_000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
-}
-
-  off(
-    'amalit_list_workers',
-    'List the team App\'s workers — its named staff (#997). THE roster read: use it when you need to work as a teammate but do not know the names, since amalit_start_session\'s workerRef takes a name. Returns each worker\'s name, URN, role, WHO HOLDS IT, whether a session is live, and whether it is retired. #1050: a name is HELD by a person until released — a held name is not yours to take however idle it looks, and the remedy is to cast your own worker, never to end someone\'s session. An UNHELD worker is held by whoever binds it next. "session live" is a separate fact and only ever a question about your own worker. Retired workers are excluded unless includeRetired — their names stay reserved forever, so they explain a WORKER_NAME_TAKEN refusal.',
-    SHAPE_HADRON_LIST_WORKERS,
-    async ({ includeRetired, limit, offset, session, app }) => {
-      // #1081 — the caller just drove this session, so it is alive. The
-      // touch is explicit here rather than a side effect of whichever tool
-      // happens to write the Session row (see heartbeatSession).
-      await heartbeatSession(session);
-      // App default mirrors amalit_cast_worker / amalit_record_work:
-      // requireAppScope() runs BEFORE reading auth.appId so the omit-app flow
-      // honors amalit_set_active_app.
-      let appRef = app;
-      if (!appRef) {
-        // #1009: the roster read is what an agent reaches for FIRST after
-        // losing its bearings, so it must be recoverable from a session too.
-        await adoptAppFromSession(session);
-        const appScopeError = requireAppScope();
-        if (appScopeError) return appScopeError;
-        appRef = auth.appId;
-        if (!appRef) {
-          return textResult('No App context — pass the app parameter or select one with amalit_set_active_app.');
-        }
-      }
-      const ctx: Context = {
-        db,
-        clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
-        workerCredential: auth.workerCredential,
-        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-        appId: auth.appId ?? undefined,
-        ...mcpContextSessionFields(auth),
-        roles: auth.roles as Context['roles'],
-        organizationId: auth.organizationId ?? undefined,
-      };
-      try {
-        // Delegate to the GraphQL resolver (findings:node-write-surface-
-        // invariants — MCP tools delegate, never re-implement), so the staff
-        // read gate is literally the same code path GraphQL runs and cannot
-        // drift. No authorization logic lives here.
-        const page = await resolvers.Query.workers(
-          {},
-          { appRef, includeRetired: includeRetired ?? null, limit: limit ?? null, offset: offset ?? null },
-          ctx,
-        );
-        // An empty PAGE is not an empty ROSTER (PR #1000 review, Codex P2):
-        // `limit: 0` is the resolver's count-only mode, and an offset past the
-        // end also yields no items while `total` stays positive. Telling either
-        // caller to go cast a worker would be plainly wrong.
-        if (page.total === 0) {
-          return textResult(
-            includeRetired
-              ? 'This App has no workers. Cast one with amalit_cast_worker.'
-              : 'This App has no active workers. Cast one with amalit_cast_worker, or pass includeRetired to see retired castings.',
-          );
-        }
-        if (page.items.length === 0) {
-          return textResult(
-            `${page.total} worker(s) in this App, none on this page — offset ${offset ?? 0}` +
-              `${limit === 0 ? ' with limit 0 (count only)' : ''}.`,
-          );
-        }
-        // "Taken right now" + "last driven", in ONE load for the whole page
-        // rather than per worker: cor:agt:020:03 derives liveness from active
-        // sessions, and this is the same signal amalit_start_session refuses
-        // WORKER_TAKEN on. It names only THAT a worker is taken, never who is
-        // driving it — the driver's identity stays behind the takeover refusal,
-        // which is a deliberate act rather than a listing.
-        //
-        // Shared with `Worker.hasLiveSession` / `Worker.lastActiveAt` since
-        // hadron-cli#487 (`loadAppWorkerActivity`), rather than the copy of the
-        // predicate that used to live here. Two roster surfaces reading the
-        // same fact must not be able to disagree about it, and the MCP roster
-        // and the GraphQL one are read by the same coordinator minutes apart.
-        const activity = await loadAppWorkerActivity(ctx, page.items[0].appId);
-        // #2138 §3.4 — the same per-App derivation as Worker.checkStatus and the roster.
-        const checks = await loadAppWorkerCheckStatuses(ctx, page.items[0].appId);
-        // The App's URN once for the PAGE, not once per worker (PR #1000
-        // review, Copilot): every worker here belongs to the SAME App, so
-        // calling the `Worker.urn` field resolver per item repeated one
-        // identical App lookup up to the 200-item page cap — concurrently,
-        // which is how you saturate a pool. Composed from the shared value with
-        // the same helper the field resolver uses, so the spelling cannot
-        // drift; an App URN the fixed arity can't take degrades to no URN
-        // rather than throwing, exactly as the field resolver does.
-        const rosterApp = await db.app.findUnique({
-          where: { id: page.items[0].appId },
-          select: { urn: true },
-        });
-        const workerUrn = (slug: string): string | null => {
-          if (!rosterApp) return null;
-          try {
-            return composeWorkerUrn(normalizeUrnForLookup(rosterApp.urn), slug);
-          } catch {
-            return null;
-          }
-        };
-
-        // The role AGENT's name, resolved ONCE PER DISTINCT AGENT rather than
-        // per worker (a team commonly casts several workers onto one role
-        // agent). Goes through the `Worker.agent` field resolver, which applies
-        // the Agent's OWN read gate and masks to null on deny — the Worker read
-        // gate is wider than the Agent's, and #552 is precisely about not
-        // letting the wider gate hand out the narrower entity. Only the NAME is
-        // projected; the Agent object never reaches the caller.
-        // Holder display names for the whole PAGE in one query, same reasoning
-        // as the App URN above. Only a NAME is projected — the roster shows
-        // whose a name is, never anything else about them.
-        const holderIds = [
-          ...new Set(
-            page.items
-              .map((w: { heldByUserId: string | null }) => w.heldByUserId)
-              .filter((id: string | null): id is string => !!id),
-          ),
-        ];
-        const holders = new Map<string, string>();
-        if (holderIds.length > 0) {
-          for (const u of await db.user.findMany({
-            where: { id: { in: holderIds } },
-            select: { id: true, handle: true, githubUsername: true },
-          })) {
-            holders.set(u.id, u.handle ?? u.githubUsername ?? u.id);
-          }
-        }
-        const holderName = (id: string): string => holders.get(id) ?? id;
-
-        const agentNames = new Map<string, Promise<string | null>>();
-        const agentNameFor = (agentId: string): Promise<string | null> => {
-          let pending = agentNames.get(agentId);
-          if (!pending) {
-            pending = (async () => {
-              const agent = await resolvers.Worker.agent({ agentId } as never, {}, ctx);
-              return (agent as { name?: string } | null)?.name ?? null;
-            })();
-            agentNames.set(agentId, pending);
-          }
-          return pending;
-        };
-
-        const lines = await Promise.all(
-          page.items.map(async (w: {
-            id: string; name: string; slug: string; role: string | null;
-            agentId: string; retiredAt: Date | null;
-            heldByUserId: string | null; appId: string; reportsToWorkerId: string | null; explicitNoTeam: boolean;
-          }) => {
-            const urn = workerUrn(w.slug);
-            const agentName = await agentNameFor(w.agentId);
-            // Retirement and liveness are INDEPENDENT (PR #1000 review,
-            // Copilot): `retireWorker` only stamps `retiredAt`, so a retired
-            // worker can still hold an unended session, and collapsing the two
-            // into one ternary dropped the taken/free state that
-            // `includeRetired` promises.
-            // #1050 — HELD and TAKEN are different facts and the roster must
-            // not blur them, which is the whole of hadron-cli#487. HELD says
-            // whose name it is and is what decides whether you may bind;
-            // taken/free says whether a session is live right now, which is
-            // only ever a question about your OWN worker. Held-by-someone-else
-            // reads as unavailable regardless of liveness — that is the point:
-            // an idle held worker is not up for adjudication.
-            const flags: string[] = [];
-            const placement = await resolvers.Worker.teamPlacement(w, {}, ctx);
-            if (placement !== null) flags.push(`team placement ${placement}`);
-            if (w.retiredAt) flags.push('RETIRED');
-            if (w.heldByUserId && w.heldByUserId !== auth.userId) {
-              flags.push(`held by ${holderName(w.heldByUserId)}`);
-            } else if (w.heldByUserId) {
-              flags.push('held by YOU');
-            } else {
-              flags.push('unheld — binding it holds it');
-            }
-            const act = activity.get(w.id);
-            flags.push(act?.hasLiveSession ? 'session live' : 'no live session');
-            // hadron-cli#487: "cast but never driven" is the state a
-            // coordinator most needs and no surface showed — ten issues went to
-            // a worker whose whole history was two sessions under three
-            // minutes, rendered exactly like one worked yesterday.
-            //
-            // The AGE matters as much as the never-case, and omitting it was
-            // the same defect one step in (PR #1086 review, Codex P2): a worker
-            // last driven in March and one driven an hour ago both read "no
-            // live session", while the timestamp sat computed and unrendered.
-            // Rendered only when there is no live session — during one, "live"
-            // is the answer and an age beside it invites reading the age as
-            // presence, which is #1034's confusion in a new place.
-            if (!act?.lastActiveAt) flags.push('never driven');
-            else if (!act.hasLiveSession) flags.push(`last recorded activity ${ageOf(act.lastActiveAt)}`);
-            // #2138 §3.4 — after the activity facts, which it is read beside.
-            const check = checks.get(w.id);
-            if (check) flags.push(renderCheckStatusShort(check));
-            // #1026 — built from the SAME page-shared URN above, so the roster
-            // costs no extra lookup per worker (the PR #1000 rule that pulled
-            // the App URN out of the per-item path in the first place).
-            const url = workerPortalUrl(urn);
-            return (
-              `- ${w.name}${w.role ? ` (${w.role})` : ''} — ${flags.join(', ')}` +
-              (agentName ? `\n    agent: ${agentName}` : '') +
-              (urn ? `\n    ${urn}` : '') +
-              (url ? `\n    URL: ${url}` : '')
-            );
-          }),
-        );
-        return textResult(
-          `${page.items.length} of ${page.total} worker(s):\n${lines.join('\n')}\n\n` +
-            'Work as one with amalit_start_session(description: "<task>", workerRef: "<name>") — it returns that worker\'s boot briefing.',
-        );
-      } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'listing workers failed'}`, 'amalit_list_workers');
-      }
-    },
-  );
-
-  // ── amalit_get_worker ─────────────────────────────────────────────────────────
-
-  off(
-    'amalit_get_worker',
-    'Read ONE worker, including its resolved BOOT BRIEFING (#1015). THE recovery read: amalit_start_session returns the briefing once, at bind time, and the briefing must never be cached — so an agent whose context was compacted has no copy and no legitimate way back to it. This is that way. It reserves nothing and mints nothing, so recovering costs neither a second session nor a force-takeover of yourself (both of which corrupt the provenance record the Worker model exists to produce). workerRef takes the same three forms as amalit_start_session — the worker\'s NAME ("Iris"), its URN (hrn:worker:<root>:<app-slug>:<slug>), or its id; an id or URN names its own App, a bare NAME needs one selected (or passed as app/session). Re-read this whenever you are unsure you are still working as the worker you bound.',
-    SHAPE_HADRON_GET_WORKER,
-    async ({ workerRef, app, session }) => {
-      // #1081 — the caller just drove this session, so it is alive. The
-      // touch is explicit here rather than a side effect of whichever tool
-      // happens to write the Session row (see heartbeatSession).
-      await heartbeatSession(session);
-      // createTestableMcpServer bypasses zod — normalize defensively so the
-      // test surface and production agree on malformed input.
-      const trimmed = typeof workerRef === 'string' ? workerRef.trim() : '';
-      if (trimmed === '') return textResult('Pass workerRef — a worker name, URN, or id.');
-
-      // The NAME form is the only one that needs App context — a name is unique
-      // only WITHIN an App (#990), while an id or URN names exactly one worker
-      // and therefore exactly one App. Same shape test, and the same reasoning,
-      // as amalit_start_session's #1005 branch: demanding a prior
-      // amalit_set_active_app for a self-describing ref asks the caller to
-      // state what the argument already settles.
-      const refNamesItsApp = isId(trimmed) || hasSchemePrefix(trimmed);
-
-      let appRef = app;
-      if (!refNamesItsApp && !appRef) {
-        // #1016's other half: the session is the durable anchor that survives a
-        // transparent MCP reconnect, so try it before declaring the caller's
-        // App set ambiguous.
-        await adoptAppFromSession(session);
-        const appScopeError = requireAppScope();
-        if (appScopeError) return appScopeError;
-        appRef = auth.appId;
-        if (!appRef) {
-          return textResult(
-            `"${trimmed}" is a worker name, which is only unique within an App — pass app, pass your session, or select one with amalit_set_active_app. A worker id or URN needs none of that.`,
-          );
-        }
-      }
-
-      // hadron-internal#122: a pure App key reads its binding for this call, as the other hand-built contexts do.
-      const sessionFields = mcpContextSessionFields(auth);
-      const ctx: Context = {
-        db,
-        clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
-        workerCredential: auth.workerCredential,
-        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-        appId: auth.appId ?? undefined,
-        ...sessionFields,
-        // hadron-internal#122: a refused binding stays unbound; no explicit session is looked up behind it.
-        sessionId: sessionFields.sessionBindingRefused === true ? undefined : sessionFields.sessionId ?? (await explicitActingSessionId(session)),
-        roles: auth.roles as Context['roles'],
-        organizationId: auth.organizationId ?? undefined,
-      };
-      try {
-        // Delegate to the GraphQL resolver (findings:node-write-surface-
-        // invariants — MCP tools delegate, never re-implement): the staff read
-        // gate, the name-form gate ordering, and the WORKER_NOT_FOUND collapse
-        // are all literally the code GraphQL runs. No authorization here.
-        const worker = await resolvers.Query.worker(
-          {},
-          { ref: trimmed, appRef: refNamesItsApp ? null : appRef },
-          ctx,
-        );
-        if (!worker) return refusalResult('Worker not found');
-
-        // Resolved through the SAME field resolvers GraphQL serves, so this
-        // surface and the briefing amalit_start_session prints cannot drift —
-        // and `prompt` self-guards behind the worker read gate, so routing
-        // through it cannot widen access. Rendering live is the whole point:
-        // a copied briefing goes stale silently the moment a role agent's
-        // template changes, which is why the contract forbids caching it.
-        // #1090: one composition supplies the text AND its freshness facts —
-        // the stamps below describe exactly this rendering.
-        const [briefing, workerUrn, agent, continuity, signature, trailer, renderedSignature, renderedTrailer, checkStatus] = await Promise.all([
-          composeWorkerPrompt(ctx, worker),
-          resolvers.Worker.urn(worker, {}, ctx),
-          resolvers.Worker.agent(worker, {}, ctx),
-          // #1029: this tool IS the post-compaction recovery read, so it must
-          // carry the handoff for the same reason the bind does — an agent that
-          // lost its context lost the handoff with it, and is the least likely
-          // reader to know one exists.
-          resolvers.Worker.continuity(worker, {}, ctx),
-          resolvers.Worker.signature(worker, {}, ctx),
-          resolvers.Worker.trailer(worker, {}, ctx),
-          // #2969: the filled lines, through the same field resolvers GraphQL serves.
-          resolvers.Worker.renderedSignature(worker, {}, ctx),
-          resolvers.Worker.renderedTrailer(worker, {}, ctx),
-          // #2138 §3.4 — gated like hasLiveSession; null on deny.
-          resolvers.Worker.checkStatus(worker, {}, ctx) as Promise<WorkerCheckStatus | null>,
-        ]);
-        // #2045: the boot-prompt pointer, through the SAME gated field resolvers
-        // GraphQL serves (null on deny, and null when unset). A read only: R24
-        // keeps every pointer WRITE off MCP.
-        const [bootPromptRef, bootPromptTargetDeleted] = await Promise.all([
-          resolvers.Worker.bootPromptRef(worker, {}, ctx),
-          resolvers.Worker.bootPromptTargetDeleted(worker, {}, ctx),
-        ]);
-        const prompt = briefing.text;
-        const agentName = (agent as { name?: string } | null)?.name ?? null;
-        const readUrl = workerPortalUrl(workerUrn as string | null);
-        const placement = await resolvers.Worker.teamPlacement(worker, {}, ctx);
-        const reportingHeadId = await resolvers.Worker.reportsToWorkerId(worker, {}, ctx);
-
-        // Liveness is derived from real rows, never a lease (cor:agt:020:03) —
-        // the same predicate amalit_start_session refuses WORKER_TAKEN on, and
-        // amalit_list_workers reports. It answers "is someone driving this?",
-        // which is what an agent unsure of its own state needs to see.
-        //
-        // #1114/#1120 review (Codex P2): that parity claim was TRUE of the
-        // comment and FALSE of the code the moment liveness stopped being
-        // `endedAt IS NULL`. An open-but-stale session would have read as
-        // "driving" here while the roster said idle and a bind succeeded —
-        // three surfaces, two answers, which is precisely what cor:agt:020:11
-        // exists to forbid. The predicate is the shared one now.
-        //
-        // #1149: whether someone is driving the worker is WORKING STATE
-        // (`hasLiveSession`, cor:dmo:050:11). `Query.worker` now admits a
-        // signed-in caller who may see only the profile, so the taken/free flag
-        // is computed for a participant alone; everyone else gets no flag.
-        const nowHere0 = new Date();
-        const seesWorkingState = await maySeeWorkerInternals(ctx, worker.appId);
-        const openHere = !seesWorkingState ? [] : await db.session.findMany({
-          // The SAME bound as the bind path, filter AND cap (#1120 review,
-          // Codex P2 — second round). The first fix here took the cap without
-          // the filter, which is the mistake the filter exists to prevent:
-          // `startedAt: desc` is not liveness, so past the cap an OLDER
-          // session with a recent heartbeat is dropped before isSessionLive
-          // is asked — and this read then says `free` while the roster and
-          // the binder both say taken. The cap orders a set the filter has
-          // already made small; alone it silently decides the answer.
-          where: {
-            workerId: worker.id, endedAt: null, deletedAt: null,
-            ...recentlyTouchedFilter(nowHere0),
-          },
-          // Heartbeat order, matching the bind path — the cap keeps a prefix,
-          // so what it is ordered by decides what survives it (#1120 review).
-          orderBy: [
-            { updatedAt: { sort: 'desc' as const, nulls: 'last' as const } },
-            { startedAt: 'desc' as const },
-          ],
-          select: {
-            id: true, userId: true, startedAt: true,
-            type: true, updatedAt: true, autoExpiredAt: true, endedAt: true, expiresAt: true,
-          },
-          take: OPEN_SESSION_SCAN_CAP,
-        });
-        const eventsHere = await loadLastEventBySession(db as never, openHere.map((r) => r.id));
-        const nowHere = nowHere0;
-        const liveHere = openHere.filter((r) => isSessionLive(r, eventsHere.get(r.id), nowHere));
-        // TWO QUESTIONS, TWO QUERIES (#1120 review, Codex P2, twice).
-        //
-        // "Is anyone driving this" is about ANY live row and tolerates a cap:
-        // one live session is as good as another for a taken flag. "What is MY
-        // session id" tolerates neither a cap nor an ordering, because there is
-        // exactly one right answer and losing it defeats the whole read — this
-        // is the post-compaction recovery path.
-        //
-        // Selecting `mine` out of the capped set was two fixes deep and still
-        // wrong: first it depended on the first row, then on surviving the
-        // shared cap. Scoping the query to the caller's own sessions is what
-        // actually makes the guarantee independent — and it is naturally
-        // bounded, since it is one person's sessions on one worker.
-        const driving = liveHere[0] ?? null;
-        // #1149: the caller's own session is working state too. A departed
-        // participant keeps an open row until it ends, and must not be handed
-        // its id through the profile read.
-        const myRows = auth.userId && seesWorkingState
-          ? await db.session.findMany({
-              where: {
-                workerId: worker.id, endedAt: null, deletedAt: null,
-                userId: auth.userId,
-                ...recentlyTouchedFilter(nowHere0),
-              },
-              orderBy: [
-                { updatedAt: { sort: 'desc' as const, nulls: 'last' as const } },
-                { startedAt: 'desc' as const },
-              ],
-              take: OPEN_SESSION_SCAN_CAP,
-              select: {
-                id: true, userId: true, startedAt: true,
-                type: true, updatedAt: true, autoExpiredAt: true, endedAt: true, expiresAt: true,
-              },
-            })
-          : [];
-        const myEvents = await loadLastEventBySession(db as never, myRows.map((r) => r.id));
-        const mine = myRows.find((r) => isSessionLive(r, myEvents.get(r.id), nowHere)) ?? null;
-
-        const flags: string[] = [];
-        if (worker.retiredAt) flags.push('RETIRED');
-        if (seesWorkingState) flags.push(driving ? 'taken' : 'free');
-
-        return textResult(
-          `**${worker.name}**${worker.role ? ` (${worker.role})` : ''}${flags.length ? ` — ${flags.join(', ')}` : ''}\n` +
-            `Worker id: ${worker.id}\n` +
-            (workerUrn ? `Worker URN: ${workerUrn}\n` : '') +
-            // #1026: THE recovery read is also the read a worker comes to for
-            // its own identity line, so the link ships beside the URN rather
-            // than being assembled from it.
-            (readUrl ? `URL: ${readUrl}\n` : '') +
-            (placement !== null ? `Team placement: ${placement}\n` : '') +
-            (reportingHeadId ? `Reports to worker: ${reportingHeadId}\n` : '') +
-            (agentName ? `Role agent: ${agentName}\n` : '') +
-            (checkStatus ? `${renderCheckStatusLong(checkStatus)}\n` : '') +
-            // Only the caller's OWN driving session is named. Whose session it
-            // is otherwise stays behind the takeover refusal, which is a
-            // deliberate act rather than a listing (amalit_list_workers' rule).
-            (bootPromptRef
-              ? `Boot prompt pointer: ${bootPromptRef}${bootPromptTargetDeleted ? ' (TARGET DELETED: nothing can be served from it; clear or repoint it)' : ''}\n`
-              : '') +
-            (mine
-              ? `Your active session: ${mine.id} (worker session id; pass as \`session\` to team tools; since ${mine.startedAt.toISOString()})\n`
-              : '') +
-            // Shown separately from the briefing, and labelled as the editable
-            // part, so amalit_update_worker's replace semantics have something
-            // correct to be given back.
-            (signature != null ? `\nSignature template:\n${signature}\n` : '') +
-            (trailer != null ? `\nTrailer template:\n${trailer}\n` : '') +
-            (renderedSignature != null ? `\nRendered signature:\n${renderedSignature}\n` : '') +
-            (renderedTrailer != null ? `\nRendered trailer:\n${renderedTrailer}\n` : '') +
-            (prompt
-              ? `\nBoot briefing — adopt this for the rest of the session:` +
-                `\nrendered at: ${briefing.renderedAt.toISOString()}` +
-                `\nrole Agent updated at: ${briefing.roleAgentUpdatedAt ? briefing.roleAgentUpdatedAt.toISOString() : 'not recorded'} (generic Agent row update)` +
-                `\n\n${prompt}`
-              : briefing.refusal
-                ? `\n(No boot briefing: the boot prompt cannot be served — ${briefing.refusal}.)`
-                : seesWorkingState
-                  ? '\n(No boot briefing: no boot prompt is served to this worker.)'
-                  : '') +
-            (await describeServedWorker(ctx, worker)) +
-            renderWorkerContinuity(continuity as RenderableContinuity | null),
-        );
-      } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'reading the worker failed'}`, 'amalit_get_worker');
-      }
-    },
-  );
-
-  // #1162: one eligibility implementation across transports.
-  off(
-    'amalit_delete_worker',
-    'Remove a never-used miscast only. Empty ended and released stints alone do not count as work. Any persisted reference blocks deletion; retire workers with history. You must first verify no signed commit, trailer, PR, comment, review or published artifact attributes work to this identity and explicitly confirm. Database checks cannot establish external absence; known or uncertain history means retire. This does not scan external hosts. MCP accepts no instruction argument: a worker session is headless here and needs a live signed workers.staff Grant held by the worker or its role Agent, with no wider right than its holder (#3308).',
-    SHAPE_HADRON_DELETE_WORKER,
-    async ({ workerRef, confirmNoExternalAttribution }) => {
-      const ctx: Context = {
-        db, userId: auth.userId ?? undefined,
-        workerCredential: auth.workerCredential,
-        appId: auth.appId ?? undefined,
-        clientId: auth.clientId ?? undefined, apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
-        ...mcpContextSessionFields(auth), organizationId: auth.organizationId ?? undefined,
-        roles: auth.roles as Context['roles'],
-      };
-      try {
-        await resolvers.Mutation.deleteWorker({}, { workerRef, confirmNoExternalAttribution }, ctx);
-        return textResult('Deleted the verified unused miscast and its empty working memory.');
-      } catch (error) {
-        if (!(error instanceof GraphQLError)) throw error;
-        return { ...textResult(`${error.extensions.code ?? 'ERROR'}: ${error.message}`), isError: true };
-      }
-    },
-  );
-
-  // ── amalit_update_worker ──────────────────────────────────────────────────────
-
-  off(
-    'amalit_update_worker',
-    "Amend a worker's signature and trailer templates (#1010). A worker's boot prompt is not edited here: it is the worker's own compiled boot source, changed by compile and approve (#2712). signature and trailer edit the per-worker signing templates (App managers only. This tool takes no instruction claim, so worker-session edits remain headless and refused; instructed signature edits use GraphQL updateWorker). Omit to preserve; null is refused; blank stores empty text. The name is not changed here (GraphQL renameWorker); to change the worker's agent (and with it its role) use amalit_change_worker_agent. Refuses for a retired worker.",
-    SHAPE_HADRON_UPDATE_WORKER,
-    async ({ workerRef, signature, trailer, app, session }) => {
-      // This tool owns `session`, so the common actor gate leaves invalid names to us.
-      // Refuse before heartbeat or edits instead of falling back to the human principal.
-      if (session !== undefined && !(await validateSessionBinding(db, auth, session))) {
-        return { ...textResult('[session_not_bound] The named session cannot bind. Nothing was written.'), isError: true };
-      }
-      // #1081 — the caller just drove this session, so it is alive. The
-      // touch is explicit here rather than a side effect of whichever tool
-      // happens to write the Session row (see heartbeatSession).
-      await heartbeatSession(session);
-      // Name-vs-self-describing ref handling, identical to amalit_get_worker.
-      // The MUTATION takes a worker id, so a name is resolved to one FIRST
-      // through the read surface — which applies the staff READ gate; the
-      // staffing gate that authorizes the edit itself then runs in the
-      // resolver, on the resolved row. Neither stands in for the other.
-      const trimmed = typeof workerRef === 'string' ? workerRef.trim() : '';
-      if (trimmed === '') return textResult('Pass workerRef — a worker name, URN, or id.');
-      const refNamesItsApp = isId(trimmed) || hasSchemePrefix(trimmed);
-
-      let appRef = app;
-      if (!refNamesItsApp && !appRef) {
-        await adoptAppFromSession(session);
-        const appScopeError = requireAppScope();
-        if (appScopeError) return appScopeError;
-        appRef = auth.appId;
-        if (!appRef) {
-          return textResult(
-            `"${trimmed}" is a worker name, which is only unique within an App — pass app, pass your session, or select one with amalit_set_active_app.`,
-          );
-        }
-      }
-
-      const ctx: Context = {
-        db,
-        clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
-        workerCredential: auth.workerCredential,
-        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-        appId: auth.appId ?? undefined,
-        ...mcpRequestSessionContext(auth),
-        roles: auth.roles as Context['roles'],
-        organizationId: auth.organizationId ?? undefined,
-      };
-      try {
-        const target = await resolvers.Query.worker(
-          {},
-          { ref: trimmed, appRef: refNamesItsApp ? null : appRef },
-          ctx,
-        );
-        if (!target) return refusalResult('Worker not found');
-
-        // Forward a key ONLY when the caller supplied it (PR #1019 review,
-        // Copilot): the resolver distinguishes omitted-preserves by PRESENCE.
-        const mutationArgs: { workerRef: string; signature?: string | null; trailer?: string | null } = {
-          workerRef: target.id,
-        };
-        const changing = signature !== undefined || trailer !== undefined;
-        if (signature !== undefined) mutationArgs.signature = signature;
-        if (trailer !== undefined) mutationArgs.trailer = trailer;
-
-        const worker = await resolvers.Mutation.updateWorker({}, mutationArgs, ctx);
-        // Echo the RESOLVED prompt: what the worker will be told at its next bind.
-        const prompt = await resolvers.Worker.prompt(worker, {}, ctx);
-        return textResult(
-          (changing ? `Updated **${worker.name}**.\n` : `**${worker.name}** — no change requested (editable fields omitted).\n`) +
-            (signature !== undefined ? `\nSignature template now:\n\n${worker.signature}\n` : '') +
-            (trailer !== undefined ? `\nTrailer template now:\n\n${worker.trailer}\n` : '') +
-            (prompt
-              ? `\nResolved boot briefing (what ${worker.name} receives at its next bind):\n\n${prompt}`
-              : ''),
-        );
-      } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'updating the worker failed'}`, 'amalit_update_worker');
-      }
-    },
-  );
-
-
-  // ── amalit_change_worker_agent ────────────────────────────────────────────────
-
-  off(
-    'amalit_change_worker_agent',
-    "Change the agent a worker casts (#2458, cor:dmo:050:11). The worker's role follows the new agent; it is never typed in. Name, slug, URN, signature, trailer, reporting line and all past records stay, and past sessions keep the agent and role they ran under. App managers only, acting as themselves. This tool takes no instruction claim, so a worker session stays headless and refused; instructed changes use GraphQL changeWorkerAgent. The new agent must be installed in the App, and the App must hold the grants for it and for every Agent its boot prompt includes from. A complete change: the worker's own boot-prompt pointer is cleared, the old agent's generated tickers end and the new agent's are made, and one worker.casting event is written. It takes effect at the worker's next bind: an open session finishes under the agent and role it was bound with. A refused change changes nothing.",
-    SHAPE_HADRON_CHANGE_WORKER_AGENT,
-    async ({ workerRef, agent, app, session }) => {
-      if (session !== undefined && !(await validateSessionBinding(db, auth, session))) {
-        return { ...textResult('[session_not_bound] The named session cannot bind. Nothing was written.'), isError: true };
-      }
-      await heartbeatSession(session);
-      // Name-vs-self-describing ref handling, identical to amalit_update_worker: a NAME resolves through the read
-      // surface first; the resolver then decides the manager gate on the resolved row.
-      const trimmed = typeof workerRef === 'string' ? workerRef.trim() : '';
-      if (trimmed === '') return textResult('Pass workerRef — a worker name, URN, or id.');
-      const refNamesItsApp = isId(trimmed) || hasSchemePrefix(trimmed);
-      let appRef = app;
-      if (!refNamesItsApp && !appRef) {
-        await adoptAppFromSession(session);
-        const appScopeError = requireAppScope();
-        if (appScopeError) return appScopeError;
-        appRef = auth.appId;
-        if (!appRef) {
-          return textResult(
-            `"${trimmed}" is a worker name, which is only unique within an App — pass app, pass your session, or select one with amalit_set_active_app.`,
-          );
-        }
-      }
-      const ctx: Context = {
-        db,
-        clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
-        workerCredential: auth.workerCredential,
-        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
-        appId: auth.appId ?? undefined,
-        ...mcpRequestSessionContext(auth),
-        roles: auth.roles as Context['roles'],
-        organizationId: auth.organizationId ?? undefined,
-      };
-      try {
-        const target = await resolvers.Query.worker({}, { ref: trimmed, appRef: refNamesItsApp ? null : appRef }, ctx);
-        if (!target) return refusalResult('Worker not found');
-        const worker = await resolvers.Mutation.changeWorkerAgent({}, { workerRef: target.id, agentRef: agent }, ctx);
-        return textResult(
-          `**${worker.name}** now casts agent ${worker.agentId}${worker.role ? ` (role ${worker.role})` : ''}. ` +
-            'It takes effect at the next bind.',
-        );
-      } catch (e) {
-        // #1789: a typed refusal keeps its [code] text; anything else is a fault and gets the generic envelope.
-        return toolErrorResult(e, () => `[${String((e as GraphQLError).extensions?.code ?? 'ERROR')}] ${(e as Error).message}`, 'amalit_change_worker_agent');
-      }
-    },
-  );
-
-
-  // ── amalit_set_worker_reports_to ───────────────────────────────────────────
-
-  off(
-    'amalit_set_worker_reports_to',
-    "#1726 — set, hand over or clear who a worker reports to: one other, non-retired worker of the same App (never itself, never a cycle). It belongs to the casting, not to a session, so it outlasts session rotation and a dormant team; every change is a `worker.reports-to` team event. Who may change it: whoever manages the App; the worker it reports to now (handing it over or clearing it is its agreement); for a worker that reports to nobody, also a worker claiming it for itself when one person holds both, or its own holder (interim rule, pending a ruling). A worker acts through its bound session, so pass `session`. Informational: nothing is refused on the strength of it except the task authority cor:agt:050:09 gives a worker over the tasks of workers that report to it.",
-    SHAPE_HADRON_SET_WORKER_REPORTS_TO,
-    async ({ workerRef, reportsTo, app }) => {
-      const trimmed = workerRef.trim();
-      if (trimmed === '') return textResult('Pass workerRef — a worker name, URN, or id.');
-      const target = typeof reportsTo === 'string' ? reportsTo.trim() : null;
-      const needsApp = [trimmed, target].some((r) => r && !(isId(r) || hasSchemePrefix(r)));
-      let appRef = app;
-      if (needsApp && !appRef) {
-        const appScopeError = requireAppScope();
-        if (appScopeError) return appScopeError;
-        appRef = auth.appId ?? undefined;
-      }
-      const ctx: Context = {
-        db,
-        clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
-        workerCredential: auth.workerCredential,
-        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-        appId: auth.appId ?? undefined,
-        ...mcpContextSessionFields(auth),
-        roles: auth.roles as Context['roles'],
-        organizationId: auth.organizationId ?? undefined,
-      };
-      try {
-        const resolveRef = async (ref: string) => {
-          const w = await resolvers.Query.worker({}, { ref, appRef: isId(ref) || hasSchemePrefix(ref) ? null : appRef }, ctx);
-          if (!w) throw new Error('Worker not found');
-          return w.id as string;
-        };
-        const workerId = await resolveRef(trimmed);
-        const toId = target ? await resolveRef(target) : null;
-        const worker = await resolvers.Mutation.setWorkerReportsTo({}, { workerRef: workerId, reportsTo: toId }, ctx);
-        const to = worker.reportsToWorkerId ? await db.worker.findUnique({ where: { id: worker.reportsToWorkerId }, select: { name: true } }) : null;
-        return textResult(to ? `**${worker.name}** now reports to **${to.name}**.` : `**${worker.name}** now has explicit no team.`);
-      } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'changing who the worker reports to failed'}`, 'amalit_set_worker_reports_to');
-      }
-    },
-  );
-  // ── amalit_record_work / amalit_team_work_items ───────────────────────────────
-
-  off(
-    'amalit_record_work',
-    'Record an externally visible work milestone (a PR opened, a branch pushed, an issue closed) into the team App\'s worklog (#947) — the append-only, authoritative PR-session join. Pass the session doing the work; ref accepts a github URL or short form (owner/repo#N, owner/repo@sha, owner/repo:branch, owner/repo) and is stored in ONE canonical spelling. A bare number is refused — include the repo. kind: pr also updates the session\'s displayed PR number. Correct a wrong record by recording a newer one (records are never edited). Capability note (#1398): the optional `model` argument is honored when amalit_server_info advertises the `worklog-model` capability — an older build silently DROPS the argument and records the session\'s model instead, so test for the token before relying on an explicit model report.',
-    SHAPE_HADRON_RECORD_WORK,
-    async ({ session, tool, kind, ref, action, detail, model, app }) => {
-      // #1081 — the caller just drove this session, so it is alive. The
-      // touch is explicit here rather than a side effect of whichever tool
-      // happens to write the Session row (see heartbeatSession).
-      await heartbeatSession(session);
-      // Delegate to the GraphQL resolver (findings:node-write-surface-
-      // invariants — MCP tools delegate, never re-implement). App default
-      // mirrors amalit_cast_worker: requireAppScope() runs BEFORE reading
-      // auth.appId so the omit-app flow honors amalit_set_active_app.
-      let appRef = app;
-      if (!appRef) {
-        // #1005: the session names its App (here it is REQUIRED), so scope is
-        // recoverable without a prior amalit_set_active_app.
-        await adoptAppFromSession(session);
-        const appScopeError = requireAppScope();
-        if (appScopeError) return appScopeError;
-        appRef = auth.appId;
-        if (!appRef) {
-          return textResult('No App context — pass the app parameter or select one with amalit_set_active_app.');
-        }
-      }
-      try {
-        const item = await resolvers.Mutation.recordTeamWork(
-          {},
-          { appRef, sessionRef: session, tool, kind, ref, action, detail: detail ?? null, model: model ?? null },
-          {
-            db,
-            clientId: auth.clientId ?? undefined,
-            userId: auth.userId ?? undefined,
-            workerCredential: auth.workerCredential,
-            // #3078: carry impersonation into the resolver, whose record gate refuses it and whose heartbeat (since #3078)
-            // would otherwise drive the impersonated user's session. /mcp rejects an impersonation JWT at init, so this
-            // is defence in depth, as in the other delegations that pass it.
-            impersonation: auth.impersonation ?? undefined,
-            apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-            appId: auth.appId ?? undefined,
-            ...mcpContextSessionFields(auth),
-            roles: auth.roles as Context['roles'],
-            organizationId: auth.organizationId ?? undefined,
-          },
-        );
-        // #1053 — SAY when the session has already ended.
-        //
-        // Recording against an ended session is deliberate and durable law
-        // (cor:agt:020:05: "an ended session may be recorded against — late
-        // attribution is the worklog's point: a merge lands after the session
-        // ends"). The chat refuses the same session because speech needs a live
-        // speaker; the worklog is record-keeping. Both are right.
-        //
-        // What was wrong is that this tool said NOTHING. A worker whose binding
-        // had been reaped recorded two milestones, got two clean receipts, and
-        // would have finished the stint believing it was still bound — the only
-        // thing that revealed the loss was a chat post it happened to make
-        // afterwards. Worse, the guidance in every briefing named THIS tool as
-        // one that "at least fails loudly", so a successful receipt read as
-        // positive evidence the binding was alive.
-        //
-        // So the fix is the signal, not a refusal: keep the record, and put the
-        // state in the reader's path at the one moment they would otherwise be
-        // misled. Best-effort — a receipt must never turn a committed record
-        // into an error.
-        let endedNote = '';
-        try {
-          const s = await db.session.findUnique({
-            where: { id: item.sessionId },
-            select: { endedAt: true, autoExpiredAt: true, endReason: true },
-          });
-          if (s?.endedAt) {
-            endedNote =
-              `\n\n⚠ This session ALREADY ENDED at ${s.endedAt.toISOString()}` +
-              ` — end reason: ${sessionEndReason(s)}.` +
-              ' The record is kept, and further records against it will be too:' +
-              ' late attribution is what the worklog is for.' +
-              ' What you no longer have is a LIVE binding: the team chat will refuse to author' +
-              ' as this worker through it. Start a new session before doing more work as this' +
-              ' worker.' +
-              ' amalit_whoami lists what you are actually driving.';
-          }
-        } catch {
-          // Swallowed: the record is committed and the receipt is decoration.
-        }
-        return textResult(
-          `Recorded: ${item.kind} ${item.action} ${item.ref} — session ${item.sessionId} (${item.workerName}) at ${item.at.toISOString()}.` +
-            (item.model ? ` Model: ${item.model}.` : '') +
-            endedNote,
-        );
-      } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'work record failed'}`, 'amalit_record_work');
-      }
-    },
-  );
-
-  off(
-    'amalit_team_work_items',
-    'Read the team App\'s worklog (#947) — the provenance query. Two directions: which sessions produced this PR/artifact (pass ref as a github URL or owner/repo#N, owner/repo@sha, owner/repo:branch, owner/repo; an ownerless cli#793 matches every readable repo whose name ends in cli, never guesses an owner), and what has one WORKER done (pass worker, by name, id or URN — #1035; a retired worker still resolves, because retirement ends the casting, not the history). Newest first. Filter further by session, tool, or kind, and combine filters freely. Each item carries the sessionId; read the session for its transcript path.',
-    SHAPE_HADRON_TEAM_WORK_ITEMS,
-    async ({ ref, session, worker, tool, kind, limit, offset, app }) => {
-      // #1081 — the caller just drove this session, so it is alive. The
-      // touch is explicit here rather than a side effect of whichever tool
-      // happens to write the Session row (see heartbeatSession).
-      await heartbeatSession(session);
-      let appRef = app;
-      if (!appRef) {
-        // #1005: the optional session filter doubles as an App-resolution hint.
-        const scopedBySession = await adoptAppFromSession(session);
-        // #1037/PR #1051 review: a SELF-DESCRIBING worker ref names its own App
-        // too. Gated on whether the session ACTUALLY established scope, not on
-        // whether a session string was supplied (Codex P2): `adoptAppFromSession`
-        // deliberately does nothing for a stale session, or one belonging to a
-        // teammate, and the mere presence of the argument then suppressed the
-        // worker fallback — leaving a caller who may read this worklog with "no
-        // active App" while holding a ref that identifies the App unambiguously.
-        // A session that DID establish scope still wins: it is the caller's own
-        // binding and the more specific statement.
-        if (!scopedBySession) await adoptAppFromWorker(worker);
-        const appScopeError = requireAppScope();
-        if (appScopeError) return appScopeError;
-        appRef = auth.appId;
-        if (!appRef) {
-          return textResult('No App context — pass the app parameter or select one with amalit_set_active_app.');
-        }
-      }
-      try {
-        const page = await resolvers.Query.teamWorkItems(
-          {},
-          {
-            appRef,
-            ref: ref ?? null,
-            sessionRef: session ?? null,
-            workerRef: worker ?? null,
-            tool: tool ?? null,
-            kind: kind ?? null,
-            limit: limit ?? null,
-            offset: offset ?? null,
-          },
-          {
-            db,
-            clientId: auth.clientId ?? undefined,
-            userId: auth.userId ?? undefined,
-            workerCredential: auth.workerCredential,
-            apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-            appId: auth.appId ?? undefined,
-            ...mcpContextSessionFields(auth),
-            roles: auth.roles as Context['roles'],
-            organizationId: auth.organizationId ?? undefined,
-          },
-        );
-        if (page.total === 0) return textResult('No matching worklog records.');
-        const lines = page.items.map(
-          (i) =>
-            `${i.at.toISOString()} [${i.workerName}] ${i.kind} ${i.action} ${i.ref} (session ${i.sessionId})${i.model ? ` [model: ${i.model}]` : ''}`,
-        );
-        return textResult(
-          `${page.total} record(s) total, showing ${page.items.length}:\n\n${lines.join('\n')}`,
-        );
-      } catch (e) {
-        return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'worklog read failed'}`, 'amalit_team_work_items');
-      }
-    },
-  );
+  registerTeamChatTools(server, { auth, getSessionId, chatCtx, heartbeatSession, adoptAppFromSession, adoptAppFromWorker, requireAppScope }); // #46 slice 4
+  registerWorkerRosterTools(server, { auth, heartbeatSession, adoptAppFromSession, requireAppScope, explicitActingSessionId }); // #46 slice 4
+  registerWorkRecordTools(server, { auth, heartbeatSession, adoptAppFromSession, adoptAppFromWorker, requireAppScope }); // #46 slice 4
 
   coreTools.validation(coreMcpHost);
   registerSyncGraphTool(server, { auth, scopeCtx });
@@ -4935,51 +1659,3 @@ function ageOf(at: Date, now: Date = new Date()): string {
 // with this module's createMcpServerInstance, handed over here at load.
 registerMcpServerFactory(createMcpServerInstance);
 
-// ── #2260: the caller-session gate's `session` field, also built once ─────────
-// The #1701 gate adds an optional `session` field to every writing tool's shape. Rebuilding that spread per
-// instance would allocate a fresh object and a fresh field schema for every tool in every session and defeat the
-// sharing below, so the widened shape is memoised on the (shared) source shape's identity. A shape that is not
-// shared (one that captures per-session state and stays inline) gets its own entry that dies with it.
-const SESSION_PARAM_DESCRIPTION =
-  'Your worker session id (from amalit_start_session or amalit_whoami). Attributes this write to that ' +
-  'session\'s worker. Optional on a connection bound to one worker; REQUIRED when the connection carries ' +
-  'more than one worker\'s session (several chat sessions on one host), where a write without it is ' +
-  'refused SESSION_AMBIGUOUS (#1701).';
-/**
- * #5857: the actor-neutral tools that take no `session` argument on the sessionless path.
- *   - starting and resuming bind a session, they do not run inside one;
- *   - `amalit_create_grant` acts as the person and clears any binding itself (no session argument, #3711).
- * Lock and unlock left this list in #6233: on the sessionless path they hold the key under the session the call names.
- */
-export const SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS: ReadonlySet<string> = new Set([
-  'amalit_start_session', 'amalit_resume_session', 'amalit_create_grant',
-]);
-const SESSION_FIELD_SCHEMA = z.string().optional().describe(SESSION_PARAM_DESCRIPTION);
-const shapeWithSession = new WeakMap<object, Record<string, unknown>>();
-/**
- * #5857 (H2): the `session` argument of a READ tool on the sessionless path. The request layer resolves it (an id, or the
- * handle the server minted when the session opened) before the tool runs; a name that is not one of the caller's open
- * sessions answers `[session_not_bound]` and reads nothing.
- */
-const READ_SESSION_FIELD_SCHEMA = z.string().optional().describe(
-  'Your session, by id or by the handle amalit_start_session returned (amalit_whoami lists both). This call then runs in that ' +
-  'session\'s App, memory, organization and scope instead of the ones this connection last stored, which another chat on the ' +
-  'same client may have changed. A name that is not one of your open sessions is refused [session_not_bound] and nothing is read.',
-);
-const shapeWithReadSession = new WeakMap<object, Record<string, unknown>>();
-function withReadSessionField(shape: Record<string, unknown>): Record<string, unknown> {
-  let widened = shapeWithReadSession.get(shape);
-  if (!widened) {
-    widened = { ...shape, session: READ_SESSION_FIELD_SCHEMA };
-    shapeWithReadSession.set(shape, widened);
-  }
-  return widened;
-}
-function withSessionField(shape: Record<string, unknown>): Record<string, unknown> {
-  let widened = shapeWithSession.get(shape);
-  if (!widened) {
-    widened = { ...shape, session: SESSION_FIELD_SCHEMA };
-    shapeWithSession.set(shape, widened);
-  }
-  return widened;
-}

@@ -40,6 +40,8 @@ beforeEach(async () => {
   [owner, manager, support] = await Promise.all(['owner', 'manager', 'support'].map((handle) => db.user.create({ data: { handle } })));
   app = await db.app.create({ data: { organizationId: org.id, name: 'Imp', urn: `${org.urn}:imp` } });
   await db.appMember.create({ data: { appId: app.id, userId: owner.id, role: 'member' } });
+  // hadron-internal#125: an owner of an org App is a live member of it
+  await db.orgMember.create({ data: { organizationId: org.id, userId: manager.id, role: 'CONTRIBUTOR' } });
   await db.appMember.create({ data: { appId: app.id, userId: manager.id, role: 'owner' } });
   // A write itself; if it ever failed, every test here would fail on it, so the first one to read is this line's error.
   task = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Own', assignee: { user: owner.id } } }, ctx(owner.id));

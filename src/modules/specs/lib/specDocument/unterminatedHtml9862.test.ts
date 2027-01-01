@@ -1,0 +1,191 @@
+/**
+ * #9862 (follow-ups of #9840, cor:spc:030:02 (b)): the edge shapes of the quoted-item reading, judged by the three readers, each body followed by the anchor and a heading.
+ *
+ * Item 1 (F3): a quote opened after a list marker (`- > - i\n  >   ```\n  > <!--`): the item's content is a quote that holds an item whose fence the quote line ends, so every
+ * reader opens a comment nothing ends and loses the anchor. `QUOTE_LINE` wanted `>` at the line start, so the walk read nothing of it.
+ *
+ * Item 2 (F5): `> - i\n> > ```\n>   ```\n> <!--` lost nothing (the last line is code in the outer quote's fence) and was written as `&lt;!--`: the item reading, run on the
+ * outer quote's content, placed the `  ```` line in the item, though the quote line `> ```` before it had ended the item.
+ *
+ * Item 3 (F6, many fenced examples) is not in this PR: it is a redesign of the probe (see the PR); its rows below pin what a body with 7, 8 and 40 quoted examples gets today.
+ */
+import * as commonmark from 'commonmark';
+import MarkdownIt from 'markdown-it';
+import { marked } from 'marked';
+import { parseHTML } from 'linkedom';
+import { describe, expect, it } from 'vitest';
+import { escapeUnterminatedHtml, neutraliseBodyEnd } from './unterminatedHtml.js';
+import { neutraliseBodyEnd as referencePass } from '../../test/bodyEndReference.js';
+
+const parser = new commonmark.Parser();
+const html = new commonmark.HtmlRenderer();
+const md = new MarkdownIt({ html: true });
+const readers: Record<string, (source: string) => string> = {
+  commonmark: source => html.render(parser.parse(source)),
+  markdownIt: source => md.render(source),
+  marked: source => marked.parse(source, { async: false }),
+};
+function keepsAnchor(body: string, render: (source: string) => string): boolean {
+  const page = render(`${body}\n\n<a id="srv-a"></a>\n\n## Heading Z\nstate`);
+  const { document } = parseHTML(`<!doctype html><html><body>${page}</body></html>`);
+  const a = document.getElementById('srv-a');
+  return a !== null && a.tagName === 'A' && [...a.attributes].length === 1 &&
+    a.closest('textarea,script,style,title,xmp,iframe,noembed,noframes,noscript,template') === null &&
+    (document.body.textContent ?? '').includes('Heading Z');
+}
+const losers = (body: string) => Object.entries(readers).filter(([, render]) => !keepsAnchor(body, render)).map(([name]) => name);
+const all = ['commonmark', 'markdownIt', 'marked'];
+const quiet = () => {};
+
+describe('#9862 (1, F3) a quote opened after a list marker', () => {
+  it.each<[string, string, string]>([
+    ['the issue\'s body', '- > - i\n  >   ```\n  > <!--', '- > - i\n  >   ```\n  > &lt;!--'],
+    ['an ordered item', '1. > - i\n   >    ```\n   > <!--', '1. > - i\n   >    ```\n   > &lt;!--'],
+    ['text above and below', 'a\n\n- > - i\n  >   ```\n  > <!--\n\nb', 'a\n\n- > - i\n  >   ```\n  > &lt;!--\n\nb'],
+    ['a quote inside the quote', '- > > - i\n  > >   ```\n  > > <!--', '- > > - i\n  > >   ```\n  > > &lt;!--'],
+  ])('%s', (_name, body, out) => {
+    expect(losers(body)).toEqual(all);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(out);
+    expect(referencePass(body, quiet)).toBe(out);
+    expect(losers(out)).toEqual([]);
+    expect(escapeUnterminatedHtml(out)).toBe(out);
+  });
+
+  it('a quote that starts inside the item\'s run is also read as the run it is at the text\'s level', () => {
+    // `- > ` holds the first two lines; `> - <!--` is a quote of its own, and its `<!--` opens a comment the fence of the item did not hold.
+    const body = '- > \n  >   ```\n> - <!--\n  >   ```';
+    expect(losers(body)).toEqual(all);
+    expect(neutraliseBodyEnd(body, quiet)).toBe('- > \n  >   ```\n> - &lt;!--\n  >   ```');
+    expect(referencePass(body, quiet)).toBe(neutraliseBodyEnd(body, quiet));
+    // Reading the item's lines as a quote run of their own, as main did, still finds this one (the item's run must not take it away).
+    const merged = '- > i\n   > - i\n  >   ~~~\n> - <!--';
+    expect(neutraliseBodyEnd(merged, quiet)).toBe('- > i\n   > - i\n  >   ~~~\n> - &lt;!--');
+    expect(losers(neutraliseBodyEnd(merged, quiet))).toEqual([]);
+  });
+
+  it('leaves a `<!--` the item\'s quote still holds as code', () => {
+    const body = '- > - i\n  >   ```\n  >   <!--';
+    expect(losers(body)).toEqual([]);
+    expect(escapeUnterminatedHtml(body)).toBe(body);
+    expect(referencePass(body, quiet)).toBe(body);
+  });
+});
+
+describe('#9862 (2, F5) the outer quote\'s open fence across the item line', () => {
+  it.each<[string, string]>([
+    ['the issue\'s body', '> - i\n> > ```\n>   ```\n> <!--'],
+    ['text below', '> - i\n> > ```\n>   ```\n> <!--\n\nb'],
+  ])('is not rewritten: %s', (_name, body) => {
+    expect(losers(body)).toEqual([]);
+    expect(escapeUnterminatedHtml(body)).toBe(body);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(body);
+    expect(referencePass(body, quiet)).toBe(body);
+  });
+
+  it('a quote line AFTER the item\'s fence still ends the item and its fence: the `<!--` is escaped', () => {
+    const body = '> - i\n>   ```\n> > x\n> <!--';
+    expect(losers(body)).toEqual(all);
+    expect(neutraliseBodyEnd(body, quiet)).toBe('> - i\n>   ```\n> > x\n> &lt;!--');
+    expect(referencePass(body, quiet)).toBe(neutraliseBodyEnd(body, quiet));
+    expect(losers(neutraliseBodyEnd(body, quiet))).toEqual([]);
+  });
+
+  // BLIND F1 (Beckett): a quote indented to the item's own content column is the item's, and does not end it; only a quote outside that column does.
+  it.each<[string, string, string]>([
+    ['a dash item with its own quote', '> - x\n>   > q\n>   ```\n> <!--', '> - x\n>   > q\n>   ```\n> &lt;!--'],
+    ['an ordered item with its own quote', '> 1. x\n>    > q\n>    ```\n> <!--', '> 1. x\n>    > q\n>    ```\n> &lt;!--'],
+  ])('an item\'s own quote does not end it: %s', (_name, body, out) => {
+    expect(losers(body)).toEqual(all);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(out);
+    expect(referencePass(body, quiet)).toBe(out);
+    expect(losers(out)).toEqual([]);
+  });
+
+  it('a quote indented less than the item\'s content ends it, and the fence after it is the quote run\'s own', () => {
+    const body = '> - i\n>  > q\n>   ```\n> <!--';
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(body);
+    expect(referencePass(body, quiet)).toBe(body);
+  });
+
+  // LOCAL P2 (Andi): the hit's own line is not a line between the item and its fence, even when it opens with a quote marker.
+  it('the hit\'s own quote prefix does not end the item the fence belongs to', () => {
+    const body = '> - i\n  >   ```\n> - > i\n> > <!--';
+    expect(losers(body)).toEqual(all);
+    expect(neutraliseBodyEnd(body, quiet)).toBe('> - i\n  >   ```\n> - > i\n> > &lt;!--');
+    expect(referencePass(body, quiet)).toBe(neutraliseBodyEnd(body, quiet));
+    expect(losers(neutraliseBodyEnd(body, quiet))).toEqual([]);
+  });
+
+  // BLIND delta F1 (Beckett): a paragraph line that only looks like a marker (no space after it) is not the item's marker.
+  it.each<[string, string]>([
+    ['bold text', '**Note:**'], ['emphasis', '*emphasis*'], ['a negative number', '-5'], ['a decimal', '2.5 x'], ['a plus sign', '+x'],
+  ])('a line that only looks like a marker does not stand for the item: %s', (_name, line) => {
+    const body = `> - x\n>   ${line}\n>   > q\n>   \`\`\`\n> <!--`;
+    expect(losers(body)).toEqual(all);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(`> - x\n>   ${line}\n>   > q\n>   \`\`\`\n> &lt;!--`);
+    expect(referencePass(body, quiet)).toBe(neutraliseBodyEnd(body, quiet));
+    expect(losers(neutraliseBodyEnd(body, quiet))).toEqual([]);
+  });
+
+  // LOCAL delta P2 (Andi): a tab is a stop of the whole line, quote marker included, which the run's body no longer has: a body with a tab in an indent or after a marker is not judged (main's reading stands).
+  it.each<[string, string, string]>([
+    ['Andi\'s body 1', '   > \t```\n   > 1. b\n   >   > ```\n   >    ```\n   > <!--', '   > \t```\n   > 1. b\n   >   > ```\n   >    ```\n   > &lt;!--'],
+    ['Andi\'s body 2', '> * x\n>   > ```\n  > > q\n> \t```\n>   ```\n> <!--', '> * x\n>   > ```\n  > > q\n> \t```\n>   ```\n> &lt;!--'],
+    ['Andi\'s body 3', '>\t```\n>```\n>-\ttab\n>    ```\n>> <!--\n><!--', '>\t```\n>```\n>-\ttab\n>    ```\n>> &lt;!--\n>&lt;!--'],
+    ['a tab after the marker', '> -\tx\n>     > q\n>     ```\n> <!--', '> -\tx\n>     > q\n>     ```\n> &lt;!--'],
+  ])('a tab is not judged, main\'s reading stands: %s', (_name, body, out) => {
+    expect(losers(body).length).toBeGreaterThan(0);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(out);
+    expect(referencePass(body, quiet)).toBe(out);
+    expect(losers(out)).toEqual([]);
+  });
+
+  // LOCAL delta P2 (Andi): the item the fence belongs to is not the nearest marker above the hit; a later marker (a nested item) between the fence and the hit must not stand for it.
+  it.each<[string, string]>([
+    ['a nested item after the fence', '>- i\n>   ```\n>   - b\n>   > q\n> > <!--'],
+    ['an ordered item after the fence', '> - i\n>   ```\n>   1. b\n>   > q\n> > <!--'],
+  ])('a marker between the fence and the hit does not stand for the item: %s', (_name, body) => {
+    expect(losers(body)).toEqual(all);
+    expect(neutraliseBodyEnd(body, quiet)).toBe(body.replace(/<!--$/, '&lt;!--'));
+    expect(referencePass(body, quiet)).toBe(neutraliseBodyEnd(body, quiet));
+    expect(losers(neutraliseBodyEnd(body, quiet))).toEqual([]);
+  });
+
+  // BLIND delta D1 (Beckett): an earlier item that a quote line ended must not judge a hit that belongs to a later item.
+  it.each<[string, string]>([
+    ['a later item with its fence on its marker line', '> - a\n> > q\n> - ```\n> <!--'],
+    ['a later item with an indented fence', '> - a\n> > q\n> - b\n>   ```\n> <!--'],
+  ])('an earlier item ended by a quote does not judge a later item\'s hit: %s', (_name, body) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(body.replace(/<!--$/, '&lt;!--'));
+    expect(referencePass(body, quiet)).toBe(neutraliseBodyEnd(body, quiet));
+    expect(losers(neutraliseBodyEnd(body, quiet))).toEqual([]);
+  });
+
+  it('the plain item fence of #9816 is unchanged', () => {
+    const body = '> - i\n>   ```\n> <!--';
+    expect(neutraliseBodyEnd(body, quiet)).toBe('> - i\n>   ```\n> &lt;!--');
+  });
+});
+
+describe('#9862 (3, F6) NOT built here: many quoted examples in one code block, as they are today (KNOWN DEFECT rows: a fix of item 3 inverts them on purpose)', () => {
+  const examples = (n: number) => `\`\`\`\`\n${Array.from({ length: n }, () => '> - i\n>   ```\n> <!--').join('\n\n')}\n\`\`\`\`\n\nprose <br> here`;
+
+  it('7 examples are left as they are', () => {
+    expect(losers(examples(7))).toEqual([]);
+    expect(neutraliseBodyEnd(examples(7), quiet)).toBe(examples(7));
+  });
+
+  it('KNOWN DEFECT: 8 examples are rewritten though nothing was lost (the probe cap fails closed on purpose)', () => {
+    expect(losers(examples(8))).toEqual([]);
+    expect(neutraliseBodyEnd(examples(8), quiet)).not.toBe(examples(8));
+    expect(neutraliseBodyEnd(examples(8), quiet)).toContain('<br>');
+    expect(referencePass(examples(8), quiet)).toBe(neutraliseBodyEnd(examples(8), quiet));
+  });
+
+  it('KNOWN DEFECT: 40 examples reach MAX_RESTARTS and every `<` is escaped, prose HTML included', () => {
+    expect(losers(examples(40))).toEqual([]);
+    expect(neutraliseBodyEnd(examples(40), quiet)).toContain('prose &lt;br> here');
+    expect(referencePass(examples(40), quiet)).toBe(neutraliseBodyEnd(examples(40), quiet));
+  });
+});

@@ -13,30 +13,30 @@ describe('public sync report wire format', () => {
       { kind: 'held_move', loc: 'f', fromLoc: 'old-f', code: 'MOVE_HELD' },
     ];
     const extra = entries.map(e => ({ ...e, nodeId: 'foreign-id', message: 'secret exception', source: '/private/checkout' }));
-    const text = committedSyncReport(extra, now)!;
-    expect(text).toBe(committedSyncReport([...extra].reverse(), now));
+    const text = committedSyncReport(extra, { now })!;
+    expect(text).toBe(committedSyncReport([...extra].reverse(), { now }));
     const wire = JSON.parse(text);
     expect(wire).toEqual({ version: 1, outcome: 'partial', recordedAt: now.toISOString(), entries: [entries[1], entries[2], entries[3], entries[4], entries[5], entries[0]] });
     expect(text).not.toMatch(/foreign-id|secret exception|private\/checkout|nodeId|message|source/);
     expect(JSON.parse(JSON.stringify(wire))).toEqual(wire);
   });
   it('marks refused sources unknown without inventing invalid-loc counts', () => {
-    expect(JSON.parse(committedSyncReport([], now, 0, true)!)).toEqual({
+    expect(JSON.parse(committedSyncReport([], { now, invalidSourceCount: 0, hasOtherUnsupportedSkips: true })!)).toEqual({
       version: 1, outcome: 'unknown', recordedAt: now.toISOString(), entries: [],
     });
-    const wire = JSON.parse(committedSyncReport([], now, 2, true)!);
+    const wire = JSON.parse(committedSyncReport([], { now, invalidSourceCount: 2, hasOtherUnsupportedSkips: true })!);
     expect(wire.outcome).toBe('unknown');
     expect(wire.invalidSources.count).toBe(2);
   });
   it('represents committed clean separately from failed with no committed file claims', () => {
-    expect(committedSyncReport([], now)).toBeNull();
+    expect(committedSyncReport([], { now })).toBeNull();
     expect(JSON.parse(failedSyncReport('BAD_USER_INPUT', now))).toEqual({ version: 1, outcome: 'failed', recordedAt: now.toISOString(), entries: [], code: 'BAD_USER_INPUT' });
   });
 });
 
 describe('#2365 invalid source projection', () => {
   it.each([1, 50, 51])('bounds %i skipped sources without paths or IDs', count => {
-    const wire = JSON.parse(committedSyncReport([], now, count)!);
+    const wire = JSON.parse(committedSyncReport([], { now, invalidSourceCount: count })!);
     const shown = Math.min(count, 50);
     expect(wire).toEqual({
       version: 1, outcome: 'unknown', recordedAt: now.toISOString(), entries: [],
@@ -57,8 +57,8 @@ describe('#3612 reviewed report versions', () => {
     { kind: 'protected', loc: 'z', code: 'PROTECTED_LOC' } as const,
     { ...refusal, message: 'secret', taskId: 'private-id', role: 'guide', attestation: { task: 'hidden' } },
    ];
-   const text = committedSyncReport(entries, now, unsupported ? 1 : 0)!;
-   expect(text).toBe(committedSyncReport([...entries].reverse(), now, unsupported ? 1 : 0));
+   const text = committedSyncReport(entries, { now, invalidSourceCount: unsupported ? 1 : 0 })!;
+   expect(text).toBe(committedSyncReport([...entries].reverse(), { now, invalidSourceCount: unsupported ? 1 : 0 }));
    expect(JSON.parse(text)).toEqual({
     version: 2, outcome: unsupported ? 'unknown' : 'partial', recordedAt: now.toISOString(),
     entries: [refusal, { kind: 'protected', loc: 'z', code: 'PROTECTED_LOC' }],
@@ -69,7 +69,7 @@ describe('#3612 reviewed report versions', () => {
   });
  }
  it('keeps unknown, failed and old-vocabulary reports at the lowest expressible v1', () => {
-  expect(JSON.parse(committedSyncReport([], now, 1)!)).toEqual({
+  expect(JSON.parse(committedSyncReport([], { now, invalidSourceCount: 1 })!)).toEqual({
    version: 1, outcome: 'unknown', recordedAt: now.toISOString(), entries: [],
    invalidSources: { count: 1, items: [{ ordinal: 1, code: 'INVALID_LOC' }], omitted: 0 },
   });
@@ -85,13 +85,13 @@ describe('#3612 reviewed report versions', () => {
    { kind: 'deferred', loc: 'd', code: 'ROW_CHANGED' },
    ...(['MOVE_HELD', 'DESTINATION_PROTECTED'] as const).map(code => ({ kind: 'held_move' as const, loc: 'h', fromLoc: 'old', code })),
   ];
-  for (const entry of v1) expect(JSON.parse(committedSyncReport([entry], now)!)).toEqual({
+  for (const entry of v1) expect(JSON.parse(committedSyncReport([entry], { now })!)).toEqual({
    version: 1, outcome: 'partial', recordedAt: now.toISOString(), entries: [entry],
   });
-  expect(committedSyncReport([], now)).toBeNull();
+  expect(committedSyncReport([], { now })).toBeNull();
  });
  it.each(attestationCodes)('uses v2 with only the attestation refusal %s', code => {
-  expect(JSON.parse(committedSyncReport([{kind:'attestation_refused',loc:'refused',code}],now)!)).toEqual({
+  expect(JSON.parse(committedSyncReport([{kind:'attestation_refused',loc:'refused',code}],{ now })!)).toEqual({
    version:2,outcome:'partial',recordedAt:now.toISOString(),
    entries:[{kind:'attestation_refused',loc:'refused',code}],
   });
@@ -104,12 +104,39 @@ describe('#5019 report version 3', () => {
     const oversize = { kind: 'oversize' as const, loc: 'big', code: 'NODE_CONTENT_TOO_LARGE' as const };
     const refused = { kind: 'attestation_refused' as const, loc: 'a', code: 'AUTHOR_TASK_BROKEN' as const };
     const plain = { kind: 'deferred' as const, loc: 'b', code: 'ROW_CHANGED' as const };
-    expect(JSON.parse(committedSyncReport([oversize, refused, plain], now)!).version).toBe(3);
-    expect(JSON.parse(committedSyncReport([refused, plain], now)!).version).toBe(2);
-    expect(JSON.parse(committedSyncReport([plain], now)!).version).toBe(1);
+    expect(JSON.parse(committedSyncReport([oversize, refused, plain], { now })!).version).toBe(3);
+    expect(JSON.parse(committedSyncReport([refused, plain], { now })!).version).toBe(2);
+    expect(JSON.parse(committedSyncReport([plain], { now })!).version).toBe(1);
   });
   it('a failed report is version 3 for OWNER_LIMIT_REACHED and version 1 for the two older codes', () => {
     expect(JSON.parse(failedSyncReport('OWNER_LIMIT_REACHED', now))).toEqual({ version: 3, outcome: 'failed', recordedAt: now.toISOString(), entries: [], code: 'OWNER_LIMIT_REACHED' });
     for (const code of ['SYNC_FAILED', 'BAD_USER_INPUT'] as const) expect(JSON.parse(failedSyncReport(code, now)).version).toBe(1);
+  });
+});
+
+describe('named options of committedSyncReport', () => {
+  it('takes the entries and then one options object: a positional time, count or flag does not compile', () => {
+    // Never called: only the compiler judges these lines (`tsc` fails when a @ts-expect-error has no error to expect).
+    const neverCalled = () => {
+      // @ts-expect-error a time is `{ now }`, not a second argument
+      committedSyncReport([], now);
+      // @ts-expect-error a count is `{ invalidSourceCount }`, not a second argument
+      committedSyncReport([], 1);
+      // @ts-expect-error a flag is `{ hasOtherUnsupportedSkips }`, not a second argument
+      committedSyncReport([], true);
+      // @ts-expect-error nor a third or fourth argument
+      committedSyncReport([], { now }, 1, true);
+    };
+    expect(neverCalled).toBeTypeOf('function');
+  });
+  it('reads each option for what it is: the count and the flag are not interchangeable', () => {
+    const counted = JSON.parse(committedSyncReport([], { now, invalidSourceCount: 3 })!);
+    expect(counted.invalidSources.count).toBe(3);
+    expect(counted.outcome).toBe('unknown');
+    const flagged = JSON.parse(committedSyncReport([], { now, hasOtherUnsupportedSkips: true })!);
+    expect(flagged.invalidSources).toBeUndefined();
+    expect(flagged.outcome).toBe('unknown');
+    expect(committedSyncReport([], { now, invalidSourceCount: 0, hasOtherUnsupportedSkips: false })).toBeNull();
+    expect(JSON.parse(committedSyncReport([], { now: new Date('2026-12-01T00:00:00Z'), invalidSourceCount: 2 })!).recordedAt).toBe('2026-12-01T00:00:00.000Z');
   });
 });

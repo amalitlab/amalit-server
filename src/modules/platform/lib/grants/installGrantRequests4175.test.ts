@@ -18,7 +18,9 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentImport, createDbAgentOrgGrant } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { upsertPlatformActions } from './actions.js';
+import { PLATFORM_ACTIONS, upsertPlatformActions } from './actions.js';
+import { writeInstallGrantRequests } from './installRequests.js';
+import { releaseMainAgent } from '../../test/releaseMainAgent.js';
 
 const M = resolvers.Mutation as any;
 const ctxOf = (userId: string): Context => ({ db, userId, roles: ['READER'], clientId: `user:${userId}` }) as Context;
@@ -105,6 +107,31 @@ describe('#4175 an install writes the agent\'s grant requests as new pending gra
     expect(res.grantRequests.skipped).toEqual([{ appId, requestNodeId: bad, reason: 'VALUES_INVALID' }]);
   });
 
+  // #9392 (LOCAL F1 on #9298, #9262): the install read takes an action only while its stored row holds the code list's meaning. During a
+  // rolling deploy the table can lag the code: that request is then skipped as unregistered. Creation refuses a lagging action too and the
+  // writer maps that to the same reason, so the READ is told apart by the one thing that comes before creation: a standing pending twin.
+  // Read through the code list alone, the request would be reported alreadyPending instead of skipped.
+  it('(3c) #9262 lag window: a request whose action\'s stored row differs from the code list is skipped ACTION_NOT_REGISTERED, even beside a standing pending twin; nothing is written', async () => {
+    const a = await agent('team');
+    const entry = await node(a.mem, 'processes:daily');
+    const req = await request(a, 'lag', entry);
+    await install(a); // in step: one pending grant for the request
+    expect(await grantsOf(a.id)).toHaveLength(1);
+    const schedule = PLATFORM_ACTIONS.find((x) => x.name === 'schedule.create')!;
+    await db.$executeRawUnsafe(`UPDATE actions SET summary_template = 'an earlier wording of {app}' WHERE name = 'schedule.create'`);
+    try {
+      const report = await db.$transaction((tx) => writeInstallGrantRequests(tx, { appId, agentIds: [a.id], triggeredByUserId: admin }));
+      expect(report.skipped).toEqual([{ appId, requestNodeId: req, reason: 'ACTION_NOT_REGISTERED' }]);
+      expect(report.alreadyPending).toEqual([]);
+      expect(report.written).toEqual([]);
+      expect(await grantsOf(a.id)).toHaveLength(1);
+      // The row is read, not rewritten: the lag stays visible to the next deploy, which refuses it.
+      expect(await db.$queryRawUnsafe(`SELECT summary_template FROM actions WHERE name = 'schedule.create'`)).toEqual([{ summary_template: 'an earlier wording of {app}' }]);
+    } finally {
+      await db.$executeRawUnsafe(`UPDATE actions SET summary_template = $2 WHERE name = $1`, schedule.name, schedule.summaryTemplate);
+    }
+  });
+
   it('(4) at most one pending grant per holder, action and values: a duplicate request adds none', async () => {
     const a = await agent('team');
     const entry = await node(a.mem, 'processes:daily');
@@ -124,6 +151,7 @@ describe('#4175 an install writes the agent\'s grant requests as new pending gra
     await request(a, 'daily', entry);
     await install(a);
     const [old] = await grantsOf(a.id);
+    await releaseMainAgent(db, appId, a.id); // #9011: the subject is the uninstall, not the main Agent
     await M.uninstallAgentFromApp(null, { appRef: appId, agentRef: a.id }, ctxOf(admin));
     expect((await db.grant.findUniqueOrThrow({ where: { id: old.id } })).holderDepartedAt).not.toBeNull();
     await install(a);

@@ -72,7 +72,6 @@ afterEach(()=>{
  rmSync(env.root,{recursive:true,force:true});
 });
 
-
 const localPath = () => join(env.root, 'isolation3242.test', 'memory');
 async function node(loc: string) {
  return db.node.create({data:{id:generateId(),memoryId,loc,name:loc,content:'fresh '+loc,tags:[]}});
@@ -129,6 +128,32 @@ describe('#3242 row-local file operation failures', () => {
   expect(remote('.bad/edges.yaml')).toBe('original edge');
   expect(git(localPath(),'status','--porcelain')).toBe('');
   expect(readFileSync(join(localPath(),'bad.md'),'utf8')).toBe(original);
+ });
+
+ it('an EACCES raised by removeNodeFile, through the sweep\'s catch chain, restores the row and logs bounded fields only', async () => {
+  const healthy = await node('healthy');
+  const bad = await node('moved-bad');
+  const original = '---\nid: '+bad.id+'\n---\noriginal bad bytes\n';
+  baseline({'bad.md':original});
+  await debt(healthy.id,'WRITE');
+  await debt(bad.id,'REMOVE','bad');
+  const real=files.removeNodeFile; let calls=0;
+  vi.spyOn(files,'removeNodeFile').mockImplementation((...args)=>{
+   if(args[2]===bad.id) { calls++; real(...args); throw Object.assign(new Error('EACCES: permission denied, unlink /private/path/bad.md'),{code:'EACCES',syscall:'unlink',path:'/private/path/bad.md'}); }
+   return real(...args);
+  });
+  await tick();
+  expect(calls).toBe(1);
+  expect(readFileSync(join(localPath(),'bad.md'),'utf8')).toBe(original); // rolled back
+  expect(remote('healthy.md')).toContain('fresh healthy');
+  const lines=(console.error as unknown as {mock:{calls:unknown[][]}}).mock.calls;
+  expect(lines.some(call=>call.some(arg=>arg instanceof Error))).toBe(false);
+  expect(JSON.stringify(lines)).not.toContain('/private/path');
+  // The failure is reported with its code, and every such diagnostic holds bounded fields only. How many catches report it is not pinned.
+  const withCode=lines.filter(call=>(call[1] as {providerCode?:string}|undefined)?.providerCode==='EACCES');
+  expect(withCode.length).toBeGreaterThan(0);
+  const BOUNDED=['phase','class','exitCode','httpStatus','providerCode','errorType','signal','origin'];
+  for(const call of withCode) expect(Object.keys(call[1] as object).filter(key=>!BOUNDED.includes(key))).toEqual([]);
  });
 
  it('beforeGit REMOVE owner outage cannot exhaust a healthy REMOVE sibling', async()=>{

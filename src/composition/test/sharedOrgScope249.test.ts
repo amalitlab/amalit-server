@@ -14,8 +14,10 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../mcp/server.js';
-import { canReadMemory, getMemoryAccess } from '../../modules/core/mcp/access-control.js';
+import { canReadMemory, canWriteToMemory, getMemoryAccess } from '../../modules/core/mcp/access-control.js';
 import { memoryAccessRules } from '../../modules/core/lib/auth/memoryAccessRules.js';
+import { getOrgReadableMemoryIds } from '../../modules/core/lib/auth/orgReadableMemory.js';
+import { getAccessibleMemoryIds } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 
 const Q = resolvers.Query as any;
@@ -229,7 +231,7 @@ describe('#249 the App fold under a scoped session holds only the shared organiz
   });
 });
 
-describe('#249 BLIND P2s: the person\'s own App and memory, and the list and search doors, under a scoped session', () => {
+describe('#249 a scoped session reaches none of what the person owns themselves, and the list and search doors hold to the shared organization', () => {
   let ownApp: { id: string };
   let ownTeam: { id: string; urn: string };
   let ownMemory: { id: string; urn: string };
@@ -289,5 +291,95 @@ describe('#249 BLIND P2s: the person\'s own App and memory, and the list and sea
     expect(inB).not.toContain('snippet');
     expect(inB.replaceAll(mem.knowB.urn, '<urn>')).toBe(nowhere.replaceAll(`${orgB.urn}:no-such-memory`, '<urn>'));
     expect(await mcp.callToolText('amalit_find_nodes', { query: '*', memoryUrn: mem.knowA.urn })).toContain('snippet');
+  });
+});
+
+describe('#8669 a scoped session reads and writes none of the person\'s personal and private memories', () => {
+  let personal: { id: string };
+  let privateMem: { id: string };
+
+  beforeEach(async () => {
+    const n = generateId().slice(-8).toLowerCase();
+    // Free-standing (no App, no Agent): for the owner acting as themselves the strict-owner check is the whole gate.
+    personal = await db.memory.create({
+      data: { id: generateId(), name: 'Personal', urn: `scope8669-${n}.test:personal`, class: 'personal', userId: personId, ownerUserId: personId } as never,
+      select: { id: true },
+    });
+    privateMem = await db.memory.create({
+      data: { id: generateId(), name: 'Private', urn: `scope8669-${n}.test:private`, class: 'private', userId: personId, ownerUserId: personId } as never,
+      select: { id: true },
+    });
+  });
+
+  const gates = async (auth: AuthContext) => ({
+    readPersonal: await canReadMemory(db, auth, personal.id), writePersonal: await canWriteToMemory(db, auth, personal.id),
+    readPrivate: await canReadMemory(db, auth, privateMem.id), writePrivate: await canWriteToMemory(db, auth, privateMem.id),
+  });
+
+  it('without a scope the owner reads and writes both (the baseline)', async () => {
+    expect(await gates(own())).toEqual({ readPersonal: true, writePersonal: true, readPrivate: true, writePrivate: true });
+  });
+
+  it('scoped to A: the strict-owner path refuses all four, and the access map, which never holds such a row, cannot admit one', async () => {
+    const access = await getMemoryAccess(db, scoped());
+    expect([access.has(personal.id), access.has(privateMem.id)]).toEqual([false, false]);
+    expect(await gates(scoped())).toEqual({ readPersonal: false, writePersonal: false, readPrivate: false, writePrivate: false });
+  });
+});
+
+describe('#8669 a scoped session folds the team space only of the shared organization\'s Apps the person is a member of', () => {
+  let readerId: string;
+  let memberApp: { id: string }, otherApp: { id: string };
+  let memberTeam: { id: string }, otherTeam: { id: string };
+
+  /** A READER of org A: below CONTRIBUTOR, so only an AppMember row makes them a participant of one of A's Apps. */
+  const readerScoped = (appId?: string): AuthContext => ({
+    workerCredential: null, userId: readerId, roles: ['READER'], clientId: `user:${readerId}`,
+    impersonation: { sessionId: `sess-${readerId}`, actorUserId: actorId, orgId: orgA.id, expiresAt: new Date('2099-01-01') },
+    ...(appId ? { appId } : {}),
+  });
+
+  beforeEach(async () => {
+    const n = generateId().slice(-8).toLowerCase();
+    readerId = (await db.user.create({ data: { handle: `scope-reader-${n}`, roles: ['READER'] } })).id;
+    await db.orgMember.create({ data: { organizationId: orgA.id, userId: readerId, role: 'READER' } });
+    memberApp = await db.app.create({ data: { organizationId: orgA.id, name: 'Member App', urn: `${orgA.urn}:member-app` }, select: { id: true } });
+    otherApp = await db.app.create({ data: { organizationId: orgA.id, name: 'Other App', urn: `${orgA.urn}:other-app` }, select: { id: true } });
+    await db.appMember.create({ data: { appId: memberApp.id, userId: readerId, role: 'member' } });
+    memberTeam = await db.memory.create({ data: { id: generateId(), name: 'MemberTeam', urn: `${orgA.urn}:member-team`, class: 'app', appId: memberApp.id, organizationId: orgA.id } as never, select: { id: true } });
+    otherTeam = await db.memory.create({ data: { id: generateId(), name: 'OtherTeam', urn: `${orgA.urn}:other-team`, class: 'app', appId: otherApp.id, organizationId: orgA.id } as never, select: { id: true } });
+  });
+
+  it('scoped to A: the App the reader is a member of folds its team space; the App they are not a member of does not, unselected', async () => {
+    const access = await getMemoryAccess(db, readerScoped());
+    expect({ member: access.has(memberTeam.id), other: access.has(otherTeam.id) }).toEqual({ member: true, other: false });
+    expect({ member: await canReadMemory(db, readerScoped(), memberTeam.id), other: await canReadMemory(db, readerScoped(), otherTeam.id) })
+      .toEqual({ member: true, other: false });
+  });
+});
+
+describe('#8669 getOrgReadableMemoryIds: the id narrowing and the organization bound are two named options, each doing its own job', () => {
+  it('a point read held to A answers A\'s memory and refuses B\'s; without the bound B\'s is read; a list narrows the same way', async () => {
+    const read = (memoryId: string | string[], restrictToOrgId?: string) =>
+      getOrgReadableMemoryIds(db, personId, { onlyMemoryId: memoryId, ...(restrictToOrgId ? { restrictToOrgId } : {}) });
+    expect({
+      knowAinA: await read(mem.knowA.id, orgA.id),
+      knowBinA: await read(mem.knowB.id, orgA.id),
+      publicBinA: await read(mem.publicB.id, orgA.id),
+      knowBunbound: await read(mem.knowB.id),
+      listInA: (await read([mem.knowA.id, mem.knowB.id, mem.groupB.id], orgA.id)).sort(),
+    }).toEqual({
+      knowAinA: [mem.knowA.id], knowBinA: [], publicBinA: [mem.publicB.id], knowBunbound: [mem.knowB.id], listInA: [mem.knowA.id],
+    });
+  });
+
+  it('both callers pass them in their places: the MCP map and the GraphQL point read, scoped to A, keep A\'s memory and drop B\'s', async () => {
+    const access = await getMemoryAccess(db, scoped());
+    expect({
+      mcpKnowA: access.has(mem.knowA.id), mcpKnowB: access.has(mem.knowB.id),
+      gqlKnowA: await getAccessibleMemoryIds(gql(scoped()), mem.knowA.id),
+      gqlKnowB: await getAccessibleMemoryIds(gql(scoped()), mem.knowB.id),
+      gqlKnowBunscoped: await getAccessibleMemoryIds(gql(own()), mem.knowB.id),
+    }).toEqual({ mcpKnowA: true, mcpKnowB: false, gqlKnowA: [mem.knowA.id], gqlKnowB: [], gqlKnowBunscoped: [mem.knowB.id] });
   });
 });

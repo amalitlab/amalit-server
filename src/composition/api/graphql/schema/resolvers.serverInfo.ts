@@ -8,13 +8,18 @@
  */
 import { buildCommit, getDeploymentInfo, mayReadBuildCommit } from '../../../mcp/deploymentInfo.js';
 import { CEREMONY_NEXT_PAGES } from '../../../../modules/auth/api/freshSignInRoutes.js';
+import { providerCallbackChecks } from '../../../../modules/auth/lib/providerCallbackOrigins.js';
+import { signInPages } from '../../../../modules/auth/api/signInLinkRoutes.js';
 import { serverInfoFieldPresence } from '../../../../modules/auth/lib/signing/surface.js';
 import type { Context } from '../../../../modules/core/api/graphql/schema/resolvers.helpers.js';
 
 export const serverInfoQueries = {
   serverInfo: async (_: unknown, __: unknown, ctx: Context) => {
     // #5961: the build commit for a signed-in caller (a person or a key) only; anonymous reads null.
-    const info = { ...getDeploymentInfo(), commit: mayReadBuildCommit(ctx) ? buildCommit() : null };
+    const deployment = getDeploymentInfo();
+    const signedIn = mayReadBuildCommit(ctx);
+    // #9450: a provider callback override on another origin than BASE_URL: the provider and a boolean, for a signed-in caller only (null anonymous).
+    const info = { ...deployment, commit: signedIn ? buildCommit() : null, signInPages: signInPages(deployment.baseUrl), providerCallbacks: signedIn ? providerCallbackChecks() : null };
     // #4051: on-only, like passkeyRegistration (the field is removed from the schema while off). One origin: this same
     // response's baseUrl, never the request's Host; the path is the revoke page's own constant.
     return serverInfoFieldPresence().passkeyRevokeUrl

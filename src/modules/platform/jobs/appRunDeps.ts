@@ -1,4 +1,6 @@
 import { verifyAutomationPin, checkAutomationRevisions, assertPinnedAiIdentity, type AutomationPreview } from '../lib/automation/pins.js';
+import { isIncludeLiteralNode } from '../../core/lib/includes/spliceIncludes.js';
+import { RUN_INCLUDE_TAG_POLICY, includesJudgedBy } from '../../core/lib/includes/runWriteTags.js';
 /**
  * Production RunExecutionDeps (spec 040 plan §6 + plan-multi-node §4) — the
  * seams between the run kernel and the platform:
@@ -303,7 +305,10 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
         // requireMemoryWriteAccess applies — surfaced here, before any
         // write, as a plain message naming the destination and the next
         // step instead of the generic Forbidden.
-        if (!(await canWriteToMemory(db, ctx, targetMemory.id, { destination: { loc: split.loc, verb: 'upsert' } }))) {
+        // #9109: the write below always passes `includeTagPolicy`, so its include tags are judged in the write (`includesJudged`); the
+        // pre-check names the same destination the write's own gate will. #9287: `includesJudged` comes from the same constant the
+        // write passes (`RUN_INCLUDE_TAG_POLICY`), through the same function the write core uses (`includesJudgedBy`).
+        if (!(await canWriteToMemory(db, ctx, targetMemory.id, { destination: { loc: split.loc, verb: 'upsert', ...(includesJudgedBy(RUN_INCLUDE_TAG_POLICY) ? { includesJudged: true as const } : {}) } }))) {
           throw new Error(
             `Output destination "${targetMemory.urn}" is not granted to this app — ` +
               `grant the app read-write access to that memory (or a write grant for this location), or change the flow's output destination.`,
@@ -318,6 +323,11 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
 
       let content = text;
       if (spec.mode === 'append') {
+        // #9040: this read is outside the writer's transaction; the write below is judged against the locked row (the include policy
+        // reads `current.content` under the lock). A concurrent edit between the two can therefore make a legitimate append REFUSED
+        // (RUN_INCLUDE_TAG_REFUSED), and the append, built from this older text, can overwrite that edit (as it always could).
+        // It fails closed: the stale read can only make the write refused, never admit a live include tag. Reading under the lock
+        // would change behaviour and is its own issue.
         const existing = await db.node.findUnique({
           where: { loc_memoryId: { loc: targetLoc, memoryId: targetMemoryId } },
           select: { content: true, deletedAt: true },
@@ -332,8 +342,12 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
       // fresh target: create. Same eager-validation split as importNode.
       const exists = await db.node.findUnique({
         where: { loc_memoryId: { loc: targetLoc, memoryId: targetMemoryId } },
-        select: { id: true },
+        select: { id: true, nodeType: true, data: true },
       });
+      // #9012 (QAJA = refuse): a run's output into an EXISTING page that is not literal is not stamped (the page keeps its type, its
+      // data and its includes), and a live include tag in the text is refused in the write; the run then fails OUTPUT_WRITE_FAILED with
+      // the refusal's message, as for any other refused output write. A literal target (record, chat-message, stamped) is stamped as before.
+      const pageStaysAsItIs = exists !== null && !isIncludeLiteralNode(exists);
       // A FRESH node always needs a name — including a writeTo target that
       // doesn't exist yet (first live urgent-triage run, 2026-07-07:
       // "Argument `name` is missing"). Derive it from the target loc's last
@@ -347,14 +361,23 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
           loc: targetLoc,
           name: exists ? (spec.writeTo ? undefined : createName) : createName,
           content,
-          nodeType: 'record',
-          data: { appRunId: run.id, generatedAt: new Date().toISOString() },
+          // amalit-server#8314 (cor:dmo:020:04): a work product, `info`; `data.appRunId` keeps its body literal (isIncludeLiteralNode).
+          // Only a NEW node: an existing target keeps its type (QYY: existing rows stay, new rows only).
+          nodeType: exists ? undefined : 'info',
+          ...(pageStaysAsItIs ? {} : { data: { appRunId: run.id, generatedAt: new Date().toISOString() } }),
           reason: `headless run ${run.id} (${run.triggerKind.toLowerCase()})`,
         } as never,
         ctx,
         exists ? 'update' : 'create',
         // #1328: generated output states no task, so a governed target refuses.
-        { ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: runAuthoring(ctx, run) },
+        {
+          ownerLimit: 'count-only', sizeCeiling: 'skip', authoring: runAuthoring(ctx, run),
+          // #9104 (QAJF = yes): a replace and an append alike keep the page's own tags and add none. #9109: a fresh node too, judged
+          // as written (stamped, so literal); the policy also lets a userless run's grant reach these rules.
+          includeTagPolicy: RUN_INCLUDE_TAG_POLICY,
+          // #9096 (cor:agt:010:03): the two stamp entries are added to what an existing node's `data` holds, never in its place.
+          ...(exists ? { keepStoredData: true } : {}),
+        },
       );
       return written.id as string;
     },

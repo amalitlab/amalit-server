@@ -24,8 +24,8 @@ import {
   resetEmbeddingClientForTests,
 } from '../../lib/embedding/index.js';
 import { embedNode } from '../../jobs/embedNodes.js';
-import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
-import { resolvers, type Context as GqlContext } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { createTestableMcpServer } from '../../../../composition/memoryOnly/testable.js';
+import { resolvers, type Context as GqlContext } from '../../../../composition/memoryOnly/resolvers.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 
 const DIM = 768;

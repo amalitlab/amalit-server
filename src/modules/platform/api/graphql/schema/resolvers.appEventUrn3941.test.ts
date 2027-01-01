@@ -1,6 +1,6 @@
 /**
  * #3941 (hrn:node:hadronmemory.com:specs:cor:urn:010:01, the App event row; Holger 2026-11-11, R3): one entry of an App's
- * event stream is addressed as `hrn:appevent:<root>:<app-slug>:<event-id>`, COMPUTED at read time from the App's current
+ * event stream is addressed as `ama:appevent:<root>:<app-slug>:<event-id>`, COMPUTED at read time from the App's current
  * urn plus the event id (no column). `resolveUrn` resolves it through the App's reference (the rename alias map), then the
  * gate `agentTeamEvents` applies (`withReadableApp`: an App participant or the App's own key, cor:agt:050:21, :23), then the
  * event scoped to THAT App. Every refusal is the one null (cor:api:180:01): a caller outside the App, an event of another
@@ -18,8 +18,8 @@ import { testRunAgentId } from '../../../test/runAgent.js';
 import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 
 afterEach(() => { vi.restoreAllMocks(); });
-// The oldest-first agentTeamEvents read serves only rows below the cluster-wide snapshot xmin (#4098), so another
-// transaction open anywhere on the instance can briefly hide a fresh fixture; wait for the horizon before each read.
+// The oldest-first agentTeamEvents read serves only rows below the horizon (#4098; this database's since #8569), so
+// another open transaction can briefly hide a fresh fixture; each read is the checked read (settledTeamEventQueries).
 useTeamEventHorizonTimeout();
 
 const M = resolvers.Mutation as any;
@@ -103,9 +103,9 @@ describe('#3941 AgentTeamEvent.urn: computed from the App urn and the event id',
     const { taskEvent, alarm, availability, host } = await seed();
     const events = await eventsOf(appX, as(alice));
     expect(events.length).toBeGreaterThanOrEqual(4);
-    for (const e of events) expect(e.urn).toBe(`hrn:appevent:${org.urn}:x:${e.id}`);
+    for (const e of events) expect(e.urn).toBe(`ama:appevent:${org.urn}:x:${e.id}`);
     for (const row of [taskEvent, alarm, availability, host]) {
-      expect(events.find((e) => e.id === row.id)?.urn).toBe(`hrn:appevent:${org.urn}:x:${row.id}`);
+      expect(events.find((e) => e.id === row.id)?.urn).toBe(`ama:appevent:${org.urn}:x:${row.id}`);
     }
   });
 
@@ -138,7 +138,7 @@ describe('#3941 AgentTeamEvent.urn: computed from the App urn and the event id',
 describe('#3941 resolveUrn appevent arm', () => {
   it('resolves the URN to the event for a participant and for the App\'s own key', async () => {
     const { taskEvent } = await seed();
-    const urn = `hrn:appevent:${org.urn}:x:${taskEvent.id}`;
+    const urn = `ama:appevent:${org.urn}:x:${taskEvent.id}`;
     const want = { kind: 'appevent', id: taskEvent.id, organizationId: org.id, fragment: null };
     for (const c of [as(alice), as(bob), keyCtx(appX, keyX)]) {
       const r = await resolve(urn, c);
@@ -160,28 +160,28 @@ describe('#3941 resolveUrn appevent arm', () => {
     const { alarm } = await seed();
     const renamed = `renamed-${generateId().slice(0, 8)}.test:old`;
     await db.urnAlias.create({ data: { urn: renamed, entityType: 'APP', entityId: appX.id, reason: 'RENAME', replacedByUrn: appX.urn } });
-    expect((await resolve(`hrn:appevent:${renamed}:${alarm.id}`, as(alice))).data).toEqual({
+    expect((await resolve(`ama:appevent:${renamed}:${alarm.id}`, as(alice))).data).toEqual({
       resolveUrn: { kind: 'appevent', id: alarm.id, organizationId: org.id, fragment: null },
     });
   });
 
   it('existence hiding: every refusal is the same whole response as a URN that names nothing', async () => {
     const { task, taskEvent, onY } = await seed();
-    const good = `hrn:appevent:${org.urn}:x:${taskEvent.id}`;
+    const good = `ama:appevent:${org.urn}:x:${taskEvent.id}`;
     // Positive control: the same URN resolves for a participant, so each null below is the arm refusing, not a broken arm.
     expect((await resolve(good, as(bob))).data).toEqual({ resolveUrn: { kind: 'appevent', id: taskEvent.id, organizationId: org.id, fragment: null } });
-    const nothing = await resolve(`hrn:appevent:${org.urn}:x:${generateId()}`, as(alice));
+    const nothing = await resolve(`ama:appevent:${org.urn}:x:${generateId()}`, as(alice));
     expect(nothing).toEqual({ data: { resolveUrn: null } });
     const refusals: [string, string, Context][] = [
       ['org member outside the App', good, as(eve)],
       ['another org', good, as(zed)],
-      ['an App the caller cannot reach', `hrn:appevent:${org.urn}:y:${onY.id}`, as(bob)],
-      ['another App\'s event under this App\'s slug', `hrn:appevent:${org.urn}:x:${onY.id}`, as(alice)],
+      ['an App the caller cannot reach', `ama:appevent:${org.urn}:y:${onY.id}`, as(bob)],
+      ['another App\'s event under this App\'s slug', `ama:appevent:${org.urn}:x:${onY.id}`, as(alice)],
       ['another App\'s key', good, keyCtx(appY, keyY)],
-      ['no such App', `hrn:appevent:${org.urn}:nosuchapp:${taskEvent.id}`, as(alice)],
-      ['wrong arity, no App slug', `hrn:appevent:${org.urn}:${taskEvent.id}`, as(alice)],
-      ['wrong arity, extra segment', `hrn:appevent:${org.urn}:x:extra:${taskEvent.id}`, as(alice)],
-      ['a leaf that is not an event id (a task id)', `hrn:appevent:${org.urn}:x:${task.id}`, as(alice)],
+      ['no such App', `ama:appevent:${org.urn}:nosuchapp:${taskEvent.id}`, as(alice)],
+      ['wrong arity, no App slug', `ama:appevent:${org.urn}:${taskEvent.id}`, as(alice)],
+      ['wrong arity, extra segment', `ama:appevent:${org.urn}:x:extra:${taskEvent.id}`, as(alice)],
+      ['a leaf that is not an event id (a task id)', `ama:appevent:${org.urn}:x:${task.id}`, as(alice)],
       ['a fragment', `${good}#data`, as(alice)],
     ];
     for (const [why, urn, c] of refusals) expect(await resolve(urn, c), why).toEqual(nothing);
@@ -191,19 +191,19 @@ describe('#3941 resolveUrn appevent arm', () => {
     const { taskEvent } = await seed();
     // A REAL running run whose root automation holds a live team snapshot grant: the run arm (`allowRun`) would admit it
     // if resolveUrn passed `allowRun`, so the null below is the arm's own refusal and not a run that was never bound.
-    const schedule = await db.agentSchedule.create({ data: { id: generateId(), organizationId: org.id, appId: appX.id, name: 'Snapshot automation', cron: '* * * * *', entryNodeUrn: 'hrn:node:appevent3941.example:flows:report' } });
+    const schedule = await db.agentSchedule.create({ data: { id: generateId(), organizationId: org.id, appId: appX.id, name: 'Snapshot automation', cron: '* * * * *', entryNodeUrn: 'ama:node:appevent3941.example:flows:report' } });
     await db.appAutomationTeamSnapshotGrant.create({ data: { appId: appX.id, triggerKind: 'SCHEDULE', triggerId: schedule.id, grantedBy: alice.id } });
-    const run = await db.appRun.create({ data: { id: generateId(), organizationId: org.id, appId: appX.id, agentId: await testRunAgentId(db, org.id, appX.id), userId: null, triggerKind: 'SCHEDULE', triggerId: schedule.id, entryNodeUrn: 'hrn:node:appevent3941.example:flows:report', status: 'RUNNING' } });
+    const run = await db.appRun.create({ data: { id: generateId(), organizationId: org.id, appId: appX.id, agentId: await testRunAgentId(db, org.id, appX.id), userId: null, triggerKind: 'SCHEDULE', triggerId: schedule.id, entryNodeUrn: 'ama:node:appevent3941.example:flows:report', status: 'RUNNING' } });
     const runCtx = runContext(db, run);
     const list = await gql(EVENTS, { app: appX.id }, runCtx);
     expect(list.errors?.[0]?.extensions?.code).toBe('APP_NOT_FOUND');
-    expect(await resolve(`hrn:appevent:${org.urn}:x:${taskEvent.id}`, runCtx)).toEqual({ data: { resolveUrn: null } });
+    expect(await resolve(`ama:appevent:${org.urn}:x:${taskEvent.id}`, runCtx)).toEqual({ data: { resolveUrn: null } });
   });
 
   it('an App alias that names two Apps is the one null, not an error', async () => {
     const { taskEvent } = await seed();
     const old = `${org.urn}:old`;
-    const viaAlias = `hrn:appevent:${old}:${taskEvent.id}`;
+    const viaAlias = `ama:appevent:${old}:${taskEvent.id}`;
     await db.app.update({ where: { id: appX.id }, data: { legacyUrn: old } });
     expect((await resolve(viaAlias, as(alice))).data).toEqual({ resolveUrn: { kind: 'appevent', id: taskEvent.id, organizationId: org.id, fragment: null } });
     await db.app.update({ where: { id: appY.id }, data: { legacyUrn: old } });
@@ -212,7 +212,7 @@ describe('#3941 resolveUrn appevent arm', () => {
 
   it('a database fault in the event lookup propagates; it is never concealed as not-found', async () => {
     const { taskEvent } = await seed();
-    const urn = `hrn:appevent:${org.urn}:x:${taskEvent.id}`;
+    const urn = `ama:appevent:${org.urn}:x:${taskEvent.id}`;
     const original = db.agentTeamEvent.findFirst.bind(db.agentTeamEvent);
     let injected = false;
     vi.spyOn(db.agentTeamEvent, 'findFirst').mockImplementation(((args: any) => {

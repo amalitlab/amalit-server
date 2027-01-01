@@ -27,48 +27,10 @@ import { getMemberOrgIds } from '../../auth/lib/auth/memberOrgIds.js';
 import { canReadScope } from '../../core/lib/scopes.js';
 import type { RestoredMcpSelection } from './mcpSessionState.js';
 import type { EncryptionKey } from '../../../shared/lib/crypto.js';
-import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
-import { currentToolName } from '../../../shared/mcp/renamedToolNames.js';
+import { sessionKeyCache, type KeyHolding } from '../../core/lib/sessionKeyCache.js';
+import { sessionNamesOfRequest, toolCalls, trimmedName } from '../../../shared/mcp/sessionNames.js';
 
-/** Every tools/call message of a request body (one, or a batch). */
-function toolCalls(body: unknown): Array<{ params: { name?: unknown; arguments?: Record<string, unknown> } }> {
-  const items = Array.isArray(body) ? body : [body];
-  return items.filter(
-    (m): m is { params: { name?: unknown; arguments?: Record<string, unknown> } } =>
-      typeof m === 'object' && m !== null && (m as { method?: unknown }).method === 'tools/call'
-      && typeof (m as { params?: unknown }).params === 'object' && (m as { params?: unknown }).params !== null,
-  );
-}
-
-function trimmedName(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const t = value.trim();
-  return t.length > 0 ? t : null;
-}
-
-/** `amalit_end_session` names its session in `id` (the same table the tool gate reads: `SESSION_ARGUMENT`). */
-const END_SESSION_TOOL = 'amalit_end_session';
-
-/**
- * What a request SAYS about its session, before any name is resolved: the header, the `session` argument of each tool
- * call, how many tool calls name none, and the `id` of each `amalit_end_session` (a target, judged only for agreement).
- */
-export function sessionNamesOfRequest(headerValue: string | string[] | undefined, body: unknown) {
-  const header = trimmedName(Array.isArray(headerValue) ? headerValue[0] : headerValue);
-  const args = new Set<string>();
-  const endIds = new Set<string>();
-  let unnamedCalls = 0;
-  for (const call of toolCalls(body)) {
-    const arg = trimmedName(call.params.arguments?.session);
-    if (arg) args.add(arg);
-    else unnamedCalls += 1;
-    if (currentToolName(call.params.name) === END_SESSION_TOOL) {
-      const id = trimmedName(call.params.arguments?.id);
-      if (id) endIds.add(id);
-    }
-  }
-  return { header, args: [...args], unnamedCalls, endIds: [...endIds] };
-}
+export { sessionNamesOfRequest };
 
 /**
  * The one session a request names: the header, or the `session` argument of its tool calls.
@@ -261,8 +223,9 @@ export async function holdKeyOnNamedSession(
   sessionId: string,
   memoryId: string,
   key: EncryptionKey,
+  holding: KeyHolding,
 ): Promise<boolean> {
-  sessionKeyCache.set(sessionId, memoryId, key);
+  sessionKeyCache.set(sessionId, memoryId, key, holding);
   let open: { id: string } | null;
   try {
     open = await db.session.findFirst({ where: { id: sessionId, endedAt: null, deletedAt: null }, select: { id: true } });

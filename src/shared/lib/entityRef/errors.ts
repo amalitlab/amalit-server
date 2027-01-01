@@ -90,6 +90,11 @@ export class AmbiguousLegacyUrnError extends Error {
    * caller can read any of them (`resolveReadableMemoryRef`). Internal: no wire mapping serializes it.
    */
   public candidateMemoryIds?: readonly string[];
+  /**
+   * #8369 (cor:urn:030:02, ruling 0221): every live claimant App id, set only by `resolveAppRef`, so an App door can judge
+   * whether the caller may use any of them (`isConcealedAppRefAmbiguity`). Internal: no wire mapping serializes it.
+   */
+  public candidateAppIds?: readonly string[];
   constructor(public ref: string, public candidateNodeIds?: readonly string[]) {
     // #5168: the ref is the caller's own text and is not quoted back; `ref` stays on the instance.
     super('AMBIGUOUS_LEGACY_URN: the legacy URN matches more than one entity; use its id or current URN.');

@@ -180,7 +180,11 @@ export type TaskEventPayload =
   | { type: 'task.parked' }
   | { type: 'task.ready' }
   | { type: 'assignment.queued' }
-  | { type: 'assignment.matched'; assignee: { workerId: string }; family: string; closeSessionWhenDone: boolean };
+  /**
+   * `answeredWorkerId` (#9339, optional): the worker whose create call was answered with this match, set only by the create-time
+   * attempt. A ticker that wakes a task's owner on a match (`eventOwnTasksOnly`) skips a match its owner was already told of.
+   */
+  | { type: 'assignment.matched'; assignee: { workerId: string }; family: string; closeSessionWhenDone: boolean; answeredWorkerId?: string };
 
 /** The event actor for the current request: `userId` from the credential, Worker / Agent from #1610. */
 export function eventActor(userId: string | null | undefined): EventActor {
@@ -267,7 +271,7 @@ function payloadJson(e: TaskEventPayload): Prisma.InputJsonObject {
     case 'assignment.queued':
       return {};
     case 'assignment.matched':
-      return { assignee: partyJson(e.assignee), family: e.family, closeSessionWhenDone: e.closeSessionWhenDone };
+      return { assignee: partyJson(e.assignee), family: e.family, closeSessionWhenDone: e.closeSessionWhenDone, ...(e.answeredWorkerId ? { answeredWorkerId: e.answeredWorkerId } : {}) };
   }
 }
 
@@ -579,13 +583,26 @@ export async function appendHostEvent(
 export const TEAM_HOST_EVENT_TYPES = ['host.joined', 'host.updated', 'host.removed'] as const;
 export type TeamHostEventType = (typeof TEAM_HOST_EVENT_TYPES)[number];
 
+/** One setting's old and new value in a `host.updated` payload (a setting is a boolean, a number or null). */
+export type TeamHostSettingChange = { old: boolean | number | null; new: boolean | number | null };
+/** The settings a `host.updated` event can name in `changes` (#9531): the three `updateAgentTeamHost` writes and `setAgentTeamHostResetContext`'s. */
+export const TEAM_HOST_SETTING_KEYS = ['pollIntervalSeconds', 'deliveryEnabled', 'resetWorktreeOnStart', 'resetContextEnabled'] as const;
+export type TeamHostSettingKey = (typeof TEAM_HOST_SETTING_KEYS)[number];
+/**
+ * The `changes` of a `host.updated` event: the settings that changed, by name. Empty when the update changed no setting
+ * (a label-only update, or one that repeats the stored values); a consumer must read an empty map as "no setting changed".
+ * A reader treats an absent `changes` as that same empty map: events stored before #9365 carry none (#9531). A misspelt
+ * setting name is a compile error (#9531), not a key a reader never finds.
+ */
+export type TeamHostChanges = Partial<Record<TeamHostSettingKey, TeamHostSettingChange>>;
+
 /**
  * Append a team-host event in the write's transaction. The host's token id only, and for a join whether it replaced a
  * live key: never the label, which is free text (cor:agt:050:11), and never a key, raw or hashed.
  */
 export async function appendTeamHostEvent(
   tx: Prisma.TransactionClient,
-  args: { appId: string; type: TeamHostEventType; hostId: string; actorUserId: string | null; actorWorkerId?: string | null; replaced?: boolean; createdAt: Date },
+  args: { appId: string; type: TeamHostEventType; hostId: string; actorUserId: string | null; actorWorkerId?: string | null; replaced?: boolean; changes?: TeamHostChanges; createdAt: Date },
 ): Promise<void> {
   await tx.agentTeamEvent.create({
     data: {
@@ -594,7 +611,7 @@ export async function appendTeamHostEvent(
       actorUserId: args.actorUserId,
       actorWorkerId: args.actorWorkerId ?? null,
       actorAgentId: null,
-      payload: { hostId: args.hostId, ...(args.replaced === undefined ? {} : { replaced: args.replaced }) },
+      payload: { hostId: args.hostId, ...(args.replaced === undefined ? {} : { replaced: args.replaced }), ...(args.changes === undefined ? {} : { changes: args.changes }) },
       createdAt: args.createdAt,
     },
   });
@@ -679,11 +696,17 @@ export async function appendWorkerCastingEvent(
 export const STAFFING_EVENT_TYPES = [
   'member.added', 'member.role-changed', 'member.removed', 'worker.cast', 'worker.retired', 'worker.deleted', 'worker.instruction-claimed',
   'worker.renamed',
+  // #9318: a Worker an install or a reinstall made, and a retired Worker a reinstall made live again.
+  'worker.created', 'worker.revived',
 ] as const;
 export type StaffingEventType = (typeof STAFFING_EVENT_TYPES)[number];
 
 /** The census treats these on the subject as bookkeeping, not use. Instruction-claim subjects occur for no-op retirement and delete previews (#3599). */
-export const SELF_BOOKKEEPING_EVENT_TYPES = ['worker.cast', 'worker.retired', 'worker.renamed', 'worker.instruction-claimed'] as const;
+export const SELF_BOOKKEEPING_EVENT_TYPES = [
+  'worker.cast', 'worker.retired', 'worker.renamed', 'worker.instruction-claimed',
+  // #9318 (Vera's Spec FIT, Xan's amended condition 3): a Worker's own creation or revival is not use of it.
+  'worker.created', 'worker.revived',
+] as const;
 
 async function appendStaffingEvent(
   tx: Prisma.TransactionClient,
@@ -734,10 +757,39 @@ export async function appendWorkerCastEvent(
   });
 }
 
+/**
+ * #9318 (cor:agt:050:11, the staffing bullet): the one `worker.created` (an install or a reinstall made the Worker) or
+ * `worker.revived` (a reinstall made a retired Worker live again) of each Worker, appended in the transaction that wrote the row,
+ * so an event exists if and only if the change committed. A cast writes `worker.cast` instead, never this.
+ *
+ * Ids only, never a name (a reader gets it from the roster): the App, the Worker, the Agent installed, the path and when. Who
+ * acted is the event's own actor columns, NOT a payload field: the `actor` field shows the person only when no worker acted, and a
+ * user id in the payload would show the holder behind a worker's act (Xan's check on #9318). A system path has no actor.
+ * The payload's `createdAt` is the gate's payload field (#9318 condition 2); it equals the row's `created_at`, one instant.
+ */
+export async function appendInstallWorkerEvent(
+  tx: Prisma.TransactionClient,
+  args: { appId: string; actor: EventActor; workerId: string; agentId: string; via: 'install' | 'reinstall' | 'revive'; at: Date },
+): Promise<void> {
+  const type = args.via === 'revive' ? 'worker.revived' : 'worker.created';
+  await tx.agentTeamEvent.create({
+    data: {
+      appId: args.appId,
+      type,
+      actorUserId: args.actor.userId,
+      actorWorkerId: args.actor.workerId,
+      actorAgentId: args.actor.agentId,
+      subjectWorkerId: args.workerId,
+      payload: { appId: args.appId, workerId: args.workerId, agentId: args.agentId, via: args.via, createdAt: args.at.toISOString() },
+      createdAt: args.at,
+    },
+  });
+}
+
 /** #1077: ids only (cor:agt:050:11): the two names are the `worker_names` rows the ids point at, never text in the event. */
 export async function appendWorkerRenamedEvent(
   tx: Prisma.TransactionClient,
-  args: { appId: string; actor: EventActor; workerId: string; fromNameId: string; toNameId: string; instruction?: ActInstruction },
+  args: { appId: string; actor: EventActor; workerId: string; fromNameId: string | null; toNameId: string; instruction?: ActInstruction },
 ): Promise<void> {
   await appendStaffingEvent(tx, {
     appId: args.appId, actor: args.actor, type: 'worker.renamed', subjectWorkerId: args.workerId,
@@ -954,7 +1006,7 @@ export type ManagerAct =
   | 'app.external-tasks-report'
   | 'app.model-group.set' | 'app.model-group.delete' | 'app.properties'
   // #3321 (S4b): the host-operation, stop-signal, ticker, settings, isolation and wake doors.
-  | `host-operation.${'worker.start' | 'worker.end' | 'worktree.create' | 'worktree.remove'}`
+  | `host-operation.${'worker.start' | 'worker.end' | 'worktree.create' | 'worktree.remove' | 'worker.relaunch'}`
   | 'stop.set' | 'stop.lift' | 'ticker.update' | 'ticker.delete' | 'ticker.subscribe' | 'ticker.unsubscribe'
   | 'ticker.templates-apply' | 'worker.wake-settings'
   | 'app.ticker-settings' | 'app.delivery-settings' | 'team.pause' | 'team.resume' | 'wake.read'

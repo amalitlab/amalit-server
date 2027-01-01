@@ -1,4 +1,6 @@
 import { moduleManifests } from '../../../modules.js';
+import { isMetadataOnlyRecord } from '../../../../modules/core/lib/auth/metadataOnlyRecord.js';
+import { platformAdminOpensAppMetadata } from '../../../../modules/platform/lib/auth/platformAdminAppMetadata.js';
 import { narrowAppsToCredentialReach } from '../../../../modules/core/lib/auth/credentialReach.js';
 import { closedByDefault } from '../../../../modules/auth/lib/auth/closedOrganization.js';
 import { composedFieldsOf } from './composedResolvers.js';
@@ -11,9 +13,10 @@ import { AppDeletePreviewCapacityError, previewAppDeleteAuthority, requireAppDel
 import { isReadOnlyImpersonation } from '../../../../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
 import { isAuthorizationDenial } from '../../../../modules/auth/lib/auth/isAuthorizationDenial.js';
 import { judgeAppLinks } from '../../../../modules/platform/lib/appMemoryLinks.js';
+import { ownerRoleOfPerson } from '../../../../modules/platform/lib/auth/appManagement.js';
 import { memoryAppLinksPage } from '../../../../modules/platform/api/graphql/schema/resolvers.memoryAppLinks.js';
 import { readableSupersedingSessionId } from '../../../../modules/platform/lib/sessionSuperseded.js';
-import { issuedCredentialOf } from '../../../../modules/platform/lib/workerSessionCredential.js';
+import { issuedCredentialOf, workerSessionCredentialEnabled } from '../../../../modules/platform/lib/workerSessionCredential.js';
 import { isNewInstallPayload } from '../../../../modules/platform/api/graphql/schema/installationPayload.js';
 import { listAppInstallations, appInstallationWhere } from '../../../../modules/platform/lib/appInstallations.js';
 import { newestCorrectedCost, runCorrectionDelta } from '../../../../modules/billing/lib/metering/costCorrectionReads.js';
@@ -25,7 +28,7 @@ import { isAppKeyInventoryReader } from '../../../../modules/platform/api/graphq
 import { servedPromptOwnerFields, servedPromptTypeResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.servedPrompt.js';
 import { isRunPrincipal } from '../../../../modules/auth/lib/auth/runPrincipal.js';
 import { creatableAppUserMemoryClasses } from '../../../../modules/platform/api/graphql/schema/appUserMemoryEligibility.js';
-import { loadViewerManages } from '../../../../modules/platform/api/graphql/schema/resolvers.appViewerManages.js';
+import { loadViewerManages, loadViewerManageSources } from '../../../../modules/platform/api/graphql/schema/resolvers.appViewerManages.js';
 import { loadSelfJoinFacts } from '../../../../modules/platform/api/graphql/schema/resolvers.appSelfJoinFacts.js';
 import { resolveSelfJoinRole, SelfJoinNotAllowedError } from '../../../../modules/platform/controller/operations/joinApp.js';
 import { isRefusedPrincipal } from '../../../../modules/auth/lib/auth/requestPrincipal.js';
@@ -71,6 +74,7 @@ import {
   APP_OWNER_MEMBER_ROLE,
   safeCanonicalUrn,
   AGENT_INCLUDE,
+  AGENT_LINK_MEMORY_LIVE,
   APP_INCLUDE,
   getAccessibleMemoryIds,
   holdsContentReadIndependently,
@@ -90,7 +94,7 @@ import {
   orgAppOwnerMemberWhere,
   readPrimaryAgentRecordFromEager,
   readAllAgentRecordsFromEager,
-  resolveAppTeamSpaceMemoryIds,
+  resolveAppSharedMemoryId,
 } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.app.js';
 import { defaultAiConfigOf } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.aiConfig.js';
 import { listOrgExchangeConnections } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.connection.js';
@@ -113,11 +117,28 @@ import { isSessionLive, loadLastEventBySession, sessionLapsesAt, sessionState, D
 import type { SessionType } from '../../../../generated/prisma/index.js';
 import { hasBoundAppSession, strictSessionMemoryFilter } from '../../../../modules/platform/lib/auth/sessionPrivacy.js';
 import { projectSessionEventsFor } from '../../../../modules/core/api/graphql/schema/resolvers.usageProjection.js';
+import { createdAtThen, pageArgs, pageEnvelope, pageOfField, sameValueThen } from '../../../../shared/api/graphql/pageBounds.js';
 import { secretFields } from '../../../../modules/platform/api/graphql/schema/resolvers.secret.js';
 
 // Request-local only: a session list computes the event memory set once.
 type SessionEventMemorySet = { ids: string[]; delegatedMemoryId: string | null };
 const sessionEventMemoryReads = new WeakMap<Context, Promise<SessionEventMemorySet>>();
+/**
+ * #1645 / #9342: the rows `Session.events` and `Session.eventsPage` read: the session, if the caller may read it (null if not),
+ * and the filter on its events (its own, with no memory or a memory the session read admits). One function, so the list, the
+ * page and its total cannot disagree.
+ */
+async function sessionEventsScope(ctx: Context, sessionId: string) {
+  const session = await ctx.db.session.findFirst({
+    where: { AND: [{ id: sessionId }, await sessionScopeFilter(ctx)] },
+    select: { id: true, userId: true },
+  });
+  if (!session) return null;
+  const memoryIds = await sessionEventMemoryIds(ctx, sessionId);
+  const where: Prisma.UsageEventWhereInput = { sessionId, OR: [{ memoryId: null }, { memoryId: { in: memoryIds } }] };
+  return { session, where };
+}
+
 function sessionEventMemoryIds(ctx: Context, parentSessionId: string): Promise<string[]> {
   let read = sessionEventMemoryReads.get(ctx);
   if (!read) {
@@ -255,18 +276,22 @@ function installationAuditField(field:'createdBy'|'updatedBy'|'updatedAt') {
 }
 
 /**
- * #2640: the App's primary installed Agent as this caller may read it, or null (none installed, or withheld).
- * Every App field that names the primary Agent (`agentId`, `installedAgentUrn`) goes through here so none can
- * disclose what `agent` withholds.
+ * #2640: the App's primary installed Agent as this caller may read it, or null (none, or withheld).
+ * Every App field that names the primary Agent (`agentId`, `installedAgentUrn`, `agent`, `mainAgent`) goes through here so
+ * none can disclose what `agent` withholds. #8875 (#6382 W2, QAFU = a): the primary Agent is the App's main Agent
+ * (`apps.main_agent_id`), on the eager path (its row among `appAgents` from APP_INCLUDE / ORG_INCLUDE) and the lazy one alike; null after
+ * it is uninstalled until `setAppMainAgent` names another. `withItems`: the Agent with AGENT_INCLUDE (`Agent.memoryItems` is
+ * non-null in the schema), for the fields that return the Agent object.
  */
 async function readablePrimaryAgent(
   ctx: Context,
-  a: { id: string; appAgents?: unknown },
-): Promise<(NestedAgentRow & { urn?: string }) | null> {
-  const eager = readPrimaryAgentRecordFromEager(a) as (NestedAgentRow & { urn?: string }) | null | undefined;
+  a: { id: string; appAgents?: unknown; mainAgentId?: unknown },
+  withItems = false,
+): Promise<(NestedAgentRow & { urn?: string } & Record<string, unknown>) | null> {
+  const eager = readPrimaryAgentRecordFromEager(a) as (NestedAgentRow & { urn?: string } & Record<string, unknown>) | null | undefined;
   if (eager !== undefined) return readableNestedAgent(ctx, eager);
-  const agent = await getPrimaryAgent(ctx.db, a.id);
-  return readableNestedAgent(ctx, agent as (NestedAgentRow & { urn?: string }) | null);
+  const agent = withItems ? await getPrimaryAgent(ctx.db, a.id, { include: AGENT_INCLUDE }) : await getPrimaryAgent(ctx.db, a.id);
+  return readableNestedAgent(ctx, agent as (NestedAgentRow & { urn?: string } & Record<string, unknown>) | null);
 }
 
 /**
@@ -423,7 +448,7 @@ export async function filterReadableAppRows<T extends {
     ? apps.filter((a) => !a.deletedAt && a.ownerUserId === null && a.organizationId !== null && !readableOrgIds.has(a.organizationId)).map((a) => a.id)
     : [];
   const memberIds = [...candidateIds, ...orgCandidateIds];
-  const memberRoleOf = new Map<string, string>(
+  const memberOf = new Set<string>(
     memberIds.length === 0
       ? []
       : (await ctx.db.appMember.findMany({
@@ -434,21 +459,21 @@ export async function filterReadableAppRows<T extends {
             // (SEC10 P2-1: an org soft-delete does not cascade to its Apps). A user-owned App has no organization to test.
             app: { deletedAt: null, OR: [{ ownerUserId: { not: null } }, liveOrgAppWhere()] },
           },
-          select: { appId: true, role: true }, // #5965: the role says whether the admitting row is the App's owner role
-        })).map((m) => [m.appId, m.role] as [string, string]),
+          select: { appId: true },
+        })).map((m) => m.appId),
   );
   const readable = apps.filter((app) => {
     if (app.deletedAt) return false;
     if (app.ownerUserId !== null) {
       if (ctx.impersonation || !ctx.userId) return false;
-      return app.ownerUserId === ctx.userId || memberRoleOf.has(app.id);
+      return app.ownerUserId === ctx.userId || memberOf.has(app.id);
     }
     if (app.organizationId === null) return false;
     // #5965: record the arm that admitted this row (one list resolution's own object), so its fields decide without a statement.
-    if (platformAdmin) { recordAppAdmission(ctx, app, { via: 'platform', ownerRoleMember: false }); return true; }
-    if (readableOrgIds.has(app.organizationId)) { recordAppAdmission(ctx, app, { via: 'organization', ownerRoleMember: false }); return true; }
-    if (ctx.impersonation || !ctx.userId || !memberRoleOf.has(app.id)) return false; // #5761
-    recordAppAdmission(ctx, app, { via: 'member', ownerRoleMember: memberRoleOf.get(app.id) === APP_OWNER_MEMBER_ROLE });
+    if (platformAdmin) { recordAppAdmission(ctx, app, { via: 'platform' }); return true; }
+    if (readableOrgIds.has(app.organizationId)) { recordAppAdmission(ctx, app, { via: 'organization' }); return true; }
+    if (ctx.impersonation || !ctx.userId || !memberOf.has(app.id)) return false; // #5761
+    recordAppAdmission(ctx, app, { via: 'member' });
     return true;
   });
   // hadron-internal#202: the list form of `canReadApp` narrows as it does, for a caller the credential rule narrows.
@@ -553,7 +578,8 @@ async function agentInstallationOf(ctx: Context, parent: { id: string }, agentRe
  * user-owned App only for its owning user or a CURRENT owner-role member, decided in ONE point query for the whole list
  * (live App and current role in the same statement, never a cached role). #5761: an organization's App passes unchanged for
  * a caller who reads its organization (or a platform ADMIN/OWNER, or a caller with no user, whom the row filter decides), and
- * otherwise (an outside member, admitted by the row filter) only for a CURRENT owner-role member, the same one query. Scoped to
+ * otherwise (an outside member, admitted by the row filter) not at all: the same one query asks for an owner role that counts, and
+ * on an organization's App only a live member's does (hadron-internal#125). Scoped to
  * these two resolvers on purpose: the shared row filter keeps admitting a member of any role for its other callers.
  * So this filter alone passes an App key (no user) for an organization's App. `App.agentInstallation` still answers an App key
  * null, and the gate that does it is the App read gate in {@link loadReadableNestedApp} (`requireAppRead`, which a caller with
@@ -561,7 +587,7 @@ async function agentInstallationOf(ctx: Context, parent: { id: string }, agentRe
  */
 export async function keepInstallListAudience<T extends { id: string; ownerUserId: string | null; organizationId: string | null }>(ctx: Context, apps: T[]): Promise<T[]> {
   // #5761: an organization's App reached without reading the organization (an outside member, admitted by the row filter) is
-  // kept only for an owner-role member, as for a user-owned App: a plain outside member is withheld the install fact.
+  // withheld the install fact: no owner role counts for them there (hadron-internal#125).
   const platformAdmin = isPlatformAdmin(ctx);
   // #5965: the row filter recorded how it admitted each organization's App, so the audience is read from that record and the
   // caller's organizations are read again only for a row with no record (a caller that did not go through the row filter).
@@ -580,14 +606,15 @@ export async function keepInstallListAudience<T extends { id: string; ownerUserI
   };
   const asker = ctx.userId && !ctx.impersonation ? ctx.userId : null;
   // hadron-internal#106: a user-owned App's owner role is read by the same statement as the point query
-  // `isUserOwnedAppOwnerMember` (its batch sibling, one shared `where`); an outside organization's App keeps its own lookup.
+  // `isUserOwnedAppOwnerMember` (its batch sibling, one shared `where`); an outside organization's App keeps its own lookup,
+  // where the role counts for a live member of that organization only (hadron-internal#125).
   const userOwnedIds = asker ? apps.filter((a) => a.ownerUserId !== null && a.ownerUserId !== asker).map((a) => a.id) : [];
   const outsideOrgIds = asker ? apps.filter(outsideOrgApp).map((a) => a.id) : [];
   const [userOwnedOwnerRole, orgOwnerRole] = await Promise.all([
     asker ? userOwnedAppOwnerMemberIds(ctx.db, asker, userOwnedIds) : Promise.resolve(new Set<string>()),
     outsideOrgIds.length > 0
       ? ctx.db.appMember.findMany({
-          where: { userId: asker!, appId: { in: outsideOrgIds }, role: APP_OWNER_MEMBER_ROLE, app: { deletedAt: null } },
+          where: { appId: { in: outsideOrgIds }, ...ownerRoleOfPerson(asker!), app: { deletedAt: null } },
           select: { appId: true },
         }).then((rows) => new Set(rows.map((m) => m.appId)))
       : Promise.resolve(new Set<string>()),
@@ -1113,6 +1140,8 @@ export const typeResolvers = {
       if (a.ownerUserId === null || a.deletedAt) return null;
       const own = ownIdIfCaller(ctx, a);
       if (own) return own;
+      // #8700: the owner is part of a metadata record, admitted when `app(ref)` marked it (the read gate refuses it).
+      if (isMetadataOnlyRecord(a)) return a.ownerUserId ?? null;
       const app = await loadReadableNestedApp(ctx, a.id);
       if (app) return app.ownerUserId ?? null;
       // The App's own key reads its App even where app(ref:) would not (as myApp, #5688): the id of its own App only
@@ -1128,7 +1157,11 @@ export const typeResolvers = {
       try {
         const app = await ctx.db.app.findUnique({ where: { id: a.id } });
         // myApp exposes the current live App to its App principal even when app(ref:) does not.
-        if (!app || (!(await canReadApp(ctx, app)) && !(ctx.appId === app.id && !app.deletedAt)) || await appMemberOnlyView(ctx, a)) return null;
+        // #8700: a metadata record's App was admitted by `app(ref)`'s predicate on this same live row; its verdict is the delete
+        // gate's own below.
+        const opened = isMetadataOnlyRecord(a) ? !!app && (await platformAdminOpensAppMetadata(ctx, app))
+          : !!app && ((await canReadApp(ctx, app)) || (ctx.appId === app.id && !app.deletedAt)) && !(await appMemberOnlyView(ctx, a));
+        if (!app || !opened) return null;
         if (isReadOnlyImpersonation(ctx)) return false;
         try {
           await requireAppDeleteAccess(ctx, app);
@@ -1176,6 +1209,8 @@ export const typeResolvers = {
     },
     /** #2109 — whether the caller manages this App; the shared managesApp predicate as a read-time fact. */
     viewerManages: (a: { id: string }, _: unknown, ctx: Context) => loadViewerManages(ctx, a.id),
+    /** #8697 — why the caller manages this App: the shared predicate's own sources, the caller's claims only. */
+    viewerManageSources: (a: { id: string }, _: unknown, ctx: Context) => loadViewerManageSources(ctx, a.id),
     /** #5218 — what createMemoryInApp would still admit for the viewer; the door's own check, from the viewer's own rows. */
     viewerAppUserMemoryClasses: (a: { id: string }, _: unknown, ctx: Context) => creatableAppUserMemoryClasses(ctx, a.id),
     /**
@@ -1225,7 +1260,7 @@ export const typeResolvers = {
     // both surface it), with a fallback to `getPrimaryAgent`. Returns
     // null when no Agent is installed.
     installedAgentUrn: async (
-      a: { id: string; urn: string; appAgents?: unknown },
+      a: { id: string; urn: string; appAgents?: unknown; mainAgentId?: unknown },
       _: unknown,
       ctx: Context,
     ) => {
@@ -1249,9 +1284,9 @@ export const typeResolvers = {
       }
     },
     // 023-app-shape Phase 2b: `App.agent` and `App.agents` are
-    // soft-deprecated convenience fields that resolve via the AppAgent
-    // join. `App.agent` returns the first installed Agent (orderBy
-    // createdAt asc); `App.agents` returns every installed Agent.
+    // soft-deprecated convenience fields. #8875 (#6382 W2): `App.agent`
+    // returns the App's main Agent (`App.mainAgent`), null when it has none;
+    // `App.agents` returns every installed Agent.
     //
     // Agent.memoryItems is non-null in the schema, so the resolved
     // value must include AGENT_INCLUDE — `appAgents` from APP_INCLUDE /
@@ -1260,7 +1295,7 @@ export const typeResolvers = {
     // #2640: `agentId` names the PRIMARY install's Agent, so it answers as that Agent's own read does: null for an
     // Agent the caller cannot read (never the first READABLE install's id, never the raw id).
     agentId: async (
-      a: { id: string; appAgents?: unknown },
+      a: { id: string; appAgents?: unknown; mainAgentId?: unknown },
       _: unknown,
       ctx: Context,
     ): Promise<string | null> => {
@@ -1268,15 +1303,22 @@ export const typeResolvers = {
       return (await readablePrimaryAgent(ctx, a))?.id ?? null;
     },
     agent: async (
-      a: { id: string; appAgents?: unknown },
+      a: { id: string; appAgents?: unknown; mainAgentId?: unknown },
       _: unknown,
       ctx: Context,
     ) => {
       if (await appRosterWithheld(ctx, a)) return null;
-      const eager = readPrimaryAgentRecordFromEager(a) as (NestedAgentRow & Record<string, unknown>) | null | undefined;
-      if (eager !== undefined) return readableNestedAgent(ctx, eager);
-      const agent = await getPrimaryAgent(ctx.db, a.id, { include: AGENT_INCLUDE });
-      return readableNestedAgent(ctx, agent);
+      return readablePrimaryAgent(ctx, a, true);
+    },
+    // #8875 (#6382 W2; plan 4.3, 4.4): the App's main Agent, withheld exactly when `agent` is (cor:acl:110:02): the same
+    // roster gate and the same Agent read gate, one helper.
+    mainAgent: async (
+      a: { id: string; appAgents?: unknown; mainAgentId?: unknown },
+      _: unknown,
+      ctx: Context,
+    ) => {
+      if (await appRosterWithheld(ctx, a)) return null;
+      return readablePrimaryAgent(ctx, a, true);
     },
     agents: async (
       a: { id: string; appAgents?: unknown },
@@ -1339,6 +1381,16 @@ export const typeResolvers = {
         orderBy: { createdAt: 'asc' },
       });
     },
+    /**
+     * #9342 (cor:api:120:04, S6 of #2213): the pages of the App's access lists. Each is the old field itself, called for this
+     * parent at request time and cut into a page (`pageOfField`), so it gives that field's answer and nothing else: the same
+     * rows, null where the field is withheld, an empty page with total 0 where it is empty. Where the field's order has ties
+     * (members: createdAt), the rest of the row's key breaks them; the install lists are already in a total order.
+     */
+    membersPage: pageOfField('members', (): unknown => typeResolvers.App.members, createdAtThen('userId')),
+    appAgentsPage: pageOfField('appAgents', (): unknown => typeResolvers.App.appAgents),
+    agentsPage: pageOfField('agents', (): unknown => typeResolvers.App.agents),
+    attachedMemoriesPage: pageOfField('attachedMemories', (): unknown => typeResolvers.App.attachedMemories),
     memberCount: async (a: { id: string }, _: unknown, ctx: Context) => {
       if (await appRosterWithheld(ctx, a)) return null;
       await primeAppRow(ctx, a.id); // #6293: the gate below reads the row from the request memo
@@ -1370,30 +1422,9 @@ export const typeResolvers = {
      */
     sharedMemory: async (a: { id: string }, _: unknown, ctx: Context) => {
       if (await appMemberOnlyView(ctx, a)) return null; // #5636: the team space is not in the member projection
-      const teamSpaceIds = await resolveAppTeamSpaceMemoryIds(ctx.db, a.id);
-      if (teamSpaceIds.length === 0) return null;
-      const worklogRoot = await ctx.db.node.findFirst({
-        // loc-scope-ok: deliberately spans the App's OWN app-class memories —
-        // the tenant scope is the resolved team-space id set (mirrors
-        // locateWorklogRoot). #1031: resolved rather than filtered, because
-        // LEGACY pre-#723 spaces have no #723 key and are column-identical to
-        // name-addressable createMemoryInApp memories — telling them apart is
-        // a URN match, not a column one.
-        where: {
-          loc: WORKLOG_LOC,
-          deletedAt: null,
-          memoryId: { in: teamSpaceIds },
-        },
-        orderBy: { createdAt: 'asc' },
-        select: { memoryId: true },
-      });
-      const memory = worklogRoot
-        ? await ctx.db.memory.findUnique({ where: { id: worklogRoot.memoryId } })
-        : // Oldest team space wins when no ledger exists yet. The id set is
-          // already createdAt-ordered by the resolver.
-          (teamSpaceIds[0]
-            ? await ctx.db.memory.findUnique({ where: { id: teamSpaceIds[0] } })
-            : null);
+      const sharedId = await resolveAppSharedMemoryId(ctx.db, a.id, WORKLOG_LOC); // #9675: the one pick an ask by App shares
+      if (!sharedId) return null;
+      const memory = await ctx.db.memory.findUnique({ where: { id: sharedId } });
       if (!memory || memory.deletedAt) return null;
       return (await canReadMemoryRecord(ctx, memory)) ? memory : null;
     },
@@ -1592,6 +1623,8 @@ export const typeResolvers = {
   Session: {
     /** #1880 (S1): the credential the bind that produced THIS answer issued, or null; never read from the database. */
     credential: (s: object) => issuedCredentialOf(s),
+    // amalit-server#8996: whether the credential on this answer is accepted (the switch on); false where there is none.
+    credentialAccepted: (s: object) => issuedCredentialOf(s) !== null && workerSessionCredentialEnabled(),
     supersededBySessionId: readableSupersedingSessionId,
     /** #2047: a bind's record, self-authorized (worker internals). */
     servedPrompts: servedPromptOwnerFields.sessionServedPrompts,
@@ -1602,18 +1635,25 @@ export const typeResolvers = {
      * principal's events are volume only, the caller's own session stays whole (projectSessionEventsFor).
      */
     events: async (s: { id: string }, _: unknown, ctx: Context) => {
-      const session = await ctx.db.session.findFirst({
-        where: { AND: [{ id: s.id }, await sessionScopeFilter(ctx)] },
-        select: { id: true, userId: true },
-      });
-      if (!session) return [];
-      const memoryIds = await sessionEventMemoryIds(ctx, s.id);
-      const rows = await ctx.db.usageEvent.findMany({
-        where: { sessionId: s.id, OR: [{ memoryId: null }, { memoryId: { in: memoryIds } }] },
-        orderBy: { createdAt: 'desc' },
-        take: 50,
-      });
-      return projectSessionEventsFor(ctx, session, rows);
+      const scope = await sessionEventsScope(ctx, s.id);
+      if (!scope) return [];
+      const rows = await ctx.db.usageEvent.findMany({ where: scope.where, orderBy: { createdAt: 'desc' }, take: 50 });
+      return projectSessionEventsFor(ctx, scope.session, rows);
+    },
+    /**
+     * #9342 (cor:api:120:04): every event `events` would read, a page at a time: the same session gate, the same row filter
+     * (`sessionEventsScope`, one function for both) and the same projection, newest first then by id (a total order; the first
+     * 50 are `events`' rows), and `total` the count of that filter. One `count` and one row read per session.
+     */
+    eventsPage: async (s: { id: string }, args: { limit?: number | null; offset?: number | null }, ctx: Context) => {
+      const { take, skip } = pageArgs(args ?? {});
+      const scope = await sessionEventsScope(ctx, s.id);
+      if (!scope) return pageEnvelope([], 0, 0);
+      const [total, rows] = await Promise.all([
+        ctx.db.usageEvent.count({ where: scope.where }),
+        take === 0 ? Promise.resolve([]) : ctx.db.usageEvent.findMany({ where: scope.where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip, take }),
+      ]);
+      return pageEnvelope(projectSessionEventsFor(ctx, scope.session, rows), total, skip);
     },
     outcomeMeta: (session: { outcomeMeta: unknown }) => deserializeJson(session.outcomeMeta),
     /**
@@ -1715,6 +1755,13 @@ export const typeResolvers = {
         });
       },
     }),
+    /**
+     * #9342 (cor:api:120:04): pages of the lists above, each the old field itself (closed by default with it: a closed
+     * organization's field is empty, so its page is empty with total 0), with the rest of the row's key breaking a tie.
+     */
+    agentsPage: pageOfField('agents', (): unknown => typeResolvers.Organization.agents, sameValueThen('name', 'id')),
+    appsPage: pageOfField('apps', (): unknown => typeResolvers.Organization.apps, sameValueThen('name', 'id')),
+    agentOrgGrantsPage: pageOfField('agentOrgGrants', (): unknown => typeResolvers.Organization.agentOrgGrants, createdAtThen('agentId')),
   },
   // ExchangeConnection / SlackConnection have no entry: their only resolvers
   // were timestamp serializers, now handled by the DateTime scalar (#205).
@@ -1842,11 +1889,15 @@ export const typeResolvers = {
       const needsFetch = !eager || eager.some((i) => i.memory === undefined);
       const items = needsFetch
         ? ((await ctx.db.agentMemoryItem.findMany({
-            where: { agentId: a.id, deletedAt: null, memory: { deletedAt: null } },
+            where: { agentId: a.id, deletedAt: null, memory: AGENT_LINK_MEMORY_LIVE }, // #8736: and not of a deleted organization
             include: { memory: true },
             orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], // #6666: the order AGENT_INCLUDE gives
           })) as Item[])
         : eager;
+      // #8736 (cor:api:140:03): a link whose memory is soft-deleted, or belongs to a soft-deleted organization, names nothing to
+      // anyone: both loads leave it out in their `where` (`AGENT_LINK_MEMORY_LIVE`), before the PUBLIC fast path below could
+      // admit a PUBLIC memory of a deleted organization. The delete doors now remove such links; rows written before that
+      // dangle until the backfill runs.
       const kept: Item[] = [];
       for (const item of items) {
         // A malformed persisted role grants no audience, even when the linked
@@ -1922,7 +1973,7 @@ export const typeResolvers = {
         // (never every user's personal Apps, never a plain member's: the install
         // fact is withheld from them, cor:dmo:050:02); the row checks decide.
         const memberArm = ctx.userId && !ctx.impersonation ? userOwnedAppOwnerMemberWhere(ctx.userId) : null;
-        // #5761 (cor:dmo:050:12): an owner-role member of an organization's App manages it in the organization or not.
+        // #5761 (cor:dmo:050:12): an owner-role member of an organization's App who is a live member of it (hadron-internal#125).
         const orgMemberArm = ctx.userId && !ctx.impersonation ? orgAppOwnerMemberWhere(ctx.userId) : null;
         // hadron-internal#106 (cor:dmo:050:12, "its owner"): the owning user's right comes from owning the App, not from a member
         // row, so the prefilter keys on `ownerUserId` too (the row check already admits it). Never under impersonation.
@@ -1990,6 +2041,15 @@ export const typeResolvers = {
         orderBy: { createdAt: 'asc' },
       });
     },
+    /**
+     * #9342 (cor:api:120:04): pages of the Agent's lists, each the old field itself called for this parent (`pageOfField`), so
+     * the same rows for the same caller and a total only of those rows; the rest of the row's key breaks a tie in its order.
+     */
+    memoryItemsPage: pageOfField('memoryItems', (): unknown => typeResolvers.Agent.memoryItems),
+    importsPage: pageOfField('imports', (): unknown => typeResolvers.Agent.imports),
+    importedByPage: pageOfField('importedBy', (): unknown => typeResolvers.Agent.importedBy, sameValueThen('position', 'parentAgentId')),
+    appAgentsPage: pageOfField('appAgents', (): unknown => typeResolvers.Agent.appAgents, createdAtThen('appId')),
+    orgGrantsPage: pageOfField('orgGrants', (): unknown => typeResolvers.Agent.orgGrants, createdAtThen('orgId')),
     // 298: Canonicalize URN on read. Converts legacy single-colon hierarchy
     // to canonical spec-021 double-colon form for both legacy and migrated rows.
     urn: (a: { urn?: string | null }) => {

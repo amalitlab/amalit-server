@@ -1,4 +1,6 @@
+import { chatChannelRefusal } from '../../../lib/chatChannel.js';
 import { refuseSupersededSession } from '../../../lib/sessionSuperseded.js';
+import { workerDisplayName } from '../../../lib/workerDisplayName.js';
 import { listAppInstallations } from '../../../lib/appInstallations.js';
 import { NodeNotFoundError, AmbiguousLegacyUrnError, UrnNotQualifiedError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveNodeRef } from '../../../../core/lib/entityRef/nodeRef.js';
@@ -42,7 +44,8 @@ import { selectsField } from '../../../../../shared/lib/selectsField.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import type { InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { appendChatMessage } from '../../../lib/chatRoot.js';
+import { appendChatMessage, type ChatTxRunner } from '../../../lib/chatRoot.js';
+import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { raisePostLimitAlarm } from '../../../lib/agentTasks/postLimit.js';
 import { markFirstActivityAfterAlarm } from '../../../lib/agentTasks/activityMarks.js';
 import { admissionTime, findBrokenPostLimit, findEarlierDuplicate, lockWorkerPostAdmission } from '../../../lib/teamChatAdmission.js';
@@ -65,7 +68,9 @@ import { requireSessionWriteAccess } from './resolvers.helpers.session.js';
 import { isSessionLive, loadLastEventBySession, touchLiveSession } from '../../../lib/sessionActivity.js';
 import { findOrCreateAppClassMemory } from './chat-scope.js';
 import { mentionTokenOf, BROADCAST_MENTION_TOKENS } from '../../../lib/mentionToken.js';
-import { reachesWorker } from '../../../lib/mentionReach.js';
+import { mentionTokensOfWorkersWhere } from '../../../lib/workerMentionTokens.js';
+import { resolveWorkerIdByName } from '../../../lib/workerNameLookup.js';
+import { reachesWorker, mentionReachSql } from '../../../lib/mentionReach.js';
 import { extractMentions } from '../../../lib/teamChatMentions.js';
 import { TEAM_CHAT_LOC, TEAM_CHAT_MESSAGES_LOC } from '../../../lib/teamChatLoc.js';
 import { recordCheckMiss, stampChannelResponse } from '../../../lib/channelReadState.js';
@@ -85,6 +90,7 @@ import { currentUrnTypePrefixPattern, urnPrefix } from '../../../../../shared/li
 import { mapChatSeqConflict } from '../../../../../shared/lib/prismaErrors.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { recordMentionsWorker } from '../../../lib/mentionsReadResolution.js';
+import { unlicensedDerivedWorkerIds } from '../../../lib/workerLicenceVisibility.js';
 import {
   reportOwnChannelRead,
   READ_MARK_FAILED,
@@ -548,7 +554,7 @@ async function resolveSessionAuthor(
   // no longer severs authorship — retirement is the revocation lever.
   const worker = await ctx.db.worker.findUnique({
     where: { id: session.workerId },
-    select: { id: true, appId: true, name: true, retiredAt: true },
+    select: { id: true, appId: true, name: true, slug: true, retiredAt: true, app: { select: { urn: true } } },
   });
   if (!worker) {
     throw new GraphQLError(
@@ -626,7 +632,7 @@ async function resolveSessionAuthor(
   // #8221: `requireSessionWriteAccess` also admits a platform admin driving someone else's session; only the session's own
   // driver, never an impersonation, speaks for the worker (the response stamp is the worker's answer to its wake).
   const ownDriver = !!ctx.userId && session.userId === ctx.userId && !ctx.impersonation;
-  return { workerId: worker.id, agentId: session.agentId, name: worker.name, sessionId: session.id, workerAppId: worker.appId, crossApp, resume: lapsed, ownDriver };
+  return { workerId: worker.id, agentId: session.agentId, name: workerDisplayName(worker, worker.app.urn), sessionId: session.id, workerAppId: worker.appId, crossApp, resume: lapsed, ownDriver };
 }
 
 /**
@@ -675,7 +681,8 @@ function sessionNotLiveError(sessionRef: string, reason?: ResumeRefusalReason): 
  * replies, plus a broadcast stamped at post time, never its own post). A user
  * ref keeps matching the handle alone: S1 pushes only to workers.
  */
-async function resolveMentionTokens(
+/** Exported only for workerSchemaExpand8827.test.ts (#8827: a nameless staff member). */
+export async function resolveMentionTokens(
   ctx: Context,
   appId: string,
   mentionsRef: string,
@@ -684,20 +691,21 @@ async function resolveMentionTokens(
   // case-insensitive name (never a LIKE-backed filter,
   // findings:prisma-string-filters-are-unescaped-like). The staff list of one
   // App is small by construction.
-  const staff = await ctx.db.worker.findMany({
-    where: { appId },
-    select: { id: true, name: true },
-  });
-  const refLower = mentionsRef.trim().toLowerCase();
-  const workerMatch = staff.find(
-    (w) => w.id === mentionsRef.trim() || w.name.toLowerCase() === refLower,
-  );
+  // #8884: by id, the worker and every name that reaches it in one query (#7101's budget); by name, as everywhere else
+  // (resolveWorkerIdByName): the live holder, else the worker that took it last, so a name a worker gave up finds it
+  // until another takes it. Scoped to this App either way.
+  const ref = mentionsRef.trim();
+  let tokensOf = await mentionTokensOfWorkersWhere(ctx.db, Prisma.sql`w.app_id = ${appId} AND w.id = ${ref}`);
+  if (tokensOf.size === 0) {
+    const namedId = await resolveWorkerIdByName(ctx.db, appId, mentionsRef);
+    if (namedId) tokensOf = await mentionTokensOfWorkersWhere(ctx.db, Prisma.sql`w.app_id = ${appId} AND w.id = ${namedId}`);
+  }
+  const [workerMatch] = tokensOf.entries();
   if (workerMatch) {
     // A resolved worker whose name yields no token (e.g. "!!!") has no direct
     // name to match, but stamped broadcasts and replies-by-fold still reach it
     // (Riana §10 P2 on #2058) — so it is NOT the unresolved-ref empty page.
-    const token = mentionTokenOf(workerMatch.name);
-    return { tokens: token ? [token] : [], workerId: workerMatch.id };
+    return { tokens: workerMatch[1], workerId: workerMatch[0] };
   }
   // User path: accept an id, an hrn:user:<handle> URN, or (as a convenience
   // for the MCP tool) a BARE handle — resolveUserRef rejects a bare handle as
@@ -841,7 +849,12 @@ async function requireChannelPostAccess(
  * chat-host typology, plan §12.1); that typology was replaced rather than
  * implemented, so do not reintroduce `CHANNEL_HOST_NOT_APP` on its authority.
  */
-async function resolveChannelTarget(ctx: ContextBase, channelRef: string, mode: 'post' | 'read'): Promise<ChannelTarget> {
+async function resolveChannelTarget(
+  ctx: ContextBase,
+  channelRef: string,
+  mode: 'post' | 'read',
+  opts: { anyKind?: boolean } = {},
+): Promise<ChannelTarget> {
   const ref = (channelRef ?? '').trim();
   // #1171: id OR the chat root's node URN. A ref that resolves to nothing is
   // the SAME "no match" as a Channel you may not read — the widening adds an
@@ -857,6 +870,7 @@ async function resolveChannelTarget(ctx: ContextBase, channelRef: string, mode: 
       chatRootNodeId: true,
       incarnation: true,
       lastSeq: true,
+      kind: true,
       memory: {
         select: {
           appId: true,
@@ -946,6 +960,11 @@ async function resolveChannelTarget(ctx: ContextBase, channelRef: string, mode: 
   // with no App it is the ENTIRE gate, and the reason a Channel may now live in
   // a `personal` memory without every AppMember of some App reading it.
   if (!(await hostMemoryReadable(gateCaller, channel.memoryId, app))) throw channelNotFound(ref);
+  // #8890 (plan 5.1): every team-channel surface behind this gate (post, read, search, a run's channel read) takes a team
+  // Channel only. A chatbot chat is read and written through its own surface; only the chat's own person learns which kind
+  // it is, everyone else gets this door's no match (`chatChannelRefusal`).
+  // The membership doors (`anyKind`) take both kinds: joining follows the host memory on both (QAGQ = A, #8888 item 1).
+  if (channel.kind !== 'CHAT' && !opts.anyKind) throw await chatChannelRefusal(ctx.db, channel.id, ctx.userId, () => channelNotFound(ref));
   if (mode === 'post') await requireChannelPostAccess(gateCaller, app, channel.memoryId);
   return {
     channelId: channel.id,
@@ -953,6 +972,38 @@ async function resolveChannelTarget(ctx: ContextBase, channelRef: string, mode: 
     app,
     root: { id: channel.chatRootNodeId, memoryId: channel.memoryId, loc: channel.loc },
     incarnation: { id: channel.id, value: channel.incarnation },
+  };
+}
+
+/**
+ * #8888 (#6382 C4): the gate every membership door goes through. The Channel resolves under the team-chat READ gate, the
+ * one `resolveChannelTarget` applies, so a caller who cannot read the host memory gets that gate's no-match answer
+ * (`cor:api:140:03`) and never a membership code. `canPost` says whether the same caller would pass the POST gate
+ * (`requireChannelPostAccess`); only that gate's refusal reads as false, and anything else propagates.
+ */
+export async function resolveMembershipChannel(
+  ctx: ContextBase,
+  channelRef: string,
+  opts: { readOnly?: boolean } = {},
+): Promise<{ channelId: string; memoryId: string; incarnation: number; lastSeq: number; canPost: boolean }> {
+  // #8890: the membership doors take a chatbot chat's Channel as well (plan 5.1; QAGQ = A, #8888 item 1).
+  const target = await resolveChannelTarget(ctx, channelRef, 'read', { anyKind: true });
+  // `readOnly`: a read that never asks the post gate (Channel.members, myChannels); `canPost` is then false, unasked.
+  let canPost = !opts.readOnly;
+  if (canPost) {
+    try {
+      await requireChannelPostAccess(ctx, target.app, target.root.memoryId);
+    } catch (e) {
+      if (!isAppGateRefusal(e)) throw e;
+      canPost = false;
+    }
+  }
+  return {
+    channelId: target.channelId,
+    memoryId: target.root.memoryId,
+    incarnation: target.incarnation.value,
+    lastSeq: target.lastSeq,
+    canPost,
   };
 }
 
@@ -982,6 +1033,39 @@ function assertBody(body: unknown): asserts body is string {
  * is written through `chatRoot.appendChatMessage` (atomic seq, #919) as the
  * Channel's own operation, wiring a `replies-to` edge for replyToSeq.
  */
+/**
+ * #7802 PR 1 (plan revision 4, class order: authority anchors, then loc keys, then rows): the anchors a post's stamps rest on,
+ * taken BEFORE the chat-root lock. They are the set `lockStampAuthority` asks for under that lock: the App, then, as the App stands
+ * under its anchor, its organization, its owner and the caller. Taken here, that call finds them held and waits for none, so a post
+ * never holds the chat's loc keys while it waits for an anchor (which closes a cycle with a revoker holding the App anchor and an
+ * effect holding the org anchor, no hash collision needed). Every post by a person or worker takes them: a reply adds its target's
+ * author to the mentions under the lock (#1842), so which post needs them is only known there. All shared, as the stamps take them.
+ *
+ * The invariant this rests on (#9167): both calls derive the set from the App row read under the App's own anchor, so they ask for
+ * the same anchors unless the row's owner columns changed between them. An App's organization is never rewritten after it is
+ * created. Its owner changes in one place only: `mergeUsers` (`mergeOwnerNamespacedUrns`) re-owns a merged-away person's Apps while
+ * holding the source's and the target's user anchors exclusively, not the App anchor. A post that read the source as owner waits
+ * at the source's anchor until the merge commits; under the chat lock `lockStampAuthority` then reads the target and takes its anchor
+ * there, the one case in which that call takes an anchor this one did not; only an exclusive holder of the target's anchor (another
+ * merge, an erasure) can then make it wait. Keep both readers on the same columns, and give any new writer of an App's owner the App
+ * anchor exclusively.
+ */
+async function lockPostAuthorityAnchors(ctx: Context, tx: Prisma.TransactionClient, app: AppRow): Promise<void> {
+  await lockAuthorityAnchors(tx, [{ kind: 'app', id: app.id }], 'shared');
+  const now = await tx.app.findUnique({ where: { id: app.id }, select: { organizationId: true, ownerUserId: true } });
+  if (!now) return;
+  await lockAuthorityAnchors(
+    tx,
+    [
+      { kind: 'app', id: app.id },
+      ...(now.organizationId ? [{ kind: 'org' as const, id: now.organizationId }] : []),
+      ...(now.ownerUserId ? [{ kind: 'user' as const, id: now.ownerUserId }] : []),
+      ...(ctx.userId ? [{ kind: 'user' as const, id: ctx.userId }] : []),
+    ],
+    'shared',
+  );
+}
+
 async function postToChannelRoot(
   ctx: Context,
   // #1196: null for a Channel whose host memory belongs to no App. Used only to
@@ -1056,6 +1140,13 @@ async function postToChannelRoot(
   // (a bug, a repaired-back row), the caller sees the typed refusal, never a
   // raw P2002.
   let appended: { seq: number; inserted: Date };
+  // #7802: the post's transaction takes its authority anchors first, then the chat-root lock (`lockPostAuthorityAnchors`).
+  const anchorsFirst: ChatTxRunner | undefined = !opts.system && app
+    ? (fn) => ctx.db.$transaction(async (tx) => {
+      await lockPostAuthorityAnchors(ctx, tx, app);
+      return fn(tx);
+    })
+    : undefined;
   try {
   appended = await mapChatSeqConflict(() => appendChatMessage(ctx.db, root, memEncInfo, async ({ tx, seq, msgNum }) => {
     // The Channel is re-checked LIVE under the lock (Copilot on PR #1169):
@@ -1198,7 +1289,8 @@ async function postToChannelRoot(
       throw new GraphQLError('Cannot post team metadata for an unavailable App.', { extensions: { code: 'APP_UNINSTALLED' } });
     }
     if (useTeamTags) {
-      const workers = !opts.system && app ? await tx.worker.findMany({ where: { appId: app.id }, select: { id: true, name: true, reportsToWorkerId: true, retiredAt: true } }) : [];
+      // #8878 (plan 4.4, BLIND of #9144): a derived Worker the App's licence cannot use is on no team a message names.
+      const workers = !opts.system && app ? await tx.worker.findMany({ where: { appId: app.id, id: { notIn: [...(await unlicensedDerivedWorkerIds(tx, app.id))] } }, select: { id: true, name: true, reportsToWorkerId: true, retiredAt: true } }) : [];
       Object.assign(envelope, buildTeamSnapshot(workers, typeof envelope.authorWorkerId === 'string' ? envelope.authorWorkerId : null, opts.system ? [] : mentions));
     }
     // #1617 B — resume the author's lapsed session in THIS transaction, so it
@@ -1264,7 +1356,7 @@ async function postToChannelRoot(
       });
     }
     return row.createdAt;
-  }, { asChannel: true }));
+  }, { asChannel: true, inTx: anchorsFirst }));
     } catch (e) {
       if (!(e instanceof PostRateLimited)) throw e;
       // #2014: the post is refused and nothing was stored; the alarm (once an hour) commits on its own.
@@ -1428,6 +1520,13 @@ export async function postSystemNotice(
 export const CHAT_FILTER_SCAN = { batch: 200, maxBatch: 51200 };
 
 /**
+ * #8802 (cor:api:120:04) — rows per query of the counting scan: a filtered read that selects `total` and cannot count in SQL
+ * (an envelope filter next to the mentions filter, or an encrypted channel, whose filter must decrypt) walks its range in
+ * keyset batches of this many rows, so it never holds the range. Mutable only so a test can exercise batch boundaries.
+ */
+export const CHAT_COUNT_SCAN = { batch: 1000 };
+
+/**
  * #2980 — the rows strictly past `after` in the read order (seq, createdAt, loc; descending when `backward`). A
  * keyset, not a Prisma cursor: it needs no row to still exist, and the three keys order every message totally
  * (loc is unique in a memory), so no row is read twice or skipped between batches.
@@ -1533,7 +1632,7 @@ async function readChannelRoot(
   let selectedHeads: string[] = [];
   if (teamHeadRefs != null) {
     // Each entry passes the single-head check; one bad entry refuses the whole call with the same text.
-    const workers = await ctx.db.worker.findMany({ where: { appId: appId! }, select: { id: true, name: true, reportsToWorkerId: true, retiredAt: true } });
+    const workers = await ctx.db.worker.findMany({ where: { appId: appId!, id: { notIn: [...(await unlicensedDerivedWorkerIds(ctx.db, appId!))] } }, select: { id: true, name: true, reportsToWorkerId: true, retiredAt: true } });
     for (const ref of new Set(teamHeadRefs)) {
       if (!workers.some(w => w.id === ref)
         || !(isReadableTeamHead(workers, ref) || await channelHoldsHeadStamp(ctx, root, ref))) throw teamHeadInvalid();
@@ -1543,7 +1642,7 @@ async function readChannelRoot(
   if (teamHeadRef != null) {
     // The wire accepts stable IDs only, including authorized retired identities.
     // A leaf or unknown id refuses the same way (byte-identical, App-scoped), through the write path's head predicate.
-    const workers = await ctx.db.worker.findMany({ where: { appId: appId! }, select: { id: true, name: true, reportsToWorkerId: true, retiredAt: true } });
+    const workers = await ctx.db.worker.findMany({ where: { appId: appId!, id: { notIn: [...(await unlicensedDerivedWorkerIds(ctx.db, appId!))] } }, select: { id: true, name: true, reportsToWorkerId: true, retiredAt: true } });
     // Reparenting keeps no history, so a head whose reports are gone is still one when this Channel holds a message stamped with it.
     if (!workers.some(w => w.id === teamHeadRef)
       || !(isReadableTeamHead(workers, teamHeadRef) || await channelHoldsHeadStamp(ctx, root, teamHeadRef))) throw teamHeadInvalid();
@@ -1665,30 +1764,80 @@ async function readChannelRoot(
       (replyToSeq == null || msg.replyToSeq === replyToSeq) &&
       (!mentionsRef || (workerId !== null ? reachesWorker(msg, [workerId], tokens) : msg.mentions.some((t) => tokens.includes(t)))) && (!teamFiltered || !memEncInfo.isEncrypted || (selectedHeads.length > 0 ? !!msg.teamTags?.some(t => selectedHeads.includes(t.headId)) : untagged === false ? !!msg.teamTags?.length : !msg.teamTags?.length));
     type Hit = { row: MessageRow; msg: TeamChatMessageOut };
-    let page: Hit[];
+    // #8802: a row that is only COUNTED or SCANNED is read in its light form (no URN is emitted for it); only the rows the
+    // page returns are projected in full, after the page is known.
+    const light = (r: MessageRow): TeamChatMessageOut => projectMessage(r, memEncInfo, null, metadataVisible);
+    const full = (rows: MessageRow[]): Hit[] => rows.map((row) => ({ row, msg: projectMessage(row, memEncInfo, memBareUrn, metadataVisible) }));
+    let pageRows: MessageRow[];
     let total: number;
-    if (opts.countAll !== false || take === 0) {
-      // An exact `total` needs every match in the range (and `limit: 0` is a pure count), so this path scans the
-      // whole range. Scanned ASCENDING regardless of paging direction; the direction is applied to the RESULT below.
-      const rows = await ctx.db.node.findMany({ where, orderBy, select });
-      const matching = rows
-        .map((r) => ({ row: r, msg: projectMessage(r, memEncInfo, memBareUrn, metadataVisible) }))
-        .filter((m) => matches(m.msg));
-      page =
-        take === 0
-          ? []
-          : backward
-            ? matching.slice(Math.max(0, matching.length - take))
-            : matching.slice(skip, skip + take);
-      total = matching.length;
+    // #8802: a mentions read on a plain channel with no other filter counts and selects in SQL: one count, one page of ids.
+    // The predicate is `mentionReachSql` (the SQL twin of `reachesWorker`) plus the worker's own-post exclusion, or, for a
+    // user ref, its handle among the stored mentions.
+    // The no-`total` read keeps its bounded batch scan (below): it is one query for the common request, which the database
+    // operations baseline (#7101) counts, and it already loads at most a batch.
+    const countsAll = opts.countAll !== false || take === 0;
+    const sqlCountable = countsAll && mentionsRef != null && !memEncInfo.isEncrypted && envelopeFilters.length === 0;
+    if (sqlCountable) {
+      const own = workerId !== null ? Prisma.sql`ARRAY[${workerId}]::text[]` : null;
+      const reach = workerId !== null
+        ? Prisma.sql`((n.data->'authorWorkerId') IS DISTINCT FROM to_jsonb(${workerId}::text) AND ${mentionReachSql(Prisma.sql`n.data`, Prisma.sql`${tokens}::text[]`, own!)})`
+        : Prisma.sql`(jsonb_typeof(n.data->'mentions') = 'array' AND (n.data->'mentions') ?| ${tokens}::text[])`;
+      // #8968: the channel's rows are found through the #992 index, as the plain read does (#7158): the chat key and the
+      // index's predicate come from `keyedMessageConditions`, the plain read's own text. `chatIndexKey` refuses a root whose
+      // key could name other rows; then today's prefix predicate is kept, with the same rows.
+      const chatKey = chatIndexKey(root.loc);
+      const inRange = chatKey !== null
+        ? Prisma.sql`${keyedMessageConditions(root, chatKey, { sinceSeq, beforeSeq })} AND ${reach}`
+        : Prisma.sql`n.memory_id = ${root.memoryId} AND starts_with(n.loc, ${`${root.loc}:messages:`})
+        AND n.node_type = 'chat-message' AND n.deleted_at IS NULL
+        ${sinceSeq != null || beforeSeq != null
+          ? Prisma.sql`${sinceSeq != null ? Prisma.sql`AND n.seq > ${sinceSeq}` : Prisma.empty} ${beforeSeq != null ? Prisma.sql`AND n.seq < ${beforeSeq}` : Prisma.empty}`
+          : Prisma.sql`AND n.seq IS NOT NULL`}
+        AND ${reach}`;
+      const order = backward ? Prisma.sql`n.seq DESC, n.created_at DESC, n.loc DESC` : Prisma.sql`n.seq ASC, n.created_at ASC, n.loc ASC`;
+      const selectIds = async (limit: number, off: number): Promise<string[]> => limit <= 0 ? [] : (await ctx.db.$queryRaw<{ id: string }[]>(
+        Prisma.sql`SELECT n.id FROM nodes n WHERE ${inRange} ORDER BY ${order} LIMIT ${limit} OFFSET ${off}`)).map((r) => r.id);
+      total = Number((await ctx.db.$queryRaw<{ n: bigint }[]>(Prisma.sql`SELECT count(*) AS n FROM nodes n WHERE ${inRange}`))[0]!.n);
+      const pageIds = await selectIds(take, backward ? 0 : skip);
+      pageRows = pageIds.length === 0 ? [] : await ctx.db.node.findMany({ where: { AND: [where, { id: { in: pageIds } }] }, orderBy, select });
+    } else if (countsAll) {
+      // An exact `total` needs every match in the range (and `limit: 0` is a pure count). #8802: walked ascending in keyset
+      // batches, never the whole range at once; only the page's rows are kept. The direction is applied to the result.
+      const keep: MessageRow[] = [];
+      let matched = 0;
+      let after: { seq: number | null; createdAt: Date; loc: string } | null = null;
+      for (;;) {
+        const rows: MessageRow[] = await ctx.db.node.findMany({
+          where: after ? { AND: [where, keysetPast(after, false)] } : where,
+          orderBy,
+          select,
+          take: CHAT_COUNT_SCAN.batch,
+        });
+        for (const r of rows) {
+          if (!matches(light(r))) continue;
+          const at = matched++;
+          if (take === 0) continue;
+          if (backward) {
+            keep.push(r);
+            if (keep.length > take) keep.shift();
+          } else if (at >= skip && at < skip + take) {
+            keep.push(r);
+          }
+        }
+        if (rows.length < CHAT_COUNT_SCAN.batch) break;
+        const last = rows[rows.length - 1]!;
+        after = { seq: last.seq, createdAt: last.createdAt, loc: last.loc };
+      }
+      pageRows = keep;
+      total = matched;
     } else {
       // #2980: nobody will see `total`, so read only as far as the page needs: batches in the paging direction,
-      // stopping once the page is known. Same rows, same order and the same filter as the full scan above, so
+      // stopping once the page is known. Same rows, same order and the same filter as the counting scan above, so
       // `items` are identical (offset is ignored backward, as there). A forward page reads one match past itself, so
       // a full page still says whether more exist: the own-read advance (#2018) reads only forward pages. A
       // backward page stops at `take`; nothing reads its total.
       const want = backward ? take : skip + take + 1;
-      const found: Hit[] = [];
+      const found: MessageRow[] = [];
       let after: { seq: number | null; createdAt: Date; loc: string } | null = null;
       let batch = CHAT_FILTER_SCAN.batch;
       for (;;) {
@@ -1699,8 +1848,7 @@ async function readChannelRoot(
           take: batch,
         });
         for (const r of rows) {
-          const msg = projectMessage(r, memEncInfo, memBareUrn, metadataVisible);
-          if (matches(msg)) found.push({ row: r, msg });
+          if (matches(light(r))) found.push(r);
           if (found.length >= want) break;
         }
         if (found.length >= want || rows.length < batch) break;
@@ -1708,9 +1856,10 @@ async function readChannelRoot(
         after = { seq: last.seq, createdAt: last.createdAt, loc: last.loc };
         batch = Math.min(batch * 4, Math.max(CHAT_FILTER_SCAN.maxBatch, CHAT_FILTER_SCAN.batch));
       }
-      page = backward ? found.slice(0, take).reverse() : found.slice(skip, skip + take);
+      pageRows = backward ? found.slice(0, take).reverse() : found.slice(skip, skip + take);
       total = found.length;
     }
+    const page = full(pageRows);
     await touchChatDeliverySession(page.length);
     const out = { items: page.map((m) => m.msg), total };
     // #2018: the own-read advance moves marks only for the worker this page was filtered by.
@@ -1810,7 +1959,16 @@ export function chatIndexKey(rootLoc: string): string | null {
  * literals stay in the statement's text, where the planner can match them to the index's expression and predicate.
  */
 export function keyedMessageWhere(root: ChatRootRow, key: string, range: { sinceSeq?: number | null; beforeSeq?: number | null }): Prisma.Sql {
-  return Prisma.sql`WHERE memory_id = ${root.memoryId}
+  return Prisma.sql`WHERE ${keyedMessageConditions(root, key, range)}`;
+}
+
+/**
+ * #8968 — the conditions of {@link keyedMessageWhere} without the `WHERE`, so a statement that adds its own (the SQL mention
+ * count and its id page, which read `FROM nodes n`) carries the SAME key and index predicate from this one place. The
+ * columns are unqualified: they resolve against the one `nodes` in the statement.
+ */
+export function keyedMessageConditions(root: ChatRootRow, key: string, range: { sinceSeq?: number | null; beforeSeq?: number | null }): Prisma.Sql {
+  return Prisma.sql`memory_id = ${root.memoryId}
     AND split_part(loc, ':messages:', 1) = ${key} AND loc LIKE '%:messages:%'
     AND node_type = 'chat-message' AND seq IS NOT NULL AND deleted_at IS NULL
     AND starts_with(loc, ${`${root.loc}:messages:`})
@@ -1992,6 +2150,16 @@ export async function resolveTeamChatReadTarget(ctx: Context, appRef: string): P
 }
 
 /**
+ * #8803 — the run tool shows no `total`: it reads `total > messages.length` (is there more) and nothing else, which the
+ * bounded scan's lower bound answers exactly as a count would (`total` is exact once the scan reached the end of the range,
+ * and above `items.length` while more matches exist). A caller with no GraphQL selection cannot say this through
+ * `selectsField` (no `info` counts as "selected"), so it says it here: a filtered read stops once its page is known (#2980).
+ * The run tool passes only `sinceSeq`, `mentionsRef` and `limit`, so the mentions filter is the one filtered read this reaches; the
+ * encrypted reply and team-tag filters share the branch but no argument of the tool selects them.
+ */
+const RUN_TOOL_READ = Object.freeze({ countAll: false });
+
+/**
  * #2520 — read ONE page of a team chat (`appRef`) or a named Channel (`channelRef`) for a principal with NO read-state
  * side effect: no `maybeAdvanceOwnChannelRead`, no channel check, no heartbeat. The `team_chat_read` run tool is its only
  * caller; the resolvers keep their own advance calls and use the same two gate halves. The Channel address uses
@@ -2008,11 +2176,11 @@ export async function readChatPageWithoutAdvancing(
     // A run speaks for ONE App: a Channel outside that App's team space is no match, however much the
     // run's user could read elsewhere (a personal memory, another App). Same answer as an unreadable one.
     if (target.app?.id !== address.withinAppId) throw channelNotFound(address.channelRef);
-    return readChannelRoot(ctx, target.app?.id ?? null, target.root, args);
+    return readChannelRoot(ctx, target.app?.id ?? null, target.root, args, RUN_TOOL_READ);
   }
   const target = await resolveTeamChatReadTarget(ctx, address.appRef);
   if (!target) return { items: [], total: 0 };
-  return readChannelRoot(ctx, target.appId, target.root, args);
+  return readChannelRoot(ctx, target.appId, target.root, args, RUN_TOOL_READ);
 }
 
 export const teamChatQueries = {

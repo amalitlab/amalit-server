@@ -1,3 +1,4 @@
+import { coreNeeds } from '../../needs.js';
 import { lockMemoryStructures } from '../../lib/memoryStructureLock.js';
 import { assertCopiesNoSpec } from '../../lib/specPlacement.js';
 import { notKeptRecordWhere, notOwnerWrittenWhere } from '../../lib/ownedNodeFamilies.js';
@@ -418,6 +419,11 @@ export async function cloneMemoryGraphInTx(
   const engines = await tx.chatRootEngineState.findMany({ where: { chatRoot: { memoryId: source.id } } });
   const engineCopies = engines.filter(row => idMap.has(row.chatRootNodeId)).map(row => ({ chatRootNodeId: idMap.get(row.chatRootNodeId)!, state: row.state as Prisma.InputJsonValue }));
   if (engineCopies.length) await tx.chatRootEngineState.createMany({ data: engineCopies });
+  // #8892 (plan Q10): a live Channel follows its copied chat root as a new row with no members and no read state. Who may
+  // join or post in the copy is the join and post doors' (QAHB = yes, a cloned chat is read-only, is built with them).
+  await coreNeeds.use('channelsOfMemory')().copyForClone(tx, {
+    sourceMemoryId: source.id, targetMemoryId: memoryId, rootIdMap: idMap, actor: args.actorId,
+  });
 
   // ── MemoryConfig + NodeRoleRule (#1337) ────────────────────────────
   // The source's rulebook is part of what the clone is: copy the config and

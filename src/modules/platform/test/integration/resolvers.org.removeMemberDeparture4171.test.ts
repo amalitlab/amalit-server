@@ -12,10 +12,10 @@ import { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../lib/grants/grantFixtures3668.js';
+import { DB_NOW, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../grantFixtures3668.js';
 import { endHeldGrants } from '../../lib/grants/departure.js';
 import { chargeGrantUse, readGrantForUpdate } from '../../lib/grants/live.js';
-import { waitForLockWaiters } from '../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
@@ -199,12 +199,17 @@ describe('G: the database guard\'s person arm, against a real guarded UPDATE (ba
 describe('expiry while the door waits on the grant row', () => {
   it('a grant expiring while the org leave waits on its row is not stamped', async () => {
     const id = await active({ user_id: w.user2Id, app_id: w.appId, activated_at: raw(`${DB_NOW} - interval '2 hours'`), expires_at: raw(`${DB_NOW} + interval '2 seconds'`) });
-    let release!: () => void; let locked!: () => void;
-    const lockedP = new Promise<void>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
-    const blocker = db.$transaction(async (tx) => { await tx.$queryRaw`SELECT id FROM grants WHERE id = ${id} FOR UPDATE`; locked(); await releaseP; }, { timeout: 20_000 });
-    await lockedP;
+    let release!: () => void; let locked!: (pid: number) => void;
+    const lockedP = new Promise<number>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
+    const blocker = db.$transaction(async (tx) => {
+      const pid = await backendPid(tx);
+      await tx.$queryRaw`SELECT id FROM grants WHERE id = ${id} FOR UPDATE`;
+      locked(pid);
+      await releaseP;
+    }, { timeout: 20_000 });
+    const holderPid = await lockedP;
     const p = remove();
-    try { await waitForLockWaiters(db as any); await new Promise((r) => setTimeout(r, 2600)); } finally { release(); }
+    try { await waitForLockWaitersBlockedBy(db as any, holderPid); await new Promise((r) => setTimeout(r, 2600)); } finally { release(); }
     await blocker; await p;
     expect((await row(id)).departed).toBe(false);
   }, 30_000);
@@ -215,26 +220,32 @@ describe('expiry while the door waits on the grant row', () => {
 describe('#4210 interleaves: a move racing an org leave that is in flight', () => {
   /** Start the leave and hold it at its grant lock phase (a blocker holds `blockerId`). */
   async function leaveHeldAtGrantLocks(blockerId: string) {
-    let release!: () => void; let locked!: () => void;
-    const lockedP = new Promise<void>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
-    const blocker = db.$transaction(async (tx) => { await tx.$queryRaw`SELECT id FROM grants WHERE id = ${blockerId} FOR UPDATE`; locked(); await releaseP; }, { timeout: 20_000 });
-    await lockedP;
+    let release!: () => void; let locked!: (pid: number) => void;
+    const lockedP = new Promise<number>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
+    const blocker = db.$transaction(async (tx) => {
+      const pid = await backendPid(tx);
+      await tx.$queryRaw`SELECT id FROM grants WHERE id = ${blockerId} FOR UPDATE`;
+      locked(pid);
+      await releaseP;
+    }, { timeout: 20_000 });
+    const holderPid = await lockedP;
     const door = remove();
-    await waitForLockWaiters(db as any);
-    return { done: async () => { release(); await blocker; return door; } };
+    await waitForLockWaitersBlockedBy(db as any, holderPid);
+    return { pid: holderPid, done: async () => { release(); await blocker; return door; } };
   }
 
   it('USE first: a use holding the grant row counts, and the leave then ends the grant', async () => {
     const g = await active({ user_id: w.user2Id, app_id: w.appId, max_uses: 3 });
-    let release!: () => void; let locked!: () => void;
-    const lockedP = new Promise<void>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
+    let release!: () => void; let locked!: (pid: number) => void;
+    const lockedP = new Promise<number>((r) => { locked = r; }); const releaseP = new Promise<void>((r) => { release = r; });
     const use = db.$transaction(async (tx) => {
-      const live = await readGrantForUpdate(tx, g); locked(); await releaseP;
+      const pid = await backendPid(tx);
+      const live = await readGrantForUpdate(tx, g); locked(pid); await releaseP;
       return live?.live ? chargeGrantUse(tx, g, w.appId) : false;
     }, { timeout: 20_000 });
-    await lockedP;
+    const holderPid = await lockedP;
     const door = remove();
-    try { await waitForLockWaiters(db as any); } finally { release(); }
+    try { await waitForLockWaitersBlockedBy(db as any, holderPid); } finally { release(); }
     expect(await use).toBe(true);
     await door;
     const [r] = await db.$queryRaw<Array<{ use_count: number; departed: boolean }>>(Prisma.sql`
@@ -244,9 +255,9 @@ describe('#4210 interleaves: a move racing an org leave that is in flight', () =
 
   it('USE after: a use waiting behind the in-flight leave is refused once it commits', async () => {
     const g = await active({ user_id: w.user2Id, app_id: w.appId, max_uses: 3 });
-    const { done } = await leaveHeldAtGrantLocks(g);
+    const { done, pid: holderPid } = await leaveHeldAtGrantLocks(g);
     const use = db.$transaction(async (tx) => { const live = await readGrantForUpdate(tx, g); return live?.live ? chargeGrantUse(tx, g, w.appId) : false; }, { timeout: 20_000 });
-    await waitForLockWaiters(db as any, 2);
+    await waitForLockWaitersBlockedBy(db as any, holderPid, 2);
     await done();
     expect(await use).toBe(false);
     expect(await row(g)).toMatchObject({ departed: true });

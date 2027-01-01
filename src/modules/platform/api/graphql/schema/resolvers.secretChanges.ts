@@ -1,13 +1,16 @@
 /** #3999; cor:sec:070:02. Request polling and withdrawal disclose only to the requester acting as themselves. */
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { GraphQLError } from 'graphql';
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
-import { visibleChange, type ChangeRequest } from '../../../lib/secrets/changeRequests.js';
+import { visibleChange, type ChangeRequest, type VisibleChangeRow } from '../../../lib/secrets/changeRequests.js';
 import { signingSurfacePolicy } from '../../../../auth/lib/signing/surface.js';
 import { admitOperationRate } from '../../../../auth/lib/rateLimit/index.js';
 import { appRateIdentity } from './resolvers.secret.js';
 /** The most rows one list answers: above the per-requester caps (2 and 20 per App), so a requester is not cut short in practice. */
 const SECRET_CHANGE_LIST_MAX = 100;
+/** One row of `secretChangeRequestsPage`: `total` on every row, the request columns null on the empty-page row the LEFT JOIN yields. */
+type PageRow = { total: number; now: Date | null } & { [K in keyof VisibleChangeRow]: VisibleChangeRow[K] | null };
 const absent = () => new GraphQLError('Secret change request not found.', { extensions: { code: 'NOT_FOUND' } });
 async function person(ctx: Context) {
  if (!signingSurfacePolicy().signing || ctx.appKeyId) throw absent();
@@ -35,6 +38,23 @@ export const secretChangeQueries = {
    SELECT r.id,r.state,r.operation,r.created_at,r.expires_at,t.now FROM secret_change_requests r, t
    WHERE r.requester_id=${userId} AND r.state='open' AND r.expires_at > t.now ORDER BY r.created_at DESC, r.id DESC LIMIT ${SECRET_CHANGE_LIST_MAX}`;
   return rows.map((r) => visibleChange(r, r.now));
+ },
+ // #9341 (#2213 S5, cor:api:120:04): `secretChangeRequests` as a page: the same gate (anyone who is not a person acting as themselves gets an empty
+ // page with total 0, never an error), the same open-on-one-clock judgement and order, without the cut at 100. The total and the page are one statement,
+ // so they share the clock and agree. `limit` defaults to 20 here (the list cuts at 100).
+ secretChangeRequestsPage: async (_: unknown, a: { limit?: number | null; offset?: number | null }, ctx: Context) => {
+  const { take, skip } = pageArgs(a);
+  let userId: string;
+  try { userId = await person(ctx); } catch (e) { if (e instanceof GraphQLError && e.extensions.code === 'NOT_FOUND') return pageEnvelope([], 0, skip); throw e; }
+  const rows = await ctx.db.$queryRaw<PageRow[]>`WITH t AS (SELECT clock_timestamp() AT TIME ZONE 'UTC' AS now),
+   m AS (SELECT r.id,r.state,r.operation,r.created_at,r.expires_at,t.now FROM secret_change_requests r, t
+    WHERE r.requester_id=${userId} AND r.state='open' AND r.expires_at > t.now)
+   SELECT c.total, p.* FROM (SELECT count(*)::int AS total FROM m) c
+   LEFT JOIN LATERAL (SELECT * FROM m ORDER BY created_at DESC, id DESC LIMIT ${take} OFFSET ${skip}) p ON true`;
+  const total = rows[0]?.total ?? 0;
+  const items = rows.flatMap((r) => (r.id === null || r.state === null || r.operation === null || r.created_at === null || r.expires_at === null || r.now === null ? []
+    : [visibleChange({ id: r.id, state: r.state, operation: r.operation, created_at: r.created_at, expires_at: r.expires_at }, r.now)]));
+  return pageEnvelope(items, total, skip);
  },
 };
 export const secretChangeMutations = {

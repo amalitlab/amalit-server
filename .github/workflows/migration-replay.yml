@@ -17,6 +17,7 @@ on:
       - 'package.json'
       - 'pnpm-lock.yaml'
       - 'scripts/db/migration-replay*'
+      - 'scripts/ci/local-postgres.sh' # hadron-internal#264: its Postgres on a private copy
       - 'scripts/db/growth-approval.sh'
       - 'src/shared/test/catalogSnapshot.ts'
       - 'src/shared/test/schemaTemplate.ts'
@@ -29,6 +30,7 @@ on:
       - 'package.json'
       - 'pnpm-lock.yaml'
       - 'scripts/db/migration-replay*'
+      - 'scripts/ci/local-postgres.sh' # hadron-internal#264: its Postgres on a private copy
       - 'scripts/db/growth-approval.sh'
       - 'src/shared/test/catalogSnapshot.ts'
       - 'src/shared/test/schemaTemplate.ts'
@@ -46,13 +48,13 @@ concurrency:
 
 jobs:
   replay-from-empty:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}
     # #4378 item 4: measured 75-108 s over the last eight green runs (one replay is ~5 s, the red controls ~35 s), so
     # 10 minutes is about 5x the slowest. Raise it with a fresh measurement if the history or the controls grow.
     timeout-minutes: 10
     services:
       postgres:
-        image: pgvector/pgvector:pg17
+        image: ${{ !github.event.repository.private && 'pgvector/pgvector:pg17' || '' }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: postgres
@@ -68,6 +70,12 @@ jobs:
         with:
           # A push to main compares with HEAD^ (the main it landed on), which needs the parent commit.
           fetch-depth: 2
+      # hadron-internal#264: on a private copy of this repository the job runs on the team2-private runner, which has no
+      # Docker, so the service above gets an empty image and does not start; this step gives the job the runner's own
+      # Postgres 17 under the same credentials instead. Skipped on this public repository.
+      - name: Use the runner's Postgres (private repository only)
+        if: github.event.repository.private
+        run: bash scripts/ci/local-postgres.sh postgres
       # No `version:`: read from package.json `packageManager`.
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4

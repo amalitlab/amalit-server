@@ -104,6 +104,8 @@ export async function loadGrantSignatureStatuses(db: Db, grantIds: string[]): Pr
     if (!row) continue;
     const verifies = await grantSignatureRecordVerifies(
       { id: r.id, payloadVersion: r.payloadVersion, grantId: r.grantId, recordVersion: r.version, termsHash: r.termsHash, requestId: r.signingRequestId,
+        // #8365: a v2 record's bytes carry the attempt it kept; a v1 record has none, and the builder refuses one given to v1.
+        attempt: r.attemptNonce,
         authenticatorData: Buffer.from(r.authenticatorData), clientDataJson: Buffer.from(r.clientDataJson), signature: Buffer.from(r.signature),
         // #5001: a selection record is rebuilt from its touch record's KEPT item list, never from the grants as they are now.
         ...(r.selectionSignature ? { selection: { selectionId: r.selectionSignature.selectionId, items: keptItems(r.selectionSignature.items) } } : {}) },

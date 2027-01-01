@@ -84,7 +84,7 @@ describe('#6398 agent changes start new channel positions at the change', () => 
     const own = ctx({ sessionId: session.id });
     const row = (await resolveRegister(db, { attendee: { workerId: worker.id }, actor: own }))?.rows.find(r => r.channel.id === shared.id);
     expect(row).toBeDefined();
-    expect(row?.readState ?? null).toBeNull(); // no row stored: the register view reads it as position 0
+    expect(row?.readState?.lastSeenSeq ?? 0).toBe(0); // #8887: the member row holds position 0 (a rule's copy, not a moment)
     expect(await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: shared.id } })).toBeNull();
     // The position the reader uses is the one the register view reports (none, so 0), then the real message read.
     const page = await Q.channelMessages({}, { channelRef: shared.id, sinceSeq: row?.readState?.lastSeenSeq ?? 0, limit: 50 }, own);
@@ -123,7 +123,7 @@ describe('#6398 agent changes start new channel positions at the change', () => 
     await change();
     const before = await Q.dueWakes({}, { appRef: app.id }, ctx());
     expect(before.wakes.map((wake: { worker: { id: string } }) => wake.worker.id)).not.toContain(worker.id);
-    expect(await channelsOf(session.id)).toContain(chanA);
+    expect(await channelsOf(session.id)).toContain(chanB); // #8887: the register is the Worker's member rows, whatever session reads it
     await say();
     const after = await Q.dueWakes({}, { appRef: app.id }, ctx());
     expect(after.wakes.map((wake: { worker: { id: string } }) => wake.worker.id)).toContain(worker.id);
@@ -140,7 +140,7 @@ describe('#6398 agent changes start new channel positions at the change', () => 
     expect((await db.channelReadState.findFirst({ where: { workerId: worker.id, channelId: chanB } }))?.lastSeenSeq).toBe(13);
     expect((await db.channelReadState.findFirstOrThrow({ where: { workerId: worker.id, channelId: shared.id } })).lastSeenSeq).toBe(4);
     expect(await channelsOf()).toContain(chanB);
-    if (session) expect(await channelsOf(session.id)).toContain(chanA);
+    if (session) expect(await channelsOf(session.id)).toContain(chanB);
   });
 });
 
@@ -148,7 +148,8 @@ describe('#2493 an open session finishes under its own agent and role', () => {
   it('(a)(d)(e) register: the open session reads A\'s entries, a new bind and a non-session reader read B\'s', async () => {
     const open = await bind();
     await change();
-    expect(await channelsOf(open.id)).toEqual([chanA]);
+    // #8887: the register is the Worker's member rows: the open session reads the same Channels as everyone (the briefing text and the matcher still follow the session's Agent).
+    expect(await channelsOf(open.id)).toEqual([chanB]);
     expect(await channelsOf()).toEqual([chanB]);
     await db.session.update({ where: { id: open.id }, data: { endedAt: new Date() } });
     const next = await bind();

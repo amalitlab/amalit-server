@@ -10,6 +10,8 @@ import { sha256Hex } from '../../lib/bootCompile/provenance.js';
 import { signingPreviewDigest } from '../../lib/bootPrompt/signingSwitch.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { setAppBootPromptPointer } from '../appBootPrompt.js';
+import { addInstallWorker } from '../installWorker.js';
 
 const api = new ApolloServer<Context>({ typeDefs, resolvers });
 afterAll(() => api.stop());
@@ -38,7 +40,10 @@ beforeEach(async () => {
   await db.compiledPromptRevision.create({ data: { compiledNodeId: node.id, compiledRevNo: node.revSeq, contentHash: sha256Hex(node.content!), targetKind: 'AGENT', targetAgentId: agentId,
     provenance: { version: 1, occurrences: [{ order: 0, depth: 0, parent: null, kind: 'source', nodeId: 'source', revNo: 1, hash: sha256Hex('source'), selection: { rev: null, approved: true, signed: false } }] }, occurrenceCount: 1 } });
   await db.node.update({ where: { id: node.id }, data: { approvedRevNo: node.revSeq, approvedAt: new Date(), approvedByInfo: 'fixture', approvalHash: computeApprovalHash({ title: node.name, abstract: node.abstract, content: node.content }) } });
-  await db.appAgent.create({ data: { appId, agentId, bootPromptNodeId: node.id, bootPromptUrn: 'fixture-pointer' } });
+  await db.appAgent.create({ data: { appId, agentId } });
+  // #8881: the App-level pointer lives on the pair's uncustomised Workers: the install's own Worker (W4) holds it, source APP.
+  await addInstallWorker(db, appId, agentId);
+  await setAppBootPromptPointer(db, appId, agentId, node.id, 'fixture-pointer');
   const worker = await db.worker.create({ data: { appId, agentId, name: 'Display Worker + punctuation', slug: 'worker-slug-2', signature: '', trailer: '', bootPromptNodeId: node.id, bootPromptUrn: 'fixture-pointer' } }); workerId = worker.id;
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -47,16 +52,16 @@ describe('#4061 signing preview appUrn', () => {
   it('emits the canonical v2 form for a canonically stored App, with canonical siblings on the same row', async () => {
     const { rows } = await preview();
     expect(rows).toHaveLength(2);
-    for (const r of rows) expect(r.appUrn).toBe(`hrn:app:${servingRoot}:team-slug`);
-    expect(rows.find((r: any) => r.workerId === workerId).workerUrn).toBe(`hrn:worker:${servingRoot}:team-slug:worker-slug-2`);
+    for (const r of rows) expect(r.appUrn).toBe(`ama:app:${servingRoot}:team-slug`);
+    expect(rows.find((r: any) => r.workerId === workerId).workerUrn).toBe(`ama:worker:${servingRoot}:team-slug:worker-slug-2`);
   });
 
   it('emits canonical v2 for an App stored in the legacy double-colon spelling, and the Worker address agrees', async () => {
     await db.app.update({ where: { id: appId }, data: { urn: `${servingRoot}::team-slug` } });
     const { rows } = await preview();
     expect(rows).toHaveLength(2);
-    for (const r of rows) expect(r.appUrn).toBe(`hrn:app:${servingRoot}:team-slug`);
-    expect(rows.find((r: any) => r.workerId === workerId).workerUrn).toBe(`hrn:worker:${servingRoot}:team-slug:worker-slug-2`);
+    for (const r of rows) expect(r.appUrn).toBe(`ama:app:${servingRoot}:team-slug`);
+    expect(rows.find((r: any) => r.workerId === workerId).workerUrn).toBe(`ama:worker:${servingRoot}:team-slug:worker-slug-2`);
   });
 
   it('emits the same bytes over GraphQL', async () => {
@@ -64,7 +69,7 @@ describe('#4061 signing preview appUrn', () => {
     const result = await api.executeOperation({ query: `query($orgRef:ID!){orgBootPromptSigningPreview(orgRef:$orgRef){rows{appUrn}}}`, variables: { orgRef: orgId } }, { contextValue: context() });
     if (result.body.kind !== 'single') throw new Error('Unexpected incremental result');
     expect(result.body.singleResult.errors).toBeUndefined();
-    expect((result.body.singleResult.data as any).orgBootPromptSigningPreview.rows).toEqual([{ appUrn: `hrn:app:${servingRoot}:team-slug` }, { appUrn: `hrn:app:${servingRoot}:team-slug` }]);
+    expect((result.body.singleResult.data as any).orgBootPromptSigningPreview.rows).toEqual([{ appUrn: `ama:app:${servingRoot}:team-slug` }, { appUrn: `ama:app:${servingRoot}:team-slug` }]);
   });
 
   it('keeps appUrn out of the digest and the row order: previews whose appUrn differs (canonical, invalid stored form) digest identically', async () => {
@@ -74,7 +79,7 @@ describe('#4061 signing preview appUrn', () => {
     await db.app.update({ where: { id: appId }, data: { urn: 'invalid app address' } });
     const invalid = await preview();
     expect(invalid.rows.every((r: any) => r.appUrn === 'invalid app address')).toBe(true);
-    expect(canonical.rows.every((r: any) => r.appUrn === `hrn:app:${servingRoot}:team-slug`)).toBe(true);
+    expect(canonical.rows.every((r: any) => r.appUrn === `ama:app:${servingRoot}:team-slug`)).toBe(true);
     expect(invalid.rows.map((r: any) => `${r.appId}/${r.agentId}/${r.workerId}`)).toEqual(order);
     expect(signingPreviewDigest(invalid.rows)).toBe(digest);
     expect(signingPreviewDigest(canonical.rows.map((r: any) => ({ ...r, appUrn: 'changed-app' })))).toBe(digest);

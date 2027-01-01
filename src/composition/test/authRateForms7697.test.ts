@@ -33,6 +33,7 @@ const ROUTE_FORMS: Array<[string, string, Form, string]> = [
   ['GET', '/auth/google/callback', 'page', 'providerSignInRoutes.ts'],
   ['GET', '/auth/apple', 'page', 'providerSignInRoutes.ts'],
   ['POST', '/auth/apple/callback', 'page', 'providerSignInRoutes.ts'],
+  ['GET', '/auth/email/code', 'page', 'emailSignInRoutes.ts'],
   ['GET', '/auth/email/verify', 'page', 'emailSignInRoutes.ts'],
   ['POST', '/auth/session', 'json', 'sessionRoutes.ts'],
   ['GET', '/auth/me', 'json', 'sessionRoutes.ts'],

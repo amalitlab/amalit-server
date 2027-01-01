@@ -84,6 +84,14 @@ export const MEMORY_ONLY_ACCESS_RULES: MemoryAccessRules = {
     ownerHolds: async () => false,
     batch: async () => ({ legacyRowHeld: () => false, ownerHolds: () => false }),
   },
+  // A server without Apps holds no App member holding: the narrower answer, no licence.
+  memberHolding: {
+    kind: 'member-holding-row',
+    operation: ['read', 'write'],
+    // The licence stands in for the per-Agent hold: a yes admits the holding's owner, a no refuses (cor:acl:020).
+    effect: 'replaces',
+    licensed: async () => false,
+  },
   // The owner's ruling for a server without Apps (2026-12-11, option A: every App rule answers nothing): for what this
   // rule is asked, an installed row is closed to everyone, platform administrators included. Nobody reads, writes or
   // deletes one, and no set names one. (Its record is `systemRecordAudience`'s to answer, below: nobody opens it.)
@@ -111,6 +119,7 @@ export const MEMORY_ONLY_ACCESS_RULES: MemoryAccessRules = {
     operation: ['read', 'write', 'list', 'record'],
     effect: 'widens',
     reach: async () => [],
+    managesRecord: async () => false,
   },
   personOwnedAppIdMembers: {
     kind: 'app-row',
@@ -146,6 +155,7 @@ export const MEMORY_ONLY_ACCESS_RULES: MemoryAccessRules = {
     allows: async () => new Set(),
     appsReached: async () => new Set(),
     agentsReached: async () => new Set(),
+    organizationReached: async () => null,
   },
   readGrantReach: {
     kind: 'any-row',

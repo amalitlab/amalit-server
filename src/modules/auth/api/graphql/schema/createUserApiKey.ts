@@ -19,7 +19,7 @@ import {
 } from '../../../middleware/auth.js';
 import { withAuthorizedTx } from './authorizedTx.js';
 import { confirmActOrStage, deliverConfirmationRefusal, type ConfirmationContext } from '../../../lib/actConfirmation/requests.js';
-import { requirePersonOnlyAct, type PersonGateContext } from '../../../lib/auth/personAsThemselves.js';
+import { requirePersonOnlyAct } from '../../../lib/auth/personAsThemselves.js';
 
 export async function createUserApiKeyDoor(
   ctx: AuthRequest & ConfirmationContext,
@@ -79,7 +79,7 @@ export async function createUserApiKeyDoor(
       // hadron-internal#127: a person-only act. Judged after the confirmation gate, which (both switches on) already
       // answers every non-person shape with its own reason (#7269) and stages only for a person; with a switch off it
       // lets every caller through, and this answers.
-      await requirePersonOnlyAct({ ...txCtx, db: tx } as unknown as PersonGateContext, 'user-key.mint',
+      await requirePersonOnlyAct({ ...txCtx, db: tx }, 'user-key.mint',
         () => new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } }));
       return mintUserApiKeyInTx(tx, {
         userId: txCtx.userId!,

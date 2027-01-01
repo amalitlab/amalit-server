@@ -1,5 +1,5 @@
 /** #2175: explicit writer-only recovery, preserving ordinary read and single-node restore semantics. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -9,14 +9,13 @@ import { encryptNodeFieldsWithKey } from '../../../../modules/core/lib/nodeCrypt
 import { parseDataKey } from '../../../../shared/lib/crypto.js';
 import { requestKeyStorage } from '../../../../modules/core/lib/requestKeys.js';
 import { writeNodeToGit } from '../../integrations/github/writeNodeToGit.js';
-import { waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
+import { waitForLockWaitersBlockedBy, backendPid } from '../../../../shared/test/lockWait.js';
 import { lockAuthorityAnchors } from '../../../../modules/auth/lib/auth/authorityAnchors.js';
 import { lockMemoryConfigExclusive } from '../../../../modules/core/lib/governedRole.js';
 import { lockMemoryStructure } from '../../../../modules/core/lib/memoryStructureLock.js';
 import { acquireLockSet } from '../../../../modules/core/lib/nodeSubtreeLock.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
-import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../composition/test/servedSchema.js';
 import { publishNodeWritten } from '../../../../modules/core/lib/events/nodeWritten.js';
 import { encryptWithSecret } from '../../../../modules/platform/test/encryptMemoryWithSecret.js';
 
@@ -44,6 +43,10 @@ beforeEach(async () => {
   ] });
   memoryId = (await db.memory.create({ data: { organizationId: org.id, class: 'knowledge', name: 'Recovery', urn: 'recovery2175.example:corpus' } })).id;
 });
+
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 
 describe('explicit recovery reads', () => {
   it.each([{}, { query: 'feedback', mode: 'keyword' }, { query: 'feedback', mode: 'regex' }])('keeps independently deleted comments out of generic recovery and inventory: %j', async (search) => {
@@ -89,12 +92,7 @@ describe('explicit recovery reads', () => {
   it('executes real GraphQL recovery DTO fields, nullable edge names, and restore selection', async () => {
     const retained = await node('a'), live = await node('b', { deletedAt: null });
     await db.edge.create({ data: { memoryId, sourceId: live.id, targetId: retained.id, loc: 'b:related:a' } });
-    const schema = buildSchema(typeDefs);
-    const execute = (source: string) => graphql({ schema, source, contextValue: ctx(), fieldResolver: (parent, args, context, info) => {
-      const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
-      const resolver = fields?.[info.fieldName];
-      return typeof resolver === 'function' ? resolver(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-    } });
+    const execute = (source: string) => served.run(source, ctx());
     const read = await execute(`{ recoveryNode(nodeRef: "${retained.id}") { id content } recoveryEdges(memoryRef: "${memoryId}") { total items { name target { id } } } }`);
     expect(read.errors).toBeUndefined();
     expect(read.data).toMatchObject({ recoveryNode: { id: retained.id, content: retained.content }, recoveryEdges: { total: 1, items: [{ name: null, target: { id: retained.id } }] } });
@@ -146,7 +144,7 @@ describe('explicit recovery reads', () => {
     // Content is a selection-time resolver so encrypted metadata inspection needs no plaintext key.
     const R = resolvers.RecoveryNode as unknown as Record<string, (...a: any[]) => Promise<unknown>>;
     expect(await R.content(recovered, {}, ctx())).toBe('raw {{missing}}');
-    expect(recovered.urn).toBe('hrn:node:recovery2175.example:corpus:a');
+    expect(recovered.urn).toBe('ama:node:recovery2175.example:corpus:a');
   });
   it('conceals deleted content from a reader and treats live nodes as absent on the recovery point read', async () => {
     const n = await node('a');
@@ -224,18 +222,16 @@ describe('single-node restore', () => {
   });
   it('keeps a retained destination occupied while an actual destination move waits ahead of restore', async () => {
     const retained = await node('a'), source = await node('source', { deletedAt: null, content: 'source body' });
-    let held!: () => void, release!: () => void;
-    const holding = new Promise<void>((resolve) => { held = resolve; });
+    let held!: (pid: number) => void, release!: () => void;
+    const holding = new Promise<number>((resolve) => { held = resolve; });
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    let holderPid = 0;
     const blocker = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      const pid = await backendPid(tx);
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
-      held(); await gate;
+      held(pid); await gate;
     }, { timeout: 15_000 });
-    await holding;
-    const moving = M.moveNode({}, { sourceRef: source.id, targetUrn: 'hrn:node:recovery2175.example:corpus:a' }, ctx()).then(() => null, (error: unknown) => error);
+    const holderPid = await holding;
+    const moving = M.moveNode({}, { sourceRef: source.id, targetUrn: 'ama:node:recovery2175.example:corpus:a' }, ctx()).then(() => null, (error: unknown) => error);
     let restoration: Promise<any>;
     try {
       await waitForLockWaitersBlockedBy(db, holderPid);
@@ -251,17 +247,15 @@ describe('single-node restore', () => {
   });
   it('does not follow an idempotent restore target after the actual move resolver wins its address wait', async () => {
     const live = await node('a', { deletedAt: null, content: 'live body' });
-    let held!: () => void, release!: () => void;
-    const holding = new Promise<void>((resolve) => { held = resolve; });
+    let held!: (pid: number) => void, release!: () => void;
+    const holding = new Promise<number>((resolve) => { held = resolve; });
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    let holderPid = 0;
     const blocker = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
-      await acquireLockSet(tx, [{ memoryId, loc: 'a' }]); held(); await gate;
+      const pid = await backendPid(tx);
+      await acquireLockSet(tx, [{ memoryId, loc: 'a' }]); held(pid); await gate;
     }, { timeout: 15_000 });
-    await holding;
-    const moving = M.moveNode({}, { sourceRef: live.id, targetUrn: 'hrn:node:recovery2175.example:corpus:moved' }, ctx()).then(
+    const holderPid = await holding;
+    const moving = M.moveNode({}, { sourceRef: live.id, targetUrn: 'ama:node:recovery2175.example:corpus:moved' }, ctx()).then(
       (value: any) => ({ value, error: undefined }), (error: any) => ({ value: undefined, error }));
     let restoration: Promise<any>;
     try {
@@ -282,16 +276,14 @@ describe('single-node restore', () => {
     await db.orgMember.createMany({ data: [memory.organizationId!, destination.id].map((organizationId) => ({ organizationId, userId: manager.id, role: 'ADMIN' as const })) });
     const input = { memoryRef: memoryId, orgRef: destination.id };
     const preview = await M.transferMemoryOwnership({}, { ...input, dryRun: true }, ctx(manager.id));
-    let held!: () => void, release!: () => void;
-    const holding = new Promise<void>((resolve) => { held = resolve; });
+    let held!: (pid: number) => void, release!: () => void;
+    const holding = new Promise<number>((resolve) => { held = resolve; });
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    let holderPid = 0;
     const blocker = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
-      await lockAuthorityAnchors(tx, [{ kind: 'memory', id: memoryId }], 'exclusive'); held(); await gate;
+      const pid = await backendPid(tx);
+      await lockAuthorityAnchors(tx, [{ kind: 'memory', id: memoryId }], 'exclusive'); held(pid); await gate;
     }, { timeout: 15_000 });
-    await holding;
+    const holderPid = await holding;
     const transfer = M.transferMemoryOwnership({}, { ...input, expectedNewUrn: preview.newUrn }, ctx(manager.id)).then(
       (value: any) => ({ value, error: undefined }), (error: any) => ({ value: undefined, error }));
     let restoration: Promise<any>;
@@ -308,17 +300,15 @@ describe('single-node restore', () => {
   it('refuses stale restore after the actual encryption flip wins a Memory row wait', async () => {
     await db.memory.update({ where: { id: memoryId }, data: { class: 'private', userId: writerId, vectorIndexEnabled: false } });
     const retained = await node('a');
-    let held!: () => void, release!: () => void;
-    const holding = new Promise<void>((resolve) => { held = resolve; });
+    let held!: (pid: number) => void, release!: () => void;
+    const holding = new Promise<number>((resolve) => { held = resolve; });
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    let holderPid = 0;
     const blocker = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      const pid = await backendPid(tx);
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
-      held(); await gate;
+      held(pid); await gate;
     }, { timeout: 15_000 });
-    await holding;
+    const holderPid = await holding;
     const conversion = encryptWithSecret({}, { memoryRef: memoryId, dataKey: Buffer.alloc(32, 37).toString('base64') }, ctx()).then(
       (value: any) => ({ value, error: undefined }), (error: any) => ({ value: undefined, error }));
     let restoration: Promise<any>;
@@ -336,17 +326,15 @@ describe('single-node restore', () => {
   });
   it.each(['hard-target', 'soft-ancestor', 'hard-ancestor'])('serializes the actual delete resolver before restore: %s', async (schedule) => {
     const parent = await node('a', { deletedAt: null }), child = await node('a:b');
-    let held!: () => void, release!: () => void;
-    const holding = new Promise<void>((resolve) => { held = resolve; });
+    let held!: (pid: number) => void, release!: () => void;
+    const holding = new Promise<number>((resolve) => { held = resolve; });
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    let holderPid = 0;
     const blocker = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      const pid = await backendPid(tx);
       await lockMemoryStructure(tx, memoryId);
-      held(); await gate;
+      held(pid); await gate;
     }, { timeout: 15_000 });
-    await holding;
+    const holderPid = await holding;
     const deletion = M.deleteNode({}, { nodeRef: schedule === 'hard-target' ? child.id : parent.id,
       hard: schedule !== 'soft-ancestor', recursive: schedule !== 'hard-target' }, ctx()).then(
         (value: any) => ({ value, error: undefined }), (error: any) => ({ value: undefined, error }));
@@ -367,18 +355,16 @@ describe('single-node restore', () => {
     const retained = await node('a', { role: 'notes' });
     const config = await db.memoryConfig.create({ data: { memoryId } });
     const rule = await db.nodeRoleRule.create({ data: { configId: config.id, role: 'notes', writers: 'ALL' } });
-    let held!: () => void, release!: () => void;
-    const holding = new Promise<void>((resolve) => { held = resolve; });
+    let held!: (pid: number) => void, release!: () => void;
+    const holding = new Promise<number>((resolve) => { held = resolve; });
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    let holderPid = 0;
     const competing = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      const pid = await backendPid(tx);
       await lockMemoryConfigExclusive(tx, memoryId);
       await tx.nodeRoleRule.update({ where: { id: rule.id }, data: { writers: 'ADMIN' } });
-      held(); await gate;
+      held(pid); await gate;
     }, { timeout: 15_000 });
-    await holding;
+    const holderPid = await holding;
     const pending = M.restoreNode({}, { nodeRef: retained.id }, ctx()).then(() => null, (error: any) => error);
     try { await waitForLockWaitersBlockedBy(db, holderPid); } finally { release(); }
     await competing;
@@ -389,18 +375,16 @@ describe('single-node restore', () => {
   });
   it('observes an ancestor deletion committed during its row-lock wait', async () => {
     const parent = await node('a', { deletedAt: null }), child = await node('a:b');
-    let held!: () => void, release!: () => void;
-    const holding = new Promise<void>((resolve) => { held = resolve; });
+    let held!: (pid: number) => void, release!: () => void;
+    const holding = new Promise<number>((resolve) => { held = resolve; });
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    let holderPid = 0;
     const competing = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      const pid = await backendPid(tx);
       await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${parent.id} FOR NO KEY UPDATE`;
-      held(); await gate;
+      held(pid); await gate;
       await tx.node.update({ where: { id: parent.id }, data: { deletedAt: new Date() } });
     }, { timeout: 15_000 });
-    await holding;
+    const holderPid = await holding;
     const pending = M.restoreNode({}, { nodeRef: child.id }, ctx()).then(() => null, (error: any) => error);
     try { await waitForLockWaitersBlockedBy(db, holderPid); } finally { release(); }
     await competing;
@@ -409,15 +393,13 @@ describe('single-node restore', () => {
   });
   it.each(['rekey', 'hard-delete', 'replace', 'govern', 'already-restored'])('rechecks a target after a deterministic row-lock wait: %s', async (change) => {
     const retained = await node('a');
-    let held!: () => void, release!: () => void;
-    const holding = new Promise<void>((resolve) => { held = resolve; });
+    let held!: (pid: number) => void, release!: () => void;
+    const holding = new Promise<number>((resolve) => { held = resolve; });
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    let holderPid = 0;
     const competing = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      const pid = await backendPid(tx);
       await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${retained.id} FOR NO KEY UPDATE`;
-      held();
+      held(pid);
       await gate;
       if (change === 'hard-delete' || change === 'replace') {
         await tx.node.delete({ where: { id: retained.id } });
@@ -426,7 +408,7 @@ describe('single-node restore', () => {
       else await tx.node.update({ where: { id: retained.id }, data:
         change === 'rekey' ? { loc: 'moved' } : change === 'govern' ? { role: 'review' } : { deletedAt: null, deletedBy: null } });
     }, { timeout: 15_000 });
-    await holding;
+    const holderPid = await holding;
     const pending = M.restoreNode({}, { nodeRef: retained.id }, ctx()).then(
       (value: any) => ({ value, error: undefined }), (error: any) => ({ value: undefined, error }));
     try { await waitForLockWaitersBlockedBy(db, holderPid); } finally { release(); }
@@ -443,18 +425,16 @@ describe('single-node restore', () => {
   it('rechecks revoked membership after an authority-anchor wait', async () => {
     const retained = await node('a');
     const memory = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
-    let held!: () => void, release!: () => void;
-    const holding = new Promise<void>((resolve) => { held = resolve; });
+    let held!: (pid: number) => void, release!: () => void;
+    const holding = new Promise<number>((resolve) => { held = resolve; });
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    let holderPid = 0;
     const revoker = db.$transaction(async (tx) => {
-      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
-      holderPid = pid;
+      const pid = await backendPid(tx);
       await lockAuthorityAnchors(tx, [{ kind: 'org', id: memory.organizationId! }], 'exclusive');
-      held(); await gate;
+      held(pid); await gate;
       await tx.orgMember.updateMany({ where: { organizationId: memory.organizationId!, userId: writerId }, data: { deletedAt: new Date() } });
     }, { timeout: 15_000 });
-    await holding;
+    const holderPid = await holding;
     const pending = M.restoreNode({}, { nodeRef: retained.id }, ctx()).then(() => null, (error: unknown) => error);
     try { await waitForLockWaitersBlockedBy(db, holderPid); } finally { release(); }
     await revoker;
@@ -540,12 +520,12 @@ describe('single-node restore', () => {
   it('requires the parent to be restored first', async () => {
     const parent = await node('a'), child = await node('a:b'), leaf = await node('a:b:c');
     await expect(M.restoreNode({}, { nodeRef: child.id }, ctx())).rejects.toMatchObject({
-      message: 'Restore the deleted ancestor hrn:node:recovery2175.example:corpus:a first.',
-      extensions: { code: 'NODE_PARENT_DELETED', ancestorUrn: 'hrn:node:recovery2175.example:corpus:a' },
+      message: 'Restore the deleted ancestor ama:node:recovery2175.example:corpus:a first.',
+      extensions: { code: 'NODE_PARENT_DELETED', ancestorUrn: 'ama:node:recovery2175.example:corpus:a' },
     });
-    await expect(M.restoreNode({}, { nodeRef: leaf.id }, ctx())).rejects.toMatchObject({ extensions: { ancestorUrn: 'hrn:node:recovery2175.example:corpus:a' } });
+    await expect(M.restoreNode({}, { nodeRef: leaf.id }, ctx())).rejects.toMatchObject({ extensions: { ancestorUrn: 'ama:node:recovery2175.example:corpus:a' } });
     await M.restoreNode({}, { nodeRef: parent.id }, ctx());
-    await expect(M.restoreNode({}, { nodeRef: leaf.id }, ctx())).rejects.toMatchObject({ extensions: { ancestorUrn: 'hrn:node:recovery2175.example:corpus:a:b' } });
+    await expect(M.restoreNode({}, { nodeRef: leaf.id }, ctx())).rejects.toMatchObject({ extensions: { ancestorUrn: 'ama:node:recovery2175.example:corpus:a:b' } });
     expect((await M.restoreNode({}, { nodeRef: child.id }, ctx())).deletedAt).toBeNull();
     expect((await M.restoreNode({}, { nodeRef: leaf.id }, ctx())).deletedAt).toBeNull();
   });
@@ -674,13 +654,7 @@ describe('recoveryEdges(edgeRefs:) (#2818, renamed #5280)', () => {
     const { edges: e } = await graph();
     const set = [e.retained.id, e.sealed.id, e.readable.id];
     const direct = JSON.parse(JSON.stringify(await Q.recoveryEdges({}, { memoryRef: memoryId, edgeRefs: set }, ctx())));
-    const schema = buildSchema(typeDefs);
-    const read = await graphql({ schema, source: `query($m: ID!, $ids: [ID!]) { recoveryEdges(memoryRef: $m, edgeRefs: $ids) { total items { id } } }`,
-      variableValues: { m: memoryId, ids: set }, contextValue: ctx(), fieldResolver: (parent, args, context, info) => {
-        const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
-        const resolver = fields?.[info.fieldName];
-        return typeof resolver === 'function' ? resolver(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-      } });
+    const read = await served.run(`query($m: ID!, $ids: [ID!]) { recoveryEdges(memoryRef: $m, edgeRefs: $ids) { total items { id } } }`, ctx(), { m: memoryId, ids: set });
     expect(read.errors).toBeUndefined();
     expect(read.data).toEqual({ recoveryEdges: { total: 2, items: direct.items.map((item: any) => ({ id: item.id })) } });
     const writer = createTestableMcpServer({ workerCredential: null, userId: writerId, roles: [], clientId: `user:${writerId}` });

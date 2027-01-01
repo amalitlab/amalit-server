@@ -10,12 +10,14 @@
  * `appOwnMemory.ts` and `systemMemoryGrantBatch.ts` and none of `platform`'s other modules, and a test's `vi.mock` of a
  * module another body uses still applies when the body is loaded.
  */
+import { credentialAppId } from '../../../auth/lib/auth/runPrincipal.js';
 import type { MemoryAccessRules, SystemRecordMemo } from '../../../core/needs.js';
 import { mayBeOwnAppMemory } from '../appOwnMemory.js';
 import { createSystemMemoryGrantBatch, type SystemMemoryGrantBatch } from './systemMemoryGrantBatch.js';
 
 const definitions = () => import('./managedSystemMemory.js');
 const strictOwner = () => import('./strictOwnerHold.js');
+const memberHolding = () => import('./memberHoldingLicensed.js');
 const installAudience = () => import('./installMemory.js');
 // The one body outside `lib/`: the fenced audience and the write-authority locks live beside the install memory's write
 // door in `api/graphql/schema/installMemory.ts`, because most of them take the GraphQL request context and they are
@@ -56,6 +58,13 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     ownerHolds: async ({ db, userId, userMemoryOfAgentId }) => (await strictOwner()).ownerHolds(db, userId, userMemoryOfAgentId),
     batch: async ({ db, appId, userId, rows }) => (await strictOwner()).strictOwnerHoldBatch(db, appId, userId, rows),
   },
+  memberHolding: {
+    kind: 'member-holding-row',
+    operation: ['read', 'write'],
+    // The licence stands in for the per-Agent hold: a yes admits the holding's owner, a no refuses (cor:acl:020).
+    effect: 'replaces',
+    licensed: async ({ db, appId, userId }) => (await memberHolding()).memberHoldingLicensed(db, appId, userId),
+  },
   installedRow: {
     kind: 'installed-row',
     operation: ['read', 'write', 'delete', 'list'],
@@ -70,7 +79,11 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     operation: ['read', 'write', 'list', 'record'],
     effect: 'widens',
     reach: async ({ db, caller }) => (await appIdFold()).getPrincipalAppMemoryAccess(db, caller),
-    participatingAppIds: async ({ db, caller }) => (await participation()).participantAppIds(db, caller, { includeMemberships: true }),
+    participatingAppIds: async ({ db, caller }) => {
+      const ids = await (await participation()).participantAppIds(db, caller, { includeMemberships: true });
+      const scopedTo = credentialAppId(caller); // hadron-internal#287
+      return scopedTo ? ids.filter((id) => id === scopedTo) : ids;
+    },
     keyListing: async ({ db, appId, include }) => (await keyListing()).appKeyListing(db, appId, include),
   },
   workingMemoryReach: {
@@ -78,6 +91,8 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     operation: ['read', 'write', 'list', 'record'],
     effect: 'widens',
     reach: async ({ db, caller, onlyIds }) => (await workingMemory()).getWorkerMemoryAccess(db, caller, onlyIds),
+    managesRecord: async ({ db, caller, memoryId, organizationId }) =>
+      (await workingMemory()).orgManagerSeesWorkerRecord(db, caller, memoryId, organizationId),
   },
   personOwnedAppIdMembers: {
     kind: 'app-row',
@@ -122,6 +137,9 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
       caller.workerCredential?.id
         ? new Set((await (await credentialReach()).sessionCredentialAgentsReached(db, caller.workerCredential.id, agents)).map((agent) => agent.id))
         : new Set<string>(),
+    organizationReached: async ({ db, caller }) =>
+      // hadron-internal#213: as `allows`, a caller with no credential id here reaches no organization (fails closed).
+      caller.workerCredential?.id ? (await credentialReach()).sessionCredentialOrganizationId(db, caller.workerCredential.id) : null,
   },
   readGrantReach: {
     kind: 'any-row',

@@ -29,6 +29,16 @@ vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async (
 vi.setConfig({ testTimeout: 30_000 });
 
 const CODE = 'HOST_KEY_MCP_REFUSED';
+/** Each moved tool's own arguments (#6740, #6858 F5): one set for both tools would fail the SDK's validation of one of them. */
+const TOOL_ARGUMENTS: Record<string, Record<string, string>> = {
+  amalit_run_task: { task: 'hrn:node:nowhere.example:nothing:nope' },
+  amalit_validate: { memoryUrn: 'hrn:mem:nowhere.example:nothing' },
+};
+/** What each tool's own handler answers a plain key for those arguments: proof the handler ran, not the SDK. */
+const HANDLER_ANSWER: Record<string, RegExp> = {
+  amalit_run_task: /No memories you can read/,
+  amalit_validate: /^Memory not found\.$/,
+};
 
 let server: Server;
 let baseUrl: string;
@@ -173,14 +183,18 @@ describe.each([['sessionful'], ['sessionless']])('#6716 a host key gets no MCP t
 
   it('A5 (#6740): the tools moved to runTools.ts and validateTools.ts are refused too, and run for a plain key', async () => {
     const m = await open(hostKey.raw);
-    expectRefused(await call(m, hostKey.raw, 'amalit_run_task', { task: 'hrn:node:nowhere.example:nothing:nope' }));
-    expectRefused(await call(m, hostKey.raw, 'amalit_validate', { urn: 'hrn:node:nowhere.example:nothing:nope' }));
+    for (const [name, args] of Object.entries(TOOL_ARGUMENTS)) expectRefused(await call(m, hostKey.raw, name, args));
     expect(await shapes(hostKey.id)).toEqual([['mcp', CODE, null], ['mcp', CODE, null]]);
-    // Control: the same two tools reach their own handlers for a key that never held host:operate.
+    // Control: each tool, sent its own arguments, reaches its own handler for a key that never held host:operate. A handler that ran
+    // answers with its own tool result (here a refusal of the unknown memory), which `HANDLER_ANSWER` names; the SDK's own
+    // refusals (an input-validation result, an unknown-tool error) and the host-key refusal are not that.
     const p = await open(plainKey.raw);
-    for (const name of ['amalit_run_task', 'amalit_validate']) {
-      const r = await call(p, plainKey.raw, name, { task: 'hrn:node:nowhere.example:nothing:nope', urn: 'hrn:node:nowhere.example:nothing:nope' });
-      expect(r.error?.data?.code, JSON.stringify(r)).not.toBe(CODE);
+    for (const [name, args] of Object.entries(TOOL_ARGUMENTS)) {
+      const r = await call(p, plainKey.raw, name, args);
+      expect(r.error, `${name}: ${JSON.stringify(r)}`).toBeUndefined();
+      const text = String(r.result?.content?.[0]?.text ?? '');
+      expect(text, `${name}: ${JSON.stringify(r)}`).not.toMatch(/Input validation error/);
+      expect(text, `${name}: ${JSON.stringify(r)}`).toMatch(HANDLER_ANSWER[name]!);
     }
     expect(await uses(plainKey.id)).toHaveLength(0);
   });
@@ -233,6 +247,17 @@ describe('#6716 GraphQL is out of scope', () => {
   });
 });
 
+/** #6858 F7: every read of the key's scopes goes through these `appKeyScope` methods, whatever shape the query has. `fails(n)` says whether the n-th read (from 1) rejects; the others are real. */
+function failScopeReads(fails: (nth: number) => boolean): { reads: () => number } {
+  let nth = 0;
+  for (const method of ['findFirst', 'findMany', 'findUnique', 'findFirstOrThrow', 'findUniqueOrThrow', 'count'] as const) {
+    const real = (db.appKeyScope[method] as (...a: unknown[]) => unknown).bind(db.appKeyScope);
+    (vi.spyOn(db.appKeyScope as never, method as never) as unknown as { mockImplementation: (f: (...a: unknown[]) => unknown) => void }).mockImplementation(((...a: unknown[]) =>
+      fails(++nth) ? Promise.reject(new Error('lookup down (6716 sentinel)')) : real(...a)));
+  }
+  return { reads: () => nth };
+}
+
 describe('#6716 at the unit: one place in front of every tool', () => {
   const withClient = async <T>(appKeyId: string, register: (s: ReturnType<typeof createMcpServerInstance>) => void, fn: (c: Client) => Promise<T>): Promise<T> => {
     const instance = createMcpServerInstance({ appKeyId, appId, roles: [] } as never, () => undefined, null);
@@ -248,7 +273,7 @@ describe('#6716 at the unit: one place in front of every tool', () => {
     (e: any) => ({ ok: null as any, err: e }),
   );
 
-  it('A5: a tool registered later, with no check of its own, is refused for a host key and answers a plain key', async () => {
+  it('A10: a tool registered later, with no check of its own, is refused for a host key and answers a plain key', async () => {
     let ran = 0;
     const late = (s: ReturnType<typeof createMcpServerInstance>) => {
       (s as unknown as { tool: (...a: unknown[]) => unknown }).tool('hadron_late_6716', 'A tool added after #6716.', { x: z.string().optional() }, async () => {
@@ -274,11 +299,7 @@ describe('#6716 at the unit: one place in front of every tool', () => {
         return { content: [{ type: 'text', text: 'ran' }] };
       });
     };
-    const findFirst = db.appKeyScope.findFirst.bind(db.appKeyScope);
-    vi.spyOn(db.appKeyScope, 'findFirst').mockImplementation(((args: any) => {
-      if (args?.where?.scope === 'host:operate' && !('revokedAt' in (args.where ?? {}))) return Promise.reject(new Error('lookup down (6716 sentinel)'));
-      return findFirst(args);
-    }) as never);
+    failScopeReads(() => true);
     const refused = await withClient(plainKey.id, late, (c) => answer(c, 'hadron_late_6716'));
     expect(refused.ok, JSON.stringify(refused.ok)).toBeNull();
     // Its own typed answer, never the host-key refusal (the key may be an ordinary one) and never the database's error.
@@ -289,5 +310,134 @@ describe('#6716 at the unit: one place in front of every tool', () => {
     expect(ran).toBe(0);
     // The record is attempted, but a key whose scopes cannot be read cannot be placed under a host: no row.
     expect(await uses(plainKey.id)).toHaveLength(0);
+  });
+});
+
+// #6858 F1 (cor:agt:070:07: "calls the platform refuses" count): the SDK checks a `tools/call` envelope before any of our
+// handlers run, so a malformed one used to get its `-32602` with no typed refusal and no use row, even from a host key.
+const MALFORMED_ENVELOPES: Array<[string, (id: number) => unknown]> = [
+  ['no params', (id) => ({ jsonrpc: '2.0', id, method: 'tools/call' })],
+  ['no name', (id) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { arguments: {} } })],
+  ['a numeric name', (id) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 12345, arguments: {} } })],
+  ['arguments a string', (id) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'amalit_whoami', arguments: 'nope' } })],
+  ['arguments an array', (id) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'amalit_whoami', arguments: [] } })],
+];
+describe.each([['sessionful'], ['sessionless']])('#6858 F1: a malformed tools/call is refused for a host key, before the SDK\'s envelope check (%s)', (mode) => {
+  beforeEach(() => {
+    if (mode === 'sessionless') process.env.MCP_SERVING_MODE = 'sessionless';
+  });
+  const send = async (key: string, session: string | undefined, build: (id: number) => unknown) => {
+    const res = await post(build(rpc++), { key, mcpSession: session });
+    expect(res.status).toBe(200);
+    const [m] = await messages(res);
+    return m as { result?: unknown; error?: { code: number; message: string; data?: { code?: string } } };
+  };
+
+  it.each(MALFORMED_ENVELOPES)('a host key sending %s gets the typed refusal and one use row', async (_name, build) => {
+    const m = await open(hostKey.raw);
+    expectRefused(await send(hostKey.raw, m, build));
+    expect(await shapes(hostKey.id)).toEqual([['mcp', CODE, null]]);
+  });
+
+  it.each(MALFORMED_ENVELOPES)('control: a plain App key and a user key sending %s keep the SDK\'s -32602 and leave no row', async (_name, build) => {
+    const p = await open(plainKey.raw);
+    const plain = await send(plainKey.raw, p, build);
+    expect(plain.error?.code, JSON.stringify(plain)).toBe(-32602);
+    expect(plain.error?.data?.code).toBeUndefined();
+    const u = await open(userKey);
+    const user = await send(userKey, u, build);
+    expect(user.error?.code, JSON.stringify(user)).toBe(-32602);
+    expect(user.error?.data?.code).toBeUndefined();
+    expect(await uses(plainKey.id)).toHaveLength(0);
+    expect(await uses(hostKey.id)).toHaveLength(0);
+  });
+});
+
+// #6858 F3, F8: the unit-level tests the issue asks for, over an in-memory transport into a real server instance.
+describe('#6858 at the unit: the paths around the refusal', () => {
+  const lateTool = (state: { ran: number }, during?: () => Promise<void>) => (s: ReturnType<typeof createMcpServerInstance>) => {
+    (s as unknown as { tool: (...a: unknown[]) => unknown }).tool('hadron_late_6858', 'probe', { x: z.string().optional() }, async () => {
+      state.ran += 1;
+      if (during) await during();
+      return { content: [{ type: 'text', text: 'ran' }] };
+    });
+  };
+  const withClient = async <T>(appKeyId: string, register: (s: ReturnType<typeof createMcpServerInstance>) => void, fn: (c: Client) => Promise<T>): Promise<T> => {
+    const instance = createMcpServerInstance({ appKeyId, appId, roles: [] } as never, () => undefined, null);
+    register(instance);
+    const client = new Client({ name: 'r6858-unit', version: '1' });
+    const [local, remote] = InMemoryTransport.createLinkedPair();
+    await instance.connect(remote);
+    await client.connect(local);
+    try { return await fn(client); } finally { await client.close(); await instance.close(); }
+  };
+  const answer = (c: Client, name: string) => c.callTool({ name, arguments: {} }).then(
+    (r) => ({ ok: r as any, err: null as any }),
+    (e: any) => ({ ok: null as any, err: e }),
+  );
+
+  it('A11: a scope granted while a tool call is running does not refuse that call; its outcome is its use record', async () => {
+    const state = { ran: 0 };
+    const r = await withClient(plainKey.id, lateTool(state, () => grantHost(plainKey.id, 'orca2')), (c) => answer(c, 'hadron_late_6858'));
+    expect(r.err, JSON.stringify(r.err)).toBeNull();
+    expect(state.ran).toBe(1);
+    // An answered call, recorded by its outcome (recordedMcpToolCall): no refusal code, no count, under the host it was granted.
+    expect(await shapes(plainKey.id)).toEqual([['mcp', null, null]]);
+    expect((await uses(plainKey.id))[0]!.hostId).toBe('orca2');
+    // The next call of that key is refused (the check is per call).
+    const next = await withClient(plainKey.id, lateTool(state), (c) => answer(c, 'hadron_late_6858'));
+    expect(next.err?.data?.code).toBe(CODE);
+    expect(state.ran).toBe(1);
+  });
+
+  it('A12: when the database write of the use row fails, a host key\'s call is still refused and no tool runs', async () => {
+    const state = { ran: 0 };
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(db.hostKeyUse, 'create').mockRejectedValue(new Error('write down (6858 sentinel)') as never);
+    const r = await withClient(hostKey.id, lateTool(state), (c) => answer(c, 'hadron_late_6858'));
+    expect(r.ok, JSON.stringify(r.ok)).toBeNull();
+    expect(r.err?.code).toBe(-32000);
+    expect(r.err?.data?.code).toBe(CODE);
+    expect(state.ran).toBe(0);
+    expect(await uses(hostKey.id)).toHaveLength(0);
+  });
+
+  it('A13: a lookup that fails once, then reads fine: the call is refused with -32603; one INTERNAL_SERVER_ERROR row for a host key, none for an ordinary key', async () => {
+    const state = { ran: 0 };
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    failScopeReads((nth) => nth === 1);
+    const host = await withClient(hostKey.id, lateTool(state), (c) => answer(c, 'hadron_late_6858'));
+    expect(host.ok, JSON.stringify(host.ok)).toBeNull();
+    expect(host.err?.code).toBe(-32603);
+    expect(host.err?.data?.code).toBe('INTERNAL_SERVER_ERROR');
+    expect(await shapes(hostKey.id)).toEqual([['mcp', 'INTERNAL_SERVER_ERROR', null]]);
+    vi.restoreAllMocks();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    failScopeReads((nth) => nth === 1);
+    const plain = await withClient(plainKey.id, lateTool(state), (c) => answer(c, 'hadron_late_6858'));
+    expect(plain.ok, JSON.stringify(plain.ok)).toBeNull();
+    expect(plain.err?.code).toBe(-32603);
+    expect(plain.err?.data?.code).toBe('INTERNAL_SERVER_ERROR');
+    expect(await uses(plainKey.id)).toHaveLength(0);
+    expect(state.ran).toBe(0);
+  });
+
+  it('A14: a plain key\'s call is host-key-checked once, whether its tool is unknown, its arguments are invalid or it is answered', async () => {
+    const state = { ran: 0 };
+    // A count, so it names the check's own query (`keyEverHeldHostOperate`: the host:operate scope of this key, any state, no ordering).
+    let checks = 0;
+    const findFirst = db.appKeyScope.findFirst.bind(db.appKeyScope);
+    vi.spyOn(db.appKeyScope, 'findFirst').mockImplementation(((args: any) => {
+      if (args?.where?.appKeyId === plainKey.id && args?.where?.scope === 'host:operate' && !('revokedAt' in args.where) && !args.orderBy) checks += 1; // the recorder's two host lookups filter live or order by grant
+      return findFirst(args);
+    }) as never);
+    await withClient(plainKey.id, lateTool(state), async (c) => {
+      await answer(c, 'hadron_no_such_tool_6858');
+      const afterUnknown = checks;
+      await c.callTool({ name: 'hadron_late_6858', arguments: { x: 12345 } }).catch(() => undefined);
+      const afterInvalid = checks;
+      await answer(c, 'hadron_late_6858');
+      expect([afterUnknown, afterInvalid - afterUnknown, checks - afterInvalid]).toEqual([1, 1, 1]);
+    });
   });
 });

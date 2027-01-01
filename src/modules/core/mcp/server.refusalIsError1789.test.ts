@@ -65,20 +65,24 @@ describe('MCP refusals are failed calls (#1789)', () => {
 describe('#4461 loc write refusals', () => {
   const longLoc = Array.from({ length: 9 }, () => 'a'.repeat(60)).join(':');
   const tools = ['amalit_create_parent_node', 'amalit_create_node', 'amalit_create_task', 'amalit_update_task', 'amalit_create_review', 'amalit_update_review', 'amalit_move_node', 'amalit_create_edge'] as const;
-  it('refuses an invalid derived loc without echo, but accepts a valid authored loc', async () => {
+  // amalit-server#8911: a derived loc is carried, as on GraphQL createEdge (it was refused here before); a loc the caller
+  // SUPPLIES that is not valid is still refused, without echoing it.
+  it('carries a derived loc from a legacy endpoint, refuses an invalid authored loc without echo, and accepts a valid one', async () => {
     const memory = await db.memory.findUniqueOrThrow({ where: { urn: 'refusal1789.example:mem' } });
     const source = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'private_marker$legacy', name: 'Source' } });
     const target = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'target', name: 'Target' } });
     const args = { sourceUrn: source.id, targetUrn: target.id, name: 'edge' };
     const before = await db.edge.count();
-    const refused = await call('amalit_create_edge', args);
+    const refused = await call('amalit_create_edge', { ...args, loc: 'authored$marker' });
     expect(refused.isError).toBe(true);
-    expect(refused.content[0].text).toMatch(/derived from the endpoints.*not valid.*pass a loc/i);
-    expect(JSON.stringify(refused)).not.toContain('private_marker');
+    expect(JSON.stringify(refused)).not.toContain('authored$marker');
     expect(await db.edge.count()).toBe(before);
-    const created = await call('amalit_create_edge', { ...args, loc: 'authored:valid' });
+    const derived = await call('amalit_create_edge', args);
+    expect(derived.isError, JSON.stringify(derived)).toBeUndefined();
+    expect(await db.edge.findFirst({ where: { sourceId: source.id, targetId: target.id } })).toMatchObject({ locAuthored: false });
+    const created = await call('amalit_create_edge', { ...args, name: 'other', loc: 'authored:valid' });
     expect(created.isError, JSON.stringify(created)).toBeUndefined();
-    expect(await db.edge.findFirst({ where: { sourceId: source.id, targetId: target.id } })).toMatchObject({ loc: 'authored:valid', locAuthored: true });
+    expect(await db.edge.findFirst({ where: { memoryId: memory.id, sourceId: source.id, targetId: target.id, loc: 'authored:valid' } })).toMatchObject({ locAuthored: true });
   });
   it.each([undefined, ''])('derives an edge loc over 512 when optional loc is %s', async (loc) => {
     const memory = await db.memory.findUniqueOrThrow({ where: { urn: 'refusal1789.example:mem' } });

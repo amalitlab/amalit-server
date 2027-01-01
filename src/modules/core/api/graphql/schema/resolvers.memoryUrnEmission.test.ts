@@ -19,7 +19,7 @@
  * broken every `::`-stored row.
  */
 import { describe, it, expect } from 'vitest';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers } from '../../../../../composition/memoryOnly/resolvers.js';
 import { memoryRowToRef } from '../../../../auth/api/graphql/schema/publicRefs.js';
 
 const urnOf = (stored: string) =>
@@ -27,15 +27,15 @@ const urnOf = (stored: string) =>
 
 describe('Memory.urn — canonical v2 emission (#872)', () => {
   // Column 1 describes the STORED shape, column 3 the EMITTED URN. `Memory.urn`
-  // is stored BARE — no `hrn:` scheme prefix — so no stored row is ever
+  // is stored BARE — no `ama:` scheme prefix — so no stored row is ever
   // "already v2" in the emitted sense; the emitter always has work to do.
   // Keeping the two straight is the whole point of this resolver.
   it.each([
-    ['flat single-colon (v2-shaped)', 'acme.com:dev', 'hrn:mem:acme.com:dev'],
-    ['v1 `::` hierarchy', 'acme.com::dev', 'hrn:mem:acme.com:dev'],
-    ['legacy `@` user sigil', '@holger:notes', 'hrn:mem:holger:notes'],
-    ['user-rooted, no sigil', 'holger:notes', 'hrn:mem:holger:notes'],
-    ['slug that echoes an old role', 'acme.com:mealplan-system', 'hrn:mem:acme.com:mealplan-system'],
+    ['flat single-colon (v2-shaped)', 'acme.com:dev', 'ama:mem:acme.com:dev'],
+    ['v1 `::` hierarchy', 'acme.com::dev', 'ama:mem:acme.com:dev'],
+    ['legacy `@` user sigil', '@holger:notes', 'ama:mem:holger:notes'],
+    ['user-rooted, no sigil', 'holger:notes', 'ama:mem:holger:notes'],
+    ['slug that echoes an old role', 'acme.com:mealplan-system', 'ama:mem:acme.com:mealplan-system'],
   ])('emits v2 for a %s row', (_label, stored, expected) => {
     expect(urnOf(stored)).toBe(expected);
   });

@@ -16,7 +16,8 @@
  */
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { AiServiceConfigNotFoundError } from '../../../../platform/lib/aiConfig.js';
-import { effectiveChatToolChoice, listChatAiConfigChoices } from '../../../../platform/lib/chatAiConfig.js';
+import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
+import { effectiveChatToolChoice, listChatAiConfigChoices, listChatAiConfigChoicesPage } from '../../../../platform/lib/chatAiConfig.js';
 import { chatToolChoiceFor } from '../../../../platform/lib/llm/chatToolChoice.js';
 import { resolveChatHomeAgent } from '../../../../platform/lib/chatHomeAgent.js';
 import { managesApp } from '../../../../platform/lib/auth/appManagement.js';
@@ -101,6 +102,17 @@ async function readableChatForToolChoice(ctx: Context, chatId: string) {
   return chatNode;
 }
 
+/** The gate of `chatAiConfigChoices` and its page (#9341): any App member, the owner of a person's App, or a platform admin. */
+async function readableChoicesApp(ctx: Context, appRef: string) {
+  if (!isDirectPerson(ctx)) throw new AppNotFoundError(appRef);
+  const app = await loadApp(ctx, appRef);
+  // One answer for a missing App and an App the caller is not in.
+  // #5076: or the owner of a person's App (no member row needed); `isDirectPerson` above already refused an App key,
+  // an impersonated session, a run and a worker-bound request.
+  if (!(await isMember(ctx, app)) && !isStrictOwner(ctx, app.ownerUserId) && !isPlatformAdmin(ctx)) throw new AppNotFoundError(appRef);
+  return app;
+}
+
 export const chatbotAiConfigQueries = {
   chatEffectiveToolChoice: async (_: unknown, { chatId }: { chatId: string }, ctx: Context) => {
     const chatNode = await readableChatForToolChoice(ctx, chatId);
@@ -130,13 +142,24 @@ export const chatbotAiConfigQueries = {
 
   chatAiConfigChoices: async (_: unknown, { appRef }: { appRef: string }, ctx: Context) => {
     try {
-      if (!isDirectPerson(ctx)) throw new AppNotFoundError(appRef);
-      const app = await loadApp(ctx, appRef);
-      // One answer for a missing App and an App the caller is not in.
-      // #5076: or the owner of a person's App (no member row needed); `isDirectPerson` above already refused an App key,
-      // an impersonated session, a run and a worker-bound request.
-      if (!(await isMember(ctx, app)) && !isStrictOwner(ctx, app.ownerUserId) && !isPlatformAdmin(ctx)) throw new AppNotFoundError(appRef);
+      const app = await readableChoicesApp(ctx, appRef);
       return await listChatAiConfigChoices(ctx.db, app.id);
+    } catch (e) {
+      return rethrowAiConfigTyped(e);
+    }
+  },
+
+  /**
+   * #9341 (#2213 S5, cor:api:120:04): `chatAiConfigChoices` as a page. The same gate (`readableChoicesApp`: one answer, APP_NOT_FOUND,
+   * for a missing App, a non-member and a request that is not a signed-in person), the same rows in the same order, with the real
+   * total. The built-in `default` choice is a row, the first, and counts.
+   */
+  chatAiConfigChoicesPage: async (_: unknown, a: { appRef: string; limit?: number | null; offset?: number | null }, ctx: Context) => {
+    try {
+      const app = await readableChoicesApp(ctx, a.appRef);
+      const paging = pageArgs(a);
+      const { items, total } = await listChatAiConfigChoicesPage(ctx.db, app.id, paging);
+      return pageEnvelope(items, total, paging.skip);
     } catch (e) {
       return rethrowAiConfigTyped(e);
     }

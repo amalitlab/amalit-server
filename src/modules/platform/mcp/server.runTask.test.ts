@@ -285,7 +285,7 @@ describe('amalit_run_task — resolution by name (cor:api:060:02)', () => {
     expect(text).toContain('No match in Alpha');
     expect(text).toContain('other memories');
     expect(text).toContain('Deploy');
-    expect(text).toContain('hrn:node:run-task-org:beta:tasks:deploy');
+    expect(text).toContain('ama:node:run-task-org:beta:tasks:deploy');
     // Surfaced for an explicit pick — not executed.
     expect(text).not.toContain('Deploy it');
   });

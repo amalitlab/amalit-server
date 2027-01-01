@@ -188,7 +188,7 @@ describe('#3765 membership is read at the deciding statement: a demotion or remo
     expect({ ...asOwner, appAgents: asOwner.appAgents?.map((r: any) => ({ appId: r.appId, agentId: r.agentId, installMethod: r.installMethod, agent: r.agent })) }).toEqual({
       members: [], memberCount: 0,
       appAgents: [{ appId: app.id, agentId, installMethod: 'ROW', agent: agentId }],
-      agents: [agentId], agentId, agent: agentId, installedAgentUrn: `hrn:agent:${agentUrn}`,
+      agents: [agentId], agentId, agent: agentId, installedAgentUrn: `ama:agent:${agentUrn}`,
     });
     // a plain member and a stranger: withheld as on a live App
     for (const u of [cook.id, stranger.id]) expect(Object.values(await roster(parent, as(u))).every((v) => v === null), u).toBe(true);

@@ -10,10 +10,10 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { dbNowPlus, dropTestActions } from '../../../lib/grants/grantFixtures3668.js';
+import { dbNowPlus, dropTestActions } from '../../../test/grantFixtures3668.js';
 import {
   seedTriggerWorld, sessionOf, triggerGrant, useCount, useEvents, workerOf, type TriggerWorld,
-} from '../../../lib/grants/triggerGrantFixtures3483.js';
+} from '../../../test/triggerGrantFixtures3483.js';
 import { appRunMutations, appRunQueries } from './resolvers.appRun.js';
 import { automationPinMutations } from './resolvers.automationPin.js';
 

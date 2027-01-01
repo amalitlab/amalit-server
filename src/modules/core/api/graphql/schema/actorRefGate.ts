@@ -55,7 +55,8 @@ async function loadWorker(ctx: Context, id: string): Promise<ActorRef | null> {
   } catch {
     urn = null;
   }
-  return { id: worker.id, name: worker.name, urn };
+  // #8827: a Worker with no name is shown by its URN (D-2026-12-11-005).
+  return { id: worker.id, name: worker.name ?? urn ?? worker.slug, urn };
 }
 
 async function loadAgent(ctx: Context, id: string): Promise<ActorRef | null> {

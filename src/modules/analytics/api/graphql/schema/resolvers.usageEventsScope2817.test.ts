@@ -187,15 +187,23 @@ describe('#2817 review — what an App key\'s resource read discloses', () => {
   it('naming an exact node in a memory the key cannot read answers as a missing node does (no widening)', async () => {
     const n = await db.node.create({ data: { id: generateId(), memoryId: memB.id, loc: 'b-node', name: 'B node' } });
     await db.usageEvent.create({ data: { ...ev({ userId: other.id, memoryId: memB.id, nodeLoc: n.loc }), nodeId: n.id } });
-    const answer = async (run: () => Promise<unknown>) => run().then(() => 'resolved', (e: Error) => e.message.replaceAll(n.id, '<ref>'));
+    // Each answer is the message with the passed-in ref replaced and the error code: a different code or text shows.
+    const answerFor = (ref: string) => async (run: () => Promise<unknown>) => {
+      try { await run(); } catch (e) {
+        const err = e as { message: string; code?: unknown; extensions?: Record<string, unknown> };
+        return { message: err.message.replaceAll(ref, '<ref>'), code: err.code ?? err.extensions?.code };
+      }
+      return 'resolved' as const;
+    };
+    const answer = answerFor(n.id);
     const gone = generateId();
-    const missingAnswer = async (run: () => Promise<unknown>) => run().then(() => 'resolved', (e: Error) => e.message.replaceAll(gone, '<ref>'));
+    const missingAnswer = answerFor(gone);
     const missingList = await missingAnswer(() => list({ nodeRef: gone }, asKey()));
-    expect(missingList).not.toBe('resolved');
-    expect(await answer(() => list({ nodeRef: n.id }, asKey()))).toBe(missingList);
+    expect(missingList).toMatchObject({ code: 'NODE_NOT_FOUND' });
+    expect(await answer(() => list({ nodeRef: n.id }, asKey()))).toEqual(missingList);
     const missingPage = await missingAnswer(() => page({ nodeRef: gone }, asKey()));
-    expect(missingPage).not.toBe('resolved');
-    expect(await answer(() => page({ nodeRef: n.id }, asKey()))).toBe(missingPage);
+    expect(missingPage).toMatchObject({ code: 'NODE_NOT_FOUND' });
+    expect(await answer(() => page({ nodeRef: n.id }, asKey()))).toEqual(missingPage);
   });
 });
 

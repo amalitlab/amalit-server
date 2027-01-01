@@ -24,13 +24,15 @@ function adminCtx(): Context {
   return { workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] };
 }
 
+// #9133: the beforeEach source is GitHub-made (identity_provider GITHUB, a GitHub sign-in), so its approval is written out as
+// a GitHub sign-in; the target holds no strong sign-in, so its emailed link (the helper's default) is enough.
 async function merge(sourceRef: string, targetRef: string, ctx = adminCtx()) {
   // Invalid refs still reach the production gate (which may refuse before
   // resolving them); valid refs mint consent for the actual requested pair.
   let consentProof = 'invalid-ref-proof';
   try {
     const [s, t] = await Promise.all([resolveUserRef(db, sourceRef), resolveUserRef(db, targetRef)]);
-    consentProof = await approvedMergeProof(db, s.id, t.id, admin.id);
+    consentProof = await approvedMergeProof(db, s.id, t.id, admin.id, { source: 'github' });
   } catch { /* The resolver owns the caller-facing refusal. */ }
   return orgMutations.mergeUsers(
     {},
@@ -479,8 +481,22 @@ describe('Mutation.mergeUsers — worker holds (#1050)', () => {
         heldByUserId: other.id, heldAt: new Date(),
       },
     });
+    // hadron-internal#290: who force-released an unheld name moves with the account; another person's record stays.
+    const released = await db.worker.create({
+      data: { ...WORKER_SIGNATURE_DEFAULTS,
+        appId: app.id, agentId: agent.id, name: 'Omar', slug: 'omar', releasedByUserId: source.id,
+      },
+    });
+    const releasedByOther = await db.worker.create({
+      data: { ...WORKER_SIGNATURE_DEFAULTS,
+        appId: app.id, agentId: agent.id, name: 'Pia', slug: 'pia', releasedByUserId: other.id,
+      },
+    });
 
     await merge(source.id, target.id);
+
+    expect((await db.worker.findUniqueOrThrow({ where: { id: released.id } })).releasedByUserId).toBe(target.id);
+    expect((await db.worker.findUniqueOrThrow({ where: { id: releasedByOther.id } })).releasedByUserId).toBe(other.id);
 
     expect((await db.worker.findUniqueOrThrow({ where: { id: held.id } })).heldByUserId)
       .toBe(target.id);

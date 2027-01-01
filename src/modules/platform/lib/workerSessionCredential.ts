@@ -17,6 +17,9 @@
  * hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QNB, answer B). A check cannot see a loss that was undone
  * before it ran, so every door that takes access away ends the credential in its own transaction:
  * {@link endCredentialsHolderMayNotHold} and {@link endCredentialsOfApp}.
+ *
+ * ISSUED AGAIN ONLY IF IT WAS LOST (S6, #8997; QMF A): {@link reissueWorkerSessionCredential} rotates a session's credential
+ * when its holder, as a person, says it was lost. A credential that ended for good is not lost, and is never issued again.
  */
 import { createHash, randomBytes } from 'crypto';
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
@@ -28,6 +31,7 @@ import type { WorkerSessionCredentialAnswer } from '../../auth/needs.js';
 import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
 import type { Context, ContextBase } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from './auth/appParticipantRead.js';
+import { endHostLaunchConsentsHolderMayNotHold, endHostLaunchConsentsOfApp, hostLaunchConsentLive } from './hostLaunchConsent.js';
 import { managesApp } from './auth/appManagement.js';
 import { DEFAULT_SESSION_DORMANCY_DAYS, isSessionDormant, loadLastEventBySession } from './sessionActivity.js';
 
@@ -39,15 +43,26 @@ import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js
 export type WorkerSessionCredentialLineage =
   | { kind: 'user-api-key'; userApiKeyId: string; signInId: string | null }
   | { kind: 'sign-in'; signInId: string }
-  | { kind: 'token' };
+  | { kind: 'token' }
+  /** amalit-server#8996: a launch redeemed under a host launch permission; that giving is what can be withdrawn. */
+  | { kind: 'launch-consent'; consentId: string };
 
 /** Why a credential is not live. Closed set, the same as `chk_worker_session_credential_shape`'s. */
 export type WorkerSessionCredentialEnd =
   | 'session-ended' | 'session-deleted' | 'session-expired' | 'session-rebound' | 'worker-retired' | 'hold-changed'
-  | 'holder-deleted' | 'holder-may-not-hold' | 'lineage-withdrawn' | 'issued-before-switch-on';
+  | 'holder-deleted' | 'holder-may-not-hold' | 'lineage-withdrawn' | 'issued-before-switch-on' | 'rotated';
 
 export type WorkerSessionCredentialCheck =
-  | { live: true; credential: { id: string; sessionId: string; workerId: string; appId: string; holderUserId: string } }
+  | {
+    live: true;
+    credential: {
+      id: string; sessionId: string; workerId: string; appId: string; holderUserId: string;
+      /** amalit-server#9623: the holder's registry suspension flag, read with the holder's row; `auth` judges it. */
+      holderRegistrySuspendedAt: Date | null;
+      /** amalit-server#9738: the holder's own-server suspension mark, read with the same row. */
+      holderLocalSuspendedAt: Date | null;
+    };
+  }
   | { live: false; reason: WorkerSessionCredentialEnd | 'unknown' };
 
 export function hashWorkerSessionCredential(raw: string): string {
@@ -76,6 +91,8 @@ export function bindLineageOf(
 export async function issueWorkerSessionCredential(tx: Prisma.TransactionClient, args: {
   sessionId: string; workerId: string; appId: string; holderUserId: string; holdAt: Date | null;
   lineage: WorkerSessionCredentialLineage;
+  /** `bind` (a hand bind), or `reissue` (a rotation, #8997). Closed set (CHECK). */
+  issuedVia?: 'bind' | 'reissue' | 'relaunch';
 }): Promise<string> {
   const raw = WORKER_SESSION_CREDENTIAL_PREFIX + randomBytes(32).toString('hex');
   const { lineage } = args;
@@ -88,8 +105,9 @@ export async function issueWorkerSessionCredential(tx: Prisma.TransactionClient,
       holdAt: args.holdAt,
       keyHash: hashWorkerSessionCredential(raw),
       keyPreview: raw.slice(-4),
-      issuedVia: 'bind',
+      issuedVia: args.issuedVia ?? (lineage.kind === 'launch-consent' ? 'launch' : 'bind'),
       lineageKind: lineage.kind,
+      lineageLaunchConsentId: lineage.kind === 'launch-consent' ? lineage.consentId : null,
       lineageUserApiKeyId: lineage.kind === 'user-api-key' ? lineage.userApiKeyId : null,
       lineageSignInId: lineage.kind === 'user-api-key' ? lineage.signInId : lineage.kind === 'sign-in' ? lineage.signInId : null,
     },
@@ -160,13 +178,26 @@ export async function endCredentialsHolderMayNotHold(
   holderUserId: string,
   scope: { appId?: string; organizationId?: string } = {},
 ): Promise<number> {
+  // amalit-server#8996: the person's host launch permissions of such an App end with their standing, first (their lock order).
+  await endHostLaunchConsentsHolderMayNotHold(tx, holderUserId, scope);
   const live = await tx.workerSessionCredential.findMany({
     where: { holderUserId, revokedAt: null, ...(scope.appId ? { appId: scope.appId } : {}) },
     select: { id: true, appId: true },
   });
   if (live.length === 0) return 0;
+  const lost = await appsHolderMayNotHold(tx, holderUserId, live.map((c) => c.appId), scope.organizationId);
+  return stampMayNotHold(tx, live.filter((c) => lost.has(c.appId)).map((c) => c.id));
+}
+
+/**
+ * Of these Apps (narrowed to one organization when given), the ones whose workers this person may no longer hold, judged
+ * on the transaction's view with their platform roles as the user row holds them now.
+ */
+export async function appsHolderMayNotHold(
+  tx: Prisma.TransactionClient, holderUserId: string, appIds: string[], organizationId?: string,
+): Promise<Set<string>> {
   const apps = await tx.app.findMany({
-    where: { id: { in: live.map((c) => c.appId) }, ...(scope.organizationId ? { organizationId: scope.organizationId } : {}) },
+    where: { id: { in: [...new Set(appIds)] }, ...(organizationId ? { organizationId } : {}) },
     select: { id: true, organizationId: true, ownerUserId: true },
   });
   const holder = await tx.user.findUnique({ where: { id: holderUserId }, select: { roles: true } });
@@ -175,7 +206,7 @@ export async function endCredentialsHolderMayNotHold(
     const holderCtx = { db: tx, userId: holderUserId, roles: holder?.roles ?? [] } as unknown as Context;
     if (!(await mayHoldWorkerOfApp(holderCtx, app))) lost.add(app.id);
   }
-  return stampMayNotHold(tx, live.filter((c) => lost.has(c.appId)).map((c) => c.id));
+  return lost;
 }
 
 /**
@@ -208,6 +239,8 @@ async function assertHolderSnapshotFresh(tx: Prisma.TransactionClient, db: Prism
 
 /** The App was just uninstalled in this transaction: nobody may hold its workers, so every live credential ends (#1880 S2b). */
 export async function endCredentialsOfApp(tx: Prisma.TransactionClient, appId: string): Promise<number> {
+  // amalit-server#8996: and every host launch permission of it.
+  await endHostLaunchConsentsOfApp(tx, appId);
   const live = await tx.workerSessionCredential.findMany({ where: { appId, revokedAt: null }, select: { id: true } });
   return stampMayNotHold(tx, live.map((c) => c.id));
 }
@@ -234,7 +267,8 @@ export async function checkWorkerSessionCredential(db: Db, raw: string, now: Dat
   const row = await db.workerSessionCredential.findUnique({ where: { keyHash: hashWorkerSessionCredential(raw) } });
   if (!row) return { live: false, reason: 'unknown' };
   if (row.revokedAt) return { live: false, reason: row.revokedReason as WorkerSessionCredentialEnd };
-  const ended = await findEndReason(db, row, now);
+  const holder: HolderSeen = {};
+  const ended = await findEndReason(db, row, now, false, holder);
   if (ended) {
     const stamped = await db.workerSessionCredential.updateMany({
       where: { id: row.id, revokedAt: null },
@@ -248,7 +282,11 @@ export async function checkWorkerSessionCredential(db: Db, raw: string, now: Dat
   }
   return {
     live: true,
-    credential: { id: row.id, sessionId: row.sessionId, workerId: row.workerId, appId: row.appId, holderUserId: row.holderUserId },
+    credential: {
+      id: row.id, sessionId: row.sessionId, workerId: row.workerId, appId: row.appId, holderUserId: row.holderUserId,
+      holderRegistrySuspendedAt: holder.registrySuspendedAt ?? null,
+      holderLocalSuspendedAt: holder.localSuspendedAt ?? null,
+    },
   };
 }
 
@@ -386,6 +424,8 @@ export async function workerSessionCredentialLiveInTx(tx: Prisma.TransactionClie
   if (!row) return refused('unknown');
   if (row.revokedAt) return refused(row.revokedReason ?? 'revoked');
   if (lock) {
+    // amalit-server#8996: the permission a launch credential descends from, first: a withdrawal takes it before the rows below.
+    if (row.lineageLaunchConsentId && !(await hostLaunchConsentLive(tx, row.lineageLaunchConsentId, true))) return refused('lineage-withdrawn');
     const originSignInId = row.lineageUserApiKeyId
       ? (await tx.userApiKey.findUnique({ where: { id: row.lineageUserApiKeyId }, select: { originSignInId: true } }))?.originSignInId ?? null
       : null;
@@ -409,11 +449,19 @@ export async function workerSessionCredentialLiveInTx(tx: Prisma.TransactionClie
 
 type CredentialRow = {
   sessionId: string; workerId: string; appId: string; holderUserId: string; holdAt: Date | null;
-  lineageUserApiKeyId: string | null; lineageSignInId: string | null;
+  lineageUserApiKeyId: string | null; lineageSignInId: string | null; lineageLaunchConsentId: string | null;
 };
 
-/** The first end condition that holds now (QMH), or null while the credential is live. Reads only; stamps nothing. */
-async function findEndReason(db: Db, row: CredentialRow, now: Date): Promise<WorkerSessionCredentialEnd | null> {
+/**
+ * The first end condition that holds now (QMH), or null while the credential is live. Reads only; stamps nothing.
+ * `withoutLineage` leaves out what the credential descends from, for a rotation that gives the new one a lineage of its own.
+ */
+/** What {@link findEndReason} saw of the holder's row, for a caller that needs it without reading the row again (#9623). */
+interface HolderSeen { registrySuspendedAt?: Date | null; localSuspendedAt?: Date | null }
+
+async function findEndReason(
+  db: Db, row: CredentialRow, now: Date, withoutLineage = false, holderSeen?: HolderSeen,
+): Promise<WorkerSessionCredentialEnd | null> {
   const session = await db.session.findUnique({
     where: { id: row.sessionId },
     select: { endedAt: true, deletedAt: true, expiresAt: true, workerId: true, userId: true, appId: true },
@@ -431,8 +479,10 @@ async function findEndReason(db: Db, row: CredentialRow, now: Date): Promise<Wor
   // The hold it was issued under, not merely the same person: a release and a re-take is a new hold (FIT condition 2).
   if (worker.heldByUserId !== row.holderUserId || (worker.heldAt?.getTime() ?? null) !== (row.holdAt?.getTime() ?? null)) return 'hold-changed';
 
-  const holder = await db.user.findUnique({ where: { id: row.holderUserId }, select: { deletedAt: true, roles: true } });
+  const holder = await db.user.findUnique({ where: { id: row.holderUserId }, select: { deletedAt: true, roles: true, registrySuspendedAt: true, localSuspendedAt: true } });
   if (!holder || holder.deletedAt) return 'holder-deleted';
+  // #9623: a suspension ends nothing (the credential works again on the lift); the token step refuses it, from this read.
+  if (holderSeen) { holderSeen.registrySuspendedAt = holder.registrySuspendedAt; holderSeen.localSuspendedAt = holder.localSuspendedAt; }
 
   const app = await db.app.findUnique({
     where: { id: row.appId },
@@ -444,6 +494,7 @@ async function findEndReason(db: Db, row: CredentialRow, now: Date): Promise<Wor
 
   // Withdrawn, never expired (QMH): a revoked or deleted login key, a key whose sign-in ended, an ended sign-in. Neither
   // a key's nor a sign-in's expiry is read.
+  if (withoutLineage) return null;
   if (row.lineageUserApiKeyId) {
     const key = await db.userApiKey.findUnique({
       where: { id: row.lineageUserApiKeyId },
@@ -455,7 +506,107 @@ async function findEndReason(db: Db, row: CredentialRow, now: Date): Promise<Wor
     const signIn = await db.signIn.findUnique({ where: { id: row.lineageSignInId }, select: { userId: true, endedAt: true } });
     if (!signIn || signIn.userId !== row.holderUserId || signIn.endedAt) return 'lineage-withdrawn';
   }
+  // amalit-server#8996: a launch credential lives only while the giving it was redeemed under does. A permission given
+  // again is another row, so it never revives this one (FIT delta 3).
+  if (row.lineageLaunchConsentId && !(await hostLaunchConsentLive(db, row.lineageLaunchConsentId, false))) return 'lineage-withdrawn';
   return null;
+}
+
+/** Why a lost credential is not issued again (#8997): a closed set, answered to the session's own holder only. */
+export type CredentialReissueRefusal =
+  | Exclude<WorkerSessionCredentialEnd, 'lineage-withdrawn' | 'rotated'>
+  | 'session-dormant' | 'host-launched' | 'no-credential'
+  /** A relaunch grant's refusals: the session was not launched by this host, or the host's permission is not the live one. */
+  | 'not-host-launched' | 'host-permission-withdrawn';
+
+/**
+ * #8997 (S6, QMF A: "issued again only if it was lost"): issue a session's credential again, to its holder, by a rotation.
+ * The live credential, if there is one, ends as `rotated` and the new one (`reissue`) is issued in the same transaction,
+ * so the session never has two live credentials (`worker_session_credentials_live_session_uniq`). Returns the raw value,
+ * never stored, for the caller to answer once; or why it is refused.
+ *
+ * LOST, NOT ENDED (Xan's CHECKED, delta 3). It is issued again when the session's last credential is live (its answer
+ * never arrived, or the holder no longer has it), or ended only because the login it descended from was withdrawn: QMH's
+ * "needs a new credential from you", which the holder asks with a login that is good. Every other end is for good, and so
+ * is refused: the holder lost the App (even if access came back) or it was uninstalled (`holder-may-not-hold`), the worker
+ * changed hands, even back to the same person (`hold-changed`), the session ended, expired or was rebound, the worker
+ * retired, the first switch-on. A dormant session is refused and not woken (cor:agt:020:13); a session with no credential
+ * has nothing to issue again. A host-launched session's is the relaunch grant's to ask for (delta 5, after S5), never the
+ * holder's token. An end found here is stamped, so it is final, as a presentation would stamp it.
+ *
+ * The new credential descends from `lineage`, the login that asked (delta 4), so revoking that login ends it; revoking the
+ * first one no longer does. Its hold is the one the old credential was issued under, which the judgment has just found
+ * unchanged.
+ *
+ * The caller holds the bind's authority anchors (the App, its organization and owner, the holder) shared, inside a READ
+ * COMMITTED transaction, and has judged the person who asks ({@link mayHoldWorkerOfApp} under `liveTxContext`). Here the
+ * rows are taken in the order a revoker writes them: the worker `FOR NO KEY UPDATE` (as a presentation takes it, so two
+ * rotations of one worker queue), the session `FOR SHARE` (an end waits; its trigger stamps the credential after), then the
+ * credential `FOR UPDATE`.
+ *
+ * RELAUNCH (delta 1, after S5). With `relaunch`, the rotation is a host's, on a relaunch grant it redeemed: the session must
+ * be one this host launched (`not-host-launched` otherwise, and for a credential that no launch issued), and the
+ * credential being replaced must descend from `relaunch.consentId`, the holder's live permission for this host, which the
+ * caller holds FOR SHARE (`host-permission-withdrawn` otherwise: a permission withdrawn, or given again after, is not this
+ * one). The new credential is issued `relaunch` and descends from that permission (delta 4). The other refusals are the
+ * same.
+ */
+export async function reissueWorkerSessionCredential(tx: Prisma.TransactionClient, args: {
+  sessionId: string; holderUserId: string; lineage: WorkerSessionCredentialLineage; now?: Date;
+  relaunch?: { hostId: string; consentId: string };
+}): Promise<{ raw: string } | { refused: CredentialReissueRefusal }> {
+  const now = args.now ?? new Date();
+  const { relaunch } = args;
+  // A relaunch's credential descends from the permission it was redeemed under, and from nothing else (delta 4).
+  if (relaunch && (args.lineage.kind !== 'launch-consent' || args.lineage.consentId !== relaunch.consentId)) throw new Error('A relaunch descends from its permission.');
+  const session = await tx.session.findUnique({ where: { id: args.sessionId }, select: { workerId: true, appId: true, launchHostId: true } });
+  if (!session?.workerId || !session.appId) return { refused: 'no-credential' };
+  if (relaunch) {
+    if (session.launchHostId !== relaunch.hostId) return { refused: 'not-host-launched' };
+  } else if (session.launchHostId) {
+    return { refused: 'host-launched' };
+  }
+  await tx.$queryRaw`SELECT id FROM workers WHERE id = ${session.workerId} FOR NO KEY UPDATE`;
+  await tx.$queryRaw`SELECT id FROM sessions WHERE id = ${args.sessionId} FOR SHARE`;
+  const [last] = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM worker_session_credentials WHERE session_id = ${args.sessionId} ORDER BY issued_at DESC, id DESC LIMIT 1 FOR UPDATE`;
+  if (!last) return { refused: 'no-credential' };
+  const row = await tx.workerSessionCredential.findUniqueOrThrow({ where: { id: last.id } });
+  // Its holder only: the caller found the session theirs; a credential issued to someone else is not theirs to replace.
+  if (row.holderUserId !== args.holderUserId) return { refused: 'session-rebound' };
+  // A credential a host's start issued under a launch permission (S5) is the relaunch grant's to replace, never the login's.
+  const launched = row.issuedVia === 'launch' || row.issuedVia === 'relaunch';
+  if (!relaunch && launched) return { refused: 'host-launched' };
+  if (relaunch && !launched) return { refused: 'not-host-launched' };
+  if (relaunch && row.lineageLaunchConsentId !== relaunch.consentId) {
+    if (!row.revokedAt && !(await hostLaunchConsentLive(tx, row.lineageLaunchConsentId!, false))) {
+      await tx.workerSessionCredential.update({ where: { id: row.id }, data: { revokedAt: now, revokedReason: 'lineage-withdrawn' } });
+    }
+    return { refused: 'host-permission-withdrawn' };
+  }
+  if (row.revokedAt && row.revokedReason !== 'lineage-withdrawn') {
+    return { refused: row.revokedReason as CredentialReissueRefusal };
+  }
+  const ended = await findEndReason(tx, row, now, true);
+  if (ended) {
+    if (!row.revokedAt) await tx.workerSessionCredential.update({ where: { id: row.id }, data: { revokedAt: now, revokedReason: ended } });
+    return { refused: ended as CredentialReissueRefusal };
+  }
+  const dormancy = await tx.session.findUniqueOrThrow({
+    where: { id: args.sessionId },
+    select: { startedAt: true, updatedAt: true, autoExpiredAt: true, endedAt: true, app: { select: { sessionDormancyDays: true } } },
+  });
+  const lastEvent = (await loadLastEventBySession(tx, [args.sessionId])).get(args.sessionId);
+  if (isSessionDormant(dormancy, lastEvent, dormancy.app?.sessionDormancyDays ?? DEFAULT_SESSION_DORMANCY_DAYS, now)) return { refused: 'session-dormant' };
+  if (!row.revokedAt) {
+    const reason: WorkerSessionCredentialEnd = 'rotated';
+    await tx.workerSessionCredential.update({ where: { id: row.id }, data: { revokedAt: now, revokedReason: reason } });
+  }
+  const raw = await issueWorkerSessionCredential(tx, {
+    sessionId: args.sessionId, workerId: row.workerId, appId: row.appId, holderUserId: row.holderUserId, holdAt: row.holdAt,
+    lineage: args.lineage, issuedVia: relaunch ? 'relaunch' : 'reissue',
+  });
+  return { raw };
 }
 
 /**

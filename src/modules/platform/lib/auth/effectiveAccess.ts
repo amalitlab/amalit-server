@@ -35,7 +35,7 @@ import { sessionCredentialAllows, sessionCredentialReachesApp } from './sessionC
  * live CONTRIBUTOR+ membership AND subscription).
  * The app class is shape-aware: only team/free-standing rows grant
  * standing App-participant read/write, Worker rows grant their current holder
- * and App managers, and session rows need their binding. We never reveal access
+ * and owner, and session rows need their binding. We never reveal access
  * a per-table query wouldn't.
  *
  * Capabilities are derived from the grants, so an empty grant list always
@@ -44,6 +44,7 @@ import { sessionCredentialAllows, sessionCredentialReachesApp } from './sessionC
 
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isActiveAgentSubscription } from '../agentSubscription.js';
+import { isWorkerMemoryOwnerRole } from './workingMemoryReach.js';
 // The pure half — grant/capability vocabulary, isPlatformAdmin, and the
 // assemble() roll-up — lives in the shared package so every consumer
 // (server, portal, CLI, clients) renders identical results.
@@ -77,6 +78,7 @@ import { orgRoleAtLeast } from '../../../auth/lib/auth/orgRole.js';
 import { SUBSCRIPTION_EXCLUDED_CLASSES, SUBSCRIPTION_WRITE_CLASSES } from '../../../core/lib/auth/memorySubscriptionAccess.js';
 import { findLiveMemoryShare } from '../../../core/lib/memoryShareEnd.js';
 import { isUserOwnedTeamSpaceMember } from './appParticipation.js';
+import { createSystemMemoryGrantBatch, type GrantPrincipal, type SystemMemoryGrantBatch } from './systemMemoryGrantBatch.js';
 
 // #329: MEMORY_SUBSCRIPTION exists on the wire (the AccessSource SDL enum)
 // ahead of the shared package's union — @hadron-memory/access-control 0.3.0
@@ -142,19 +144,88 @@ export type ResolvedResource =
   | { kind: 'organization'; org: { id: string; urn: string } }
   | { kind: 'user'; user: { id: string; handle: string } };
 
-// ─── Org-role helper ────────────────────────────────────────────────────────
+// ─── Per-call memo (#8600) ──────────────────────────────────────────────────
 
+/**
+ * #8600: what one `effectiveAccesses` call shares across its resources, for ONE subject and ONE impersonation scope: the
+ * system-memory grant lookups that depend on the subject alone (their Apps, the managed set, each App's licensed fold;
+ * `SystemMemoryGrantBatch`, #1813). Built per call and dropped with it, so nothing outlives the request; a single audit
+ * passes none and judges afresh. Per-resource rows (the memory, its Agent, its org) are never memoized. The subject's
+ * org memberships are read once for the call (#8709), so every resource of it is judged against one reading of them.
+ * They serve the audit's grants only: the caller gate (`callerCanAudit`) reads its own.
+ */
+export type EffectiveAccessMemo = {
+  readonly subject: Subject;
+  readonly restrictOrgId: string | undefined;
+  readonly systemPrincipal: GrantPrincipal;
+  readonly systemBatch: SystemMemoryGrantBatch;
+  /** The slot {@link subjectOrgRoles} fills with the subject's ONE reading of their memberships for this call (#8873). */
+  readonly orgRolesHeld: { read?: Promise<OrgRoles> };
+};
+
+/** A fresh memo for one list audit of `subject` (under `opts.restrictOrgId`, an impersonation's org, when set). */
+export function createEffectiveAccessMemo(subject: Subject, opts?: { restrictOrgId?: string }): EffectiveAccessMemo {
+  const systemPrincipal = systemGrantPrincipal(subject, opts?.restrictOrgId);
+  return {
+    subject, restrictOrgId: opts?.restrictOrgId, systemPrincipal,
+    systemBatch: createSystemMemoryGrantBatch(systemPrincipal), orgRolesHeld: {},
+  };
+}
+
+/**
+ * Whether a memo built for `a` may serve `b`. The memo's principal is built from the subject's id and roles alone, so a
+ * subject rebuilt with the same id and the same set of roles (in any order) is the same subject; any other difference is not.
+ */
+function sameSubject(a: Subject, b: Subject): boolean {
+  if (a.id !== b.id) return false;
+  const ra = new Set(a.roles);
+  const rb = new Set(b.roles);
+  return ra.size === rb.size && [...rb].every((r) => ra.has(r));
+}
+
+/** The principal `systemMemoryReadGrants` judges a subject as: the SUBJECT, never the caller's credential (#8140). */
+function systemGrantPrincipal(subject: Subject, restrictOrgId: string | undefined): GrantPrincipal {
+  return {
+    workerCredential: null, // the SUBJECT's access is judged here, another person than the caller (#8140)
+    userId: subject.id, roles: subject.roles,
+    impersonation: restrictOrgId ? { orgId: restrictOrgId } : null,
+  };
+}
+
+// ─── Org-role helpers ───────────────────────────────────────────────────────
+
+type OrgRole = 'OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER';
+/** The subject's live memberships, the role by organization id: the VALUE read once (#8709). */
+type OrgRoles = ReadonlyMap<string, OrgRole>;
+/** The per-grant-function reader: `await orgRoles()` returns {@link OrgRoles} (the parameter every `*Grants` function takes). */
+type SubjectOrgRoles = () => Promise<OrgRoles>;
+
+/**
+ * Builds a {@link SubjectOrgRoles} over `held`, the slot that keeps the reading: the first call starts the read and stores
+ * its PROMISE in `held.read`, every later call (of any resource of the same call, once `held` is the memo's) gets that same
+ * promise. A read that fails is kept too: its rejection is stored and answered to every later call, so one failed read
+ * fails the whole call, and nothing retries it (#8873, #8862 blind F1). Without a memo `held` is a fresh `{}`, so a single
+ * audit reads once for itself.
+ */
+function subjectOrgRoles(db: PrismaClient, userId: string, held: { read?: Promise<OrgRoles> }): SubjectOrgRoles {
+  return () =>
+    (held.read ??= db.orgMember
+      .findMany({ where: { userId, ...LIVE_ORG_MEMBERSHIP }, select: { organizationId: true, role: true } })
+      .then((rows) => new Map(rows.map((m) => [m.organizationId, m.role as OrgRole]))));
+}
+
+/** The CALLER's role for the caller gate, read afresh each time: never the audit's per-call reading of the subject. */
 async function orgMemberRole(
   db: PrismaClient,
   orgId: string,
   userId: string,
-): Promise<'OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER' | null> {
+): Promise<OrgRole | null> {
   const m = await db.orgMember.findFirst({
     where: { organizationId: orgId, userId, ...LIVE_ORG_MEMBERSHIP },
     select: { role: true },
   });
   if (!m) return null;
-  return m.role as 'OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER';
+  return m.role as OrgRole;
 }
 
 async function orgUrn(db: PrismaClient, orgId: string): Promise<string> {
@@ -174,14 +245,15 @@ async function memoryGrants(
   db: PrismaClient,
   subject: Subject,
   memory: MemoryForAccess,
+  orgRoles: SubjectOrgRoles,
   restrictOrgId?: string,
+  memo?: EffectiveAccessMemo,
 ): Promise<ServerGrant[]> {
   if (memory.class === 'system') {
-    return systemMemoryReadGrants(db, {
-      workerCredential: null, // the SUBJECT's access is judged here, another person than the caller (#8140)
-      userId: subject.id, roles: subject.roles,
-      impersonation: restrictOrgId ? { orgId: restrictOrgId } : null,
-    }, memory.id);
+    // #8600: a list's memo carries the same principal, built once, so its batch can be shared (the batch refuses any other).
+    return memo
+      ? systemMemoryReadGrants(db, memo.systemPrincipal, memory.id, memo.systemBatch)
+      : systemMemoryReadGrants(db, systemGrantPrincipal(subject, restrictOrgId), memory.id);
   }
   const grants: ServerGrant[] = [];
   const strictOwnerClass = memory.class === 'personal' || memory.class === 'private';
@@ -201,11 +273,7 @@ async function memoryGrants(
       // never reports a read the gate refuses.
       let admitted = !!share;
       if (share && memory.organizationId !== null) {
-        const member = await db.orgMember.findFirst({
-          where: { organizationId: memory.organizationId, userId: subject.id, ...LIVE_ORG_MEMBERSHIP },
-          select: { userId: true },
-        });
-        admitted = !!member;
+        admitted = (await orgRoles()).has(memory.organizationId);
       }
       if (share && admitted) {
         grants.push({
@@ -304,7 +372,7 @@ async function memoryGrants(
   //   - READER → read on knowledge/group org memories only
   //     (getOrgReadableMemoryIds; app-class is reached via AppMember, not org
   //     membership).
-  const memberRole = isHolding ? null : await orgMemberRole(db, memory.organizationId, subject.id);
+  const memberRole = isHolding ? null : (await orgRoles()).get(memory.organizationId) ?? null;
   // #1208 / cor:acl:010:01 — the org-role tiers mirror the ENFORCED gates,
   // and for GROUP those gates admit only MemoryMember: the MEMORY_MEMBER
   // grant at the bottom of this function is group's exclusive membership
@@ -319,7 +387,9 @@ async function memoryGrants(
         source: 'ORG_ROLE',
         role: memberRole,
         via: await orgUrn(db, memory.organizationId),
-        caps: isAppScopedShared ? MANAGE_WITHOUT_CONTENT : FULL,
+        // hadron-internal#130: a Worker's own working memory is read by its holder and its owner only (R2, R6): the
+        // organization's OWNER is its owner, an ADMIN manages and deletes it and reads nothing inside.
+        caps: isAppScopedShared || (isWorkerRow && !isWorkerMemoryOwnerRole(memberRole)) ? MANAGE_WITHOUT_CONTENT : FULL,
       });
     } else if (memberRole === 'CONTRIBUTOR' && !isAppScopedShared && !isWorkerRow) {
       grants.push({
@@ -392,25 +462,19 @@ async function memoryGrants(
     memory.appId === null &&
     !(SUBSCRIPTION_EXCLUDED_CLASSES as readonly string[]).includes(memory.class)
   ) {
-    const memberships = await db.orgMember.findMany({
-      where: {
-        userId: subject.id,
-        ...LIVE_ORG_MEMBERSHIP,
-        ...(restrictOrgId ? { organizationId: restrictOrgId } : {}),
-      },
-      select: { organizationId: true, role: true },
-    });
-    if (memberships.length > 0) {
+    const memberRoleByOrg = new Map(
+      [...(await orgRoles())].filter(([orgId]) => !restrictOrgId || orgId === restrictOrgId),
+    );
+    if (memberRoleByOrg.size > 0) {
       const subs = await db.memorySubscription.findMany({
         where: {
           memoryId: memory.id,
-          organizationId: { in: memberships.map((m) => m.organizationId) },
+          organizationId: { in: [...memberRoleByOrg.keys()] },
           deletedAt: null,
         },
         select: { organizationId: true, role: true },
       });
       if (subs.length > 0) {
-        const memberRoleByOrg = new Map(memberships.map((m) => [m.organizationId, m.role]));
         // Bulk-resolve the subscribing orgs' URNs (one query, not one per grant).
         const orgs = await db.organization.findMany({
           where: { id: { in: subs.map((s) => s.organizationId) } },
@@ -534,6 +598,7 @@ async function appGrants(
   db: PrismaClient,
   subject: Subject,
   app: { id: string; organizationId: string | null; ownerUserId: string | null },
+  orgRoles: SubjectOrgRoles,
 ): Promise<InternalGrant[]> {
   const grants: InternalGrant[] = [];
 
@@ -573,7 +638,7 @@ async function appGrants(
 
   // Org-owned past this point (XOR guarantees org non-null when owner is null).
   if (app.organizationId === null) return grants;
-  const memberRole = await orgMemberRole(db, app.organizationId, subject.id);
+  const memberRole = (await orgRoles()).get(app.organizationId) ?? null;
   if (memberRole === 'ADMIN' || memberRole === 'OWNER') {
     grants.push({
       source: 'ORG_ROLE',
@@ -613,6 +678,7 @@ async function agentGrants(
   db: PrismaClient,
   subject: Subject,
   agent: { id: string; organizationId: string | null; ownerUserId: string | null },
+  orgRoles: SubjectOrgRoles,
   // Admin impersonation: narrow the subject's membership enumeration to the
   // session's shared org so an AgentOrgGrant reached via ANOTHER org of the
   // subject can't leak that org's URN/membership into the audit result.
@@ -653,7 +719,7 @@ async function agentGrants(
   // Org-owned past this point (XOR guarantees org non-null when owner is null).
   if (agent.organizationId === null) return grants;
 
-  const memberRole = await orgMemberRole(db, agent.organizationId, subject.id);
+  const memberRole = (await orgRoles()).get(agent.organizationId) ?? null;
   if (memberRole === 'ADMIN' || memberRole === 'OWNER') {
     grants.push({
       source: 'ORG_ROLE',
@@ -673,15 +739,7 @@ async function agentGrants(
   }
 
   // Org-level grants the subject inherits as an org member.
-  const memberships = await db.orgMember.findMany({
-    where: {
-      userId: subject.id,
-      ...LIVE_ORG_MEMBERSHIP,
-      ...(restrictOrgId ? { organizationId: restrictOrgId } : {}),
-    },
-    select: { organizationId: true },
-  });
-  const orgIds = memberships.map((m) => m.organizationId);
+  const orgIds = [...(await orgRoles()).keys()].filter((orgId) => !restrictOrgId || orgId === restrictOrgId);
   if (orgIds.length > 0) {
     const orgGrants = await db.agentOrgGrant.findMany({
       where: { agentId: agent.id, orgId: { in: orgIds } },
@@ -718,6 +776,7 @@ async function aiServiceConfigGrants(
   db: PrismaClient,
   subject: Subject,
   config: ConfigForAccess,
+  orgRoles: SubjectOrgRoles,
 ): Promise<InternalGrant[]> {
   const grants: InternalGrant[] = [];
 
@@ -769,7 +828,7 @@ async function aiServiceConfigGrants(
   }
 
   if (owningOrgId) {
-    const memberRole = await orgMemberRole(db, owningOrgId, subject.id);
+    const memberRole = (await orgRoles()).get(owningOrgId) ?? null;
     if (memberRole === 'ADMIN' || memberRole === 'OWNER') {
       grants.push({
         source: 'AICONFIG_OWNER',
@@ -796,6 +855,7 @@ async function organizationGrants(
   db: PrismaClient,
   subject: Subject,
   org: { id: string; urn: string },
+  orgRoles: SubjectOrgRoles,
 ): Promise<InternalGrant[]> {
   const grants: InternalGrant[] = [];
 
@@ -808,7 +868,7 @@ async function organizationGrants(
     });
   }
 
-  const memberRole = await orgMemberRole(db, org.id, subject.id);
+  const memberRole = (await orgRoles()).get(org.id) ?? null;
   if (memberRole === 'ADMIN' || memberRole === 'OWNER') {
     // Administer (rename/settings/members) but not delete — delete is
     // platform-admin only, so an org admin's grant stops short of FULL.
@@ -887,14 +947,23 @@ export async function computeEffectiveAccess(
   db: PrismaClient,
   subject: Subject,
   resolved: ResolvedResource,
-  // Admin impersonation: the caller is a read-only session scoped to ONE org
-  // (the resolver has already refused resources outside it); this narrows the
-  // remaining cross-org enumeration (agent org-grants) to that org.
-  opts?: { restrictOrgId?: string },
+  opts?: {
+    // Admin impersonation: the caller is a read-only session scoped to ONE org
+    // (the resolver has already refused resources outside it); this narrows the
+    // remaining cross-org enumeration (agent org-grants) to that org.
+    restrictOrgId?: string;
+    // #8600: a list audit's per-call memo; it must have been built for this very subject and scope.
+    memo?: EffectiveAccessMemo;
+  },
 ): Promise<EffectiveAccessResult> {
+  const memo = opts?.memo;
+  if (memo && (!sameSubject(memo.subject, subject) || memo.restrictOrgId !== opts?.restrictOrgId)) {
+    throw new Error('computeEffectiveAccess: memo built for a different subject or scope');
+  }
+  const orgRoles = subjectOrgRoles(db, subject.id, memo?.orgRolesHeld ?? {});
   switch (resolved.kind) {
     case 'memory': {
-      const grants = await memoryGrants(db, subject, resolved.memory, opts?.restrictOrgId);
+      const grants = await memoryGrants(db, subject, resolved.memory, orgRoles, opts?.restrictOrgId, memo);
       // The one bridge to the package's not-yet-widened vocabulary (#329, see
       // ServerGrant): the wire value flows through assemble untouched.
       return assemble(
@@ -908,7 +977,7 @@ export async function computeEffectiveAccess(
       // A node's access IS its memory's access (memoryAccessFilter coupling).
       // Re-tag each memory grant as NODE_INHERITED, with `via` pointing at the
       // memory the node inherits from.
-      const memGrants = await memoryGrants(db, subject, resolved.memory, opts?.restrictOrgId);
+      const memGrants = await memoryGrants(db, subject, resolved.memory, orgRoles, opts?.restrictOrgId, memo);
       const inherited: InternalGrant[] = memGrants.map((g) => ({
         source: 'NODE_INHERITED',
         role: g.role,
@@ -923,20 +992,20 @@ export async function computeEffectiveAccess(
       );
     }
     case 'app': {
-      const grants = await appGrants(db, subject, resolved.app);
+      const grants = await appGrants(db, subject, resolved.app, orgRoles);
       return assemble(subject.id, safeEntityUrnV2('app', resolved.app.urn), 'app', grants);
     }
     case 'agent': {
-      const grants = await agentGrants(db, subject, resolved.agent, opts?.restrictOrgId);
+      const grants = await agentGrants(db, subject, resolved.agent, orgRoles, opts?.restrictOrgId);
       return assemble(subject.id, safeEntityUrnV2('agent', resolved.agent.urn), 'agent', grants);
     }
     case 'aiServiceConfig': {
-      const grants = await aiServiceConfigGrants(db, subject, resolved.config);
+      const grants = await aiServiceConfigGrants(db, subject, resolved.config, orgRoles);
       // AiServiceConfig has no URN; echo the id as the resource identifier.
       return assemble(subject.id, resolved.config.id, 'aiServiceConfig', grants);
     }
     case 'organization': {
-      const grants = await organizationGrants(db, subject, resolved.org);
+      const grants = await organizationGrants(db, subject, resolved.org, orgRoles);
       return assemble(subject.id, safeEntityUrnV2('org', resolved.org.urn), 'organization', grants);
     }
     case 'user': {

@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   object-store-import-boundary:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 

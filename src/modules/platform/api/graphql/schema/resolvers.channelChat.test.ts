@@ -17,10 +17,11 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { expectFreshStamp } from '../../../test/freshSessionStamp.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
-import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
+import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
@@ -367,7 +368,7 @@ describe('#1540 — authoring through a live session keeps it live', () => {
       await hold();
       const session = await lapsedSession();
       await expect(post(session.id, 'back after a quiet night')).resolves.toBeTruthy();
-      expect(await heartbeat(session.id)).toBe(Date.now());
+      await expectFreshStamp(session.id); // the app clock is 30 h ahead here
       await expect(post(session.id, 'and again')).resolves.toBeTruthy();
     });
 
@@ -375,7 +376,7 @@ describe('#1540 — authoring through a live session keeps it live', () => {
       await hold();
       const session = await lapsedSession();
       await Q.channelMessages({}, { channelRef: release.id, sinceSeq: 0 }, { ...ctx(admin.id), sessionId: session.id });
-      expect(await heartbeat(session.id)).toBe(Date.now());
+      await expectFreshStamp(session.id); // the app clock is 30 h ahead here
     });
 
     it('is refused when the caller does not hold the name', async () => {
@@ -428,18 +429,18 @@ describe('#1540 — authoring through a live session keeps it live', () => {
       const before = await heartbeat(session.id);
       let unblock!: () => void;
       const gate = new Promise<void>((r) => { unblock = r; });
-      let locked!: () => void;
-      const lockedNow = new Promise<void>((r) => { locked = r; });
+      let locked!: (pid: number) => void;
+      const lockedNow = new Promise<number>((r) => { locked = r; });
       const blocker = db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${workerA.id} FOR UPDATE`;
-        locked();
+        locked(await backendPid(tx));
         await gate;
         // Raw SQL, so the test's own write does not bump `updatedAt` (Prisma's @updatedAt).
         await tx.$executeRaw`UPDATE sessions SET expires_at = now() WHERE id = ${session.id}`;
       }, { timeout: 20_000 });
-      await lockedNow;
+      const holderPid = await lockedNow;
       const attempt = post(session.id, 'racing my own deadline').catch((e: unknown) => e);
-      await waitForLockWaiters(db, 1); // the resume is parked on the Worker lock, pre-check already passed
+      await waitForLockWaitersBlockedBy(db, holderPid); // the resume is parked on the Worker lock, pre-check already passed
       unblock();
       await blocker;
       expect(await attempt).toMatchObject({ extensions: { code: 'SESSION_NOT_LIVE' } });
@@ -451,17 +452,17 @@ describe('#1540 — authoring through a live session keeps it live', () => {
       const session = await lapsedSession();
       let unblock!: () => void;
       const gate = new Promise<void>((r) => { unblock = r; });
-      let locked!: () => void;
-      const lockedNow = new Promise<void>((r) => { locked = r; });
+      let locked!: (pid: number) => void;
+      const lockedNow = new Promise<number>((r) => { locked = r; });
       const blocker = db.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM workers WHERE id = ${workerA.id} FOR UPDATE`;
-        locked();
+        locked(await backendPid(tx));
         await gate;
         await tx.worker.update({ where: { id: workerA.id }, data: { heldByUserId: null, heldAt: null } });
       }, { timeout: 20_000 });
-      await lockedNow;
+      const holderPid = await lockedNow;
       const attempt = post(session.id, 'released under me').catch((e: unknown) => e);
-      await waitForLockWaiters(db, 1);
+      await waitForLockWaitersBlockedBy(db, holderPid);
       unblock();
       await blocker;
       expect(await attempt).toMatchObject({ extensions: { code: 'SESSION_NOT_LIVE' } });
@@ -492,8 +493,8 @@ describe('#1171 — the Channel address on the chat surface', () => {
     // memA and memB BOTH host a Channel named `team` at `chats:team` — the
     // measurement the issue was filed on. The name cannot separate them and
     // the loc cannot either; only the memory-qualified address can.
-    const addressA = `hrn:node:${memA.urn}:chats:team`;
-    const addressB = `hrn:node:${memB.urn}:chats:team`;
+    const addressA = `ama:node:${memA.urn}:chats:team`;
+    const addressB = `ama:node:${memB.urn}:chats:team`;
     expect(addressA).not.toBe(addressB);
 
     const posted = await M.createChannelMessage({}, { channelRef: addressA, body: 'by address' }, ctx(admin.id));
@@ -513,14 +514,14 @@ describe('#1171 — the Channel address on the chat surface', () => {
   it('an unreadable Channel and an address naming nothing are CHANNEL_NOT_FOUND, identically', async () => {
     // The id form's posture, re-derived for the new form: the widening adds an
     // address, never a way to learn a Channel exists (cor:api:140:02).
-    const addressB = `hrn:node:${memB.urn}:chats:team`;
-    for (const ref of [addressB, `hrn:node:${memA.urn}:chats:absent`, `hrn:mem:${memA.urn}:chats:team`, `${memA.urn}:notes:nothing`]) {
+    const addressB = `ama:node:${memB.urn}:chats:team`;
+    for (const ref of [addressB, `ama:node:${memA.urn}:chats:absent`, `ama:mem:${memA.urn}:chats:team`, `${memA.urn}:notes:nothing`]) {
       await expect(Q.channelMessages({}, { channelRef: ref }, ctx(member.id))).rejects.toMatchObject({ extensions: { code: 'CHANNEL_NOT_FOUND' } });
       await expect(M.createChannelMessage({}, { channelRef: ref, body: 'x' }, ctx(member.id))).rejects.toMatchObject({ extensions: { code: 'CHANNEL_NOT_FOUND' } });
     }
     // And a reader who MAY read B still cannot be told the difference between
     // "wrong address" and "not yours" by the message either.
-    await expect(Q.channelMessages({}, { channelRef: `hrn:node:${memB.urn}:chats:team` }, ctx(stranger.id))).rejects.toMatchObject({ extensions: { code: 'CHANNEL_NOT_FOUND' } });
+    await expect(Q.channelMessages({}, { channelRef: `ama:node:${memB.urn}:chats:team` }, ctx(stranger.id))).rejects.toMatchObject({ extensions: { code: 'CHANNEL_NOT_FOUND' } });
     expect(await db.node.count({ where: { memoryId: memB.id, loc: { startsWith: 'chats:team:messages:' } } })).toBe(0);
   });
 });

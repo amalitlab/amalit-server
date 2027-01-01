@@ -103,7 +103,7 @@ describe('buildPrismaMemoryLayer / encrypted memory (US4)', () => {
     // Generate a key and cache it for the memory's session.
     const keyB64 = generateDataKey().raw.toString('base64');
     const key = parseDataKey(keyB64);
-    sessionKeyCache.set(generateId(), mem.id, key);
+    sessionKeyCache.set(generateId(), mem.id, key, { memoryClass: 'private' });
 
     // Write encrypted node data using the same key.
     const enc = encryptNodeFieldsWithKey(

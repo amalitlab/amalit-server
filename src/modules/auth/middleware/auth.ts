@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'crypto';
 import type { Request } from 'express';
 import { Role, type Prisma, type PrismaClient, type UserApiKey } from '../../../generated/prisma/index.js';
 import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
-import { type verifyJwt } from '../auth/jwt.js';
+import { accessEpochOf, signInTokenEnded, type verifyJwt } from '../auth/jwt.js';
 import { verifyAuthenticatedJwt, lockLiveSignInRoot, SignInNotLive } from '../auth/signIn.js';
 import { errors as joseErrors } from 'jose';
 import type { AmalitJwtPayload } from '../auth/jwt.js';
@@ -15,6 +15,7 @@ import { trackUsageWrite } from '../../../shared/lib/pendingUsageWrites.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 import { authNeeds } from '../needs.js';
 import { carriesNoPlatformRole } from '../lib/auth/platformRole.js';
+import { AccountSuspended, isSuspendedHere, suspensionBlocks } from '../lib/registry/credentialSuspension.js';
 
 export interface AuthContext {
   /** Server-owned, captured before active-App/session selection; never read from request arguments. */
@@ -30,7 +31,21 @@ export interface AuthContext {
    * transport that keeps this context open.
    */
   appKeyId?: string;
+  /**
+   * amalit-server#9906: set (true) only when the caller authenticated with an `hdr_appr_` key, the App key that reads its
+   * owner's private memory and writes nothing. It is the one fact the write refusal reads: the flavour of a key is fixed when
+   * the key is made and never changes, so a context kept open cannot hold a stale answer. What the key reads is NOT read from
+   * here: `personalAppKeyRead.ts` judges it from the database on every request.
+   */
+  readOnlyKey?: true;
   sessionId?: string;      // Session.id — set when operating inside an active session
+  /**
+   * amalit-server#9074 (QGV = A; cor:aut:020:02): over MCP, the App the session this request is in belongs to (`Session.appId`),
+   * for a user principal in a session that has one. Set per tool call by the MCP server and by nothing else, so a GraphQL
+   * call in a session never carries it. The MCP memory gates read it only to REFUSE (the person's own personal or private
+   * memory of another App) and to judge an explicit selection of another App as the session's; it never gives reach.
+   */
+  sessionAppId?: string;
   /**
    * #1705 — the request NAMED a session (X-Amalit-Session) that did not
    * validate, so `sessionId` is unset and the request proceeds unbound (the
@@ -62,6 +77,12 @@ export interface AuthContext {
   apiKeyId?: string;       // UserApiKey.id — set when a user authenticated via an hdr_user_ key (not JWTs)
   /** #1328: the credential is a person's sign-in JWT, the one the portal holds. Never an impersonation JWT. */
   signInCredential?: true;
+  /**
+   * amalit-server#9637 (End access): the access number the sign-in token carries (its `ae`, 0 when none), set with
+   * `signInCredential`. A transaction's re-read of the person (`readLiveContext`) refuses the request once the account's
+   * number is higher, so a request authenticated just before an End access commits decides nothing after it.
+   */
+  signInAccessEpoch?: number;
   /** Trusted GraphQL portal principal; only the Apollo context builder sets this, never caller input. */
   portalHumanUserId?: string;
   /**
@@ -105,6 +126,12 @@ export interface AuthContext {
 // App Keys use a distinct prefix so the middleware can route them without
 // ambiguity. The raw key is `hdr_app_<64 hex chars>`.
 export const APP_KEY_PREFIX = 'hdr_app_';
+/**
+ * amalit-server#9906: the App key that reads its owner's private memory and writes nothing. Its prefix does not start with
+ * `hdr_app_`, so a server from before this prefix existed refuses it as an unknown credential (it never serves it as an
+ * ordinary key, which can write): the rollback rule of the slice. The row's `readsPrivateMemory` must say the same as the prefix.
+ */
+export const APP_PRIVATE_READ_KEY_PREFIX = 'hdr_appr_';
 
 // User API Keys (spec 025-oauth-for-mcp): user-scoped credential issued
 // either portal-side (createUserApiKey GraphQL mutation) or by the OAuth
@@ -247,6 +274,15 @@ export async function resolveCredentialContextWithStatus(req: Request, db: Prism
 const incompleteChecks = new WeakSet<AuthContext>();
 
 /**
+ * amalit-server#9623: contexts of a VALID credential whose person the registry suspended, on a server that blocks
+ * (`lib/registry/credentialSuspension.ts`). Each resolver marks its own after every check of the credential has passed,
+ * so a wrong, ended or revoked credential never gets here; the token step then refuses the request with
+ * {@link AccountSuspended}. A WeakSet, as above, so the AuthContext carries no new key.
+ */
+const suspendedPrincipals = new WeakSet<AuthContext>();
+const suspended = (ctx: AuthContext): AuthContext => { suspendedPrincipals.add(ctx); return ctx; };
+
+/**
  * #4471: the API-key paths' hash lookup can be refused by a busy store (P2024, or P2028's
  * "Unable to start" arm) — and #4504: by an unreachable one (P1001, a new connection that
  * cannot establish) — an operational fault, not a verdict on the key. Converted to the typed
@@ -282,7 +318,7 @@ async function resolveAuthContextInner(
   const token = authHeader.slice(7);
 
   let ctx: AuthContext;
-  if (token.startsWith(APP_KEY_PREFIX)) {
+  if (token.startsWith(APP_KEY_PREFIX) || token.startsWith(APP_PRIVATE_READ_KEY_PREFIX)) {
     ctx = await resolveKeyCredentialLookup(() => resolveAppKey(token, db));
   } else if (token.startsWith(USER_API_KEY_PREFIX)) {
     ctx = await resolveKeyCredentialLookup(() => resolveUserApiKey(token, db));
@@ -295,6 +331,10 @@ async function resolveAuthContextInner(
   } else {
     return { auth: { workerCredential: null }, credentialStatus: 'refused' };
   }
+
+  // amalit-server#9623 (QAQS = a): a valid credential of a person the registry suspended is refused, never served as
+  // anonymous: every surface answers 403 ACCOUNT_SUSPENDED (Apollo's context, the MCP doors, the fault tail).
+  if (suspendedPrincipals.has(ctx)) throw new AccountSuspended();
 
   // Ruling 0194: the status describes the credential, so it is fixed BEFORE the worker-session binding is tried.
   const credentialStatus: CredentialStatus = ctx.userId || ctx.appId
@@ -316,8 +356,8 @@ async function resolveWorkerSessionCredential(raw: string, db: PrismaClient): Pr
     if (check.reason !== 'unknown') console.info('worker-session-credential.refused', { reason: check.reason });
     return { workerCredential: null };
   }
-  const { id, sessionId, workerId, appId, organizationId, holderUserId } = check.credential;
-  return {
+  const { id, sessionId, workerId, appId, organizationId, holderUserId, holderRegistrySuspendedAt, holderLocalSuspendedAt } = check.credential;
+  const ctx: AuthContext = {
     userId: holderUserId,
     appId,
     organizationId: organizationId ?? undefined,
@@ -325,6 +365,8 @@ async function resolveWorkerSessionCredential(raw: string, db: PrismaClient): Pr
     roles: [],
     workerCredential: Object.freeze({ id, sessionId, workerId }),
   };
+  // #9623: the holder's suspension, read with the holder's row the liveness check already reads.
+  return isSuspendedHere({ registrySuspendedAt: holderRegistrySuspendedAt, localSuspendedAt: holderLocalSuspendedAt }) ? suspended(ctx) : ctx;
 }
 
 async function resolveAppKey(
@@ -336,17 +378,25 @@ async function resolveAppKey(
   // SHA-256 is fine here because the raw key is a 256-bit random value, so
   // dictionary/rainbow attacks against the hash are not a concern.
   const keyHash = hashAppKey(rawKey);
+  // #9738: the owner's two suspension marks come in the same query (a join), so judging them adds none.
   const appKey = await db.appKey.findUnique({
     where: { keyHash },
-    include: { app: true },
+    include: { app: { include: { ownerUser: { select: { registrySuspendedAt: true, localSuspendedAt: true } } } } },
   });
   if (!appKey || appKey.revokedAt || appKey.app.deletedAt) return { workerCredential: null };
+  // #9906: the prefix and the row say the same, or the key is no credential (one that says otherwise was made wrongly).
+  const readOnly = rawKey.startsWith(APP_PRIVATE_READ_KEY_PREFIX);
+  if (Boolean(appKey.readsPrivateMemory) !== readOnly) return { workerCredential: null };
+  // #9623: the key of an App a PERSON owns is that person's; an organization's App key is nobody's and is never refused.
+  // #9738: the owner's marks are read with the key (above), so this adds no query.
+  const ownerSuspended = appKey.app.ownerUserId !== null && isSuspendedHere(appKey.app.ownerUser);
+  if (ownerSuspended) {
+    return suspended({ workerCredential: null, appId: appKey.app.id, appKeyId: appKey.id, roles: [] });
+  }
 
   // Fire-and-forget lastUsedAt update; failures are non-fatal. #7223: registered with the usage-write tracker, so a test
   // boundary (cleanDb, the db-ops budget's `ask`) can wait for it; the response still never does.
-  trackUsageWrite(db, db.appKey
-    .update({ where: { id: appKey.id }, data: { lastUsedAt: new Date() } })
-    .catch(() => {}));
+  stampKeyUse(db, 'appKey', appKey.id, appKey.lastUsedAt);
 
   // Session binding (X-Amalit-Session) is applied by the caller via
   // `bindSession` — #934 unified it across principal shapes.
@@ -354,6 +404,7 @@ async function resolveAppKey(
     workerCredential: null,
     appId: appKey.app.id,
     appKeyId: appKey.id,
+    ...(readOnly ? { readOnlyKey: true as const } : {}),
     // A user-owned App (spec 047) has no organizationId — undefined
     // matches the field's existing "unscoped" convention.
     organizationId: appKey.app.organizationId ?? undefined,
@@ -392,17 +443,32 @@ export async function getCurrentUserRoles(
   db: DbClient,
   auth: Pick<AuthContext, 'userId' | 'impersonation' | 'workerCredential'>,
 ): Promise<NonNullable<AuthContext['roles']> | null> {
-  if (!auth.userId || auth.impersonation) return [];
+  return (await getCurrentPrincipal(db, auth))?.roles ?? null;
+}
+
+/**
+ * {@link getCurrentUserRoles}, with the person's registry suspension flag read from the same row (amalit-server#9623), for
+ * a route that reads the sign-in itself and judges it with `isSuspendedHere`. `null` for a deleted or unknown user; an
+ * impersonation, or no user, is `{ roles: [], registrySuspendedAt: null }` (it is not the person's own act).
+ */
+export async function getCurrentPrincipal(
+  db: DbClient,
+  auth: Pick<AuthContext, 'userId' | 'impersonation' | 'workerCredential'>,
+): Promise<{ roles: NonNullable<AuthContext['roles']>; registrySuspendedAt: Date | null; localSuspendedAt: Date | null; accessEpoch: number } | null> {
+  if (!auth.userId || auth.impersonation) return { roles: [], registrySuspendedAt: null, localSuspendedAt: null, accessEpoch: 0 };
   const user = await db.user.findFirst({
     where: { id: auth.userId, deletedAt: null },
-    select: { roles: true },
+    select: { roles: true, registrySuspendedAt: true, localSuspendedAt: true, accessEpoch: true },
   });
   // `null` is deliberately distinct from an ordinary user with no platform
   // roles. Long-lived MCP transports retain the authenticated identity fields,
   // so collapsing a deleted user to [] would leave that identity usable by
   // every non-role-based tool after account deletion.
   if (!user) return null;
-  return carriesNoPlatformRole(auth) ? [] : validatedUserRoles(user.roles);
+  return {
+    roles: carriesNoPlatformRole(auth) ? [] : validatedUserRoles(user.roles), registrySuspendedAt: user.registrySuspendedAt, localSuspendedAt: user.localSuspendedAt,
+    accessEpoch: user.accessEpoch,
+  };
 }
 
 export async function hasCurrentPlatformAdminRole(
@@ -411,6 +477,34 @@ export async function hasCurrentPlatformAdminRole(
 ): Promise<boolean> {
   const roles = await getCurrentUserRoles(db, auth);
   return roles?.includes('ADMIN') === true || roles?.includes('OWNER') === true;
+}
+
+/**
+ * #9725: the key's `lastUsedAt` is stamped at most once per window. The displayed "last used" is therefore at most this
+ * old; nothing else reads it. A constant, not a setting (no new variable). At most 60 s.
+ */
+export const KEY_USE_STAMP_WINDOW_MS = 60_000;
+
+/**
+ * #9725: stamps a key's use, fire-and-forget as before (#7223 tracker, rejection swallowed, nothing awaited). The decision
+ * uses the `lastUsedAt` the hash lookup already loaded, so a request inside the window makes no store call; the write is
+ * conditional (`last_used_at IS NULL OR < threshold`), so two requests that both read a stale value cannot both rewrite a
+ * fresh one. The clock is the app's, as the stamp's own value always was.
+ */
+function stampKeyUse(
+  db: PrismaClient,
+  model: 'appKey' | 'userApiKey',
+  id: string,
+  loaded: Date | null | undefined,
+): void {
+  const now = Date.now();
+  if (loaded && now - loaded.getTime() < KEY_USE_STAMP_WINDOW_MS) return;
+  const threshold = new Date(now - KEY_USE_STAMP_WINDOW_MS);
+  const args = {
+    where: { id, OR: [{ lastUsedAt: null }, { lastUsedAt: { lt: threshold } }] },
+    data: { lastUsedAt: new Date(now) },
+  };
+  trackUsageWrite(db, (model === 'appKey' ? db.appKey.updateMany(args) : db.userApiKey.updateMany(args)).catch(() => {}));
 }
 
 async function resolveUserApiKey(
@@ -436,12 +530,12 @@ async function resolveUserApiKey(
     // unknown keys — no information leakage per spec Edge Cases.
     return { workerCredential: null };
   }
+  // #9623: the key's person suspended. Refused before the use is stamped: a refused request did not use the key.
+  if (isSuspendedHere(userApiKey.user)) return suspended({ workerCredential: null, userId: userApiKey.user.id, apiKeyId: userApiKey.id });
 
   // Fire-and-forget lastUsedAt update; failures are non-fatal. #7223: registered with the usage-write tracker, as the App
   // key's stamp above.
-  trackUsageWrite(db, db.userApiKey
-    .update({ where: { id: userApiKey.id }, data: { lastUsedAt: new Date() } })
-    .catch(() => {}));
+  stampKeyUse(db, 'userApiKey', userApiKey.id, userApiKey.lastUsedAt);
 
   // Synthesize clientId from the resolved User. Prefer GitHub username
   // (matches the JWT path's `github:<username>`); fall back to email,
@@ -619,9 +713,14 @@ async function resolveJwt(token: string, db: PrismaClient): Promise<AuthContext>
     // ADMIN/OWNER authorized until the signed claim expired.
     const user = await db.user.findFirst({
       where: { id: payload.sub, deletedAt: null },
-      select: { id: true, roles: true },
+      select: { id: true, roles: true, registrySuspendedAt: true, localSuspendedAt: true, accessEpoch: true },
     });
     if (!user) return { workerCredential: null };
+    // #9637 (End access): a token signed before the account's access was ended is no credential, as a deleted account's
+    // is not (the same row, so no query is added). Judged before the suspension, so an ended token learns nothing of one.
+    if (signInTokenEnded(payload, user)) return { workerCredential: null };
+    // #9623: the sign-in's person suspended (the same row, so no query is added).
+    if (isSuspendedHere(user)) return suspended({ workerCredential: null, userId: user.id, signInCredential: true });
     const clientId = payload.githubUsername
       ? `github:${payload.githubUsername}`
       : `email:${payload.email}`;
@@ -630,6 +729,7 @@ async function resolveJwt(token: string, db: PrismaClient): Promise<AuthContext>
       userId: payload.sub,
       login: payload.login,
       signInCredential: true,
+      signInAccessEpoch: accessEpochOf(payload),
       ...(payload.sid ? { signInId: payload.sid } : {}),
       roles: validatedUserRoles(user.roles),
       workerCredential: null,
@@ -728,7 +828,7 @@ async function resolveImpersonationJwt(
     db.user.findFirst({ where: { id: session.targetUserId, deletedAt: null }, select: { id: true } }),
     db.user.findFirst({
       where: { id: session.adminUserId, deletedAt: null },
-      select: { id: true, roles: true },
+      select: { id: true, roles: true, registrySuspendedAt: true, localSuspendedAt: true },
     }),
   ]);
   if (!target || !admin) {
@@ -764,7 +864,7 @@ async function resolveImpersonationJwt(
     return { workerCredential: null };
   }
 
-  return {
+  const impersonated: AuthContext = {
     workerCredential: null,
     clientId: `impersonation:${session.adminUserId}`,
     userId: session.targetUserId,
@@ -779,4 +879,7 @@ async function resolveImpersonationJwt(
       expiresAt: session.expiresAt,
     },
   };
+  // #9623: an admin acting as someone else is refused on the ADMIN's suspension, never the target's: support can still
+  // help a suspended person. Judged after every check of the session, so only a live impersonation learns of it.
+  return isSuspendedHere(admin) ? suspended(impersonated) : impersonated;
 }

@@ -323,7 +323,7 @@ describe('amalit_get_nodes — refs are PK-or-URN', () => {
 
   it('a WRONG-TYPE URN is a loud error, not an Unavailable entry', async () => {
     await addNode({ loc: 'ok2', name: 'NodeOk2', content: 'ok2 body' });
-    const out = await batchRead({ refs: [nodeUrn('ok2'), `hrn:mem:${MEM_URN}`] });
+    const out = await batchRead({ refs: [nodeUrn('ok2'), `ama:mem:${MEM_URN}`] });
     expect(out).toContain('Expected node URN');
     expect(out).not.toContain('returned'); // the whole call errors
   });
@@ -413,7 +413,7 @@ describe('amalit_get_nodes — hard caps', () => {
     expect(out).toContain('returned 1 node(s)');
     expect(out).toContain('truncated');
     expect(out).toContain('Omitted');
-    expect(out).toContain('hrn:node:batch-org:batchmem:big2');
+    expect(out).toContain('ama:node:batch-org:batchmem:big2');
   });
 });
 

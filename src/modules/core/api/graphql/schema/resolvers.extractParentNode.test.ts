@@ -321,6 +321,6 @@ describe('extractParentNodeToMemory — guards', () => {
     });
     await expect(
       M.extractParentNodeToMemory(null, { parentRef: parent.id, targetUrn: 'ex-org::extracted' }, asAdmin()),
-    ).rejects.toThrow(/already exists/);
+    ).rejects.toMatchObject({ extensions: { code: 'MEMORY_NAME_UNAVAILABLE' } }); // hadron-internal#71
   });
 });

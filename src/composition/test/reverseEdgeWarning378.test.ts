@@ -9,6 +9,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { remedyOf } from '../../modules/core/lib/nodeAdviceRemedy.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<any>>;
 
@@ -48,7 +49,7 @@ describe('#378 reciprocal edge warnings', () => {
       if (result.body.kind !== 'single') throw new Error('unexpected response');
       expect(result.body.singleResult.errors).toBeUndefined();
       expect(result.body.singleResult.data?.createEdge).toBeTruthy();
-      expect(result.body.singleResult.extensions?.warnings).toEqual([expect.objectContaining({ path: 'createEdge', code: 'edge.create.reverse-exists', edgeUrn: `hrn:edge:${memoryUrn.replace(/^hrn:mem:/, '')}:${first.loc}` })]);
+      expect(result.body.singleResult.extensions?.warnings).toEqual([expect.objectContaining({ path: 'createEdge', code: 'edge.create.reverse-exists', edgeUrn: `ama:edge:${memoryUrn.replace(/^(?:ama|hrn):mem:/, '')}:${first.loc}` })]);
     } finally { await server.stop(); }
   });
 
@@ -59,8 +60,11 @@ describe('#378 reciprocal edge warnings', () => {
     const result = await client.callToolText('amalit_create_edge', { sourceUrn: bId, targetUrn: aId, name: 'depends-on' });
     expect(result).toContain('Edge saved:');
     expect(result).toContain('Warning [edge.create.reverse-exists]');
+    // #8910: the single-edge door prints the remedy too (it once rendered the warning by hand, without it).
+    expect(result).toContain(`\nRemedy: ${remedyOf('edge.create.reverse-exists')}`);
     const replay = await client.callToolText('amalit_create_edge', { sourceUrn: bId, targetUrn: aId, name: 'depends-on' });
     expect(replay).toContain('Warning [edge.create.reverse-exists]');
+    expect(replay).toContain(`\nRemedy: ${remedyOf('edge.create.reverse-exists')}`);
     expect(await db.edge.count({ where: { sourceId: bId, targetId: aId } })).toBe(1);
   });
 });
@@ -143,7 +147,7 @@ it('#378 an unreadable first match does not hide a later readable reverse edge',
     const result = await server.executeOperation({ query: 'mutation($a: ID!, $b: ID!) { createEdge(sourceRef: $b, targetRef: $a, name: "relates") { id } }', variables: { a: aId, b: bId } }, { contextValue: await ownerCtx() });
     if (result.body.kind !== 'single') throw new Error('unexpected response');
     expect(result.body.singleResult.errors).toBeUndefined();
-    expect(result.body.singleResult.extensions?.warnings).toEqual([expect.objectContaining({ code: 'edge.create.reverse-exists', edgeUrn: `hrn:edge:${memoryUrn.replace(/^hrn:mem:/, '')}:${visible.loc}` })]);
+    expect(result.body.singleResult.extensions?.warnings).toEqual([expect.objectContaining({ code: 'edge.create.reverse-exists', edgeUrn: `ama:edge:${memoryUrn.replace(/^(?:ama|hrn):mem:/, '')}:${visible.loc}` })]);
     const client = createTestableMcpServer({ workerCredential: null, userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` });
     const output = await client.callToolText('amalit_create_edge', { sourceUrn: bId, targetUrn: aId, name: 'relates' });
     expect(output).toContain(visible.loc);
@@ -164,7 +168,7 @@ it('#378 filters many unreadable matches before per-edge checks', async () => {
     if (result.body.kind !== 'single') throw new Error('unexpected response');
     expect(result.body.singleResult.errors).toBeUndefined();
     expect(gate.mock.calls.length).toBeLessThanOrEqual(1);
-    expect(result.body.singleResult.extensions?.warnings).toEqual([expect.objectContaining({ edgeUrn: `hrn:edge:${memoryUrn.replace(/^hrn:mem:/, '')}:${visible.loc}` })]);
+    expect(result.body.singleResult.extensions?.warnings).toEqual([expect.objectContaining({ edgeUrn: `ama:edge:${memoryUrn.replace(/^(?:ama|hrn):mem:/, '')}:${visible.loc}` })]);
   } finally { gate.mockRestore(); await server.stop(); }
 }, 30000);
 
@@ -181,7 +185,7 @@ it('#378 warns a non-owner contributor about a readable cross-memory reverse on 
     const result = await server.executeOperation({ query: 'mutation($a: ID!, $b: ID!) { createEdge(sourceRef: $b, targetRef: $a, name: "relates") { id } }', variables: { a: aId, b: otherNode.id } }, { contextValue: ctx });
     if (result.body.kind !== 'single') throw new Error('unexpected response');
     expect(result.body.singleResult.errors).toBeUndefined();
-    expect(result.body.singleResult.extensions?.warnings).toEqual([expect.objectContaining({ edgeUrn: `hrn:edge:${memoryUrn.replace(/^hrn:mem:/, '')}:${reverse.loc}` })]);
+    expect(result.body.singleResult.extensions?.warnings).toEqual([expect.objectContaining({ edgeUrn: `ama:edge:${memoryUrn.replace(/^(?:ama|hrn):mem:/, '')}:${reverse.loc}` })]);
     const client = createTestableMcpServer({ workerCredential: null, userId: contributor.id, roles: ['READER'], clientId: `user:${contributor.id}` });
     const output = await client.callToolText('amalit_create_edge', { sourceUrn: otherNode.id, targetUrn: aId, name: 'relates' });
     expect(output).toContain('Warning [edge.create.reverse-exists]');
@@ -239,7 +243,7 @@ it('#378 does not warn about the newly created self-edge but does warn about a d
     expect(first.extensions?.warnings).toBeUndefined();
     const second = await run('self:second');
     expect(second.errors).toBeUndefined();
-    expect(second.extensions?.warnings).toEqual([expect.objectContaining({ edgeUrn: `hrn:edge:${memoryUrn.replace(/^hrn:mem:/, '')}:self:first` })]);
+    expect(second.extensions?.warnings).toEqual([expect.objectContaining({ edgeUrn: `ama:edge:${memoryUrn.replace(/^(?:ama|hrn):mem:/, '')}:self:first` })]);
   } finally { await server.stop(); }
 });
 

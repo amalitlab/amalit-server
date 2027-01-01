@@ -594,7 +594,12 @@ export const agentMemoryMutations = {
       // cor:api:140:02: the right on the Agent is judged before the memory ref is resolved.
       await requireAgentAccess(ctx, agent, 'ADMIN');
       const { id: resolvedMemoryId } = await resolveMemoryRef(ctx.db, memoryRef);
-      // The Agent's admin may always take away a link it holds; without one, only a memory the caller can open is named.
+      // The Agent's admin may take away a link it holds to a memory that still exists in a live organization, whether or not
+      // the caller can open that memory. A memory that is deleted, or in a deleted organization, is refused as missing before
+      // this check runs (requireNameableMemory), so a link to one is not removable here. Without a link, only a memory the
+      // caller can open is named.
+      // The link probe does not filter `deletedAt`, on purpose: a link row that is itself marked deleted still admits the
+      // call, and the deleteMany below removes it for good.
       await requireNameableMemory(ctx, resolvedMemoryId, memoryRef, async (c, memory) =>
         (await c.db.agentMemoryItem.findUnique({
           where: { agentId_memoryId: { agentId: resolvedAgentId, memoryId: resolvedMemoryId } },

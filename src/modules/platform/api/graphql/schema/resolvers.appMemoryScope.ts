@@ -23,6 +23,7 @@ import { effectiveScope, type EffectiveScope } from '../../../lib/effectiveSyste
 import { filterReadableMemoryIds } from '../../../../core/mcp/access-control.js';
 import { getAppMemoryCandidates, type AgentProvenance } from '../../../lib/auth/appIdFold.js';
 import { type AuthContext } from '../../../../auth/middleware/auth.js';
+import { withoutPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 import {
   MEMORY_RECORD_GATE_SELECT,
   filterReadableMemoryRecords,
@@ -84,7 +85,8 @@ export async function resolveAppNodeScope(ctx: Context, appRef: string): Promise
   // Admitting them grants nothing the platform does not already grant them;
   // it stops two surfaces disagreeing about one question.
   //
-  // Org READER remains an admission arm, without the team space. The
+  // Org READER remains an admission arm, without the team space and without
+  // the installed Agents' definitions (hadron-internal#129). The
   // installed-Agent enumeration below applies current link liveness.
   const isPlatformAdmin = ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER');
   // Resolved ONCE: the gate here and the team-space scope below ask the
@@ -139,19 +141,38 @@ export async function resolveAppNodeScope(ctx: Context, appRef: string): Promise
   });
   // #1647: carry impersonation into the read filter, or a support session regains direct-owner identity privilege.
   const scopedAuth: AuthContext = { ...projectAuthContext(ctx), appId: resolvedAppId };
+  // hadron-internal#129 (cor:acl:010:01's `system` row, QAON = no): an installed Agent's definition is in this scope only
+  // for an App PARTICIPANT, or for a caller who reads it in their own right (whoever manages the Agent). An org READER who
+  // is not in the App is still admitted above, but a definition is not theirs: the shared gate refuses them the same
+  // memory, and a scope gives nobody access they do not already have (cor:dmo:050:17).
+  //
+  // Participation is judged as the PERSON the caller is (QMX, cor:dmo:050:13): `isAppParticipant`'s org arm ends in
+  // `requireOrgRole`, which admits a platform ADMIN/OWNER to every organization, and that role opens no Agent's
+  // instructions (findings:7039-app-participation-counts-platform-role). Asked again only for a platform admin, so no
+  // other caller's answer moves; a membership of the App or of its organization keeps its answer. The copy keeps the
+  // request caches: the ones this check reads hold the person's own memberships, which `requireOrgRole` reads only after
+  // its platform-role return, so none of them holds an answer the role produced.
+  const definitionsParticipant = participant && isPlatformAdmin
+    ? await isAppParticipant(withoutPlatformRole(ctx), app)
+    : participant;
   // #3305: installedAccess is candidate scope/provenance, not the user's
   // authority. Let the canonical batch filter compute its principal map,
   // including the shared independent-item ceiling and valid App-class paths.
-  const canonicalIds = await filterReadableMemoryIds(
+  const scopedIds = await filterReadableMemoryIds(
     ctx.db as never, scopedAuth, installedAccess.keys(),
     // No user: preserve the existing key/run lens; #3305 narrows sessions.
     ctx.userId ? {} : { access: installedAccess },
   );
-  // The explicit App lens historically admits every licensed Agent's system
-  // definition to an org-authorized reader, even without App participation.
-  // Preserve that system-only audience; never reuse its raw map for knowledge
-  // items (the #3305 leak). The class check is on stored rows, not provenance.
-  const systemRows = !ctx.userId || installedAccess.size === 0 ? [] : await ctx.db.memory.findMany({
+  // `scopedAuth` reads as though the caller had selected this App, and a selection's fold carries the first installed
+  // Agent's definition. A real selection needs a live AppMember row; this lens admits callers who have none. So for a
+  // caller who does not take part, a definition stays only where the caller reads it WITHOUT the App: the shared gate's
+  // own answer (`getAccessibleMemoryIds`).
+  const canonicalIds = ctx.userId && !definitionsParticipant
+    ? await withoutUnheldDefinitions(ctx, scopedIds)
+    : scopedIds;
+  // Every licensed Agent's system definition, for a participant. Never reuse this map for knowledge items (the #3305
+  // leak). The class check is on stored rows, not provenance.
+  const systemRows = !ctx.userId || !definitionsParticipant || installedAccess.size === 0 ? [] : await ctx.db.memory.findMany({
     where: { id: { in: [...installedAccess.keys()] }, class: 'system', deletedAt: null },
     select: { id: true },
   });
@@ -197,8 +218,10 @@ export async function resolveAppNodeScope(ctx: Context, appRef: string): Promise
   // it in their own right. It gives no access: it is the listing and the node read of what the caller already reads.
   const attachedIds = await resolveAppAttachedMemoryIds(ctx, resolvedAppId);
 
-  // Org readers retain the resolver's multi-Agent scope. Participants
-  // outside that group receive the primary Agent fold used by MCP reads.
+  // Org-authorized callers keep the resolver's multi-Agent candidate scope
+  // (what they read themselves, plus the definitions when they take part).
+  // Participants outside that group receive the primary Agent fold used by
+  // MCP reads.
   const candidateMemoryIds = [...new Set([...agentMemoryIds, ...teamSpaceIds, ...freeStandingIds, ...attachedIds])];
 
   // Keep this App's memories only. An Agent installed in two Apps can link
@@ -266,6 +289,21 @@ export async function resolveAppNodeScope(ctx: Context, appRef: string): Promise
   }
   for (const list of sources.values()) list.sort((a, b) => SOURCE_RANK[a.kind] - SOURCE_RANK[b.kind]);
   return { appId: resolvedAppId, inheritance, sources };
+}
+
+/**
+ * hadron-internal#129: `ids` without the system memories (definitions, install memories) this caller does not read in
+ * their own right, i.e. by the shared gate with no App put on their principal. Other classes pass unchanged.
+ */
+async function withoutUnheldDefinitions(ctx: Context, ids: Set<string>): Promise<Set<string>> {
+  if (ids.size === 0) return ids;
+  const definitions = (await ctx.db.memory.findMany({
+    where: { id: { in: [...ids] }, class: 'system' },
+    select: { id: true },
+  })).map((row) => row.id);
+  if (definitions.length === 0) return ids;
+  const held = await filterReadableMemoryIds(ctx.db as never, projectAuthContext(ctx), definitions);
+  return new Set([...ids].filter((id) => !definitions.includes(id) || held.has(id)));
 }
 
 /**

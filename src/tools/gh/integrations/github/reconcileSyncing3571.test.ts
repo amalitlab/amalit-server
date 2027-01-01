@@ -384,7 +384,8 @@ describe('#4731 a failed run-lock connection names no host in the stored or retu
       if (saved === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = saved;
     }
     const stored = (await row(id)).sync_error as string;
-    expect(stored).toMatch(/^sync failed \(internal\)( \(\w+\))?$/);
+    // A refused connect names an address, so it is another origin and carries the fixed text; either fixed form is host-free.
+    expect(stored).toMatch(/^(sync failed \(internal\)( \(\w+\))?|Git operation failed)$/);
     for (const text of [stored, String((out as { error?: string }).error)]) {
       expect(text).not.toContain('127.0.0.1');
       expect(text).not.toContain('secret-password');

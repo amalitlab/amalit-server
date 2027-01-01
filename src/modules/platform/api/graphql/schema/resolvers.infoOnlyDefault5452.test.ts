@@ -12,6 +12,7 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -21,6 +22,8 @@ import { upsertAbstractVector, upsertChunkVectors } from '../../../../core/servi
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
+import { postgresRetrievalProvider } from '../../../../core/lib/retrieval/postgres.js';
+import { listAgentTasks } from '../../../lib/agentDefinitionLists.js';
 import { amalitFindNodes } from '../../../lib/runner/tools/memorySearchTools.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -118,7 +121,7 @@ describe('#5452 the default is info only', () => {
     expect(locsOf(res)).toEqual(['n:info']);
   });
 
-  it('locs, locPrefix and tags narrow inside the info default, never outside it', async () => {
+  it('locs and locPrefix narrow inside the info default, never outside it', async () => {
     const res = await find({ filter: { memoryRefs: [kb.id], locs: ['n:info', 'n:record', 'n:system'] } });
     expect(locsOf(res)).toEqual(['n:info']);
     expect(locsOf(await find({ filter: { memoryRefs: [kb.id], locPrefix: 'n:' } }))).toEqual(['n:info']);
@@ -160,7 +163,8 @@ describe('#5452 asking for instructions keeps its all-types reach (#5485)', () =
 });
 
 describe('#5452 the internal callers name their types', () => {
-  it('the task matcher finds runnable tasks typed info, system and task by their abstract, in the keyword leg', async () => {
+  // A runnable task typed info, system and task, plus a runnable chat message, all linked into one tasks index.
+  const seedMatcher = async () => {
     const agentMem = await db.memory.create({ data: { class: 'system', organizationId: org.id, name: 'bot system', urn: `${org.urn}:bot-system` } });
     const agent = await db.agent.create({ data: { organizationId: org.id, name: 'bot', urn: `${org.urn}:bot`, visibility: 'ORGANIZATION', systemMemoryId: agentMem.id } });
     const app = await db.app.create({ data: { name: 'App', urn: `${org.urn}:app`, organizationId: org.id } });
@@ -176,8 +180,34 @@ describe('#5452 the internal callers name their types', () => {
     const chat = await db.node.create({ data: { memoryId: agentMem.id, loc: 'tasks:chat', name: 't-chat', nodeType: 'chat-message', seq: 9, isRunnable: true, role: 'task', abstract: 'Fix a failed deployment (chat)' } });
     await db.edge.create({ data: { memoryId: agentMem.id, sourceId: chat.id, targetId: index.id, name: 'when deploying chat', loc: 'e-chat' } });
     await db.agent.update({ where: { id: agent.id }, data: { tasksIndexRef: index.id } });
+    return { agent, agentMem, made, chatId: chat.id };
+  };
+
+  it('the task matcher finds runnable tasks typed info, system and task by their abstract, in the keyword leg', async () => {
+    const { agent, made } = await seedMatcher();
     const hits = await Q.agentTaskList({}, { ref: agent.id, phrase: 'deployment' }, ctx());
     expect(hits.map((h: any) => h.node.id).sort()).toEqual(Object.values(made).sort());
+  });
+
+  it('the task matcher scores runnable tasks typed info, system and task in the vector leg: the isRunnable filter lifts the info-only default there too', async () => {
+    const { agent, agentMem, made, chatId } = await seedMatcher();
+    // Every abstract carries a vector (the chat message too: it must still stay out), so the vector leg alone can score them.
+    for (const id of [...Object.values(made), chatId]) {
+      await upsertAbstractVector(db, { nodeId: id, memoryId: agentMem.id, provider: 'test', model: '5452', dim: DIM, embedding: VECTOR });
+    }
+    // The vector leg's own answer: the final ranking re-reads and drops the chat message whatever the leg returned, so
+    // only the raw hits show the isRunnable filter (the instruction ask) at work on this leg.
+    const spy = vi.spyOn(postgresRetrievalProvider, 'vectorSearch');
+    try {
+      const ranked = await listAgentTasks(db, ctx(), agent.id, agent.id, { phrase: 'deployment' });
+      expect(spy).toHaveBeenCalledTimes(1);
+      const legHits = (await spy.mock.results[0]!.value) as Array<{ nodeId: string }>;
+      expect(legHits.map((h) => h.nodeId).sort()).toEqual(Object.values(made).sort()); // system and task kept, chat-message out
+      expect(ranked.map((h) => h.node.id).sort()).toEqual(Object.values(made).sort());
+      expect(ranked.every((h) => typeof h.score === 'number')).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('findObjects applies no node-type default: a record object counts, and so do system and chat-message objects', async () => {
@@ -207,16 +237,20 @@ describe('#5452 the run search tool', () => {
 });
 
 describe('#5452 one helper, no second list', () => {
+  // Anchored on this file, not on process.cwd(): the suite may run from any directory.
+  const SRC = fileURLToPath(new URL('../../../../../', import.meta.url));
   const walk = (dir: string): string[] => readdirSync(dir).flatMap((f) => {
     const p = join(dir, f);
     return statSync(p).isDirectory() ? (f === 'generated' ? [] : walk(p)) : /\.ts$/.test(f) ? [p] : [];
   });
+  // Comments may name the old constant (history); only code counts.
+  const code = (p: string) => readFileSync(p, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
   it('no source file keeps the old exclusion list or reads it; both default sites ask defaultNodeTypeClause', () => {
-    for (const site of ['src/modules/core/lib/retrieval/postgres.ts', 'src/modules/core/api/graphql/schema/resolvers.query.node.ts']) {
-      expect(readFileSync(join(process.cwd(), site), 'utf8'), site).toContain('defaultNodeTypeClause(');
+    for (const site of ['modules/core/lib/retrieval/postgres.ts', 'modules/core/api/graphql/schema/resolvers.query.node.ts']) {
+      expect(code(join(SRC, site)), site).toContain('defaultNodeTypeClause(');
     }
-    const readers = walk(join(process.cwd(), 'src')).filter((p) => !/\.test\.ts$/.test(p) && !p.endsWith('defaultNodeTypes.ts'))
-      .filter((p) => /UNQUALIFIED_SEARCH_EXCLUDED_NODE_TYPES|defaultExcludedNodeTypes/.test(readFileSync(p, 'utf8')));
+    const readers = walk(SRC).filter((p) => !/\.test\.ts$/.test(p) && !p.endsWith('defaultNodeTypes.ts'))
+      .filter((p) => /UNQUALIFIED_SEARCH_EXCLUDED_NODE_TYPES|defaultExcludedNodeTypes/.test(code(p)));
     expect(readers).toEqual([]);
   });
 });

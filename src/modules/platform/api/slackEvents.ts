@@ -28,6 +28,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { safeEqual } from '../../../shared/lib/constantTime.js';
 import { runSlackOperation } from '../lib/slackClient.js';
 import { respondInternalFault } from '../../../shared/lib/internalFault.js';
+import { brandName } from '../../../shared/lib/brandName.js';
 
 /** The event kinds the tool sends (spec 043). */
 export type SlackEventKind = 'slack.command' | 'slack.interaction' | 'slack.message.received' | 'slack.gap';
@@ -89,12 +90,15 @@ function slashCommandOf(command: string | undefined): string {
 }
 
 /** The usage text (mrkdwn), naming `command` — Phase 2's one command answer. */
-function usageText(command: string): string {
+export function usageText(command: string): string {
+  // Slack mrkdwn reads `&`, `<` and `>` as control characters (amalit-server#8950: the name is operator input).
+  const brand = brandName().replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const a = /^[aeiou]/i.test(brand) ? 'an' : 'a';
   return [
-    '*Amalit* — commands:',
-    `• \`${command} find <query>\` — search your Amalit memories _(coming soon)_`,
-    `• \`${command} task <query>\` — find and run an Amalit task _(coming soon)_`,
-    `• \`${command} link <token>\` — link your Slack account to Amalit _(coming soon)_`,
+    `*${brand}* — commands:`,
+    `• \`${command} find <query>\` — search your ${brand} memories _(coming soon)_`,
+    `• \`${command} task <query>\` — find and run ${a} ${brand} task _(coming soon)_`,
+    `• \`${command} link <token>\` — link your Slack account to ${brand} _(coming soon)_`,
     `• \`${command} help\` — this message`,
   ].join('\n');
 }

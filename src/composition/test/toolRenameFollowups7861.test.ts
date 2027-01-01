@@ -24,8 +24,8 @@ beforeEach(async () => {
 afterEach(() => { vi.unstubAllEnvs(); });
 
 const auth = (): AuthContext => ({ userId: user.id, roles: ['READER'], clientId: `user:${user.id}` }) as AuthContext;
-async function withClient<T>(run: (client: Client) => Promise<T>): Promise<T> {
-  const instance = createMcpServerInstance(auth() as never, () => undefined, null);
+async function withClient<T>(run: (client: Client) => Promise<T>, as: AuthContext = auth()): Promise<T> {
+  const instance = createMcpServerInstance(as as never, () => undefined, null);
   const client = new Client({ name: 't7861', version: '1' });
   const [local, remote] = InMemoryTransport.createLinkedPair();
   await instance.connect(remote);
@@ -55,6 +55,33 @@ describe('item 1: a call by a former name is counted, by the name the caller sen
     } finally { undo(); }
     const counted = lines.filter((l) => l.event === 'mcp.former_tool_name');
     expect(counted.map((l) => l.tool)).toEqual(['hadron_whoami', 'hadron_whoami']);
+  });
+
+  // #8355 (QZO = app, Holger 2026-12-24): the line may carry the App id, never a user id, a key id or key material, and no client
+  // name. The whole object is compared, so a field added to the line fails it.
+  const LOG_ENVELOPE = new Set(['level', 'time', 'pid', 'hostname', 'msg', 'name', 'v', 'service', 'release']); // the logger's own base fields
+  async function formerNameLines(as: AuthContext): Promise<Array<Record<string, unknown>>> {
+    const lines: Array<Record<string, unknown>> = [];
+    const undo = redirectLogOutput((line) => { lines.push(JSON.parse(line)); }, 'info');
+    try {
+      await withClient(async (c) => { await answer(c, 'hadron_whoami'); }, as);
+    } finally { undo(); }
+    return lines.filter((l) => l.event === 'mcp.former_tool_name').map((l) => Object.fromEntries(Object.entries(l).filter(([k]) => !LOG_ENVELOPE.has(k))));
+  }
+
+  it('carries the App id for an App credential, and no user id, key id or key material (#8355)', async () => {
+    const org = await db.organization.create({ data: { id: generateId(), name: 'o8355', urn: `o8355-${generateId().slice(-8)}.com` } });
+    const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'a8355', urn: `${org.urn}:a8355` } });
+    const key = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: `h-${generateId()}`, keyPreview: 'k8355' } });
+    const as = { userId: user.id, roles: ['READER'], clientId: `app:${app.id}`, appId: app.id, appKeyId: key.id } as AuthContext;
+    const lines = await formerNameLines(as);
+    expect(lines).toEqual([{ event: 'mcp.former_tool_name', tool: 'hadron_whoami', appId: app.id }]);
+    const text = JSON.stringify(lines);
+    for (const secret of [user.id, key.id, key.keyHash, as.clientId]) expect(text).not.toContain(secret);
+  });
+
+  it('carries appId: null for a user principal with no App selected (#8355)', async () => {
+    expect(await formerNameLines(auth())).toEqual([{ event: 'mcp.former_tool_name', tool: 'hadron_whoami', appId: null }]);
   });
 });
 

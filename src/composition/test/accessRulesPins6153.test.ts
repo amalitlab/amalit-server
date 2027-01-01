@@ -161,14 +161,14 @@ describe('inside a transaction, each check reads that transaction\'s rows', () =
       return [
         await canWriteToMemory(c, admin, id),
         await allowed(requireMemoryWriteAccess(withoutRequestCaches(ctxOf(admin), tx), id)),
-        (await getOrgReadableMemoryIds(c, w.admin!, id)).includes(id),
+        (await getOrgReadableMemoryIds(c, w.admin!, { onlyMemoryId: id })).includes(id),
         (await getOrgReadableMemoryIds(c, w.admin!)).includes(id),
         // A fresh recheck inside the transaction reads the transaction's rows (withoutRequestCaches swaps in `tx`).
         await isMemoryReadableFresh(ctxOf(admin), id, tx),
       ];
     });
     expect(seen).toEqual([true, true, true, true, true]);
-    expect([await canWriteToMemory(db, admin, id), (await getOrgReadableMemoryIds(db, w.admin!, id)).includes(id)]).toEqual([false, false]);
+    expect([await canWriteToMemory(db, admin, id), (await getOrgReadableMemoryIds(db, w.admin!, { onlyMemoryId: id })).includes(id)]).toEqual([false, false]);
   });
 
   // #6715 (QMT A, QMX A): turned round. A platform admin no longer writes a person-owned definition at all (the pin that
@@ -192,13 +192,13 @@ describe('inside a transaction, each check reads that transaction\'s rows', () =
 describe('the managed set is narrowed as asked', () => {
   it('a single id or a list answers only those ids, the managed definition among them', async () => {
     const defined = w['sys:defined']!;
-    expect(await getOrgReadableMemoryIds(db, w.admin!, defined)).toEqual([defined]);
-    expect(await getOrgReadableMemoryIds(db, w.admin!, w['sys:org']!)).toEqual([]);
-    expect(await getOrgReadableMemoryIds(db, w.admin!, [w['sys:org']!])).toEqual([]);
-    expect(await getOrgReadableMemoryIds(db, w.admin!, [w['sys:org']!, defined])).toEqual([defined]);
+    expect(await getOrgReadableMemoryIds(db, w.admin!, { onlyMemoryId: defined })).toEqual([defined]);
+    expect(await getOrgReadableMemoryIds(db, w.admin!, { onlyMemoryId: w['sys:org']! })).toEqual([]);
+    expect(await getOrgReadableMemoryIds(db, w.admin!, { onlyMemoryId: [w['sys:org']!] })).toEqual([]);
+    expect(await getOrgReadableMemoryIds(db, w.admin!, { onlyMemoryId: [w['sys:org']!, defined] })).toEqual([defined]);
     expect(await getOrgReadableMemoryIds(db, w.admin!)).toContain(defined);
     // An impersonation's one organization bounds the managed set too.
-    expect(await getOrgReadableMemoryIds(db, w.admin!, defined, generateId())).toEqual([]);
+    expect(await getOrgReadableMemoryIds(db, w.admin!, { onlyMemoryId: defined, restrictToOrgId: generateId() })).toEqual([]);
   });
 });
 

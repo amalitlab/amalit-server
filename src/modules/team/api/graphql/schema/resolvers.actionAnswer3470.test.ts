@@ -21,7 +21,7 @@ let tickerId: string, tickCode: string;
 let author: any, other: any, app: any, build: any, teamAgent: any, roleAgent: any, roleMemory: any, worker: any;
 const ctx = (userId = author.id) => ({ workerCredential: null, db, userId, roles: ['READER' as const] });
 const bound = <T>(fn: () => Promise<T>) => runAsActor({ workerId: worker.id, agentId: roleAgent.id }, fn);
-const mapped = () => ({ state: 'MAPPED', taskLoc: 'tasks:review', taskUrn: `hrn:node:${roleMemory.urn}:tasks:review` });
+const mapped = () => ({ state: 'MAPPED', taskLoc: 'tasks:review', taskUrn: `ama:node:${roleMemory.urn}:tasks:review` });
 
 /** The tick producer's visible answer for the same caller (reader = holder = author). */
 async function tickAnswer(): Promise<any> {

@@ -17,6 +17,7 @@ import { getMemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
+import { expandRulesToMembers } from '../test/expandRules.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 vi.setConfig({ testTimeout: 30_000 });
@@ -32,7 +33,7 @@ let otherApp: { id: string; urn: string };
 let agent: { id: string };
 let memory: { id: string; urn: string };
 let channel: { id: string; memoryId: string; loc: string; chatRootNodeId: string };
-let worker: { id: string; name: string };
+let worker: { id: string; name: string | null };
 let sessionId: string;
 
 
@@ -113,6 +114,7 @@ beforeEach(async () => {
   channel = { id: made.channel.id, memoryId: memory.id, loc: 'chats:team', chatRootNodeId: made.rootId };
   // These fence tests exercise legacy attendees with no cursor; #6398 seeds new attendance.
   await db.channelReadState.deleteMany({ where: { workerId: worker.id, channelId: channel.id } });
+  await db.channelMember.deleteMany({ where: { workerId: worker.id, channelId: channel.id } }); // #8886: the mark's other home goes too
   await db.registerEntry.create({
     data: { id: generateId(), appId: app.id, channelId: channel.id, attendeeWorkerId: worker.id, role: 'BOTH' },
   });
@@ -277,6 +279,7 @@ describe('#2181 the mark fence', () => {
     await recreate();
     await post('three');
     await db.channelReadState.updateMany({ where: { workerId: worker.id, channelId: channel.id }, data: { channelIncarnation: 1 } });
+    await db.channelMember.updateMany({ where: { workerId: worker.id, channelId: channel.id }, data: { channelIncarnation: 1 } }); // #8886: the label the readers read
     expect(await mark(2, 2)).toMatchObject({ lastSeenSeq: 2, channelIncarnation: 2, cursorIncarnation: 1 });
   });
 
@@ -375,6 +378,8 @@ describe('#2181 the pinned read', () => {
     expect(await readPinned(1)).toMatchObject({ total: 1, channelId: channel.id, channelIncarnation: 1 });
     expect(await readState()).toMatchObject({ lastSeenSeq: 1, channelIncarnation: 1 });
     await db.channelReadState.deleteMany({ where: { channelId: channel.id } });
+    await db.channelMember.deleteMany({ where: { channelId: channel.id } }); // #8886: the mark's other home goes too
+    await expandRulesToMembers(db); // #8887: the rule that registers the Worker makes its member row again
     await recreate();
     await expect(readPinned(1)).rejects.toMatchObject(changed(2));
     expect(await readState()).toBeNull();
@@ -469,6 +474,8 @@ describe('#2181 the pinned read', () => {
     expect(await readState()).toMatchObject({ lastSeenSeq: 0 });
     expect((await readState())?.lastCheckedAt).not.toBeNull();
     await db.channelReadState.deleteMany({ where: { channelId: channel.id } });
+    await db.channelMember.deleteMany({ where: { channelId: channel.id } }); // #8886: the mark's other home goes too
+    await expandRulesToMembers(db); // #8887: the rule that registers the Worker makes its member row again
     await recreate();
     await expect(readPinned(1, { advanceReadState: false })).rejects.toMatchObject(changed(2));
     expect(await readState()).toBeNull();

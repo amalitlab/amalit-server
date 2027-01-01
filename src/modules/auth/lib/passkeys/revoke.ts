@@ -22,6 +22,7 @@ import { verifyCeremonyAssertion, type VerifiedAssertion } from './ceremony.js';
 import { consumeFreshSignIn, FRESH_SIGN_IN_MAX_AGE_SECONDS } from './freshSignIn.js';
 import { clientDataType, liveUser, lockOpenCeremony, lockVoucher } from './registration.js';
 import { endSignInsCompletedBy } from '../../auth/signIn.js';
+import { isStrongMethod, NOT_STRONG, strongProviders, type NotStrong } from '../signIns/strong.js';
 
 const HEX64 = /^[0-9a-f]{64}$/;
 
@@ -78,7 +79,7 @@ export async function bindRevokeByPasskey(
 export async function bindRevokeByIdp(
   db: PrismaClient,
   input: { ceremonyId: string; ceremonyNonceHash: string; signInBrowserHash: string },
-): Promise<RevokeBinding | null> {
+): Promise<RevokeBinding | NotStrong | null> {
   if (!HEX64.test(input.ceremonyNonceHash) || !HEX64.test(input.signInBrowserHash)) return null;
   // The browser's ONE confirmed fresh sign-in names the user (as for registration); a magic link never revokes.
   const qualifying = (tx: Pick<PrismaClient, '$queryRaw'>) => tx.$queryRaw<Array<{ user_id: string; method: string }>>`
@@ -88,13 +89,19 @@ export async function bindRevokeByIdp(
   const peek = await qualifying(db);
   if (peek.length !== 1 || peek[0].method === 'email') return null;
   const userId = peek[0].user_id;
+  // #9067: a provider sign-in that is not strong (added only by an emailed link, by a merge, by a matching email address, ...)
+  // never removes a passkey; the person is told so, in one fixed text, naming nothing.
+  if (!(await isStrongMethod(db, userId, peek[0].method))) return NOT_STRONG;
   return db.$transaction(async (tx) => {
     await lockAuthorityAnchors(tx, [{ kind: 'user', id: userId }], 'exclusive');
     if (!(await liveUser(tx, userId))) return null;
     if (!(await lockOpenCeremony(tx, input.ceremonyId, input.ceremonyNonceHash, 'REVOKE'))) return null;
     const recheck = await qualifying(tx);
     if (recheck.length !== 1 || recheck[0].user_id !== userId || recheck[0].method === 'email') return null;
-    const spent = await consumeFreshSignIn(tx, { browserNonceHash: input.signInBrowserHash, actingUserId: userId, purpose: 'revoke' });
+    // Judged again under the anchor, on the records as they are now: a sign-in that stopped being strong in the meantime is refused.
+    const strong = await strongProviders(tx, userId);
+    if (!(strong as string[]).includes(recheck[0].method)) return NOT_STRONG;
+    const spent = await consumeFreshSignIn(tx, { browserNonceHash: input.signInBrowserHash, actingUserId: userId, purpose: 'revoke', strong });
     if (!spent) throw new Error('fresh sign-in changed under the anchor');
     await tx.$executeRaw`UPDATE passkey_ceremonies SET user_id = ${userId}, kind = 'revoke', registration_method = ${spent.method},
         sign_in_browser_hash = ${input.signInBrowserHash}

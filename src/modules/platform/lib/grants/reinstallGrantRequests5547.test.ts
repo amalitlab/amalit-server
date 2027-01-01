@@ -269,9 +269,10 @@ describe('#5547 reinstallAppWithGrantReport', () => {
       // A person's App has no derived installs (they need an organization's App), so the reinstall owes nothing there; the pin is that the call is admitted and the report empty.
       expect(await grantsOf(child.id)).toEqual([]);
       expect((await db.app.findUniqueOrThrow({ where: { id: mine.id } })).uninstalledAt).toBeNull();
-      // The App comes back only to a caller who may read it: Pat may not (Query.app answers them as a missing App, null), so nothing of it travels back.
+      // The App comes back only to a caller who may read it: Pat may not, so nothing of it travels back. Since #8700 (QAES = a)
+      // Query.app hands Pat the App's METADATA record (no keys, no members); the mutation's payload stays null.
       expect(before.errors).toBeUndefined();
-      expect((before.data as any).app).toBeNull();
+      expect((before.data as any).app).toEqual({ id: mine.id, name: expect.any(String), keys: [], members: null, canDelete: true });
       expect(out.app).toBeNull();
       // #6845: and the other branch: the owner, who may read the App, gets it back.
       await db.app.update({ where: { id: mine.id }, data: { uninstalledAt: new Date(Date.now() - 60_000) } });

@@ -1,6 +1,6 @@
 import { authNeeds } from '../../../needs.js';
 import { requireRole } from '../../../lib/auth/platformRole.js';
-import { readApprovedUserMergeConsent, mergeConsentRequired } from '../../../lib/userMergeConsent.js';
+import { readApprovedUserMergeConsent, mergeConsentRequired, mergeApprovalsStillEnough, MERGE_STRONG_SIGN_IN_REQUIRED } from '../../../lib/userMergeConsent.js';
 import { planUserMerge } from '../../../controller/operations/mergeUsersPlan.js';
 import { droppedCodesWhere, liveApiKeysWhere, livePasskeysFilter, openSignInsWhere } from '../../../lib/userMergeEffects.js';
 import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
@@ -17,10 +17,12 @@ import { searchContains } from '../../../../../shared/integrations/db/provider.j
 import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 import { resolveOrgScope } from '../../../lib/auth/orgScope.js';
+import { admitInvitationLookupRate } from '../../../lib/rateLimit/index.js';
 import { ORG_OWN_INCLUDE } from './orgInclude.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
+import { mergeBlockedBySuspension } from '../../../lib/registry/signInGate.js';
 
 export const orgQueries = {
     mergeUsersPreview: async (_: unknown, { input }: { input: { source: string; target: string; consentProof?: string | null } }, ctx: AuthRequest) => {
@@ -61,8 +63,19 @@ export const orgQueries = {
                  (SELECT count(*)::int FROM auth_codes WHERE ${droppedCodesWhere(sourceId)}) AS "authCodes",
                  (SELECT count(*)::int FROM auth_handoff_codes WHERE ${droppedCodesWhere(sourceId)}) AS "handoffCodes"`,
       ]);
+      // #9068: the refusal the merge would give for an approval no longer enough, shown before it runs; count 1, naming no side.
+      // `consent` carries both stored methods (readApprovedUserMergeConsent). Read without locks, so advisory like the rest of
+      // the preview: mergeUsers judges again under its locks.
+      const approvalsEnough = await mergeApprovalsStillEnough(ctx.db, source, target, consent);
+      // #8923: the refusal for a connected source, shown so that nobody approves a merge that can only fail.
+      const sourceLinked = !!source.identityId
+        && !(await authNeeds.use('registrySourceUnlinked')(ctx.db, sourceId, source.identityId));
       const blockers = [
+        ...(approvalsEnough ? [] : [{ code: MERGE_STRONG_SIGN_IN_REQUIRED, count: 1 }]),
         ...(passkeys ? [{ code: 'MERGE_SOURCE_HAS_PASSKEYS', count: passkeys }] : []),
+        ...(sourceLinked ? [{ code: 'MERGE_SOURCE_LINKED', count: 1 }] : []),
+        // amalit-server#8929: either account suspended by the registry, on a server that blocks; count 1, naming no side.
+        ...(mergeBlockedBySuspension(source, target) ? [{ code: 'MERGE_ACCOUNT_SUSPENDED', count: 1 }] : []),
         ...(alarmCount ? [{ code: 'MERGE_USER_IN_OPEN_ALARMS', count: alarmCount }] : []),
       ];
       await readApprovedUserMergeConsent(ctx.db, input.consentProof, ctx.userId);
@@ -420,6 +433,7 @@ export const orgQueries = {
     },
 
     invitation: async (_: unknown, { slug }: { slug: string }, ctx: AuthRequest) => {
+      await admitInvitationLookupRate(ctx.db, ctx.limiterIdentity);
       const invite = await ctx.db.userInvitation.findUnique({
         where: { slug },
         select: {

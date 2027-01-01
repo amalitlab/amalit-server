@@ -1,4 +1,4 @@
-export { signJwt, type AmalitJwtPayload } from './jwt.js';
+export { signInTokenEnded, signJwt, type AmalitJwtPayload } from './jwt.js';
 export { verifyAuthenticatedJwt, SignInNotLive } from './signIn.js';
 export {
   buildAuthUrl,
@@ -10,6 +10,8 @@ export {
 export {
   sendMagicLink,
   verifyMagicLink,
+  readMagicLink,
+  useMagicLink,
   buildEmailSendPerIpRateLimit,
   buildEmailRecipientRateLimit,
   parseEmailSendRequest,

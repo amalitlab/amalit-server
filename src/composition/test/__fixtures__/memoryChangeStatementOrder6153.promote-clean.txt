@@ -6,6 +6,10 @@ User.findFirst {"where":{"deletedAt":null,"externalAppId":"<APP>","externalId":"
 Agent.findUniqueOrThrow {"where":{"id":"<AGENT>"}}
 Organization.findUniqueOrThrow {"select":{"urn":true},"where":{"id":"<ORG>"}}
 BEGIN
+$executeRaw {"sql":"SELECT pg_advisory_xact_lock(hashtext('app-member-holding-user'), hashtext(?))","values":["<APP_USER>"]}
+$executeRaw {"sql":"SELECT pg_advisory_xact_lock(hashtext('app-member-holding'), hashtext(?))","values":["[\"<APP>\",\"<APP_USER>\"]"]}
+Memory.findFirst {"select":{"id":true},"where":{"appId":"<APP>","appMemberHolding":true,"deletedAt":null,"userId":"<APP_USER>"}}
+Memory.findFirst {"select":{"id":true},"where":{"appId":{"not":null},"appMemberHolding":false,"class":{"in":["personal","private"]},"deletedAt":null,"userId":"<APP_USER>","userMemoryOfAgentId":{"not":null}}}
 $queryRaw {"sql":"SELECT handle, principal_id FROM users WHERE id = ? AND deleted_at IS NULL FOR SHARE","values":["<APP_USER>"]}
 $queryRaw {"sql":"SELECT id FROM memories WHERE id = ? FOR UPDATE","values":["<MEMORY>"]}
 Memory.findUniqueOrThrow {"where":{"id":"<MEMORY>"}}
@@ -27,19 +31,22 @@ ChatRootEngineState.findMany {"orderBy":{"chatRootNodeId":"asc"},"select":{"chat
 $queryRaw {"sql":"SELECT id FROM nodes WHERE id=? FOR UPDATE","values":["<ROOT>"]}
 Node.findUnique {"select":{"memoryId":true},"where":{"id":"<ROOT>"}}
 ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<ROOT>"}}
+ChannelMember.findMany {"select":{"id":true,"scriptState":true},"where":{"channel":{"chatRootNodeId":"<ROOT>"}}}
 ChatRootEngineState.update {"data":{"state":{"__enc":"<opaque>"}},"where":{"chatRootNodeId":"<ROOT>"}}
 $queryRaw {"sql":"SELECT id FROM nodes WHERE id=? FOR UPDATE","values":["<TOMB>"]}
 Node.findUnique {"select":{"memoryId":true},"where":{"id":"<TOMB>"}}
 ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<TOMB>"}}
+ChannelMember.findMany {"select":{"id":true,"scriptState":true},"where":{"channel":{"chatRootNodeId":"<TOMB>"}}}
 ChatRootEngineState.update {"data":{"state":{"__enc":"<opaque>"}},"where":{"chatRootNodeId":"<TOMB>"}}
 ChatTurn.findMany {"distinct":["chatRootNodeId"],"select":{"chatRootNodeId":true},"where":{"chatRoot":{"memoryId":"<MEMORY>"}}}
 ChatTurn.findMany {"select":{"id":true,"result":true},"where":{"chatRootNodeId":"<ROOT>"}}
 $executeRaw {"sql":"UPDATE chat_turns SET result = NULL WHERE id = ANY(?::text[])","values":[["<TURN_PLAIN>"]]}
+$queryRaw {"sql":"SELECT v.id, v.value, v.is_encrypted, v.memory_id, v.updated_at, json_build_array(v.app_id, v.scope, v.task_id, v.channel_id, v.user_id, v.key, v.item_key)::text AS place FROM chatbot_values v WHERE v.memory_id = ? OR (v.memory_id IS NULL AND v.channel_id IN (SELECT c.id FROM channels c WHERE c.memory_id = ?)) ORDER BY v.id FOR UPDATE OF v","values":["<MEMORY>","<MEMORY>"]}
 Principal.findUnique {"select":{"id":true},"where":{"name":"appuser6153pins"}}
 Memory.findMany {"select":{"legacyUrn":true,"urn":true},"where":{"OR":[{"urn":{"in":["pins6153.example:<id>"]}},{"legacyUrn":{"in":["pins6153.example:<id>"]}}]}}
 UrnAlias.findMany {"select":{"entityId":true,"urn":true},"where":{"entityType":"MEMORY","urn":{"in":["pins6153.example:<id>"]}}}
 UrnAlias.upsert {"create":{"createdBy":"<APP_USER>","entityId":"<MEMORY>","entityType":"MEMORY","id":"<id>","reason":"RENAME","replacedByUrn":"pins6153.example:<id>","urn":"pins6153.example:anon"},"update":{"replacedByUrn":"pins6153.example:<id>"},"where":{"urn_entityType_entityId":{"entityId":"<MEMORY>","entityType":"MEMORY","urn":"pins6153.example:anon"}}}
-$executeRaw {"sql":"UPDATE memories SET urn = ?, created_by = ?, anonymous_expires_at = NULL, is_encrypted = true, key_verifier = ?, class = 'private', user_id = ?, updated_by = ?, updated_at = (clock_timestamp() AT TIME ZONE 'UTC') WHERE id = ? AND is_encrypted = false AND key_verifier IS NULL AND urn = ? AND user_id IS NULL AND anonymous_expires_at > (clock_timestamp() AT TIME ZONE 'UTC') AND user_memory_of_agent_id IS NOT NULL AND app_id = ? AND organization_id = ? AND class = 'app' AND deleted_at IS NULL","values":["pins6153.example:<id>","<APP_USER>","<opaque>","<APP_USER>","<APP>","<MEMORY>","pins6153.example:anon","<APP>","<ORG>"]}
+$executeRaw {"sql":"UPDATE memories SET urn = ?, created_by = ?, anonymous_expires_at = NULL, is_encrypted = true, key_verifier = ?, class = 'private', user_id = ?, app_member_holding = true, updated_by = ?, updated_at = (clock_timestamp() AT TIME ZONE 'UTC') WHERE id = ? AND is_encrypted = false AND key_verifier IS NULL AND urn = ? AND user_id IS NULL AND anonymous_expires_at > (clock_timestamp() AT TIME ZONE 'UTC') AND user_memory_of_agent_id IS NOT NULL AND app_id = ? AND organization_id = ? AND class = 'app' AND deleted_at IS NULL","values":["pins6153.example:<id>","<APP_USER>","<opaque>","<APP_USER>","<APP>","<MEMORY>","pins6153.example:anon","<APP>","<ORG>"]}
 Node.updateMany {"data":{"approvalHash":null},"where":{"approvalHash":{"not":null},"memoryId":"<MEMORY>"}}
 NodeRevision.updateMany {"data":{"approvalHash":null},"where":{"OR":[{"memoryId":"<MEMORY>"},{"node":{"memoryId":"<MEMORY>"}}],"approvalHash":{"not":null}}}
 COMMIT
@@ -56,6 +63,7 @@ Node.findUnique {"where":{"id":"<ROOT>"}}
 $queryRaw {"sql":"SELECT hadron_node_revision_state_hash(n) AS hash FROM nodes n WHERE n.id = ?","values":["<ROOT>"]}
 Node.findUnique {"where":{"id":"<ROOT>"}}
 ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<ROOT>"}}
+ChannelMember.findMany {"select":{"id":true,"scriptState":true},"where":{"channel":{"chatRootNodeId":"<ROOT>"}}}
 ChatTurn.findMany {"select":{"id":true,"result":true},"where":{"chatRootNodeId":"<ROOT>"}}
 COMMIT
 BEGIN
@@ -68,6 +76,7 @@ Node.findUnique {"where":{"id":"<PLAIN>"}}
 $queryRaw {"sql":"SELECT hadron_node_revision_state_hash(n) AS hash FROM nodes n WHERE n.id = ?","values":["<PLAIN>"]}
 Node.findUnique {"where":{"id":"<PLAIN>"}}
 ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<PLAIN>"}}
+ChannelMember.findMany {"select":{"id":true,"scriptState":true},"where":{"channel":{"chatRootNodeId":"<PLAIN>"}}}
 ChatTurn.findMany {"select":{"id":true,"result":true},"where":{"chatRootNodeId":"<PLAIN>"}}
 COMMIT
 BEGIN
@@ -80,6 +89,7 @@ Node.findUnique {"where":{"id":"<TOMB>"}}
 $queryRaw {"sql":"SELECT hadron_node_revision_state_hash(n) AS hash FROM nodes n WHERE n.id = ?","values":["<TOMB>"]}
 Node.findUnique {"where":{"id":"<TOMB>"}}
 ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<TOMB>"}}
+ChannelMember.findMany {"select":{"id":true,"scriptState":true},"where":{"channel":{"chatRootNodeId":"<TOMB>"}}}
 ChatTurn.findMany {"select":{"id":true,"result":true},"where":{"chatRootNodeId":"<TOMB>"}}
 Node.update {"data":{"abstract":null,"content":"<opaque>","data":{"__enc":"<opaque>"},"revisionContentHash":"<opaque>","updatedByAgentId":null,"updatedByUserId":null,"updatedByWorkerId":null,"updatedUsing":null,"updatedUsingReason":null,"updatedUsingRevision":null},"where":{"id":"<TOMB>"}}
 COMMIT
@@ -94,6 +104,7 @@ Node.findUnique {"where":{"id":"<ROOT>"}}
 $queryRaw {"sql":"SELECT hadron_node_revision_state_hash(n) AS hash FROM nodes n WHERE n.id = ?","values":["<ROOT>"]}
 Node.findUnique {"where":{"id":"<ROOT>"}}
 ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<ROOT>"}}
+ChannelMember.findMany {"select":{"id":true,"scriptState":true},"where":{"channel":{"chatRootNodeId":"<ROOT>"}}}
 ChatTurn.findMany {"select":{"id":true,"result":true},"where":{"chatRootNodeId":"<ROOT>"}}
 COMMIT
 BEGIN
@@ -106,6 +117,7 @@ Node.findUnique {"where":{"id":"<PLAIN>"}}
 $queryRaw {"sql":"SELECT hadron_node_revision_state_hash(n) AS hash FROM nodes n WHERE n.id = ?","values":["<PLAIN>"]}
 Node.findUnique {"where":{"id":"<PLAIN>"}}
 ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<PLAIN>"}}
+ChannelMember.findMany {"select":{"id":true,"scriptState":true},"where":{"channel":{"chatRootNodeId":"<PLAIN>"}}}
 ChatTurn.findMany {"select":{"id":true,"result":true},"where":{"chatRootNodeId":"<PLAIN>"}}
 COMMIT
 BEGIN
@@ -118,10 +130,16 @@ Node.findUnique {"where":{"id":"<TOMB>"}}
 $queryRaw {"sql":"SELECT hadron_node_revision_state_hash(n) AS hash FROM nodes n WHERE n.id = ?","values":["<TOMB>"]}
 Node.findUnique {"where":{"id":"<TOMB>"}}
 ChatRootEngineState.findUnique {"where":{"chatRootNodeId":"<TOMB>"}}
+ChannelMember.findMany {"select":{"id":true,"scriptState":true},"where":{"channel":{"chatRootNodeId":"<TOMB>"}}}
 ChatTurn.findMany {"select":{"id":true,"result":true},"where":{"chatRootNodeId":"<TOMB>"}}
 COMMIT
 NodeRevision.findMany {"orderBy":{"id":"asc"},"select":{"id":true,"nodeId":true},"take":200,"where":{"OR":[{"memoryId":"<MEMORY>"},{"memoryId":null,"node":{"memoryId":"<MEMORY>"}}]}}
 NodeRevision.findMany {"orderBy":{"id":"asc"},"select":{"id":true,"nodeId":true},"take":200,"where":{"OR":[{"memoryId":"<MEMORY>"},{"memoryId":null,"node":{"memoryId":"<MEMORY>"}}]}}
+BEGIN
+$queryRaw {"sql":"SELECT id FROM memories WHERE id = ? FOR SHARE","values":["<MEMORY>"]}
+Memory.findUnique {"where":{"id":"<MEMORY>"}}
+$queryRaw {"sql":"SELECT v.id, v.value, v.is_encrypted, v.memory_id, v.updated_at, json_build_array(v.app_id, v.scope, v.task_id, v.channel_id, v.user_id, v.key, v.item_key)::text AS place FROM chatbot_values v WHERE v.memory_id = ? OR (v.memory_id IS NULL AND v.channel_id IN (SELECT c.id FROM channels c WHERE c.memory_id = ?)) ORDER BY v.id FOR UPDATE OF v","values":["<MEMORY>","<MEMORY>"]}
+COMMIT
 BEGIN
 $queryRaw {"sql":"SELECT id FROM memories WHERE id = ? FOR SHARE","values":["<MEMORY>"]}
 Memory.findUnique {"where":{"id":"<MEMORY>"}}

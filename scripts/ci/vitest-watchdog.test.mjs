@@ -87,6 +87,9 @@ exec ${realPs} "$@"`);
     expect(sampler).toBeGreaterThan(dump);
     expect(done).toBeGreaterThan(sampler);
     expect(out.slice(sampler, done)).toMatch(/Mem:/);   // free -m ran in the final block
+    // #9175: the load and the CPU the host stole, as the step's own sampler loops print them.
+    expect(out.slice(sampler, done)).toMatch(/^\d+\.\d+ \d+\.\d+ \d+\.\d+ \d+\/\d+ \d+$/m);
+    expect(out.slice(sampler, done)).toMatch(/\br\s+b\s+swpd\s+free\s.*\bus\s+sy\s+id\s+wa\s+st\b/);
     expect(recorded.length).toBe(4);
     const atDump = readFileSync(join(dir, 'at-dump'), 'utf8').trim().split('\n');
     expect(atDump.length).toBe(4);
@@ -163,6 +166,20 @@ test('a stalled diagnostic cannot hold the kill', () => withDir((dir) => {
     expect(gone(pid)).toBe(true);
   } finally { cleanup([pid]); }
 }));
+
+test('a stalled vmstat cannot hold the kill either (#9175)', () => withDir((dir) => {
+  const root = join(dir, 'root');
+  const PATH = shim(dir, 'vmstat', 'exec sleep 300');
+  const t0 = Date.now();
+  const r = watch(`echo $$ > ${root}; sleep 300`, { minutes: '1', extraEnv: { PATH } });
+  const pid = pidsIn(root)[0];
+  try {
+    expect(r.status, r.stderr).toBe(124);
+    expect(r.stdout).toContain(emptied('vitest exceeded 1 min', pid));
+    expect(Date.now() - t0).toBeLessThan(30_000);
+    expect(gone(pid)).toBe(true);
+  } finally { cleanup([pid]); }
+}), 60_000);
 
 test('a group member still running after the kill is reported as not verified, still exit 124', () => withDir((dir) => {
   const root = join(dir, 'root');

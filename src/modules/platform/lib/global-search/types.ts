@@ -109,8 +109,8 @@ export interface SearchPrincipal {
   orgScopeId?: string | null;
   /**
    * #470 (cor:api:100:01): the memories a search that names no memory leaves out (PUBLIC ones the caller has no tie to),
-   * as a Memory `where`; the Memory + Node slices AND `NOT` of it onto the scope. A predicate, not an id list, because
-   * the MCP admin path holds `accessibleMemoryIds: null` and only the engine can filter it. Unset ⇒ nothing is left out
+   * as a Memory `where`; the Memory + Node slices AND `NOT` of it onto the scope. A predicate, not an id list, so the PUBLIC set
+   * is never enumerated: the query filters it, beside the caller's `accessibleMemoryIds`. Unset ⇒ nothing is left out
    * (a search that names its memories, or a caller outside the feature).
    */
   leaveOutWhere?: Record<string, unknown> | null;

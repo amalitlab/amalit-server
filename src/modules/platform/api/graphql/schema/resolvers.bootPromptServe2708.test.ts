@@ -17,6 +17,8 @@ import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } fr
 import { sha256Hex, type CompiledProvenance } from '../../../lib/bootCompile/provenance.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { setAppBootPromptPointer } from '../../../test/appBootPrompt.js';
+import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 const R = resolvers as any;
@@ -53,8 +55,9 @@ async function recompileApproved(nodeId: string, content: string) {
 }
 const pointer = (id: string) => ({ bootPromptNodeId: id, bootPromptUrn: `u:${id}` });
 const pointAgent = (id: string) => db.agent.update({ where: { id: agent.id }, data: pointer(id) });
-const pointInstall = (id: string) => db.appAgent.update({ where: { appId_agentId: { appId: app.id, agentId: agent.id } }, data: pointer(id) });
-const pointWorker = (id: string) => db.worker.update({ where: { id: worker.id }, data: pointer(id) });
+// #8881: the App-level pointer lives on the pair's Workers (source APP); a worker's own is source OWN.
+const pointInstall = (id: string) => setAppBootPromptPointer(db, app.id, agent.id, id, pointer(id).bootPromptUrn);
+const pointWorker = (id: string) => db.worker.update({ where: { id: worker.id }, data: { ...pointer(id), bootPromptSource: 'OWN' } });
 
 const rows = async () => ({
   Agent: await db.agent.findUniqueOrThrow({ where: { id: agent.id } }),
@@ -94,6 +97,8 @@ beforeEach(async () => {
   await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } as never });
   agent = await M.createAgent({}, { orgRef: org.id, name: 'Role', personaRole: 'tester', description: 'd' }, ctx());
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+  // #8881: the install's own (nameless) Worker, as installAgentIntoApp makes it (W4): it holds the App's pointer when Iris is customised.
+  await addInstallWorker(db, app.id, agent.id);
   const made = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Iris' }, ctx());
   worker = await db.worker.findUniqueOrThrow({ where: { id: made.id } });
   memoryId = (await db.memory.create({ data: { id: generateId(), class: 'system', name: 'sys', urn: `${org.urn}:sys`, organizationId: org.id } })).id;

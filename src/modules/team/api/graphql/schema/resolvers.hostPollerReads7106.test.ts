@@ -27,6 +27,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { deliveryReadersMemo, loadDeliveryEligibility, type EligibleDeliveryWorker } from '../../../lib/tickers/deliveryBatch.js';
 import { holderAccess, mayRead, type AppLike } from '../../../lib/tickers/dueWakes.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
+import { expandRulesToMembers } from '../../../../platform/test/expandRules.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -63,7 +64,9 @@ async function say(ch: Ch, body: string, mentions: string[] = []) {
     { asChannel: true });
 }
 async function worker(name: string, heldByUserId: string | null = null) {
-  return db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name, slug: `${name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'x'}-${generateId().slice(-6)}`, heldByUserId }, select: { id: true, name: true } });
+  const made = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId, name, slug: `${name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'x'}-${generateId().slice(-6)}`, heldByUserId }, select: { id: true, name: true } });
+  await expandRulesToMembers(db); // #8887: a rule written before the Worker exists names it only once the member rows are made again
+  return made;
 }
 async function register(workers: Array<{ id: string }>) {
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 60, workers: workers.map((w) => ({ worker: w.id, family: 'claude', worktrees: [] })) } }, keyCtx());
@@ -144,7 +147,7 @@ async function oneByOne(ctx: Context, hostId: string): Promise<EligibleDeliveryW
           AND (n.data -> 'authorWorkerId') IS DISTINCT FROM ${JSON.stringify(w.id)}::jsonb
           AND ${mentionReachSql(Prisma.sql`n.data`, Prisma.sql`${[token]}::text[]`)}` });
     }
-    out.push({ workerId: w.id, workerName: w.name, token, channels: list });
+    out.push({ workerId: w.id, workerName: w.name!, token, channels: list });
   }
   return out;
 }
@@ -177,6 +180,11 @@ describe('#7106 — a page of workers costs the same statements however many wor
   });
 });
 
+// #9449: a matrix of callers by holders, seeded and read through the real gates: five callers and four kinds of holder. Measured on an idle host
+// the test takes 1.0 to 1.4 s alone; with eight copies of this file running at once beside 24 busy loops on 32 cores it takes 2.4 to 2.7 s;
+// in CI shard 12 of #9399 it ran past 5 s, which could not be reproduced here. Its time is setup and database round trips (not told apart),
+// which a saturated shard stretches, so it gets its own limit (about 10 times the idle time, far below a hang), not a change to the global one.
+const SETUP_MATRIX_TIMEOUT_MS = 15_000;
 describe('#7106 — the page read gives every worker the channels and marks the per-worker read gave it', () => {
   it('for a host key, an org admin, a member, an outsider and a platform admin as caller; members, outsiders, admins and nobody as holders', async () => {
     const team = await teamChannel();
@@ -238,7 +246,7 @@ describe('#7106 — the page read gives every worker the channels and marks the 
     // Mo2's mark is kept, Mo's (older incarnation) is not.
     expect(asKey.workers.find((w) => w.workerId === mo2.id)!.channels.find((c) => c.channelId === team.id)!.mark).toBe(1);
     expect(asKey.workers.find((w) => w.workerId === mo.id)!.channels.find((c) => c.channelId === team.id)!.mark).toBe(0);
-  });
+  }, SETUP_MATRIX_TIMEOUT_MS);
 });
 
 describe('#7106 — an acknowledgement reads the reading right once, however many batches it carries', () => {

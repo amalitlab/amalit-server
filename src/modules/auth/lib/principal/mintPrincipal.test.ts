@@ -19,7 +19,7 @@ import {
   RootNameTakenError,
   RESERVED_ROOT_NAMES,
 } from './mintPrincipal.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -108,5 +108,35 @@ describe('GraphQL acceptance — an org and a handle cannot collide', () => {
     await expect(
       resolvers.Mutation.updateMyProfile({}, { handle: 'acme.test' }, ctxFor(other.id)),
     ).rejects.toThrow(); // dotted handle rejected AND name taken — either way, no collision
+  });
+});
+
+describe('release reason (amalit-server#8926, QAIL)', () => {
+  it('releasePrincipal records the reason and keeps the first one on a second release', async () => {
+    const p = await mintPrincipal(db, { kind: 'user', name: 'reason8926' });
+    await releasePrincipal(db, p.id, { reason: 'rename' });
+    await releasePrincipal(db, p.id, { reason: 'deletion' });
+    expect((await db.principal.findUniqueOrThrow({ where: { id: p.id } })).releaseReason).toBe('rename');
+  });
+
+  it('a release with no reason leaves it null (a tombstone that never goes back)', async () => {
+    const p = await mintPrincipal(db, { kind: 'user', name: 'noreason8926' });
+    await releasePrincipal(db, p.id);
+    expect((await db.principal.findUniqueOrThrow({ where: { id: p.id } })).releaseReason).toBeNull();
+  });
+
+  it('the database refuses a reason on a principal that is not released, and one outside the set', async () => {
+    const p = await mintPrincipal(db, { kind: 'user', name: 'check8926' });
+    await expect(db.principal.update({ where: { id: p.id }, data: { releaseReason: 'rename' } })).rejects.toThrow();
+    await releasePrincipal(db, p.id, { reason: 'rename' });
+    await expect(db.principal.update({ where: { id: p.id }, data: { releaseReason: 'other' } })).rejects.toThrow();
+  });
+
+  it('a takeover that makes a released principal active again must clear the reason in the same statement', async () => {
+    const p = await mintPrincipal(db, { kind: 'user', name: 'takeover8926' });
+    await releasePrincipal(db, p.id, { reason: 'deletion' });
+    await expect(db.principal.update({ where: { id: p.id }, data: { status: 'active', releasedAt: null } })).rejects.toThrow();
+    await db.principal.update({ where: { id: p.id }, data: { status: 'active', releasedAt: null, releaseReason: null } });
+    expect((await db.principal.findUniqueOrThrow({ where: { id: p.id } })).status).toBe('active');
   });
 });

@@ -38,7 +38,9 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: orgId, userId: orgAdmin, role: 'ADMIN' } });
   appId = (await db.app.create({ data: { name: 'Team', urn: `${org.urn}:team`, organizationId: orgId } })).id;
   userAppId = (await db.app.create({ data: { name: 'Mine', urn: `mine-${generateId()}:mine`, ownerUserId: userOwner } })).id;
-  // The member is in no organization: only the owner-role AppMember row can admit them.
+  // hadron-internal#125: the owner role counts only for a live member of the organization, so the member is one. The soft
+  // delete below is what removes their reach, as before.
+  await db.orgMember.create({ data: { organizationId: orgId, userId: member, role: 'CONTRIBUTOR' } });
   await db.appMember.create({ data: { appId, userId: member, role: 'owner' } });
   await db.appMember.create({ data: { appId: userAppId, userId: userAppMember, role: 'owner' } });
   const agent = await db.agent.create({ data: { name: 'Agent', urn: `${org.urn}:agent`, organizationId: orgId } });

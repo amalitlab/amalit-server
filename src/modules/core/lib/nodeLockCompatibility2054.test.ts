@@ -7,6 +7,15 @@
  *
  * R = root loc, D = R:d. 'r1': hashtext(D) < hashtext(R) (inverted vs loc length);
  * 'r2': hashtext(D) > hashtext(R) (control).
+ *
+ * #4676 F6, what each scenario covers:
+ * - S1 (an ordinary create/upsert against a move): neither caller takes the memory-structure (C) key, so B is observed waiting on the lower-level
+ *   PATH helper keys (P) (`waiterOn` throws when it never does), in both hash orders. This is the path-helper and ordinary-caller control.
+ * - S2, S3 (an owning move over a tombstone, a citation reservation): the owner takes the C key first. B is observed queued on A's C key,
+ *   holding neither path key; a later P wait is unreachable. No interleaving of the two P keys is forced here, on purpose: a public door
+ *   cannot take P before C, and a test that did would exercise an order no caller can produce.
+ * - Deliberate, documented in docs/engineering/governance-memory-key-1213.md: a kind writer (a governed-kind node write) waits behind an
+ *   admitted create on the C key; that wait is the price of the one-key handshake, not a defect.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -15,7 +24,10 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { isWaitingBehind } from '../../../shared/test/lockWait.js';
+import { holdsAdvisoryKey, holdsPathKey, isWaitingBehind, waitingOnAdvisoryKey, waitingOnPathKey } from '../../../shared/test/lockWait.js';
+import { countRateInMemory } from '../../auth/test/rateMemoryCounting.js';
+
+countRateInMemory(); // #9614: the write's rate charge takes no transaction, as on a running server
 
 function latch() { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -65,25 +77,16 @@ function installHook() {
   }) as never);
 }
 
+/** The backend B that waits on the path key `(h1, h2)` or `(h1, other)`. Polled: B has to reach its wait first. */
 async function waiterOn(h2: number, other: number, timeoutMs = 8000): Promise<number> {
   const until = Date.now() + timeoutMs;
   while (Date.now() < until) {
-    const rows = await db.$queryRaw<Array<{ pid: number }>>`
-      SELECT pid FROM pg_locks WHERE locktype='advisory' AND NOT granted
-        AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
-        AND pid=${backendB} AND classid=${h1 >>> 0}::bigint::oid
-        AND objid IN (${h2 >>> 0}::bigint::oid, ${other >>> 0}::bigint::oid) AND objsubid=2`;
-    if (rows.length) return rows[0].pid;
+    if (await waitingOnPathKey(db, backendB, h1, [h2, other])) return backendB;
     await sleep(10);
   }
   throw new Error('no waiter on key');
 }
-async function holds(pid: number, h2: number) {
-  const rows = await db.$queryRaw<Array<{ n: bigint }>>`
-    SELECT count(*) AS n FROM pg_locks WHERE locktype='advisory' AND granted AND pid=${pid}
-      AND classid=${h1 >>> 0}::bigint::oid AND objid=${h2 >>> 0}::bigint::oid AND objsubid=2`;
-  return Number(rows[0].n) > 0;
-}
+const holds = (pid: number, h2: number) => holdsPathKey(db, pid, h1, h2);
 const deadlocks = async () => Number((await db.$queryRaw<Array<{ d: bigint }>>`SELECT deadlocks AS d FROM pg_stat_database WHERE datname=current_database()`)[0].d);
 
 beforeEach(async () => {
@@ -122,15 +125,12 @@ async function run(label: string, R: string, startA: () => Promise<unknown>, sta
       // memory key held by A, without retaining either old path key. A later P wait is unreachable.
       const key = await hash('channel-host:' + memory.id);
       await vi.waitFor(async () => {
-        const [{ waiting }] = await db.$queryRaw<Array<{ waiting: boolean }>>`
-          SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted
-            AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
-            AND pid=${backendB} AND classid=${key < 0 ? 4294967295 : 0}::bigint::oid
-            AND objid=${key >>> 0}::bigint::oid AND objsubid=1) AS waiting`;
-        expect(waiting).toBe(true);
+        expect(await waitingOnAdvisoryKey(db, backendB, key)).toBe(true);
         // #8117: B waits behind A, directly or queued behind another waiter.
         expect(await isWaitingBehind(db, backendA, backendB)).toBe(true);
       }, { timeout: 8000, interval: 10 });
+      // #4676 F6: A (the owner) holds that same C key while B queues on it: the C-key serialization, observed on both sides.
+      expect(await holdsAdvisoryKey(db, backendA, key)).toBe(true);
       expect(await holds(backendB, hR)).toBe(false);
       bHoldsD = await holds(backendB, hD);
       expect(bHoldsD).toBe(false);

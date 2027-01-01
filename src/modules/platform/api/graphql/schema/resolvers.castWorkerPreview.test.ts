@@ -3,7 +3,7 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 /**
  * #964 — castWorkerPreview: the dry-run for the one IRREVERSIBLE act in the
- * team feature (a cast name is never freed, cor:agt:020:02).
+ * team feature (a cast name is taken until its Worker is retired or renamed, #8884, cor:agt:020:02).
  *
  * Shape (decided): a separate QUERY sharing castWorker's resolution half
  * (`resolveCastTarget`) — same arguments, same typed refusals, same MINT
@@ -143,20 +143,22 @@ describe('#964 — castWorkerPreview', () => {
     );
   });
 
-  it('explicit name: free previews the served prompt with the name bound; taken refuses WORKER_NAME_TAKEN (retired included)', async () => {
+  it('explicit name: free previews the served prompt with the name bound; taken by a live worker refuses WORKER_NAME_TAKEN, and #8884: a retired one\'s is free', async () => {
     const p = await preview(ctx(admin.id), {
       agentRef: roleAgent.id,
       name: 'Zoe',
     });
     expect(p.name).toBe('Zoe');
     expect(p.prompt).toBe('You are Zoe, a backend-engineer.');
-    await db.worker.create({
-      data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: roleAgent.id, name: 'zoe', slug: 'zoe', retiredAt: new Date() },
+    const zoe = await db.worker.create({
+      data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: roleAgent.id, name: 'zoe', slug: 'zoe' },
     });
     await expectCode(
       preview(ctx(admin.id), { agentRef: roleAgent.id, name: 'Zoe' }),
       'WORKER_NAME_TAKEN',
     );
+    await db.worker.update({ where: { id: zoe.id }, data: { retiredAt: new Date() } });
+    expect((await preview(ctx(admin.id), { agentRef: roleAgent.id, name: 'Zoe' })).name).toBe('Zoe');
   });
 
   it('binds {{worker.name}} in the preview prompt with the new variable set (#2049)', async () => {

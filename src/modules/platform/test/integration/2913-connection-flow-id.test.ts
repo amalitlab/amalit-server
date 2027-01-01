@@ -24,6 +24,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { confirmConnect } from '../../../../shared/test/connectInterstitial.js';
 import { signJwt } from '../../../auth/auth/index.js';
 import { createToolConnection, deleteToolConnection } from '../../lib/emailClient.js';
+import { chatToolTeardownIdle } from '../../lib/chatToolTeardown.js';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
@@ -276,6 +277,7 @@ describe('#2913 connectionFlow', () => {
     }
     const row = await db.exchangeConnection.findFirstOrThrow({ where: { mailboxEmail: 'rollback@flow.example' } });
     expect(row.toolConnectionId).toBe('tool-old');
+    await chatToolTeardownIdle(); // #6917: the tool delete is the recorded intent's first attempt, after the commit
     const deleted = vi.mocked(deleteToolConnection).mock.calls.map((c) => c[1]);
     expect(deleted).toContain('tool-new');
     expect(deleted).not.toContain('tool-old');
@@ -292,6 +294,7 @@ describe('#2913 connectionFlow', () => {
     const s = await start();
     mockTool('commit@flow.example', 'tool-new2');
     await consentAndCallback(s.authorizeUrl);
+    await chatToolTeardownIdle(); // #6917: the tool delete is the recorded intent's first attempt, after the commit
     expect(vi.mocked(deleteToolConnection).mock.calls.map((c) => c[1])).toEqual(['tool-old2']);
   });
 
@@ -403,7 +406,7 @@ describe('#2913 connectionFlow', () => {
   it('a REST/portal-started flow has no flow id and no flow row', async () => {
     const { issueConnectStart, getConnectProvider } = await import('../../integrations/mailboxConnect.js');
     const cfg = getConnectProvider('gmail')!;
-    await issueConnectStart(cfg, { userId: adminId, roles: ['READER'], orgId, redirect: '/', origin: 'portal' });
+    await issueConnectStart(cfg, { userId: adminId, roles: ['READER'], orgId, redirect: '/', origin: 'portal', judgeCaller: async () => {} });
     expect(await db.$queryRaw`SELECT id FROM connection_flows`).toEqual([]);
   });
 });

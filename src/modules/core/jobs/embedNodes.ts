@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto';
  */
 
 import { FRESH_PLAINTEXT_REQUIRED } from '../services/embedding/obligation.js';
+import { embedErrorCode, logEmbedFailure } from '../lib/embedding/failureRecord.js';
 import { EmbeddingDispatcher } from '../services/embedding/dispatcher.js';
 import { COMMENT_NODE_TYPE } from '../lib/comments/index.js';
 import { embeddingKindsWanted, memoryIsVectorIndexed, INDEXED_MEMORY_WHERE } from '../lib/embedding/indexing.js';
@@ -333,16 +334,20 @@ export async function embedNode(
       // Deterministic rejection (4xx, dimension mismatch): retrying the same
       // payload fails identically, so stop immediately (#882). Recovery is an
       // operator/config fix + retryFailedEmbeddings.
-      await markPermanentFailure(db, node.id, String(err), capturedWorkToken);
+      const code = embedErrorCode(err);
+      logEmbedFailure(err, { nodeId: node.id, memoryId: memory.id, code });
+      await markPermanentFailure(db, node.id, code, capturedWorkToken);
       return 'failed-permanent';
     }
+    const code = embedErrorCode(err);
+    logEmbedFailure(err, { nodeId: node.id, memoryId: memory.id, code });
     await markRetryableFailure(
       db,
       node.id,
       capturedWorkToken,
       node.embeddingAttempts,
       retryOpts,
-      memory.isEncrypted ? FRESH_PLAINTEXT_REQUIRED : String(err),
+      memory.isEncrypted ? FRESH_PLAINTEXT_REQUIRED : code,
     );
     return 'failed-transient';
   }

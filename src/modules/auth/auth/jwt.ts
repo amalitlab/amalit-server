@@ -1,9 +1,14 @@
 import type { Role } from '../../../generated/prisma/index.js';
 import { SignJWT, jwtVerify, type JWTPayload } from 'jose';
 
+/** The login methods a verified first-party login callback writes: the one set the claim's type and every gate that judges it read. */
+export const LOGIN_METHODS = ['github', 'google', 'apple', 'email'] as const;
+export type LoginMethod = (typeof LOGIN_METHODS)[number];
+export const isLoginMethod = (value: unknown): value is LoginMethod => typeof value === 'string' && (LOGIN_METHODS as readonly string[]).includes(value);
+
 export interface AmalitJwtPayload extends JWTPayload {
   /// Only verified first-party login callbacks set this; token issuance alone is not re-authentication.
-  login?: { at: number; method: 'github' | 'google' | 'apple' | 'email' };
+  login?: { at: number; method: LoginMethod };
   sub: string;            // User.id (cuid)
   roles: Role[];
   githubUsername?: string; // GitHub username (GitHub users)
@@ -11,6 +16,12 @@ export interface AmalitJwtPayload extends JWTPayload {
   email?: string;          // email address (email users)
   /// #1897: SignIn.id of a factor-protected sign-in. Present => the row must be live (verifyAuthenticatedJwt).
   sid?: string;
+  /// amalit-server#9637 (End access): the account's access number when this token was signed.
+  /// One number, four spellings: "access number" in prose, `users.access_epoch`, `accessEpoch` in code and GraphQL, `ae` here. A token
+  /// whose number is lower than the account's is ended; one with none (signed before #9637, or by an older image) counts as 0.
+  /// Every person's sign-in token carries it (pinned by 'every sign site carries `ae`' in src/composition/test/endUserAccess9637.test.ts); an impersonation token
+  /// does not need it (its session row is judged on every request).
+  ae?: number;
   /// Admin-impersonation claim (read-only support sessions). When present,
   /// `sub` is the TARGET user and `roles` MUST be `[]` (no platform-role
   /// inheritance). The claim only names the session — the ImpersonationSession
@@ -65,6 +76,21 @@ export async function signJwt(
     .setAudience(JWT_AUDIENCE)
     .setExpirationTime(opts?.expiresIn ?? JWT_EXPIRY)
     .sign(getSecret());
+}
+
+/** The access number a sign-in token carries: its `ae` claim, or 0 when it has none or a malformed one (#9637). */
+export function accessEpochOf(payload: Pick<AmalitJwtPayload, 'ae'>): number {
+  const ae = payload.ae;
+  return typeof ae === 'number' && Number.isSafeInteger(ae) && ae >= 0 ? ae : 0;
+}
+
+/**
+ * amalit-server#9637 (End access): was this sign-in token's access ended after it was signed? Judged against the account's
+ * row that the caller already reads, so the check costs no query. A token with no number counts as 0, so it is ended once
+ * the account's access was ended at least once.
+ */
+export function signInTokenEnded(payload: Pick<AmalitJwtPayload, 'ae'>, account: { accessEpoch: number }): boolean {
+  return accessEpochOf(payload) < account.accessEpoch;
 }
 
 export async function verifyJwt(token: string): Promise<AmalitJwtPayload> {

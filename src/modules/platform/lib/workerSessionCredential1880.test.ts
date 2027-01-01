@@ -338,6 +338,38 @@ describe('#1880 S1: resumeSession', () => {
     expect(S.credential(resumed.session)).toBeNull();
     expect(await db.workerSessionCredential.count({ where: { sessionId: started.session.id } })).toBe(1);
   });
+
+  it('#8997: rotates on a RESUME only when the caller says the credential was lost', async () => {
+    // The STARTED answer, and the credential on it, never arrived; the retry finds the session live and RESUMES it.
+    const first = await bind();
+    await M.endSession({}, { id: first.session.id, handoff: 'h', resumeClaim: true }, ctx());
+    const started = await M.resumeSession({}, { input: { expectedWorkerRef: workerId } }, ctx());
+    const lost = S.credential(started.session) as string;
+    const plain = await M.resumeSession({}, { input: { expectedWorkerRef: workerId } }, ctx());
+    expect(plain.outcome).toBe('RESUMED');
+    expect(S.credential(plain.session)).toBeNull();
+    expect(await check(lost)).toMatchObject({ live: true });
+
+    const recovered = await M.resumeSession({}, { input: { expectedWorkerRef: workerId, credentialLost: true } }, ctx());
+    expect(recovered).toMatchObject({ outcome: 'RESUMED', session: { id: started.session.id } });
+    const raw = S.credential(recovered.session) as string | null;
+    expect(raw).toMatch(RAW);
+    expect(await check(raw!)).toMatchObject({ live: true, credential: { sessionId: started.session.id } });
+    expect(await check(lost)).toEqual({ live: false, reason: 'rotated' });
+    expect(await db.workerSessionCredential.count({ where: { sessionId: started.session.id, revokedAt: null } })).toBe(1);
+  });
+
+  it('#8997: refuses credentialLost to a worker session credential before anything is resumed', async () => {
+    const first = await bind();
+    const credential = await row(first.session.id);
+    const asCredential = ctx({ apiKeyId: undefined, signInId: undefined, workerCredential: { id: credential.id, sessionId: first.session.id, workerId } } as Partial<Context>);
+    const touched = async () => (await db.session.findUniqueOrThrow({ where: { id: first.session.id } })).updatedAt;
+    const before = await touched();
+    await expect(M.resumeSession({}, { input: { expectedWorkerRef: workerId, credentialLost: true } }, asCredential))
+      .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(await db.workerSessionCredential.count({ where: { sessionId: first.session.id } })).toBe(1);
+    expect(await touched()).toEqual(before); // refused before the resume, which would have touched the session
+  });
 });
 
 describe('#1880 S1: the table is written once', () => {
@@ -378,13 +410,13 @@ describe('#1880 S1: the table is written once', () => {
     })).rejects.toThrow(/chk_worker_session_credential_shape/);
   });
 
-  it('ships the invariants file verbatim, in the two migrations that carry it', () => {
+  it('ships the invariants file verbatim, whole, in its newest migration (amalit-server#8996, #8997)', () => {
     const read = (path: string) => readFileSync(new URL(`../../../../prisma/${path}`, import.meta.url), 'utf8');
-    const [head, rest] = read('worker-session-credential-invariants.sql').split('-- S3 end\n\n');
-    const switchOn = head.split('-- S3 begin\n')[1];
-    expect(switchOn).toContain('chk_worker_session_credential_shape');
-    expect(rest).toContain('worker_session_credential_immutable');
-    expect(read('migrations/20261221100000_worker_session_credential_switch_on/migration.sql')).toContain(switchOn);
-    expect(read('migrations/20261215150000_worker_session_credentials/migration.sql')).toContain(rest);
+    const file = read('worker-session-credential-invariants.sql');
+    expect(file).toContain('chk_worker_session_credential_shape');
+    expect(file).toContain('worker_session_credential_immutable');
+    expect(file).toContain("'reissue'");
+    expect(file).toContain("'rotated'");
+    expect(read('migrations/20261228130000_worker_session_credential_reissue/migration.sql')).toContain(file);
   });
 });

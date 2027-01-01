@@ -33,7 +33,7 @@ jobs:
     # reports as passing, so the required `tsc` check is never absent; a ready pull request, a merge queue entry and a push to
     # main always run it, and so does the run that marking a draft ready starts.
     if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}
     env:
       # prisma.config.ts loader requires DATABASE_URL even though
       # `prisma generate` doesn't connect to the DB. Dummy value;

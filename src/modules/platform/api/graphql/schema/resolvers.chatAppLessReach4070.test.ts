@@ -58,7 +58,7 @@ async function retainedHome(who: Context, { keepApp = false, detach = 'legacy' }
   const root = await chatNodeByLocOrThrow(db, started.chatId);
   if (!keepApp) {
     if (detach === 'production') await db.$transaction(tx => detachAppOwnerMemories(tx, [appId]));
-    else await db.memory.update({ where: { id: root.memoryId }, data: { appId: null } });
+    else await db.memory.update({ where: { id: root.memoryId }, data: { appMemberHolding: false, appId: null } });
   }
   return { chatId: started.chatId, memoryId: root.memoryId, rootId: root.id };
 }
@@ -96,17 +96,20 @@ const routeHistory = async (rootId: string) =>
   ((await db.chatRootEngineState.findUniqueOrThrow({ where: { chatRootNodeId: rootId } })).state as any).routeHistory ?? [];
 
 describe('#4070 lost reach on an App-less home (no org membership)', () => {
-  // #4105: the valid-extraction leg of the acceptance, retained as real data assertions: a lost-reach turn still merges what the
-  // model extracted (the new key joins, the stored key stays untouched), records the turn once, routes nothing, reads no definition.
+  // #4105: the valid-extraction leg of the acceptance, retained as real data assertions: a lost-reach turn records the turn once,
+  // routes nothing, reads no definition. #6332 A2: it reads no stage either, so it declares no field: what the model returned is
+  // reported NOT_DECLARED, nothing is saved, and the home's `data` node is left as it was (extraction never writes a node).
   for (const loss of ['uninstall', 'revoked', 'expired', 'inactive'] as const) {
-    it(`X: after ${loss} a valid extraction merges into the home's data and keeps what was there`, async () => {
+    it(`X: after ${loss} an extraction saves nothing, is reported, and leaves the home's data`, async () => {
       const home = await retainedHome(consumerCtx());
       await db.node.create({ data: { memoryId: home.memoryId, loc: 'data', name: 'data', nodeType: 'data', data: { kept: 'old' } } });
       await loseReach(loss);
       const msgs = await messages(home.memoryId, home.chatId);
       const history = await routeHistory(home.rootId);
       const seen = await observe<any>(consumerCtx, ctx => respond(ctx, home.chatId, null, { qaValue: 'new' }));
-      expect(await homeData(home.memoryId)).toEqual({ kept: 'old', qaValue: 'new' });
+      expect(await homeData(home.memoryId)).toEqual({ kept: 'old' });
+      expect(seen.value.unsavedValues).toEqual([{ field: 'qaValue', reason: 'NOT_DECLARED' }]);
+      expect(await db.chatbotValue.count()).toBe(0);
       expect(await messages(home.memoryId, home.chatId)).toBe(msgs + 1);
       expect((await routeHistory(home.rootId)).slice(history.length).map((e: any) => e.action)).toEqual(['COMPLETED']);
       expect(seen.value).toMatchObject({ displayMessage: 'done', conversationHandoff: null, stageTransitioned: false });
@@ -182,7 +185,7 @@ describe('#4105 the knowledge-home shape', () => {
     const started = await M.startChat({}, { agentRef: agentId, appRef: appId, scope: 'private', conversationName: 'flow' }, loneCtx());
     await db.appMember.delete({ where: { appId_userId: { appId, userId: loneId } } });
     const root = await chatNodeByLocOrThrow(db, started.chatId);
-    await db.memory.update({ where: { id: root.memoryId }, data: { class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
+    await db.memory.update({ where: { id: root.memoryId }, data: { appMemberHolding: false, class: 'knowledge', userId: null, appId: null, visibility: 'ORGANIZATION' } });
     const memory = await db.memory.findUniqueOrThrow({ where: { id: root.memoryId } });
     expect([memory.class, memory.appId], 'the knowledge-home shape').toEqual(['knowledge', null]);
     await db.node.create({ data: { memoryId: memory.id, loc: 'data', name: 'data', nodeType: 'data', data: { kept: 'old' } } });
@@ -190,7 +193,10 @@ describe('#4105 the knowledge-home shape', () => {
     const msgs = await messages(memory.id, started.chatId);
     const history = await routeHistory(root.id);
     const seen = await observe<any>(loneCtx, ctx => respond(ctx, started.chatId, null, { qaValue: 'new' }));
-    expect(await homeData(memory.id)).toEqual({ kept: 'old', qaValue: 'new' });
+    // #6332 A2: a knowledge home has no App, so nothing can be saved for it; the node is left as it was.
+    expect(await homeData(memory.id)).toEqual({ kept: 'old' });
+    expect(seen.value.unsavedValues).toEqual([{ field: 'qaValue', reason: expect.stringMatching(/^(NOT_DECLARED|NO_PLACE)$/) }]);
+    expect(await db.chatbotValue.count()).toBe(0);
     expect(await messages(memory.id, started.chatId)).toBe(msgs + 1);
     expect((await routeHistory(root.id)).slice(history.length).map((e: any) => e.action)).toEqual(['COMPLETED']);
     expect(seen.value).toMatchObject({ displayMessage: 'done', conversationHandoff: null, stageTransitioned: false });

@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { LIST_APPS_DESCRIPTION, NO_ACTIVE_APP_HINT } from './appConfigText.js';
 
 const server = readFileSync(new URL('./server.ts', import.meta.url), 'utf8');
+// #46 slice 1: amalit_list_apps moved out of server.ts into selectionTools.ts; both files are scanned.
+const selection = readFileSync(new URL('./selectionTools.ts', import.meta.url), 'utf8');
 
 describe('#7587 the per-repo config folder in the MCP texts', () => {
   it.each([['the no-active-App advice', NO_ACTIVE_APP_HINT], ['the amalit_list_apps description', LIST_APPS_DESCRIPTION]])(
@@ -20,7 +22,8 @@ describe('#7587 the per-repo config folder in the MCP texts', () => {
 
   it('server.ts serves those two texts and carries no config path of its own', () => {
     expect(server).not.toMatch(/\.(hadron|amalit)\/config\.json/);
+    expect(selection).not.toMatch(/\.(hadron|amalit)\/config\.json/);
     expect(server).toMatch(/\$\{NO_ACTIVE_APP_HINT\}/);
-    expect(server).toMatch(/'amalit_list_apps',\s*LIST_APPS_DESCRIPTION,/);
+    expect(selection).toMatch(/'amalit_list_apps',\s*LIST_APPS_DESCRIPTION,/);
   });
 });

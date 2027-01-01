@@ -70,7 +70,7 @@ describe('cor:agt:070:01 — a host registers which workers it can launch, and a
     const first = await registerHost(db, ORCA1(), at('10:00'));
     const again = await registerHost(db, { ...ORCA1(), label: 'renamed', workers: [{ workerId: anne.id, family: 'claude', worktrees: ['repo/anne'] }] }, at('10:01'));
     // #4222: under the default hostSetupSource (HOST) nothing is ever left out.
-    expect(again).toEqual({ registrationId: first.registrationId, registered: false, notAssigned: [] });
+    expect(again).toEqual({ registrationId: first.registrationId, registered: false, notAssigned: [], capabilitiesNotAccepted: [] });
     expect(Object.fromEntries(await loadLaunchableFamilies(db, { appId: app.id }, at('10:02')))).toEqual({ [anne.id]: ['claude'] });
     expect(await hostEvents()).toHaveLength(1);
     expect(await db.hostRegistration.count()).toBe(1);

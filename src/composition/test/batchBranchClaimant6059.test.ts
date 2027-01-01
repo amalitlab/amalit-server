@@ -13,7 +13,7 @@ import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { upsertPlatformActions } from '../../modules/platform/lib/grants/actions.js';
 import { emitNodeUrnV2 } from '../../shared/lib/urnEmit.js';
-import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../modules/platform/lib/grants/grantFixtures3668.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../modules/platform/test/grantFixtures3668.js';
 
 const BRANCH = 'brc6059:branch'; // [claimant read through a branch grant only, unreadable claimant]
 const DELETED = 'brc6059:deleted'; // [soft-deleted claimant the caller holds a whole grant on, unreadable claimant]

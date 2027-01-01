@@ -3,6 +3,9 @@
  * from the statement that admits it, and carried on the object that read returns. It costs no membership statement beyond
  * the admission's own; it is never cached across reads, so a revocation committed between two reads is judged on the second.
  *
+ * `boss` holds an owner-role row without being a member of the organization, so is an outside member like any other
+ * (hadron-internal#125, cor:dmo:050:12): the same statement counts, and the member projection.
+ *
  * Red on main: pins 1-4 (statement counts). Green on main and at the head: pins 5-10 (the behaviours the record must not move).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -74,11 +77,11 @@ describe('#5965 the member-only decision costs no statement beyond admission (re
     }
   });
 
-  it('2. an outside owner-role member: N root reads make 2N membership reads (the organization arm\'s denial and the member arm)', async () => {
+  it('2. an outside member holding an owner-role row: N root reads make 2N membership reads (the organization arm\'s denial and the member arm)', async () => {
     for (const n of [1, 3]) {
       const res = await run(rootReads(n, 'id agents{id}'), as(boss.id));
       expect(res.errors).toBeUndefined();
-      expect((res.data as any).a0.agents).toHaveLength(1);
+      expect((res.data as any).a0.agents).toBeNull();
       expect(membershipOps(), `N=${n}: ${membershipOps().join(',')}`).toHaveLength(2 * n);
     }
   });
@@ -125,7 +128,8 @@ describe('#5965 Query.apps', () => {
     expect(cookItems).toHaveLength(4);
     for (const i of cookItems) expect(i.agents).toBeNull(); // an outside plain member: withheld
     const asBoss = await run(q, as(boss.id));
-    for (const i of (asBoss.data as any).apps.items) expect(i.agents).toHaveLength(1); // an outside owner-role member: the manager's view
+    expect((asBoss.data as any).apps.items).toHaveLength(4);
+    for (const i of (asBoss.data as any).apps.items) expect(i.agents).toBeNull(); // an owner-role row outside the organization: withheld
   });
 });
 
@@ -141,18 +145,21 @@ describe('#5965 the scalar columns and the nested organization', () => {
     expect((asCook.data as any).a0.sessionTimeoutSeconds).toBeNull();
     expect((asCook.data as any).a0.sweepMode).toBeNull();
     const asBoss = await run(rootReads(1, 'id sessionTimeoutSeconds'), as(boss.id));
-    expect((asBoss.data as any).a0.sessionTimeoutSeconds, 'the manager view keeps it').not.toBeNull();
+    expect((asBoss.data as any).a0.id).toBe(apps[0].id);
+    expect((asBoss.data as any).a0.sessionTimeoutSeconds, 'withheld: the row is no manager outside the organization').toBeNull();
   });
 
-  it('14. an outside owner-role member reads the Apps through Agent.appAgents with the manager\'s view; a plain member is not offered them', async () => {
+  it('14. outside members, with or without an owner-role row, are not offered the Apps through Agent.appAgents; an organization reader is', async () => {
     const q = `query{agent(ref:"${agentId}"){appAgents{app{id agents{id} sessionTimeoutSeconds}}}}`;
-    const asBoss = await run(q, as(boss.id));
-    expect(asBoss.errors).toBeUndefined();
-    const rows = (asBoss.data as any).agent.appAgents;
+    const asReader = await run(q, as(reader.id));
+    expect(asReader.errors).toBeUndefined();
+    const rows = (asReader.data as any).agent.appAgents;
     expect(rows).toHaveLength(3);
     for (const r of rows) { expect(r.app.agents).toHaveLength(1); expect(r.app.sessionTimeoutSeconds).not.toBeNull(); }
-    const asCook = await run(q, as(cook.id));
-    expect((asCook.data as any)?.agent?.appAgents ?? []).toHaveLength(0);
+    for (const who of [boss, cook]) {
+      const res = await run(q, as(who.id));
+      expect((res.data as any)?.agent?.appAgents ?? []).toHaveLength(0);
+    }
   });
 });
 
@@ -160,21 +167,21 @@ describe('#5965 the record belongs to one read of one context', () => {
   it('12. another context never reads it, and a field resolver fed another context decides afresh', async () => {
     const row = { id: apps[0].id };
     const mine = as(cook.id);
-    recordAppAdmission(mine, row, { via: 'organization', ownerRoleMember: false });
-    expect(appAdmissionOf(mine, row)).toEqual({ via: 'organization', ownerRoleMember: false });
+    recordAppAdmission(mine, row, { via: 'organization' });
+    expect(appAdmissionOf(mine, row)).toEqual({ via: 'organization' });
     expect(appAdmissionOf(as(cook.id), row), 'a different context object').toBeUndefined();
     expect(appAdmissionOf(mine, { id: apps[0].id }), 'a different object with the same id').toBeUndefined();
-    // the decision itself: member-only unless an owner-role member, and false for a credential with no user or an impersonation
-    expect(memberOnlyFromAdmission(mine, { via: 'member', ownerRoleMember: false })).toBe(true);
-    expect(memberOnlyFromAdmission(mine, { via: 'member', ownerRoleMember: true })).toBe(false);
-    expect(memberOnlyFromAdmission(as(cook.id, { impersonation: { orgId, userId: cook.id } as never }), { via: 'member', ownerRoleMember: false })).toBe(false);
+    // the decision itself: a member admission is member-only, and false for a credential with no user or an impersonation
+    expect(memberOnlyFromAdmission(mine, { via: 'member' })).toBe(true);
+    expect(memberOnlyFromAdmission(mine, { via: 'organization' })).toBe(false);
+    expect(memberOnlyFromAdmission(as(cook.id, { impersonation: { orgId, userId: cook.id } as never }), { via: 'member' })).toBe(false);
     // an object recorded for one context's read and handed to a field resolver of another is decided by today's path:
     // the outside plain member is withheld there too, and an organization reader is not
     const viaOther = await run(rootReads(1, 'agents{id}'), as(cook.id));
     expect((viaOther.data as any).a0.agents).toBeNull();
     // the recorded parent itself, handed to the real field resolver with another context
     const rec = { ...apps[0] } as any;
-    recordAppAdmission(mine, rec, { via: 'organization', ownerRoleMember: false });
+    recordAppAdmission(mine, rec, { via: 'organization' });
     const other = as(cook.id);
     expect(appAdmissionOf(other, rec)).toBeUndefined();
     const agentsOf = (resolvers as any).App.agents as (a: unknown, args: unknown, c: Context) => Promise<unknown>;

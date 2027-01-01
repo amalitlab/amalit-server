@@ -18,7 +18,7 @@ jobs:
   graphql-breaking-report:
     # #7859 (QVX): skipped on a draft pull request, like the test shards (#5765); the report is advisory and runs once it is ready.
     if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && 'team2-private' || 'ubuntu-latest' }}
     timeout-minutes: 15
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/dummy

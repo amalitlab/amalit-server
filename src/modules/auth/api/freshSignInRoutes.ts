@@ -2,8 +2,9 @@
  * #1631 PR1b slice 2 (cor:aut:040:09): the passkey ceremony's sign-in legs, on the server origin.
  *
  * A leg proves who the person is to ONE ceremony browser and signs them in to nothing: no JWT, no handoff code,
- * no `amalit_token`. Mounted only when `signingSurfacePolicy().registration` is on (#1895), like the other ceremony
- * routes; while off nothing is mounted.
+ * no `amalit_token`. Mounted only while `freshSignInSurface().served` holds (amalit-server#9063): passkey registration
+ * is on (#1895, like the other ceremony routes) or the legs' own switch `FRESH_SIGN_IN_ENABLED` is; while neither is on
+ * nothing is mounted. The own switch serves the legs and nothing else: the passkey steps stay on registration alone.
  *
  * - `POST /passkeys/sign-in/<github|google|apple>/start` sets the `amalit_ceremony_browser` cookie and writes a
  *   pending login state carrying its SHA-256. The provider's ordinary callback sees that column and hands off to
@@ -23,6 +24,7 @@
  * ceremony steps (PR2 register, PR3 revoke); the step that consumes clears the cookie with
  * {@link clearCeremonyBrowserCookie}.
  */
+import { isSuspendedHere } from '../lib/registry/credentialSuspension.js';
 import { getProjectBaseUrl } from '../../../shared/lib/baseUrl.js';
 import { createHash, randomBytes } from 'node:crypto';
 import express, { type Express, type Request, type RequestHandler, type Response } from 'express';
@@ -33,27 +35,81 @@ import { buildAuthUrl } from '../auth/github.js';
 import { buildGoogleAuthUrl } from '../auth/google.js';
 import { buildAppleAuthUrl } from '../auth/apple.js';
 import { isSignInProviderConfigured } from '../auth/signInProviders.js';
-import { EMAIL_MAX_LENGTH, isEmailSenderConfigured, sendCeremonySignInLink } from '../auth/email.js';
+import { CEREMONY_LINK_NEXT_STEP, EMAIL_MAX_LENGTH, isEmailSenderConfigured, sendCeremonySignInLink, type CeremonyLinkPurpose } from '../auth/email.js';
 import { mintProviderNonce } from '../auth/providerNonce.js';
 import { createPendingLoginState, LOGIN_STATE_TTL_MS, type LoginProvider } from '../auth/pendingLoginState.js';
 import {
-  confirmFreshSignIn, FRESH_SIGN_IN_LEG_TTL_SECONDS, recordIdpSignIn, startEmailSignIn, sweepFreshSignIns,
+  confirmFreshSignIn, FRESH_SIGN_IN_LEG_TTL_SECONDS, FRESH_SIGN_IN_MAX_AGE_SECONDS, recordIdpSignIn, startEmailSignIn, sweepFreshSignIns,
 } from '../lib/passkeys/freshSignIn.js';
+import { PASSKEY_CEREMONY_TTL_SECONDS } from '../lib/passkeys/ceremony.js';
 import { signingCeremonyOrigins } from '../lib/signing/config.js';
-import { signingSurfacePolicy } from '../lib/signing/surface.js';
+import { freshSignInSurface } from '../lib/signing/surface.js';
 import { page, PAGE_HEADERS } from './ceremonyPages.js';
 import { clearRenamedCookie, readRenamedCookie, setRenamedCookie, type RenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 
 export const CEREMONY_BROWSER_COOKIE = 'amalit_ceremony_browser';
+/**
+ * amalit-server#8429: the binding this browser held before its latest start, kept for the confirm path only, so a
+ * link sent before a second "Send link" still confirms here. Every start still MINTS a new binding: a leg is never
+ * bound to a value the request presented (a planted cookie must not decide which binding a new leg gets).
+ */
+export const CEREMONY_BROWSER_PREV_COOKIE = 'amalit_ceremony_browser_prev';
 /** The IdP leg id, set by the callback for the confirm path only. */
 export const CEREMONY_LEG_COOKIE = 'amalit_ceremony_leg';
 /** Which passkey page the leg was started from, so the confirm page can link back. Not a secret; allowlisted. */
 export const CEREMONY_NEXT_COOKIE = 'amalit_ceremony_next';
 // 'sign-in' (#1897 B2): the person came from an email sign-in that has no passkey yet; after the second link confirms
 // them, the confirm page leads back to the registration page, which then leads to the sign-in page.
-export const CEREMONY_NEXT_PAGES = { register: '/passkeys/register', window: '/passkeys/window/end', revoke: '/passkeys/revoke', 'sign-in': '/passkeys/register?next=sign-in' } as const;
-type NextPage = keyof typeof CEREMONY_NEXT_PAGES;
-const nextPageOf = (v: unknown): NextPage => (v === 'window' || v === 'revoke' || v === 'sign-in' ? v : 'register');
+// amalit-server#8429: 'register-account' and 'register-action' carry the register page's fixed return targets (see
+// ceremonyClientPages.ts) through the email round trip. A fixed list: never a URL from the request.
+export const CEREMONY_NEXT_PAGES = {
+  register: '/passkeys/register', window: '/passkeys/window/end', revoke: '/passkeys/revoke', 'sign-in': '/passkeys/register?next=sign-in',
+  'register-account': '/passkeys/register?return=account', 'register-action': '/passkeys/register?return=action',
+  // amalit-server#9061: the pages that connect and remove a provider sign-in (signInLinkRoutes.ts).
+  'connect-apple': '/passkeys/sign-ins/connect/apple?return=account',
+  'connect-github': '/passkeys/sign-ins/connect/github?return=account',
+  'connect-google': '/passkeys/sign-ins/connect/google?return=account',
+  'disconnect-apple': '/passkeys/sign-ins/disconnect/apple?return=account',
+  'disconnect-google': '/passkeys/sign-ins/disconnect/google?return=account',
+  'disconnect-github': '/passkeys/sign-ins/disconnect/github?return=account',
+} as const;
+export type NextPage = keyof typeof CEREMONY_NEXT_PAGES;
+/**
+ * amalit-server#9063: the next pages that are SERVED, which is what a confirm or refusal page may link to. Today's six lead
+ * to passkey steps, so they are served exactly when passkey registration is on; a page for a step that is not a passkey step
+ * (connect and disconnect a sign-in, amalit-server#9061) is served whenever the legs are (`freshSignInSurface().served`).
+ * With registration off and the legs on, only those are, and the pages link to no passkey page.
+ */
+export function servedNextPages(env: NodeJS.ProcessEnv = process.env): readonly NextPage[] {
+  const { registration, served } = freshSignInSurface(env);
+  const all = Object.keys(CEREMONY_NEXT_PAGES) as NextPage[];
+  if (registration) return all;
+  return served ? all.filter((p) => p.startsWith('connect-') || p.startsWith('disconnect-')) : [];
+}
+/** The page a `next` value names when it is served, else the default served page ('register'), else none. */
+export function nextPageOf(v: unknown, env: NodeJS.ProcessEnv = process.env): NextPage | null {
+  const served = servedNextPages(env);
+  if (typeof v === 'string' && Object.hasOwn(CEREMONY_NEXT_PAGES, v) && served.includes(v as NextPage)) return v as NextPage;
+  return served.includes('register') ? 'register' : null;
+}
+/** The step a confirmation started from `next` is for, in the email's and confirm page's words. */
+const purposeOf = (next: NextPage | null): CeremonyLinkPurpose => {
+  if (next === null) return 'confirm';
+  if (next.startsWith('connect-')) return 'connect';
+  if (next.startsWith('disconnect-')) return 'disconnect';
+  return next === 'window' || next === 'revoke' ? next : 'register';
+};
+/** The button back to the step's page, or nothing when no page is served for it. */
+const nextButton = (label: string, next: NextPage | null) => (next === null ? '' : `\n<p><a class="button" href="${CEREMONY_NEXT_PAGES[next]}">${label}</a></p>`);
+/**
+ * amalit-server#8429: after Confirm the binding lasts the confirmation's 10 minutes (cor:aut:040:09) plus one ceremony
+ * opened at their very end, so the browser never loses it while the confirmation or a ceremony bound from it is live.
+ * The confirmation's own 10 minutes are decided by the database (`consumeFreshSignIn`); this only keeps the cookie.
+ */
+export const CEREMONY_BROWSER_CONFIRMED_TTL_SECONDS = FRESH_SIGN_IN_MAX_AGE_SECONDS + PASSKEY_CEREMONY_TTL_SECONDS;
+if (CEREMONY_BROWSER_CONFIRMED_TTL_SECONDS * 1000 > LOGIN_STATE_TTL_MS) {
+  throw new Error('the renewed ceremony browser cookie must not outlive the pending login state');
+}
 /** The browser binding outlives an IdP round trip, but never the pending login state it rides with. */
 export const CEREMONY_BROWSER_TTL_SECONDS = FRESH_SIGN_IN_LEG_TTL_SECONDS;
 if (CEREMONY_BROWSER_TTL_SECONDS * 1000 > LOGIN_STATE_TTL_MS) {
@@ -72,18 +128,25 @@ function cookieValue(req: Request, name: RenamedCookie = CEREMONY_BROWSER_COOKIE
 }
 
 /** Exact allowlist match on the Origin header; absent, unlisted or an empty allowlist refuses. */
-function originAllowed(req: Request): boolean {
+export function originAllowed(req: Request): boolean {
   const origin = req.headers.origin;
   return typeof origin === 'string' && signingCeremonyOrigins().includes(origin);
 }
 
-const cookieOptions = (req: Request, path = '/passkeys') => ({
+export const cookieOptions = (req: Request, path = '/passkeys') => ({
   httpOnly: true, sameSite: 'strict' as const, path,
   secure: process.env.NODE_ENV === 'production' || req.secure,
 });
 
-/** Mint the ceremony browser's nonce, set it as the Strict cookie, and return its SHA-256 (all the server keeps). */
+/**
+ * Mint the ceremony browser's nonce, set it as the Strict cookie, and return its SHA-256 (all the server keeps). The
+ * binding it replaces is kept for the confirm path only (amalit-server#8429), so an earlier link still confirms.
+ */
 function issueCeremonyBrowser(req: Request, res: Response): string {
+  const previous = cookieValue(req);
+  if (previous && LEG_SECRET.test(previous)) {
+    setRenamedCookie(res, CEREMONY_BROWSER_PREV_COOKIE, previous, { ...cookieOptions(req, FRESH_SIGN_IN_CONFIRM_PATH), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
+  }
   const nonce = randomBytes(32).toString('base64url');
   setRenamedCookie(res, CEREMONY_BROWSER_COOKIE, nonce, { ...cookieOptions(req), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
   return sha256Hex(nonce);
@@ -91,7 +154,9 @@ function issueCeremonyBrowser(req: Request, res: Response): string {
 
 /** Remember which page started the leg (register by default). */
 function rememberNextPage(req: Request, res: Response, next: unknown): void {
-  setRenamedCookie(res, CEREMONY_NEXT_COOKIE, nextPageOf(next), { ...cookieOptions(req), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
+  const chosen = nextPageOf(next);
+  if (chosen === null) return;
+  setRenamedCookie(res, CEREMONY_NEXT_COOKIE, chosen, { ...cookieOptions(req), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
 }
 
 /** Clear the ceremony browser cookie. The ceremony step that consumes a fresh sign-in calls this on success. */
@@ -99,15 +164,29 @@ export function clearCeremonyBrowserCookie(req: Request, res: Response): void {
   clearRenamedCookie(res, CEREMONY_BROWSER_COOKIE, cookieOptions(req));
 }
 
-function refusePage(res: Response, status = 403): void {
+/**
+ * amalit-server#9920: what the leg says when the provider account the person chose has no live account behind it. Exported for the callback
+ * that passes it; one text, so an account that never existed and one that is gone read the same.
+ */
+export const GOOGLE_UNLINKED_TEXT = "This Google account isn't connected to your account. Choose the one that is, or confirm in another way.";
+
+function refusePage(res: Response, status = 403, next: NextPage | null = nextPageOf(undefined), unlinkedText?: string): void {
+  // amalit-server#8429: every refusal carries the way forward, in the same place (none when no page is served, #9063).
   res.status(status).set(PAGE_HEADERS).type('html').send(page('Not confirmed',
-    '<h1>This confirmation can\'t be used</h1><p>Start again from the passkey page, in the same browser.</p>'));
+    unlinkedText
+      ? `<h1>Not confirmed</h1><p>${unlinkedText}</p>${nextButton('Confirm again', next)}`
+      : `<h1>This link can't be used</h1><p>It may have expired, been used already, or been opened in a different browser from the one that asked for it.</p>${nextButton('Confirm again', next)}`));
 }
 
-/** The confirm form. An IdP leg's page carries no secret (its leg id is in the cookie); the email leg's carries the token. */
-function confirmFormPage(res: Response, emailToken?: string): void {
-  res.status(200).set(PAGE_HEADERS).type('html').send(page('Confirm it is you',
-    `<h1>Confirm it is you</h1><p>This confirms your identity to the passkey page in this browser. It does not sign you in.</p>
+/**
+ * The confirm form. An IdP leg's page carries no secret (its leg id is in the cookie); the email leg's carries the token.
+ * amalit-server#8429: it says, in plain words, what Confirm leads to, and keeps the same-browser rule and the warning.
+ */
+function confirmFormPage(res: Response, next: NextPage | null, emailToken?: string): void {
+  const step = CEREMONY_LINK_NEXT_STEP[purposeOf(next)];
+  const title = emailToken ? `Confirm this is your email${step ? `, then ${step}` : ''}` : `Confirm it's you${step ? `, then ${step}` : ''}`;
+  res.status(200).set(PAGE_HEADERS).type('html').send(page(title,
+    `<h1>${title}</h1><p>Press Confirm in this browser: it must be the same browser where you started.</p>
 <p><strong>Never share this page's address with anyone</strong>, including a person or assistant who asks for it.</p>
 <form method="post" action="${FRESH_SIGN_IN_CONFIRM_PATH}">${emailToken ? `<input type="hidden" name="token" value="${emailToken}">` : ''}
 <button type="submit">Confirm</button></form>`));
@@ -125,12 +204,17 @@ const refuseJson = (res: Response) =>
 export async function completeCeremonyLeg(
   req: Request,
   res: Response,
-  input: { provider: LoginProvider; ceremonyNonceHash: string; lookup: () => Promise<{ id: string } | null> },
+  input: { provider: LoginProvider; ceremonyNonceHash: string; lookup: () => Promise<{ id: string } | null>; unlinkedText?: string },
 ): Promise<void> {
-  // A state minted while the switch was on must not complete after it was turned off.
-  if (!signingSurfacePolicy().registration) return refusePage(res);
+  // A state minted while a switch was on must not complete after it was turned off: it completes only while the legs are
+  // served now (registration or their own switch, #9063), whichever one was on when it began.
+  if (!freshSignInSurface().served) return refusePage(res);
   const user = await input.lookup();
-  if (!user) return refusePage(res);
+  if (!user) return refusePage(res, 403, nextPageOf(undefined), input.unlinkedText);
+  // amalit-server#9738: no fresh sign-in is recorded for a suspended person; every act that spends one refuses them too.
+  if (isSuspendedHere(await db.user.findUnique({ where: { id: user.id }, select: { registrySuspendedAt: true, localSuspendedAt: true } }))) {
+    return refusePage(res);
+  }
   const { legId } = await recordIdpSignIn(db, { userId: user.id, method: input.provider, browserNonceHash: input.ceremonyNonceHash });
   setRenamedCookie(res, CEREMONY_LEG_COOKIE, legId, { ...cookieOptions(req, FRESH_SIGN_IN_CONFIRM_PATH), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
   res.status(303).set(PAGE_HEADERS).location(FRESH_SIGN_IN_CONFIRM_PATH).end();
@@ -141,10 +225,11 @@ const PROVIDERS: Record<LoginProvider, { configured: () => boolean; url: (state:
   github: { configured: () => isSignInProviderConfigured('github'), url: (s) => buildAuthUrl(s) },
   google: {
     configured: () => isSignInProviderConfigured('google'),
-    // R154: Google supports re-authentication, so request it; the callback checks auth_time.
-    url: (s, nonce) => buildGoogleAuthUrl(s, nonce, { reauthenticate: true }),
+    // #9920 (QATQ = A): Google does not support re-authentication requests (no `max_age`, no `auth_time` to check), so the leg
+    // asks for the account chooser, and the person picking a Google account counts as fresh, as for GitHub and Apple.
+    url: (s, nonce) => buildGoogleAuthUrl(s, nonce, { selectAccount: true }),
   },
-  // GitHub and Apple offer no re-authentication request: a silent provider session is accepted (R154 known limit).
+  // GitHub and Apple offer no re-authentication request, and nor does Google: a silent provider session is accepted (R154 known limit).
   apple: { configured: () => isSignInProviderConfigured('apple'), url: (s, nonce) => buildAppleAuthUrl(s, nonce) },
 };
 
@@ -152,13 +237,13 @@ async function sweep(): Promise<void> {
   try { await sweepFreshSignIns(db); } catch (err) { Sentry.captureException(err); }
 }
 
-/** Mount the sign-in legs when the registration switch is on; the switch is read once, at mount. */
+/** Mount the sign-in legs when the registration switch or the legs' own switch is on; the switches are read once, at mount. */
 export function mountFreshSignInRoutes(
   app: Express,
   limits: { emailSendPerIpRateLimit: RequestHandler; emailRecipientRateLimit: RequestHandler },
   env: NodeJS.ProcessEnv = process.env,
 ): void {
-  if (!signingSurfacePolicy(env).registration) return;
+  if (!freshSignInSurface(env).served) return;
   const limiter = rateLimit({
     windowMs: 60_000, limit: FRESH_SIGN_IN_RATE_LIMIT_PER_MINUTE, standardHeaders: false, legacyHeaders: false,
     handler: (_req, res) => { res.status(429).end(); },
@@ -207,13 +292,17 @@ export function mountFreshSignInRoutes(
       rememberNextPage(req, res, (req.body as { next?: unknown } | undefined)?.next);
       try {
         await sweep();
-        const user = await db.user.findFirst({ where: { email, deletedAt: null }, select: { id: true, email: true } });
-        if (user?.email) {
+        const user = await db.user.findFirst({
+          where: { email, deletedAt: null }, select: { id: true, email: true, registrySuspendedAt: true, localSuspendedAt: true },
+        });
+        // amalit-server#9738: a suspended person gets no link, and the same answer as anyone.
+        if (user?.email && !isSuspendedHere(user)) {
           // #7110 (Jill, #7153): no leg for a link that can never be sent.
           if (!isEmailSenderConfigured()) throw new Error('mail sender is not configured');
           const { token } = await startEmailSignIn(db, { userId: user.id, browserNonceHash });
           const baseUrl = getProjectBaseUrl();
-          await sendCeremonySignInLink(user.email, `${baseUrl}${FRESH_SIGN_IN_EMAIL_VERIFY_PATH}?token=${token}`);
+          await sendCeremonySignInLink(user.email, `${baseUrl}${FRESH_SIGN_IN_EMAIL_VERIFY_PATH}?token=${token}`,
+            purposeOf(nextPageOf((req.body as { next?: unknown } | undefined)?.next)));
         }
       } catch (err) {
         // Same answer either way: a failure only for known addresses would be an enumeration oracle.
@@ -223,13 +312,14 @@ export function mountFreshSignInRoutes(
     });
 
   // Renders only, and carries no secret: the leg id is in the cookie, which the POST below will carry.
-  app.get(FRESH_SIGN_IN_CONFIRM_PATH, (_req, res) => { confirmFormPage(res); });
+  app.get(FRESH_SIGN_IN_CONFIRM_PATH, (req, res) => { confirmFormPage(res, nextPageOf(cookieValue(req, CEREMONY_NEXT_COOKIE))); });
 
   // Renders only: the token is spent by the confirming POST, so a mail scanner's GET spends nothing.
   app.get(FRESH_SIGN_IN_EMAIL_VERIFY_PATH, (req, res) => {
     const token = req.query.token;
-    if (typeof token !== 'string' || !LEG_SECRET.test(token)) return void refusePage(res, 400);
-    confirmFormPage(res, token);
+    const next = nextPageOf(cookieValue(req, CEREMONY_NEXT_COOKIE));
+    if (typeof token !== 'string' || !LEG_SECRET.test(token)) return void refusePage(res, 400, next);
+    confirmFormPage(res, next, token);
   });
 
   app.post(FRESH_SIGN_IN_CONFIRM_PATH, limiter, form, async (req: Request, res: Response) => {
@@ -240,13 +330,27 @@ export function mountFreshSignInRoutes(
       const token = (req.body as { token?: unknown } | undefined)?.token;
       // An emailed token arrives in the form; an IdP leg id only in its cookie. No URL or form fallback for an IdP leg.
       const [secret, channel] = token !== undefined ? [token, 'email' as const] : [legCookie, 'idp' as const];
-      const nonce = cookieValue(req);
-      if (!originAllowed(req) || !nonce || typeof secret !== 'string' || !LEG_SECRET.test(secret)) return void refusePage(res);
-      if (!(await confirmFreshSignIn(db, { legSecret: secret, browserNonceHash: sha256Hex(nonce), channel }))) return void refusePage(res);
-      const back = CEREMONY_NEXT_PAGES[nextPageOf(cookieValue(req, CEREMONY_NEXT_COOKIE))];
+      const next = nextPageOf(cookieValue(req, CEREMONY_NEXT_COOKIE));
+      const previous = cookieValue(req, CEREMONY_BROWSER_PREV_COOKIE);
+      // amalit-server#8429: the current binding first, then the one it replaced (a link sent before a second "Send
+      // link"). Both are bindings this server minted for this browser; the leg must still match one of them.
+      const candidates = [cookieValue(req), previous].filter((v): v is string => typeof v === 'string' && LEG_SECRET.test(v));
+      if (!originAllowed(req) || candidates.length === 0 || typeof secret !== 'string' || !LEG_SECRET.test(secret)) return void refusePage(res, 403, next);
+      let confirmedWith: string | null = null;
+      for (const nonce of candidates) {
+        if (await confirmFreshSignIn(db, { legSecret: secret, browserNonceHash: sha256Hex(nonce), channel })) { confirmedWith = nonce; break; }
+      }
+      if (!confirmedWith) return void refusePage(res, 403, next);
+      // Only a confirm that succeeded forgets the earlier binding, whichever binding it matched: a refused one leaves both
+      // for the right link (#8640 F3).
+      if (previous) clearRenamedCookie(res, CEREMONY_BROWSER_PREV_COOKIE, cookieOptions(req, FRESH_SIGN_IN_CONFIRM_PATH));
+      // Renew the binding from Confirm (amalit-server#8429): the email's wait no longer eats the 10 minutes.
+      setRenamedCookie(res, CEREMONY_BROWSER_COOKIE, confirmedWith, { ...cookieOptions(req), maxAge: CEREMONY_BROWSER_CONFIRMED_TTL_SECONDS * 1000 });
+      if (next !== null) setRenamedCookie(res, CEREMONY_NEXT_COOKIE, next, { ...cookieOptions(req), maxAge: CEREMONY_BROWSER_CONFIRMED_TTL_SECONDS * 1000 });
+      const step = CEREMONY_LINK_NEXT_STEP[purposeOf(next)];
+      // No served page to lead to (#9063): the person goes back to the page that asked, in this same browser.
       res.status(200).set(PAGE_HEADERS).type('html').send(page('Confirmed',
-        `<h1>Confirmed</h1><p>You have not been signed in. Continue on the passkey page in this browser, within 10 minutes.</p>
-<p><a href="${back}">Continue</a></p>`));
+        `<h1>Confirmed</h1><p>${step ? `Now ${step}` : 'Go back to the page that asked you to confirm'}, in this browser, within the next 10 minutes.</p>${next === 'sign-in' ? '\n<p>You aren\'t signed in yet: add your passkey, then continue signing in.</p>' : ''}${nextButton('Continue', next)}`));
     } catch (err) {
       Sentry.captureException(err);
       refusePage(res);

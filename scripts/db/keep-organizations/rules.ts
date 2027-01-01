@@ -81,6 +81,7 @@ export const RULES: Readonly<Record<string, Rule>> = {
   node_content_validation_reports: NODE,
   node_edge_marks: NODE,
   node_edge_mark_pending: NODE,
+  private_question_holders: NODE, // #9739 part 3: kept with its question; holder_user_id is a person column the engine already stubs by name
   node_edge_removals: need({ source_id: 'nodes', target_memory_id: 'memories' }),
   compiled_prompt_revisions: need({ compiled_node_id: 'nodes', target_agent_id: 'agents', 'target_app_id?': 'apps' }),
   include_references: need({ includer_id: 'nodes' }),
@@ -88,6 +89,7 @@ export const RULES: Readonly<Record<string, Rule>> = {
   include_retention_generation: 'all',
   assets: MEMORY,
   asset_public_link_audits: need({ asset_id: 'assets' }),
+  memory_remote_images_audits: MEMORY,
   chat_root_counters: need({ chat_root_node_id: 'nodes' }),
   chat_root_engine_states: need({ chat_root_node_id: 'nodes' }),
   chat_turns: need({ chat_root_node_id: 'nodes' }),
@@ -130,10 +132,17 @@ export const RULES: Readonly<Record<string, Rule>> = {
     'agent_id?': 'agents',
     'app_id?': 'apps',
   }),
+  // #8885: a member is a person or a Worker of a kept Channel; a row whose person or Worker is gone goes with it.
+  channel_members: need({ channel_id: 'channels', 'user_id?': 'full_users', 'worker_id?': 'workers' }),
+  // #6332: a chatbot's saved value stays with its App, its chat and kept memory; a value about a person stays only with that
+  // person's own data (a stub keeps nothing personal).
+  chatbot_values: need({ app_id: 'apps', 'channel_id?': 'channels', 'memory_id?': 'memories', 'user_id?': 'full_users' }),
 
   // Organizations and people
   org_members: need({ organization_id: 'organizations', user_id: 'full_users' }),
   app_members: need({ app_id: 'apps', user_id: 'full_users' }),
+  // internal#5: the completion ledger of the offline member split; it follows the person whose holdings it moved.
+  app_member_split_runs: sql('t.owner_user_id IN ({full_users})'),
   principals: sql(
     "t.kind = 'platform' OR t.id IN (SELECT principal_id FROM organizations WHERE id IN ({organizations})) ",
     'OR t.id IN (SELECT principal_id FROM users WHERE id IN ({full_users}))',
@@ -268,6 +277,9 @@ export const RULES: Readonly<Record<string, Rule>> = {
   // own first switch-on, which then has nothing older to end.
   worker_session_credential_switch_on: 'none',
   launch_grants: 'none',
+  // A person's standing permission for a host to start their workers (amalit-server#8996): a credential's root, so it goes
+  // with the credentials; whoever keeps working on the copy gives it again.
+  host_launch_consents: 'none',
   resume_claims: 'none',
   sign_ins: 'none',
   // An open confirmation of a key mint, an account deletion or an owner grant must not complete on the copy, and the
@@ -275,6 +287,9 @@ export const RULES: Readonly<Record<string, Rule>> = {
   // completed go with it: none of this table is carried over.
   act_confirmation_requests: 'none',
   fresh_sign_ins: 'none',
+  provider_link_legs: 'none',
+  // A description of a provider id on `users`: it stays with the people whose own data stays (amalit-server#9061).
+  provider_sign_in_records: need({ user_id: 'full_users' }),
   pending_email_sign_ins: 'none',
   pending_login_states: 'none',
   auth_codes: 'none',
@@ -296,6 +311,16 @@ export const RULES: Readonly<Record<string, Rule>> = {
   secret_read_clients: 'none',
   secret_change_requests: 'none',
   stamp_signing_keys: 'none',
+  // What a server holds of its registry (amalit-server#8922) belongs to the server the copy came from.
+  registry_state: 'none',
+  registry_receipts: 'none',
+  registry_gone_names: 'none',
+  registry_claims: 'none',
+  registry_pending_links: 'none',
+  registry_used_link_ids: 'none',
+  registry_refused_links: 'none',
+  registry_link_targets: 'none',
+  registry_admin_actions: 'none',
   exchange_connections: 'none',
   connection_flows: 'none',
   connection_grants: 'none',
@@ -309,6 +334,7 @@ export const RULES: Readonly<Record<string, Rule>> = {
   resend_senders: 'none',
   agent_webhooks: 'none',
   webfetch_poll_bindings: 'none',
+  trigger_detachments: 'none', // names triggers, which this tool drops (agent_webhooks, webfetch_poll_bindings)
   webfetch_event_receipts: 'none',
   git_mirror_obligations: 'none',
 
@@ -352,9 +378,13 @@ export const RULES: Readonly<Record<string, Rule>> = {
   user_merge_consents: 'none',
   user_deletion_audits: 'none',
   user_deletion_notices: 'none',
+  user_access_end_audits: 'none',
+  user_access_end_notices: 'none',
+  user_suspension_notices: 'none',
   agent_purge_audits: 'none',
   agent_clone_audits: 'none',
   rate_limit_policy_audits: 'none',
+  app_question_decider_audits: 'none', // #9576: the record of an App's default question deciders; a kept App starts its own
   rate_limit_buckets: 'none',
   rate_limit_manifests: 'none',
   quota_counters: 'none',

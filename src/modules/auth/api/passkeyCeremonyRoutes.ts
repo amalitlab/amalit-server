@@ -27,11 +27,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import express, { type Express, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { db } from '../../../shared/integrations/db/client.js';
-import { createCeremony } from '../lib/passkeys/ceremony.js';
+import { createCeremony, PASSKEY_CEREMONY_TTL_SECONDS } from '../lib/passkeys/ceremony.js';
 import { bindRevokeByIdp, bindRevokeByPasskey, finishRevoke } from '../lib/passkeys/revoke.js';
-import { bindFirstRegistration, bindLaterRegistration, finishRegistration, firstPasskeyWindowHours, type RegistrationBinding } from '../lib/passkeys/registration.js';
+import { bindFirstRegistration, bindLaterRegistration, finishRegistration, firstPasskeyWindowHours, HAS_PASSKEY, type RegistrationBinding } from '../lib/passkeys/registration.js';
 import { CANCEL_TOKEN, cancelFirstPasskey } from '../lib/passkeys/cancel.js';
 import { endWindowEarly, previewWindowEnd } from '../lib/passkeys/endWindow.js';
+import { isNotStrong, SIGN_IN_NOT_STRONG, SIGN_IN_NOT_STRONG_TEXT } from '../lib/signIns/strong.js';
 import { CEREMONY_BROWSER_COOKIE, clearCeremonyBrowserCookie } from './freshSignInRoutes.js';
 import { sendPage } from './ceremonyPages.js';
 import { mountCeremonyClientPages } from './ceremonyClientPages.js';
@@ -39,11 +40,12 @@ import { PASSKEY_CANCEL_PATH } from '../jobs/sendPasskeyRegistrationNotices.js';
 import { passkeyRpId, signingCeremonyOrigins } from '../lib/signing/config.js';
 import { signingSurfacePolicy } from '../lib/signing/surface.js';
 import { clearRenamedCookie, readRenamedCookie, setRenamedCookie, type RenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
+import { brandName, brandNameHtml } from '../../../shared/lib/brandName.js';
 
 export const PASSKEY_CEREMONY_START_PATHS = ['/passkeys/register/start', '/passkeys/revoke/start'] as const;
 export const PASSKEY_REVOKE_CHALLENGE_PATH = '/passkeys/revoke/challenge';
 const COOKIE = 'amalit_ceremony';
-const CEREMONY_TTL_SECONDS = 300;
+const CEREMONY_TTL_SECONDS = PASSKEY_CEREMONY_TTL_SECONDS;
 /** Requests a minute per client IP, across the ceremony routes. */
 export const PASSKEY_CEREMONY_RATE_LIMIT_PER_MINUTE = 30;
 /** revoke/start attempts per credential per 15 minutes, whatever client address they come from. */
@@ -51,6 +53,9 @@ export const PASSKEY_REVOKE_PER_CREDENTIAL_LIMIT = 10;
 
 const sha256Hex = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex');
 const refuse = (res: Response) => res.status(403).type('application/json').set('Cache-Control', 'no-store').send('{"error":"forbidden"}');
+/** #9067: the one typed refusal of a provider sign-in that is not strong, on both passkey doors: a fixed code and text, naming nothing. */
+const refuseNotStrong = (res: Response) => res.status(403).type('application/json').set('Cache-Control', 'no-store')
+  .send(JSON.stringify({ error: 'forbidden', code: SIGN_IN_NOT_STRONG, message: SIGN_IN_NOT_STRONG_TEXT }));
 
 /** The browser's cookie value, parsed locally so route order never depends on a global parser. */
 function cookieValue(req: Request, name: RenamedCookie = COOKIE): string | null {
@@ -63,13 +68,12 @@ export const PASSKEY_END_WINDOW_PATH = '/passkeys/window/end';
 export const PASSKEY_REVOKE_FINISH_PATH = '/passkeys/revoke/finish';
 /** Cancel POSTs a minute per client IP. */
 export const PASSKEY_CANCEL_RATE_LIMIT_PER_MINUTE = 10;
-const RP_NAME = 'Amalit';
 const ceremonyIdOf = (v: unknown) => (typeof v === 'string' && /^[A-Za-z0-9_-]{20,64}$/.test(v) ? v : null);
 
 /** WebAuthn creation options for a bound ceremony. The page shows `user.name` before the prompt (Rook Q2.3). */
-function creationOptions(ceremonyId: string, b: RegistrationBinding, rpId: string) {
+export function creationOptions(ceremonyId: string, b: RegistrationBinding, rpId: string) {
   return {
-    rp: { id: rpId, name: RP_NAME },
+    rp: { id: rpId, name: brandName() },
     user: { id: b.userHandle.toString('base64url'), name: b.handle, displayName: b.handle },
     challenge: ceremonyId,
     pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
@@ -161,7 +165,10 @@ export function mountPasskeyCeremonyRoutes(app: Express, env: NodeJS.ProcessEnv 
       } else {
         const signInNonce = cookieValue(req, CEREMONY_BROWSER_COOKIE);
         if (!signInNonce) return void refuse(res);
-        bound = await bindFirstRegistration(db, { ceremonyId, ceremonyNonceHash: sha256Hex(nonce), signInBrowserHash: sha256Hex(signInNonce) });
+        const first = await bindFirstRegistration(db, { ceremonyId, ceremonyNonceHash: sha256Hex(nonce), signInBrowserHash: sha256Hex(signInNonce), rpId });
+        // amalit-server#8429: the one reason told apart, to the person this browser's confirmation proved.
+        if (first === HAS_PASSKEY) return void res.status(403).type('application/json').set('Cache-Control', 'no-store').send('{"error":"has-passkey"}');
+        bound = first;
       }
       if (!bound) return void refuse(res);
       res.status(200).set('Cache-Control', 'no-store').json({ publicKey: creationOptions(ceremonyId, bound, rpId), account: { handle: bound.handle } });
@@ -198,6 +205,7 @@ export function mountPasskeyCeremonyRoutes(app: Express, env: NodeJS.ProcessEnv 
       const signInNonce = cookieValue(req, CEREMONY_BROWSER_COOKIE);
       if (!signInNonce) return void refuse(res);
       const ended = await endWindowEarly(db, { signInBrowserHash: sha256Hex(signInNonce) });
+      if (isNotStrong(ended)) return void refuseNotStrong(res);
       if (!ended) return void refuse(res);
       clearCeremonyBrowserCookie(req, res);
       res.status(200).set('Cache-Control', 'no-store').json({ ok: true });
@@ -211,6 +219,7 @@ export function mountPasskeyCeremonyRoutes(app: Express, env: NodeJS.ProcessEnv 
       if (!originAllowed(req)) return void refuse(res);
       const signInNonce = cookieValue(req, CEREMONY_BROWSER_COOKIE);
       const preview = signInNonce ? await previewWindowEnd(db, { signInBrowserHash: sha256Hex(signInNonce) }) : null;
+      if (isNotStrong(preview)) return void refuseNotStrong(res);
       if (!preview) return void refuse(res);
       const methods: Record<string, string> = { github: 'GitHub', google: 'Google', apple: 'Apple', email: 'an email link' };
       res.status(200).set('Cache-Control', 'no-store').json({ label: preview.label, registeredAt: preview.registeredAt.toISOString(), method: methods[preview.method] ?? preview.method });
@@ -231,7 +240,7 @@ export function mountPasskeyCeremonyRoutes(app: Express, env: NodeJS.ProcessEnv 
     const token = req.query.token;
     if (typeof token !== 'string' || !CANCEL_TOKEN.test(token)) return void cancelRefused(res, 400);
     sendPage(res, 200, 'Remove this passkey', `<h1>Remove this passkey?</h1>
-<p>This removes the passkey that was just added to your Amalit account, and signs out any sessions it started. Do it if you did not add it.</p>
+<p>This removes the passkey that was just added to your ${brandNameHtml()} account, and signs out any sessions it started. Do it if you did not add it.</p>
 <form method="post" action="${PASSKEY_CANCEL_PATH}"><input type="hidden" name="token" value="${token}">
 <button type="submit">Remove this passkey</button></form>`);
   });
@@ -285,6 +294,7 @@ export function mountPasskeyCeremonyRoutes(app: Express, env: NodeJS.ProcessEnv 
         if (!signInNonce) return void refuse(res);
         bound = await bindRevokeByIdp(db, { ceremonyId, ceremonyNonceHash: sha256Hex(nonce), signInBrowserHash: sha256Hex(signInNonce) });
       }
+      if (isNotStrong(bound)) return void refuseNotStrong(res);
       if (!bound) return void refuse(res);
       res.status(200).set('Cache-Control', 'no-store').json({
         passkeys: bound.passkeys.map((p) => ({
@@ -324,5 +334,5 @@ export function mountPasskeyCeremonyRoutes(app: Express, env: NodeJS.ProcessEnv 
 function cancelRefused(res: Response, status = 403): void {
   // Uma P2-3: one answer for every refusal, but never a dead end.
   sendPage(res, status, 'Link not usable', `<h1>This link can't be used</h1><p>It may have been used already, or the passkey's cooling-off window has ended.</p>
-<p><strong>If you didn't add this passkey</strong>, sign in to Amalit and remove it from your account's passkeys, or contact Amalit support.</p>`);
+<p><strong>If you didn't add this passkey</strong>, sign in to ${brandNameHtml()} and remove it from your account's passkeys, or contact ${brandNameHtml()} support.</p>`);
 }

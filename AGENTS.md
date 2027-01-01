@@ -113,23 +113,8 @@ What stays here, because it governs what you may do:
 
 ## Local Postgres setup
 
-The trust boundary is the LX container; the OS user (`root`) and the Postgres user (`holger`) differ on purpose. Local
-dev, the test databases and the disposable E2E stacks run **single-role**: `holger` owns and serves, `.env` holds only
-`DATABASE_URL`, and `MIGRATE_DATABASE_URL` stays unset. The owner/serve split is exercised in CI and production only.
-
-- `hadron` is the canonical dev DB; `.env` (gitignored) is the single source of truth for it. `hadron_dev` is
-  deprecated.
-- Tests never touch dev data: `vitest.config.ts` pins `DATABASE_URL` to `hadron_test` (socket if present, #8236). Parallel runs (the default) clone
-  a per-schema template `hadron_test_s<fingerprint>` that globalSetup builds from empty (#1922); never push into a test
-  template by hand. Serial mode (`AMALIT_TEST_PARALLEL=0`) needs `pnpm db:test-setup` after a schema change.
-- **Never run a bare `prisma db push` / `pnpm db:push`**: it drops the pgvector HNSW index and fails on the generated
-  `app_runs.duration_ms` column. Use `pnpm db:dev-setup` (additive sync) or `pnpm db:dev-reset` (wipe + reseed, the
-  human runs it).
-- The golden-hash tests need an `en_US.UTF-8` libc collation on the test database (#3872); on any other cluster they
-  fail once with `LOCALE_PREREQUISITE`. Never change the locale of a shared or canonical database.
-
-Details (DB table, schema fingerprints, run scoping and cleanup, collation oracle, E2E stacks):
-`docs/engineering/local-database-and-tests.md`.
+Local dev, the test databases and the E2E stacks run single-role (`holger`; `MIGRATE_DATABASE_URL` unset); never run a bare
+`prisma db push` (use `pnpm db:dev-setup`). Databases, test templates and collation: `docs/engineering/local-database-and-tests.md`.
 
 ## Common commands
 
@@ -196,6 +181,9 @@ personal-memory isolation). It prints each App's raw `hdr_app_…` key at the en
 - **A migration that refuses on data raises SQLSTATE `HDPRF`** (#3770, `RAISE EXCEPTION '...' USING ERRCODE = 'HDPRF'`)
   so boot marks it rolled back and serves; a plain `RAISE EXCEPTION` stops boot and crash-loops (#3236). It still needs
   its read-only production preflight.
+- **A migration must be safe for the previous server version** (expand-safe): a deploy can run the old and the new
+  version side by side. A drop, a rename or a new constraint the old code can violate ships a release after the code
+  that stops needing it, or the PR says the deploy must stop the old version first.
 - **A run copies its App's owner** (#5077): `app_runs` has `organization_id` XOR `owner_user_id`. The run path takes one
   `OwnerRef` (`requireOwnerRefOf(run)`), never a nullable organization id;
   `src/modules/platform/test/runPathOwnerGuard5077.test.ts` fails on a new `run.organizationId` read.

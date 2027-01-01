@@ -12,7 +12,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { PLATFORM_ACTIONS, type ActionDefinition } from './actions.js';
+import { PLATFORM_ACTIONS, upsertPlatformActions, type ActionDefinition } from './actions.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
 import { requireActionIssuer, ISSUER_RULES } from './issuers.js';
@@ -27,6 +27,8 @@ const refused = (p: Promise<unknown>, code: string, message: string) =>
   expect(p, `${code} ${message}`).rejects.toMatchObject({ extensions: { code }, message });
 
 beforeEach(async () => {
+  // #9262: the issuer gate reads an action only while its stored row matches the code, as after a deploy; seed what the deploy writes.
+  await upsertPlatformActions(db);
   await cleanDb(db);
   const t = generateId().slice(0, 8);
   org = await db.organization.create({ data: { id: generateId(), name: 'iss', urn: `iss-${t}` } });

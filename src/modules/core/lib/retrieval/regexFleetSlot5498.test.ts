@@ -7,12 +7,12 @@
  * "Another instance" is simulated by holding the same key from a second database connection: that is exactly what a
  * second server process holding the slot looks like to this one (its in-memory set is empty).
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Client } from 'pg';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../composition/memoryOnly/resolvers.js';
 import { withRegexSearchSlot } from '../../../auth/lib/rateLimit/index.js';
 import type { RateIdentity } from '../../../auth/lib/rateLimit/identity.js';
 import { postgresRetrievalProvider } from './postgres.js';
@@ -71,6 +71,9 @@ beforeEach(async () => {
   await db.node.create({ data: { id: generateId(), memoryId, loc: 'doc:1', name: 'Doc', content: 'foo bar baz' } });
 });
 afterEach(() => vi.unstubAllEnvs());
+// #9715: the server path writes a rate manifest for the stubbed key ring `k1`; leave none behind, or the next file in
+// this worker that boots the server refuses readiness (validateManifest).
+afterAll(() => cleanDb(db));
 
 describe('#5498 the in-flight slot is fleet-wide', () => {
   it('a regex search is refused RATE_LIMITED (retryAfterSeconds = the statement budget) while another instance holds the caller\'s slot', async () => {

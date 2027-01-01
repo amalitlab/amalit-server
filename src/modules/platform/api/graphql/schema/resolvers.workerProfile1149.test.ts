@@ -113,8 +113,8 @@ async function refusalOf(ref: string, c: Context) {
   return { data: r.data, errors: r.errors?.map((e) => ({ message: e.message, code: e.extensions?.code, workerRef: e.extensions?.workerRef })) };
 }
 
-const scoutUrn = () => `hrn:worker:${uma.handle}:notes:scout`;
-const danUrn = () => `hrn:worker:${orgA.urn}:team:dan`;
+const scoutUrn = () => `ama:worker:${uma.handle}:notes:scout`;
+const danUrn = () => `ama:worker:${orgA.urn}:team:dan`;
 
 describe('#1149 Profile tier: a signed-in stranger who names a worker reads its profile', () => {
   it("a personal App's worker: the profile scalars, by id and by URN", async () => {
@@ -123,7 +123,7 @@ describe('#1149 Profile tier: a signed-in stranger who names a worker reads its 
       expect(r.errors).toBeUndefined();
       expect(r.data?.worker).toMatchObject({
         id: umaScout.id, appId: notes.id, agentId: personalAgent.id, name: 'Scout', slug: 'scout',
-        urn: scoutUrn(), role: 'server-engineer', appUrn: `hrn:app:${uma.handle}:notes`,
+        urn: scoutUrn(), role: 'server-engineer', appUrn: `ama:app:${uma.handle}:notes`,
         appName: 'Notes', ownerName: uma.handle, retiredAt: null,
       });
     }
@@ -231,7 +231,7 @@ describe('#1149 Working state: participants read exactly what they read before',
 });
 
 describe('#1149 the profile entry gate refuses like an unknown worker', () => {
-  const unknownRef = () => `hrn:worker:${orgA.urn}:team:nobody`;
+  const unknownRef = () => `ama:worker:${orgA.urn}:team:nobody`;
   const REFUSED: Array<[string, () => Context]> = [
     ['an anonymous caller', () => ({ workerCredential: null, db, roles: [] } as Context)],
     ["another App's key", () => ({ workerCredential: null, db, roles: [], appId: appB.id } as Context)],
@@ -317,7 +317,7 @@ describe('#1149 the profile fields judge the App, not the path that reached the 
 
   it('and answer for a signed-in stranger', async () => {
     const w = await row();
-    expect(await W.appUrn(w, {}, ctx(stranger.id))).toBe(`hrn:app:${orgA.urn}:team`);
+    expect(await W.appUrn(w, {}, ctx(stranger.id))).toBe(`ama:app:${orgA.urn}:team`);
     expect(await W.appName(w, {}, ctx(stranger.id))).toBe('Team');
     expect(await W.ownerName(w, {}, ctx(stranger.id))).toBe(orgA.urn);
   });

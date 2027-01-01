@@ -17,7 +17,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 
 let org: { id: string; urn: string };
@@ -444,20 +444,20 @@ describe('editedByUser resolution (#619/#620)', () => {
   it('resolves editedBy as a User PK first', async () => {
     expect(await resolve({ editedBy: admin.id })).toEqual({
       handle: 'nv620-admin',
-      urn: 'hrn:user:nv620-admin',
+      urn: 'ama:user:nv620-admin',
     });
   });
 
   it('falls back to createdBy when editedBy does not resolve (#619)', async () => {
     expect(
       await resolve({ editedBy: null, createdBy: admin.id, editedByInfo: 'github:nv620-admin' }),
-    ).toEqual({ handle: 'nv620-admin', urn: 'hrn:user:nv620-admin' });
+    ).toEqual({ handle: 'nv620-admin', urn: 'ama:user:nv620-admin' });
   });
 
   it("resolves a 'github:<login>' editedByInfo via githubUsername, case-insensitively (#619)", async () => {
     expect(await resolve({ editedByInfo: 'github:NV620-Admin' })).toEqual({
       handle: 'nv620-admin',
-      urn: 'hrn:user:nv620-admin',
+      urn: 'ama:user:nv620-admin',
     });
   });
 
@@ -467,7 +467,7 @@ describe('editedByUser resolution (#619/#620)', () => {
     });
     expect(await resolve({ editedByInfo: 'email:NV620@example.com' })).toEqual({
       handle: 'nv620-mail',
-      urn: 'hrn:user:nv620-mail',
+      urn: 'ama:user:nv620-mail',
     });
     void mailUser;
   });
@@ -484,7 +484,7 @@ describe('editedByUser resolution (#619/#620)', () => {
   it("resolves a 'user:<id>' editedByInfo by PK", async () => {
     expect(await resolve({ editedByInfo: `user:${admin.id}` })).toEqual({
       handle: 'nv620-admin',
-      urn: 'hrn:user:nv620-admin',
+      urn: 'ama:user:nv620-admin',
     });
   });
 

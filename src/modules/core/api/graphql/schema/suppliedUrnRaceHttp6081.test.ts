@@ -1,7 +1,8 @@
 /**
  * #6081 (hrn:node:hadronmemory.com:specs:cor:urn:010:01: "a slug the caller supplies is never retried and keeps its door's own
  * refusal"): a SUPPLIED memory or App identifier whose holder commits AFTER the door's pre-check read, and before its insert,
- * answers the door's existing CONFLICT, byte-equal to the answer the pre-check gives once the holder is visible. Before #6081
+ * answers the door's own refusal, byte-equal to the answer the pre-check gives once the holder is visible (createMemory's
+ * is MEMORY_NAME_UNAVAILABLE since hadron-internal#71; it was CONFLICT). Before #6081
  * the insert's unique violation (P2002) escaped and GraphQL answered INTERNAL_SERVER_ERROR.
  *
  * Every case goes through real HTTP POST /graphql on a loopback server. The race is injected by a spy on the door's pre-check
@@ -83,17 +84,20 @@ const memoryWinner = () => db.memory.create({ data: { id: generateId(), organiza
 const appWinner = () => db.app.create({ data: { organizationId: org.id, urn: URN, name: 'winner' } });
 const agentWinner = () => db.agent.create({ data: { id: generateId(), organizationId: org.id, urn: URN, name: 'winner' } });
 
+// hadron-internal#71: createMemory's own refusal is MEMORY_NAME_UNAVAILABLE, which names no URN.
+const MEMORY_NAME_UNAVAILABLE = { code: 'MEMORY_NAME_UNAVAILABLE', message: 'That name can\'t be used for a memory here. Choose another one.' };
+
 describe('#6081 createMemory: a supplied slug whose holder commits after the pre-check', () => {
-  it('answers CONFLICT, byte-equal to the pre-check answer, with no retry and no suffixed row', async () => {
+  it('answers MEMORY_NAME_UNAVAILABLE, byte-equal to the pre-check answer, with no retry and no suffixed row', async () => {
     const probe = raceAfterRead(db.memory, 'findUnique', memoryWinner);
     const raced = await gql(CREATE_MEMORY, { o: org.id, s: SLUG });
     expect(probe.reached()).toBe(true);
     expect(raced.status).toBe(200);
-    expect(answer(raced)).toEqual({ code: 'CONFLICT', message: `A memory with URN "${URN}" already exists` });
+    expect(answer(raced)).toEqual(MEMORY_NAME_UNAVAILABLE);
 
     vi.restoreAllMocks();
     const prechecked = await gql(CREATE_MEMORY, { o: org.id, s: SLUG }); // the control: the holder is visible to the pre-check
-    expect(answer(prechecked)).toEqual({ code: 'CONFLICT', message: `A memory with URN "${URN}" already exists` });
+    expect(answer(prechecked)).toEqual(MEMORY_NAME_UNAVAILABLE);
     expect(raced.errors![0]).toEqual(prechecked.errors![0]); // the whole error body, not just the code
 
     expect(await db.memory.count({ where: { urn: { startsWith: `${URN}-` } } })).toBe(0);

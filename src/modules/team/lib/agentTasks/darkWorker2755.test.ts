@@ -169,7 +169,7 @@ describe('#2755 exceptions: no alarm, no time counted', () => {
     await liamOverdue();
     await db.worker.update({ where: { id: w.Liam.id }, data: { retiredAt: at(1) } });
     expect(await evaluateDarkWorkers(db, NOW)).toEqual([]);
-    await db.worker.update({ where: { id: w.Liam.id }, data: { retiredAt: null } });
+    await db.worker.update({ where: { id: w.Liam.id }, data: { retiredAt: null, retiredReason: null } });
     await db.app.update({ where: { id: app.id }, data: { uninstalledAt: at(1) } });
     expect(await evaluateDarkWorkers(db, NOW)).toEqual([]);
   });

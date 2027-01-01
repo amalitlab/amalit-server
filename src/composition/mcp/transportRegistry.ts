@@ -9,18 +9,18 @@
  * (`createMcpServerInstance`), is handed over once by `server.ts` at load through {@link registerMcpServerFactory};
  * every caller reaches these handlers through `./server.js`, which registers it before any request can arrive.
  */
-import { isBillingOnlyPrincipal } from '../../modules/auth/lib/auth/billingRole.js';
 import { noteMcpCaller } from './requestWorkName.js';
 import { respondSessionRefused } from '../../modules/platform/lib/sessionSuperseded.js';
 import { randomUUID } from 'crypto';
 import { sessionlessFaultFields, sessionlessFaultKind } from './sessionlessFault.js';
 import { INTERNAL_ERROR_CODE } from '../../shared/lib/internalFault.js';
 import { currentRequestId } from '../../shared/lib/requestContext.js';
-import { createMcpHandler, isInitializeRequest } from '@modelcontextprotocol/server';
+import { isInitializeRequest } from '@modelcontextprotocol/server';
 import { publishActor, publishAmbiguousActor } from '../../shared/lib/requestActor.js';
-import { NodeStreamableHTTPServerTransport as StreamableHTTPServerTransport, toNodeHandler } from '@modelcontextprotocol/node';
+import { NodeStreamableHTTPServerTransport as StreamableHTTPServerTransport } from '@modelcontextprotocol/node';
 import type { Request, Response } from 'express';
 import { db } from '../../shared/integrations/db/client.js';
+import { respondAccountSuspended } from '../../modules/auth/lib/registry/credentialSuspension.js';
 import { oauthSurfaceRefusal, oauthSurfaceRefusalMessage, getCurrentUserRoles, resolveCredentialContextWithStatus, type AuthContext } from '../../modules/auth/middleware/auth.js';
 import { bindPresentedSession, otherSessionRefusal, validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
 import { bindNamedSession } from '../../modules/platform/lib/requestSessionBinding.js';
@@ -28,13 +28,24 @@ import { bindResolutionOf, namedSessionOfRequest, rewriteNamedSessionArguments, 
 import { resolveAppForRequest, type AppResolution } from '../../modules/auth/auth/user-app-resolution.js';
 import { getServerOrigin } from '../../modules/auth/auth/oauth.js';
 import { mcpLog } from './mcp-log.js';
+import {
+  admitSessionlessRequest,
+  authenticateSessionlessCredential,
+  createSessionlessAdapter,
+  refuseBillingOnlyMcp,
+  refuseSubscriptionsListen,
+  respondMcpAuthenticationRequired,
+  respondPrepareFailure,
+  respondSessionNameConflict,
+} from './sessionlessServing.js';
 import { CAP_RETRY_AFTER_SECONDS, SWEEP_INTERVAL_MS, idleTtlMs, maxSessionsPerPrincipal, mcpPrincipalKey, releaseOnceOnResponseEnd } from './transportBounds.js';
 import { admitInFlight, batchCanNeverBeAdmitted, BATCH_TOO_LARGE_MESSAGE, noteInFlightRefusal, inFlightPrincipalKey, IN_FLIGHT_REFUSAL_MESSAGE, IN_FLIGHT_RETRY_AFTER_SECONDS, MCP_BATCH_TOO_LARGE_CODE, MCP_IN_FLIGHT_LIMIT_CODE, type InFlightBound, type InFlightSlot } from './sessionlessInFlight.js';
 import { sessionKeyCache } from '../../modules/core/lib/sessionKeyCache.js';
-import { selectionClientKey, loadMcpSessionState, type RestoredMcpSelection } from '../../modules/platform/lib/mcpSessionState.js';
+import { selectionClientKey, loadMcpSessionState, rejudgeAppFocus, appFocusHoldsNow, type RestoredMcpSelection } from '../../modules/platform/lib/mcpSessionState.js';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { readRenamedHeader } from '../../shared/lib/renamedRequestNames.js';
 import { runJobPass } from '../../shared/lib/telemetry/jobLine.js';
+import type { RateTable } from '../rateClassCharge.js';
 
 /** The options `createMcpServerInstance` takes, named so the factory handed to this module can be typed without `server.ts`. */
 export type McpServerInstanceOptions = {
@@ -57,6 +68,8 @@ export type McpServerInstanceOptions = {
    * (`runInFlightCall`). Absent on the sessionful path, which neither bound counts.
    */
   inFlight?: InFlightSlot;
+  /** #9673 (blind F10): the rate class table the tool gate reads; left out, the real one (`RATE_CLASS_TABLE`). */
+  rateTable?: RateTable;
 };
 
 /** The shape of `createMcpServerInstance` in `server.ts`: one MCP server (the whole tool surface) for one principal. */
@@ -120,6 +133,12 @@ type ActiveMcpTransport = {
   streams: Set<Response>;
   /** #2261: arrival or completion time of the latest request (epoch ms). */
   lastActivityAt: number;
+  /**
+   * hadron-internal#275: the App and organization the credential itself carried when the connection opened, before any
+   * selection or default was applied. `rejudgeAppFocus` never drops these; anything else in `auth.appId` is a choice
+   * judged again on every call.
+   */
+  credential: { appId?: string; organizationId?: string };
 };
 
 const transports = new Map<string, ActiveMcpTransport>();
@@ -561,33 +580,6 @@ function sameMcpPrincipal(bound: AuthContext, presented: AuthContext): boolean {
   return !!bound.clientId && presented.clientId === bound.clientId;
 }
 
-/** Reuse the initialization 401 challenge for every known-session request. */
-function respondMcpAuthenticationRequired(req: Request, res: Response): void {
-  const origin = getServerOrigin(req);
-  if (!origin) {
-    res.status(400).json({ error: 'Missing Host header' });
-    return;
-  }
-  const prmUrl = `${origin}/.well-known/oauth-protected-resource`;
-  res.setHeader(
-    'WWW-Authenticate',
-    `Bearer realm="hadron", error="invalid_token", resource_metadata="${prmUrl}"`,
-  );
-  res.status(401).json({ error: 'Authentication required' });
-}
-
-/**
- * #5097 (hrn:node:hadronmemory.com:specs:cor:api:010:01, Decided: "Refuse"): a principal whose only platform role is
- * BILLING does the two ledger writes on GraphQL and nothing else, so `/mcp` refuses it with the ordinary 403 on every
- * path that resolves a credential: a new connection, each request on an open one, and sessionless serving. Answers
- * and returns true when it refused.
- */
-function refuseBillingOnlyMcp(auth: AuthContext, res: Response): boolean {
-  if (!isBillingOnlyPrincipal(auth)) return false;
-  res.status(403).json({ error: 'Forbidden', code: 'FORBIDDEN' });
-  return true;
-}
-
 /**
  * A session ID routes to a transport; it never authenticates its bearer. The
  * bearer must still be live, MCP-scoped, and bound to this transport's principal.
@@ -607,7 +599,9 @@ export async function authenticateBoundMcpSession(
   let presented: AuthContext;
   try {
     presented = (await resolveCredentialContextWithStatus(req, db)).auth;
-  } catch {
+  } catch (error) {
+    // amalit-server#9623: a suspension is a refusal of an open connection, never a fault to retry.
+    if (respondAccountSuspended(res, error)) return null;
     res.status(503).json({ error: 'Authentication temporarily unavailable' });
     return null;
   }
@@ -774,6 +768,17 @@ async function handleKnownMcpSession(
     // above. A demotion between those reads must win before tool dispatch.
     active.auth.roles = presented.roles ?? [];
     active.auth.limiterIdentity = presented.limiterIdentity;
+    // hadron-internal#275: the App in focus is judged again, under the same lock, before this call runs (see
+    // rejudgeAppFocus). A store that cannot answer fails the call closed, as the role refresh above does.
+    try {
+      await rejudgeConnectionAppFocus(sessionId, active);
+    } catch (error) {
+      mcpLog('error', 'mcp_app_focus_rejudge_failed', {
+        mcpSessionId: sessionId, userId: active.auth.userId, error: error instanceof Error ? error.name : typeof error,
+      });
+      res.status(503).json({ error: 'Authentication temporarily unavailable' });
+      return;
+    }
     // #2123: every principal's session-sensitive consumers receive THIS
     // request's binding result, under the same credential/request lock through
     // dispatch. Keep initialization refusal and retained actor state intact.
@@ -786,6 +791,27 @@ async function handleKnownMcpSession(
     await active.transport.handleRequest(req, res, req.body);
   } finally {
     releaseRequest();
+  }
+}
+
+/**
+ * hadron-internal#275: before a call runs on an open connection, the person's App in focus is judged as they are now,
+ * both where the tools read it (`auth.appId`, `rejudgeAppFocus`) and in the copy the connection keeps to put it back
+ * on an App-scoped call (`activeAppByMcpSession`, `restoreSelectedApp` in server.ts). A copy that no longer holds is
+ * forgotten. Costs one App read and one participation check per call while a person holds an App in focus, and one
+ * more when the kept copy names another App. A removal that commits after this point and before the tool's own read
+ * is seen by the next call.
+ */
+async function rejudgeConnectionAppFocus(sessionId: string, active: ActiveMcpTransport): Promise<void> {
+  if (await rejudgeAppFocus(db, active.auth, active.credential)) {
+    mcpLog('info', 'mcp_app_focus_dropped', { mcpSessionId: sessionId, userId: active.auth.userId });
+  }
+  const kept = activeAppByMcpSession.get(sessionId);
+  if (!kept || !active.auth.userId || kept.appId === active.credential.appId) return;
+  if (kept.appId === active.auth.appId) return; // judged just above, and held
+  if (!(await appFocusHoldsNow(db, active.auth, kept.appId))) {
+    activeAppByMcpSession.delete(sessionId);
+    mcpLog('info', 'mcp_app_focus_dropped', { mcpSessionId: sessionId, userId: active.auth.userId, kept: true });
   }
 }
 
@@ -968,6 +994,7 @@ async function openOrRejectMcpSession(
   try {
     auth = (await resolveCredentialContextWithStatus(req, db)).auth;
   } catch (error) {
+    if (respondAccountSuspended(res, error)) return; // amalit-server#9623
     mcpLog('error', 'mcp_open_auth_failed', sessionlessFaultFields(error, { kind: sessionlessFaultKind(error) }));
     res.status(503).json({ error: 'Authentication temporarily unavailable' });
     return;
@@ -1043,6 +1070,7 @@ async function openOrRejectMcpSession(
   // client that will not mention it, so the tools need to be able to say so.
   const isReconnect = isLikelyReconnect(sessionId);
 
+  const credential = { appId: auth.appId, organizationId: auth.organizationId };
   let prepared: Awaited<ReturnType<typeof prepareMcpPrincipal>>;
   try {
     prepared = await prepareMcpPrincipal(req, auth, { isReconnect });
@@ -1089,7 +1117,7 @@ async function openOrRejectMcpSession(
     // ended while this handler was suspended, the reservation is already cancelled and its slot freed: do not
     // register, or a burst of aborted initializes would exceed the cap (#2261 review, Dara/Colin P2).
     if (reservation.convert()) {
-      transports.set(sid, { transport, auth, requestTail: Promise.resolve(), principalKey, inFlight: 0, streams: new Set(), lastActivityAt: Date.now() });
+      transports.set(sid, { transport, auth, requestTail: Promise.resolve(), principalKey, inFlight: 0, streams: new Set(), lastActivityAt: Date.now(), credential });
     } else {
       unregisterMcpTransport(sid, transport);
       await transport.close().catch(() => undefined);
@@ -1145,21 +1173,6 @@ export function mcpServingMode(): 'sessionful' | 'sessionless' {
   return process.env.MCP_SERVING_MODE === MCP_SERVING_MODE_SESSIONLESS ? 'sessionless' : 'sessionful';
 }
 
-/** The `id` of a body that is ONE JSON-RPC request carrying one; null for a notification, a batch or anything else. */
-function singleRequestId(body: unknown): string | number | null {
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
-  const id = (body as { id?: unknown }).id;
-  return typeof id === 'string' || typeof id === 'number' ? id : null;
-}
-
-/** The JSON-RPC messages of a request body (one, or a batch), tolerating any other shape. */
-function jsonRpcMessages(body: unknown): Array<{ method?: unknown; id?: unknown }> {
-  const items = Array.isArray(body) ? body : [body];
-  return items.filter((m): m is { method?: unknown; id?: unknown } => typeof m === 'object' && m !== null);
-}
-
-const MCP_SESSION_HEADER_NAME = 'X-Amalit-Session';
-
 /** What `handleMcpSessionlessRequest` settled about the principal, handed to the per-request factory. */
 interface SessionlessPrincipal {
   auth: AuthContext;
@@ -1174,134 +1187,35 @@ interface SessionlessPrincipal {
   inFlight?: InFlightSlot;
 }
 
-/** The key under the SDK's pass-through `authInfo.extra` that carries the {@link SessionlessPrincipal}. */
-const SESSIONLESS_PRINCIPAL_KEY = 'amalitPrincipal';
-
-const sessionlessMcpHandler = createMcpHandler(
-  ({ authInfo }) => {
-    const principal = authInfo?.extra?.[SESSIONLESS_PRINCIPAL_KEY] as SessionlessPrincipal | undefined;
-    // Only handleMcpSessionlessRequest calls this handler, and it always passes one. Building an instance for nobody
-    // would be an unauthenticated tool surface, so refuse instead.
-    if (!principal) throw new Error('sessionless MCP request reached the server factory without a principal');
-    return createMcpServerInstance(principal.auth, () => undefined, principal.cachedAppResolution, {
-      isReconnect: false,
-      sessionless: true,
-      namedSessionId: principal.namedSessionId,
-      namedSessionRefused: principal.namedSessionRefused,
-      inFlight: principal.inFlight,
-      clientKey: principal.clientKey,
-      restoredMemoryUrn: principal.restored.memoryUrn,
-      restoredOrgId: principal.restored.activeOrgId,
-      restoredScopeId: principal.restored.activeScopeId,
-    });
-  },
-  {
-    // Fixed text only: an SDK error can quote request content.
-    onerror: (error) => mcpLog('error', 'mcp_sessionless_handler_error', sessionlessFaultFields(error)),
-  },
-);
-const sessionlessMcpExpressAdapter = toNodeHandler(sessionlessMcpHandler, {
-  onerror: (error) => mcpLog('error', 'mcp_sessionless_adapter_error', sessionlessFaultFields(error)),
-});
-
-/** #5842: the one answer to a request over either in-flight bound. */
-function respondInFlightLimit(req: Request, res: Response, bound: InFlightBound): void {
-  noteInFlightRefusal(bound);
-  res.setHeader('Retry-After', String(IN_FLIGHT_RETRY_AFTER_SECONDS));
-  res.status(429).json({
-    jsonrpc: '2.0',
-    error: { code: -32000, message: IN_FLIGHT_REFUSAL_MESSAGE, data: { code: MCP_IN_FLIGHT_LIMIT_CODE } },
-    id: singleRequestId(req.body),
-  });
-}
-
-/**
- * #6356 (QGA B, Holger 2026-12-13): the answer to a batch that no bound can ever admit. HTTP 400 and JSON-RPC `-32600`
- * with `id: null`, the shape of a whole batch's `SESSION_NAME_CONFLICT`; the ruled text, with no number and no wait time,
- * so no `Retry-After`: waiting never helps. Never `MCP_IN_FLIGHT_LIMIT`.
- */
-function respondBatchTooLarge(res: Response): void {
-  res.status(400).json({
-    jsonrpc: '2.0',
-    error: { code: -32600, message: BATCH_TOO_LARGE_MESSAGE, data: { code: MCP_BATCH_TOO_LARGE_CODE } },
-    id: null,
-  });
-}
+/** The stateless handler and adapter of the SDK for this server's tool surface (shared with the memory-only server). */
+const sessionlessAdapter = createSessionlessAdapter<SessionlessPrincipal>((principal) =>
+  createMcpServerInstance(principal.auth, () => undefined, principal.cachedAppResolution, {
+    isReconnect: false,
+    sessionless: true,
+    namedSessionId: principal.namedSessionId,
+    namedSessionRefused: principal.namedSessionRefused,
+    inFlight: principal.inFlight,
+    clientKey: principal.clientKey,
+    restoredMemoryUrn: principal.restored.memoryUrn,
+    restoredOrgId: principal.restored.activeOrgId,
+    restoredScopeId: principal.restored.activeScopeId,
+  }));
 
 /** Serve one /mcp request with no session (see the section comment above). */
 export async function handleMcpSessionlessRequest(req: Request, res: Response): Promise<void> {
-  // #5842: one process slot is taken before authentication, which is itself database work. A method that is answered
-  // 405 holds nothing and takes none.
-  let slot: InFlightSlot | null = null;
-  if (req.method === 'POST') {
-    // #6356: one slot per JSON-RPC message, so a batch of N calls is counted as N: one now, the other N-1 once the
-    // principal is known (#6581 security F1: before authentication a request is charged one slot, whatever it carries).
-    // A batch that needs more slots than a bound holds in all is refused first: before authentication and before either
-    // bound counts it, so the answer is the same for every caller, whatever is in flight, and changes no counter.
-    const calls = Math.max(1, jsonRpcMessages(req.body).length);
-    if (batchCanNeverBeAdmitted(calls)) {
-      respondBatchTooLarge(res);
-      return;
-    }
-    slot = admitInFlight(res, calls);
-    if (!slot) {
-      respondInFlightLimit(req, res, 'process');
-      return;
-    }
-  }
+  // #5842: one process slot is taken before authentication, which is itself database work (the shared admission).
+  const { admitted, slot } = admitSessionlessRequest(req, res);
+  if (!admitted) return;
   try { await dispatchMcpSessionlessRequest(req, res, slot); }
   catch (error) { if (!respondSessionRefused(res, error)) throw error; }
   finally { slot?.releaseIfEnded(); }
 }
 
 async function dispatchMcpSessionlessRequest(req: Request, res: Response, slot: InFlightSlot | null): Promise<void> {
-  // Before authentication, like the unknown-session 404 of the sessionful path: the answer is the same for everyone
-  // and says nothing about any principal.
-  if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST');
-    res.status(405).json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null });
-    return;
-  }
-
-  // The same refusals, in the same order, as a connection being opened (openOrRejectMcpSession), with one difference:
-  // a database failure answers 503 here for the credential lookup, and below it for the session binding and the principal's
-  // App and stored selections. A connection being opened answers the same 503 for those reads (hadron-internal#83), as does a
-  // request on an open one (authenticateBoundMcpSession); this path meets the failure on every request, and Express 4 never
-  // answers a rejected async handler.
-  let auth: AuthContext;
-  try {
-    auth = (await resolveCredentialContextWithStatus(req, db)).auth;
-    noteMcpCaller(auth);
-  } catch (error) {
-    mcpLog('error', 'mcp_sessionless_auth_failed', sessionlessFaultFields(error, { kind: sessionlessFaultKind(error) }));
-    res.status(503).json({ error: 'Authentication temporarily unavailable' });
-    return;
-  }
-  if (auth.impersonation) {
-    res.status(401).json({ error: 'Impersonation tokens are not accepted on /mcp' });
-    return;
-  }
-  const surfaceRefusal = oauthSurfaceRefusal(auth, 'mcp');
-  if (surfaceRefusal) {
-    res.setHeader('WWW-Authenticate', 'Bearer error="insufficient_scope", scope="mcp"');
-    res.status(403).json({ error: oauthSurfaceRefusalMessage(surfaceRefusal, 'This OAuth credential does not grant MCP access'), code: 'FORBIDDEN', ...surfaceRefusal });
-    return;
-  }
-  // #5097: a billing-only principal does the ledger writes on GraphQL and opens no MCP connection.
-  if (refuseBillingOnlyMcp(auth, res)) return;
-  if (!auth.appId && !auth.userId && !auth.clientId) {
-    respondMcpAuthenticationRequired(req, res);
-    return;
-  }
-  // #5842: a client that left during authentication has given its slot back, so nothing more is done for it.
-  if (slot?.abandoned()) return;
-  // #5842/#6356: the request's other process slots and its principal's slots, both at once or the whole request is
-  // refused, as soon as the principal is known and before any further read for it.
-  const refusedBy = slot ? slot.admitCalls(inFlightPrincipalKey(auth)) : null;
-  if (refusedBy) {
-    respondInFlightLimit(req, res, refusedBy);
-    return;
-  }
+  // The same refusals, in the same order, as a connection being opened (openOrRejectMcpSession): the shared credential step
+  // (`./sessionlessServing.ts`, also the memory-only server's).
+  const auth = await authenticateSessionlessCredential(req, res, slot);
+  if (!auth) return;
 
   let principal: SessionlessPrincipal;
   try {
@@ -1317,26 +1231,10 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response, slot: 
       Object.assign(named, { name: auth.workerCredential.sessionId, resolvedId: true });
     }
     if (named.conflict) {
-      res.status(400).json({
-        jsonrpc: '2.0',
-        error: { code: -32600, message: `This request does not name one session consistently: the ${MCP_SESSION_HEADER_NAME} header, the session argument of its calls and an amalit_end_session id must all name the same session. A call that names none runs on your stored selection, so in a batch either every call names the session or one ${MCP_SESSION_HEADER_NAME} header names it for all. Nothing was read or written.`, data: { code: 'SESSION_NAME_CONFLICT', header: MCP_SESSION_HEADER_NAME } },
-        id: singleRequestId(req.body),
-      });
+      respondSessionNameConflict(req, res);
       return;
     }
-    // `subscriptions/listen` is a long-lived SSE response over POST, which nothing here drains and which would hold an
-    // in-flight slot (#5842) for as long as the client stayed: answered with a typed refusal, never a stream that holds
-    // the request open or an answer that drops it silently.
-    const listen = jsonRpcMessages(req.body).find((m) => m.method === 'subscriptions/listen');
-    if (listen) {
-      res.status(400).json({
-        jsonrpc: '2.0',
-        error: { code: -32601, message: 'subscriptions/listen is not supported by sessionless MCP serving.', data: { code: 'SUBSCRIPTIONS_LISTEN_UNSUPPORTED' } },
-        // A batch is refused whole and no single request id stands for it (JSON-RPC 2.0 §5).
-        id: singleRequestId(req.body),
-      });
-      return;
-    }
+    if (refuseSubscriptionsListen(req, res)) return;
     // No name: nothing is bound, and this only publishes the validated user behind the request's writes (#2176).
     // A name: bound by id or handle through the ONE ownership check, and refused (never created) when it is not one of
     // the caller's open sessions; its record is then re-authorized into the selection the request runs in.
@@ -1368,60 +1266,23 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response, slot: 
     const { cachedAppResolution, clientKey, restored } = await prepareMcpPrincipal(req, auth, null, namedSelection);
     principal = { auth, cachedAppResolution, clientKey, restored, namedSessionId, namedSessionRefused, inFlight: slot ?? undefined };
   } catch (error) {
-    // A superseded session keeps its own refusal; anything else here is the database (see above).
+    // A superseded session keeps its own refusal; anything else here is the database (see the shared answer).
     if (respondSessionRefused(res, error)) return;
-    const kind = sessionlessFaultKind(error);
-    mcpLog('error', 'mcp_sessionless_prepare_failed', sessionlessFaultFields(error, { kind }));
-    // An outage keeps the 503 body. A bug is an unexpected error (cor:api:260:01): same status, plus the generic code
-    // and the request id, so a caller can quote it and the log line finds it. Nothing says which it was.
-    const requestId = typeof res.locals?.requestId === 'string' ? res.locals.requestId : currentRequestId();
-    res.status(503).json(kind === 'bug' && requestId
-      ? { error: 'Authentication temporarily unavailable', code: INTERNAL_ERROR_CODE, requestId }
-      : { error: 'Authentication temporarily unavailable' });
+    respondPrepareFailure(res, error);
     return;
   }
   // #5842: the same again for a client that left while the principal was being prepared.
   if (slot?.abandoned()) return;
-  // The SDK forwards `req.auth` to the factory untouched and verifies nothing itself. No credential goes in it.
-  (req as Request & { auth?: unknown }).auth = { token: '', clientId: '', scopes: [], extra: { [SESSIONLESS_PRINCIPAL_KEY]: principal } };
+  sessionlessAdapter.setPrincipal(req, principal);
   await runSessionlessAdapter(req, res);
 }
 
 /**
- * The ONE place the sessionless adapter is called. The SDK's node adapter is typed against Node's own request and
- * response, and Express's extend them, so the call needs a cast; it is typed against the adapter's own signature here
- * (and nowhere else), so a change in that signature fails to compile at this line and not at a call site.
- */
-type SessionlessAdapterCall = Parameters<typeof sessionlessMcpExpressAdapter>;
-function callSessionlessAdapter(req: Request, res: Response): ReturnType<typeof sessionlessMcpExpressAdapter> {
-  return sessionlessMcpExpressAdapter(req as SessionlessAdapterCall[0], res as SessionlessAdapterCall[1], req.body);
-}
-
-/**
- * The adapter answers a conversion or handler failure itself (a 500 through its onerror fallback); the catch is for
- * what is left (a write to a response whose client went away), because Express 4 never answers a rejected async
- * handler and an unhandled rejection is process-fatal on current Node. Exported for the tests, which drive it with a
- * response whose writes throw.
+ * The ONE place the sessionless adapter is called (`./sessionlessServing.ts`, `createSessionlessAdapter`). Exported for the
+ * tests, which drive it with a response whose writes throw.
  */
 export async function runSessionlessAdapter(req: Request, res: Response): Promise<void> {
-  try {
-    await callSessionlessAdapter(req, res);
-  } catch (error) {
-    mcpLog('error', 'mcp_sessionless_adapter_threw', sessionlessFaultFields(error));
-    if (!res.headersSent && !res.writableEnded && !res.destroyed) {
-      const requestId = typeof res.locals?.requestId === 'string' ? res.locals.requestId : currentRequestId();
-      try {
-        res.status(500).json({
-          jsonrpc: '2.0',
-          error: { code: -32603, message: 'Internal error', ...(requestId ? { data: { code: INTERNAL_ERROR_CODE, requestId } } : {}) },
-          id: null,
-        });
-      } catch {
-        // The fallback write failed too (the client went away between the checks and the write): nothing is left to answer.
-        res.destroy();
-      }
-    } else res.destroy();
-  }
+  await sessionlessAdapter.run(req, res);
 }
 
 /**
