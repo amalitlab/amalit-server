@@ -77,6 +77,9 @@ const authStatus = async (bearer: string): Promise<string | undefined> => {
   return json.data?.authenticationStatus ?? json.errors?.[0]?.extensions?.code;
 };
 
+/** The codes the loser of a race between two administrators suspending each other may read (#10002). */
+const LOSER_CODES = ['FORBIDDEN', 'LAST_PLATFORM_ADMIN'];
+
 const suspendHere = async (userRef: string, reason = 'abuse report', actor = w.admin.id) =>
   M.suspendUserHere({}, { userRef, reason }, await portalPersonCtx(db, actor));
 const liftHere = async (userRef: string, reason = 'resolved', actor = w.admin.id) =>
@@ -158,15 +161,24 @@ describe('#9738: the last live administrator', () => {
     }
   });
 
+  it('the loser whose own suspension committed first is refused at authentication, one of the codes the race row accepts (#10002)', async () => {
+    const second = await mkUser(`adm2-${generateId().slice(-6).toLowerCase()}`, ['ADMIN']);
+    expect((await suspendHere(second.id, 'x', w.admin.id)).changed).toBe(true);
+    // The other administrator's request now finds its own account suspended before any resolver runs.
+    expect(LOSER_CODES).toContain(await codeOf(suspendHere(w.admin.id, 'x', second.id)));
+    expect((await db.user.findUniqueOrThrow({ where: { id: w.admin.id } })).localSuspendedAt).toBeNull();
+  });
+
   it('two administrators suspending each other at once: one is refused, one live administrator remains', async () => {
     const second = await mkUser(`adm2-${generateId().slice(-6).toLowerCase()}`, ['ADMIN']);
     const [a, b] = await Promise.all([
       codeOf(suspendHere(second.id, 'x', w.admin.id)),
       codeOf(suspendHere(w.admin.id, 'x', second.id)),
     ]);
-    // The second in line finds itself suspended (FORBIDDEN), or its target the last one live (LAST_PLATFORM_ADMIN).
+    // The second in line finds itself suspended (FORBIDDEN), or its target the last one live (LAST_PLATFORM_ADMIN), or, when the other's
+    // suspension of it committed before its own request was authenticated, it is refused before the resolver runs (ACCOUNT_SUSPENDED).
     expect([a, b].filter((c) => c === 'NO_ERROR')).toHaveLength(1);
-    expect(['FORBIDDEN', 'LAST_PLATFORM_ADMIN']).toContain([a, b].find((c) => c !== 'NO_ERROR'));
+    expect(LOSER_CODES).toContain([a, b].find((c) => c !== 'NO_ERROR'));
     const live = await db.user.count({ where: { id: { in: [w.admin.id, second.id] }, localSuspendedAt: null } });
     expect(live).toBe(1);
   });
