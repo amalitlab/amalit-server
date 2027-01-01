@@ -127,6 +127,20 @@ describe('connect', () => {
     expect(await db.freshSignIn.count({ where: { userId: id, consumedAt: null } })).toBe(0);
   });
 
+  // amalit-server#9920 (Victor's pin): a connect callback never counts as a fresh sign-in, so the check for a connection comes BEFORE the
+  // sign-in leg in the callback. Worst case: the Google account it names belongs to another account, which a leg would sign in.
+  // Mutant: the connection check moved after the leg (`completeConnectCallback` below the leg's `completeCeremonyLeg`).
+  it('a connect callback with Google leaves no fresh sign-in behind, also for a Google id another account holds', async () => {
+    const id = await user('ana', { appleId: 'a-1' });
+    await user('bob', { googleId: 'g-new' });
+    const me = await new Browser().confirm(id);
+    await me.send('GET', `${CONNECT}?return=account&account=${id}`);
+    const start = await me.send('POST', CONNECT);
+    await callback(me, start);
+    expect(await db.freshSignIn.count({ where: { method: 'google' } })).toBe(0);
+    expect(await googleIdOf(id)).toBeNull();
+  });
+
   it('attaches nothing when another browser finishes the round trip', async () => {
     const id = await user('ana', { appleId: 'a-1' });
     const attacker = await new Browser().confirm(id);
