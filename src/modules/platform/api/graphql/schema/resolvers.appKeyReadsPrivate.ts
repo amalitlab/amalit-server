@@ -19,7 +19,7 @@ import { createAppKeyRow, lockAppKeyManagerMemberships, newAppKeyMaterial, requi
 type KeyApp = { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt: Date | null; uninstalledAt: Date | null };
 
 /** A person's own App, and this person's: the only App the key is made for. */
-const isOwnersOwn = (app: KeyApp | null | undefined, userId: string): app is KeyApp =>
+export const isOwnersOwn = (app: KeyApp | null | undefined, userId: string): app is KeyApp =>
   !!app && app.organizationId === null && app.ownerUserId === userId && !app.deletedAt && !app.uninstalledAt;
 
 export const appKeyReadsPrivateMutations = {

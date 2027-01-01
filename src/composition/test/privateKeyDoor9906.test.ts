@@ -7,13 +7,14 @@
  * and leave no key and no audit row. The raw key is returned once; what is stored is its hash and a preview. The key is of the read-only flavour
  * (`hdr_appr_`, row flag, the owner as its maker), it authenticates as read-only, and it reads the owner's private memory.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppMember } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers } from '../api/graphql/schema/resolvers.js';
 import { portalPersonCtx } from '../../modules/auth/test/portalPerson.js';
 import { APP_PRIVATE_READ_KEY_PREFIX, hashAppKey, resolveCredentialContextWithStatus } from '../../modules/auth/middleware/auth.js';
+import { isOwnersOwn } from '../../modules/platform/api/graphql/schema/resolvers.appKeyReadsPrivate.js';
 import { buildPrivateWorld, type PrivateWorld } from './privateKeyProbe9906.js';
 
 const M = resolvers.Mutation as any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -50,7 +51,9 @@ describe('#9906 C: the owner makes the key', () => {
     expect((await Q.memory(null, { ref: w.privateId }, { db, ...auth }))?.id).toBe(w.privateId);
   });
 
-  it('says whether it reads now: with a second member it is made, and reads nothing until the owner is alone', async () => {
+  it('says whether it reads now: true while the owner is the only member (the owner\'s own membership does not count), false with a second member', async () => {
+    await createDbAppMember(db, w.appId, w.ownerId, 'admin');
+    expect((await make(await portalPersonCtx(db, w.ownerId))).readsNow).toBe(true);
     const other = await db.user.create({ data: { handle: `o${generateId().slice(-6)}` } });
     await createDbAppMember(db, w.appId, other.id, 'member');
     const out = await make(await portalPersonCtx(db, w.ownerId));
@@ -114,6 +117,45 @@ describe('#9906 C: who is refused (each pinned; no key and no audit row remain)'
     expect(ghost).not.toBe('NO_ERROR');
     expect(await codeOf(make(ctx, theirs.id))).toBe(ghost);
     expect(await db.appKey.count({ where: { appId: theirs.id } })).toBe(0);
+  });
+
+  it('the door\'s own rule, by itself (LOCAL and SECURITY F1 of the reviews): a person\'s own App that is theirs, live and installed, and nothing else', () => {
+    const app = { id: 'a', organizationId: null as string | null, ownerUserId: 'u' as string | null, deletedAt: null as Date | null, uninstalledAt: null as Date | null };
+    expect(isOwnersOwn(app, 'u')).toBe(true);
+    expect(isOwnersOwn({ ...app, organizationId: 'o' }, 'u'), 'an organization\'s').toBe(false);
+    expect(isOwnersOwn({ ...app, ownerUserId: 'x' }, 'u'), 'another person\'s').toBe(false);
+    expect(isOwnersOwn({ ...app, ownerUserId: null }, 'u'), 'no owner').toBe(false);
+    expect(isOwnersOwn({ ...app, deletedAt: new Date() }, 'u'), 'deleted').toBe(false);
+    expect(isOwnersOwn({ ...app, uninstalledAt: new Date() }, 'u'), 'uninstalled').toBe(false);
+    expect(isOwnersOwn(null, 'u')).toBe(false);
+  });
+
+  it('a deleted App and an uninstalled App: refused, no key and no audit row', async () => {
+    const ctx = await portalPersonCtx(db, w.ownerId);
+    await db.app.update({ where: { id: w.appId }, data: { uninstalledAt: new Date() } });
+    expect(await codeOf(make(ctx))).not.toBe('NO_ERROR');
+    await db.app.update({ where: { id: w.appId }, data: { uninstalledAt: null, deletedAt: new Date() } });
+    expect(await codeOf(make(ctx))).not.toBe('NO_ERROR');
+    expect(await keyRows()).toBe(0);
+    expect(await audits()).toEqual([]);
+  });
+
+  it('the App is judged again under the locks: one that passes the first read and is handed to someone else before the transaction gets no key', async () => {
+    const ctx = await portalPersonCtx(db, w.ownerId);
+    const next = await db.user.create({ data: { handle: `n${generateId().slice(-6)}` } });
+    const real = db.app.findUnique.bind(db.app) as (a: unknown) => Promise<unknown>;
+    let reads = 0;
+    const spy = vi.spyOn(db.app, 'findUnique').mockImplementation((async (a: unknown) => {
+      const row = await real(a);
+      if (++reads === 1) await db.app.update({ where: { id: w.appId }, data: { ownerUserId: next.id } }); // after the outer read, before the transaction
+      return row;
+    }) as never);
+    try {
+      expect(await codeOf(make(ctx))).not.toBe('NO_ERROR');
+    } finally { spy.mockRestore(); }
+    expect(reads, "the outer read was the one the App changed after").toBe(1);
+    expect(await keyRows()).toBe(0);
+    expect(await audits()).toEqual([]);
   });
 
   it('a key of this flavour cannot make another (the door is a mutation, and the key writes nothing)', async () => {
