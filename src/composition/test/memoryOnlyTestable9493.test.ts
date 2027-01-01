@@ -35,6 +35,16 @@ describe('#9493 the memory-only test harness', () => {
     for (const name of small.toolNames()) expect(small.toolDescription(name), name).toBe(full.toolDescription(name));
   });
 
+  it('takes the same two parameters as the full server\'s harness: the caller and the session options', () => {
+    expect(memoryOnly.length).toBe(fullServer.length);
+  });
+
+  it('carries the session options and leaves them without effect: there are no sessions, Apps or selections here, so the tools are the same', () => {
+    const withOptions = memoryOnly(auth, { sessionId: 's-9493', cachedAppResolution: { kind: 'multi-app' }, isReconnect: true, clientKey: 'c-9493', restoredMemoryUrn: 'hrn:mem:x:y', restoredOrgId: 'o', restoredScopeId: 'sc' });
+    expect(withOptions.toolNames()).toEqual(small.toolNames());
+    for (const name of small.toolNames()) expect(withOptions.toolDescription(name), name).toBe(small.toolDescription(name));
+  });
+
   it('has the shape of the full server\'s harness', () => {
     for (const key of Object.keys(full)) expect(typeof (small as unknown as Record<string, unknown>)[key], key).toBe('function');
   });
