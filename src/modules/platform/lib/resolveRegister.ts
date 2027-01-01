@@ -623,7 +623,9 @@ export function toGqlRegisterRows(view: RegisterView) {
   // A Channel whose host memory the VIEWER cannot read keeps its id, kind and deleted flag and the row its reason (cor:dmo:090:05), and loses
   // the name, loc and activity, as `RegisterEntry.channel` does for the same viewer (cor:acl:110:02). The id and the deleted flag are not gated.
   const rows = view.rows.map((r) => ({
-    entry: r.raw,
+    // The entry's description is owner-written text about the Channel, so it follows the same viewer's read as the Channel's name (hadron-internal#301):
+    // the row, its disclosure and its reason stay (cor:dmo:090:05), the text does not. The owner-side read (`canReadRegisterEntry`) is a different surface.
+    entry: r.viewerCanRead ? r.raw : { ...r.raw, description: null },
     namedBy: r.entry.namedBy,
     channel: r.viewerCanRead
       ? r.channel
@@ -705,7 +707,8 @@ function renderChannelsBlock(view: RegisterView | null): string {
           : `nothing new (at seq ${r.channel.lastSeq})`
         : 'no messages yet';
     const description = r.entry.description ? `\n  ${collapseLineBreaks(r.entry.description)}` : '';
-    if (!open) return `- channel ${r.channel.id} \u2014 ${where}: ${flags}; ${standing}${description}`;
+    // hadron-internal#301: the description is withheld with the name, loc and watermark.
+    if (!open) return `- channel ${r.channel.id} \u2014 ${where}: ${flags}; ${standing}`;
     return `- ${collapseLineBreaks(r.channel.name)} \u2014 ${where}: ${flags}; ${standing}; ${water}${description}`;
   });
   return `## Channels (register)\n${lines.join('\n')}`;
