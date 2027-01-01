@@ -53,7 +53,7 @@ export function objectSchemaFor(shape: ToolParamShape): z.ZodObject<ToolParamSha
  * that silently ignored half of what was asked (#332, acceptance 6: a field outside the closed list is refused).
  *
  * #9739 (c): the ask refuses one too. MCP drops what a tool does not declare, so a misspelt `private` would share with the whole
- * team a question meant for one member, without a word. Keyed by the current name; a former `hadron_*` name is translated first.
+ * team a question meant for one member, without a word. Keyed by the current name; a former name is translated to it first.
  */
 export const STRICT_INPUT_TOOLS: ReadonlySet<string> = new Set(['amalit_update_nodes', 'amalit_ask_question']);
 const strictSchemaByShape = new WeakMap<object, z.ZodObject<ToolParamShape>>();

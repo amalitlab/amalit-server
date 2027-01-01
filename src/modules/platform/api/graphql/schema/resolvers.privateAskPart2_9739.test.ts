@@ -202,8 +202,8 @@ describe('#9739 (c) amalit_ask_question refuses an argument it does not declare,
     expect(await holdingOf(rupali.id)).toBeNull();
   });
 
-  it('under its former name hadron_ask_question too: privat: true is refused, and no question exists', async () => {
-    const got = await overTheWire(mia.id, 'hadron_ask_question', { logRef: logId, ...simple(), assignee: rupali.id, privat: true });
+  it('under its former name hadron_ask_question too: privat: true is refused, and no question exists', async () => { // rename:keep
+    const got = await overTheWire(mia.id, 'hadron_ask_question', { logRef: logId, ...simple(), assignee: rupali.id, privat: true }); // rename:keep
     expect(got.isError).toBe(true);
     expect(got.text).toMatch(/privat\b/);
     expect(await questionCount()).toBe(0);

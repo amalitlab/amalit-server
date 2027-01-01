@@ -734,7 +734,7 @@ async function isPrivateQuestionMemory(db: Pick<Tx, 'memory'>, memoryId: string)
 
 /**
  * #9739 (c): the member whose private questions the memory holds, or null for any other memory, read once per memory and request:
- * a page of questions reads each memory once, not once per question, and the next request reads it again. Keyed by the Read-only
+ * a page of questions reads each memory once, not once per question, and the next request reads it again. Keyed by the
  * request's context object, which GraphQL and MCP build anew per request (as `memoryReadCache`). Read-only surfaces only (the
  * `private` field and a log's shown deciders); a write judges the place inside its own transaction.
  */
