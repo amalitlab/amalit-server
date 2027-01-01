@@ -18,7 +18,7 @@ import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { compileTemplate } from '../../../../core/lib/includes/template.js';
 import { evaluateEdgeCondition } from '../../../../core/lib/edge-conditions/index.js';
 import { validateEntryCondition } from '../../../../core/lib/edge-conditions/entryCondition.js';
-import { startValueWords, turnValueWords, turnWhoOf } from '../../../lib/chatTurnValues.js';
+import { startValueWords, turnFieldsOf, turnToolContext, turnValueWords, turnWhoOf } from '../../../lib/chatTurnValues.js';
 import { chatbotValueListKeys, readChatbotValues, readTurnValueWords } from '../../../lib/chatbotValues/store.js';
 import type { ChatbotValueReadTurn } from '../../../lib/chatbotValues/access.js';
 import { log } from '../../../../../shared/lib/log/index.js';
@@ -299,6 +299,24 @@ describe('#6332 A3 acceptance 2 and 5 on the turn surface', () => {
     const hers = await turnValueWords(db as unknown as Prisma.TransactionClient, chat, turnWhoOf(ana.id, null))([...refs]);
     expect(keys).toEqual(hers);
     expect(Object.keys((keys as { user?: object }).user ?? {})).not.toHaveLength(0);
+  });
+
+  // #9958 F2 (the A5 SECURITY seat, P3): the lists a key's turn offers the model are read as the admitted person too, so the
+  // model sees her own list's item keys, as on her own turn; the speaker (nobody, on a key turn) would see none.
+  it('an App-key turn offers the model the admitted person\'s own list item keys (turnToolContext)', async () => {
+    const chat = await start(ana.id);
+    const memory = await db.memory.findUniqueOrThrow({ where: { id: chat.memoryId }, select: { class: true } });
+    await db.chatbotValue.create({ data: {
+      appId, scope: 'CHANNEL', channelId: chat.channelId, memoryId: memory.class === 'app' ? null : chat.memoryId, userId: ana.id, shared: false,
+      key: 'notes', itemKey: 'tram', shape: 'LIST_ITEM', value: 'Tram', writtenByKind: 'AGENT',
+    } });
+    const fields = turnFieldsOf([{ field: 'channel.user.notes', store: 'list' }], null, null);
+    const field = fields.get('channel.user.notes');
+    if (!field || 'refused' in field) throw new Error('channel.user.notes parses');
+    const keys = await turnToolContext(db as unknown as Prisma.TransactionClient, chat, turnWhoOf(ben.id, { forUserId: ana.id }), fields);
+    const hers = await turnToolContext(db as unknown as Prisma.TransactionClient, chat, turnWhoOf(ana.id, null), fields);
+    expect(keys.fieldContext(field).itemKeys).toEqual(['tram']);
+    expect(keys.fieldContext(field).itemKeys).toEqual(hers.fieldContext(field).itemKeys);
   });
 
   it('a chat in a personal memory: its own user. and channel. values, the App\'s app. values, never the shared memory\'s user. value', async () => {

@@ -973,6 +973,8 @@ function markedLazyInItem(text: string, at: number, line: string, f: number): bo
 }
 /** #9512 — a list marker alone on its line (an item that starts with a blank line), at the top level. */
 const BARE_ITEM_LINE = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/;
+/** #9721 — a bare list marker at any indent (the caller measures the indent against the open items). */
+const BARE_MARKER_ANY_INDENT = /^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]*$/;
 /** #9512 — marked 17's `fencesBeginRegex`, `headingBeginRegex`, `htmlBeginRegex`, `blockquoteBeginRegex`, `nextBulletRegex` and `hrRegex`, by indent 0 to 3. */
 const MARKED_ITEM_BREAK = [0, 1, 2, 3].map((k) => new RegExp(`^ {0,${k}}(?:\`\`\`|~~~|#|>|<(?:[a-z].*>|!--)|(?:[*+-]|\\d{1,9}[.)])(?:[ \t]|$)|(?:(?:- *){3,}|(?:_ *){3,}|(?:\\* *){3,})$)`, 'i'));
 /** #9512 — the lines after which marked 17 takes no lazy line into the item: a fence start, a heading, a thematic break. */
@@ -1537,12 +1539,21 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const fenceCut = fence !== null && within === null;
       if (within === null) fence = null;
       // #9534: an item's continuation-line fence that a less indented line cut has ended its item (no paragraph is open after a fence), so a later line at the item's column is no longer its.
-      if (fenceCut && fenceInItem && itemEndsOnCut) listCol = -1;
+      // #9721: a line that cuts an item's fence ends the items whose content column it does not reach, at every level; an outer item it reaches holds it.
+      // #9534's reading (itemEndsOnCut) ends them all where none is reached (the item's own line was its last); the other reading moves only from a nested item to an outer one.
+      if (fenceCut && fenceInItem && (itemEndsOnCut || itemCols.length > 1)) {
+        const cutIndent = columnAfter((/^[ \t]*/.exec(line) as RegExpExecArray)[0]);
+        const reached = itemCols.filter((c) => c <= cutIndent);
+        if (itemEndsOnCut || (reached.length > 0 && reached.length < itemCols.length)) { itemCols = reached; listCol = reached[reached.length - 1] ?? -1; }
+      }
       const wasOpen = fence !== null;
       // #5557 — marked closes on its own closer (the run, then any backticks and tildes, then spaces); CommonMark's walk keeps its own.
       // #9512 (item reading only): a line indented to the item's content is read from that column, as the readers read the item, so a run up to three
       // columns past the item's content opens the item's fence even at four or more columns from the line's start (the plain walk reads that as code).
-      const itemContent = fence === null && itemContinuationFences && here.list.length === 0 && listCol > 0 && listDepth === 0 && !/>/.test(line) ? contentInside(line, [{ quote: false, width: listCol }]) : null;
+      // #9721: a line left of a nested item's content column that reaches an outer item's is read from the outer item's column (it ended the inner items).
+      const lineIndent = columnAfter((/^[ \t]*/.exec(line) as RegExpExecArray)[0]);
+      const readCol = itemCols.length > 1 && lineIndent < listCol ? itemCols.filter((c) => c <= lineIndent).pop() ?? listCol : listCol;
+      const itemContent = fence === null && itemContinuationFences && here.list.length === 0 && listCol > 0 && listDepth === 0 && !/>/.test(line) ? contentInside(line, [{ quote: false, width: readCol }]) : null;
       const step = stepFence(within ?? itemContent ?? content, fence, model === 'marked' ? 'marked' : 'commonmark');
       if (!wasOpen && step.open !== null) {
         // #7593 (only while {@link itemContinuationFences} is set): a fence on an item's continuation line (no marker of its own, indented to the item's content, no quote anywhere) is the item's,
@@ -1564,6 +1575,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         // fence is #9534's to judge (it ends the item only where itemEndsOnCut says so), so it is left to that rule.
         if (itemContinuationFences && !fenceCut && !inItem && here.list.length === 0 && listCol > 0 && columnAfter((/^[ \t]*/.exec(line) as RegExpExecArray)[0]) < listCol) listCol = -1;
         fenceInItem = inItem;
+        // #9721: a fence opened in an outer item, left of the nested item's column, ended the nested items.
+        if (inItem && itemCol < listCol && itemCols.length > 1) { itemCols = itemCols.filter((c) => c <= itemCol); listCol = itemCol; }
       }
       fence = step.open;
       // A fence line is a line at its quote depth too: the line after a closed fence in a quote is judged against that depth (#7260), in either model.
@@ -1589,6 +1602,16 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         // #9805: a marker at an indent an open item's content column does not reach is a sibling or a parent of it, and ends it; one inside is nested in it.
         itemCols = listCol > 0 && depth === listDepth ? itemCols.filter((c) => c <= lineCols) : [];
         listCol = columnAfter(line.slice(0, here.at)) - from; listDepth = depth;
+        itemCols.push(listCol);
+      }
+      // #9721 (item reading only): a bare marker (no content on its line, which containersOf does not take for a container) indented to an open
+      // item's content is an empty item nested in it, or a sibling of a deeper one: its content column is one past the marker, as the readers have it.
+      else if (itemContinuationFences && depth === 0 && listDepth === 0 && listCol > 0 && BARE_MARKER_ANY_INDENT.test(innerNoCr)
+        && lineCols - (itemCols.filter((c) => c <= lineCols).pop() ?? 0) <= 3 && (itemCols[0] ?? listCol) <= lineCols
+        // Inside the innermost item's content after a paragraph line, `-` is a setext underline and an empty item cannot interrupt a paragraph.
+        && (lineCols < listCol || (prev !== 'other' && prev !== 'marker'))) {
+        itemCols = itemCols.filter((c) => c <= lineCols);
+        listCol = lineCols + (/\S+/.exec(inner) as RegExpExecArray)[0].length + 1;
         itemCols.push(listCol);
       }
       // A quote that opens inside the item continues it when its marker sits at the item's content; leaving the item's own quote ends it.
@@ -3241,6 +3264,9 @@ const TOP_LEVEL_BLOCK_LINE = /^(?:#{1,6}(?:[ \t][A-Za-z0-9 .,;:'"()-]*)?|>[ \t]?
 export function topFenceOpenPastItems(text: string, onlyCertain = false, openOnly = false): string | null {
   let open: { run: string; inItem: boolean } | null = null;
   let item = 0; // the content column of the item the walk is in; 0 for none
+  // #9721: the content columns of the open items, outermost first (the last is `item`): a line left of an item's column ends that item and the fence it holds, at every level, and stays in the outer item whose column it reaches.
+  const items: number[] = [];
+  let sawNested = false; // #9721: an item nested in another has stood in the text
   let held = 0; // the content column of an item that ended for CommonMark and may still be open for marked; 0 for none
   let paragraph = false; // whether the line above is a paragraph's, which a plain line continues, even from outside the item
   let afterBlank = false;
@@ -3278,8 +3304,10 @@ export function topFenceOpenPastItems(text: string, onlyCertain = false, openOnl
       const tagLine = paragraph && !plain && isType7TagLine(rest.trimEnd());
       if (tagLine) sawModelledLine = true;
       if (paragraph && (plain || tagLine)) continue;
+      // #9721: marked may keep any item the line ended open (it reads a plain line on in an item CommonMark ends), so `held` is the outermost of them.
       held = item;
-      item = 0;
+      while (items.length > 0 && items[items.length - 1]! > col) held = items.pop()!;
+      item = items[items.length - 1] ?? 0;
       paragraph = false;
       endedItem = true;
     }
@@ -3289,6 +3317,10 @@ export function topFenceOpenPastItems(text: string, onlyCertain = false, openOnl
     }
     if (col - item >= 4) { // indented code, or a paragraph's continuation: it opens nothing
       if (!plain && run === undefined) return null;
+      // #9721 (BLIND re-check): once a nested item has stood in the text, a fence run four or more columns into an item is not certain: marked may
+      // read it as the item's code and pair the later runs otherwise, so a closer could cost marked an anchor it keeps as written. main gave no
+      // answer for any nested body; this keeps that for the one shape the nested reading could not be sure of.
+      if (sawNested && item > 0 && run !== undefined) return null;
       continue;
     }
     // #9534: a heading, a quote of plain text or a thematic break outside every item (and not the line that ends one: marked reads a hash line there as its own) opens nothing and ends a paragraph: modelled, so the walk reads on.
@@ -3301,13 +3333,16 @@ export function topFenceOpenPastItems(text: string, onlyCertain = false, openOnl
       continue;
     }
     const marker = LIST_MARKER_REST.exec(rest);
-    if (!marker || item > 0 || !PLAIN_TEXT_LINE.test(marker[4]!)) return null;
+    // #9721: a marker in an item's content opens an item nested in it (the line above ended every item it does not reach).
+    if (!marker || !PLAIN_TEXT_LINE.test(marker[4]!)) return null;
     // An ordered marker interrupts a paragraph only when it is 1 (CommonMark 5.2).
     if (paragraph && marker[2] !== undefined && Number(marker[2]) !== 1) return null;
     const markerEnd = col + marker[1]!.length;
     const content = columnAfter(marker[3]!, markerEnd);
     if (content - markerEnd > 4) return null; // the item starts with indented code
     item = content;
+    items.push(content);
+    if (items.length > 1) sawNested = true;
     paragraph = true;
   }
   return open !== null && !open.inItem && (openOnly || !(sawModelledLine && sawMarkedOnlyCloser)) ? open.run : null;
