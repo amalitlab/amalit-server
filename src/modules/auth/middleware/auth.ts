@@ -31,6 +31,13 @@ export interface AuthContext {
    * transport that keeps this context open.
    */
   appKeyId?: string;
+  /**
+   * amalit-server#9906: set (true) only when the caller authenticated with an `hdr_appr_` key, the App key that reads its
+   * owner's private memory and writes nothing. It is the one fact the write refusal reads: the flavour of a key is fixed when
+   * the key is made and never changes, so a context kept open cannot hold a stale answer. What the key reads is NOT read from
+   * here: `personalAppKeyRead.ts` judges it from the database on every request.
+   */
+  readOnlyKey?: true;
   sessionId?: string;      // Session.id — set when operating inside an active session
   /**
    * amalit-server#9074 (QGV = A; cor:aut:020:02): over MCP, the App the session this request is in belongs to (`Session.appId`),
@@ -119,6 +126,12 @@ export interface AuthContext {
 // App Keys use a distinct prefix so the middleware can route them without
 // ambiguity. The raw key is `hdr_app_<64 hex chars>`.
 export const APP_KEY_PREFIX = 'hdr_app_';
+/**
+ * amalit-server#9906: the App key that reads its owner's private memory and writes nothing. Its prefix does not start with
+ * `hdr_app_`, so a server from before this prefix existed refuses it as an unknown credential (it never serves it as an
+ * ordinary key, which can write): the rollback rule of the slice. The row's `readsPrivateMemory` must say the same as the prefix.
+ */
+export const APP_PRIVATE_READ_KEY_PREFIX = 'hdr_appr_';
 
 // User API Keys (spec 025-oauth-for-mcp): user-scoped credential issued
 // either portal-side (createUserApiKey GraphQL mutation) or by the OAuth
@@ -305,7 +318,7 @@ async function resolveAuthContextInner(
   const token = authHeader.slice(7);
 
   let ctx: AuthContext;
-  if (token.startsWith(APP_KEY_PREFIX)) {
+  if (token.startsWith(APP_KEY_PREFIX) || token.startsWith(APP_PRIVATE_READ_KEY_PREFIX)) {
     ctx = await resolveKeyCredentialLookup(() => resolveAppKey(token, db));
   } else if (token.startsWith(USER_API_KEY_PREFIX)) {
     ctx = await resolveKeyCredentialLookup(() => resolveUserApiKey(token, db));
@@ -370,6 +383,9 @@ async function resolveAppKey(
     include: { app: true },
   });
   if (!appKey || appKey.revokedAt || appKey.app.deletedAt) return { workerCredential: null };
+  // #9906: the prefix and the row say the same, or the key is no credential (one that says otherwise was made wrongly).
+  const readOnly = rawKey.startsWith(APP_PRIVATE_READ_KEY_PREFIX);
+  if (Boolean(appKey.readsPrivateMemory) !== readOnly) return { workerCredential: null };
   // #9623: the key of an App a PERSON owns is that person's; an organization's App key is nobody's and is never refused. The
   // one query this adds is made only for a person-owned App, and only where a suspension blocks.
   const ownerSuspended = appKey.app.ownerUserId !== null && suspensionBlocks()
@@ -388,6 +404,7 @@ async function resolveAppKey(
     workerCredential: null,
     appId: appKey.app.id,
     appKeyId: appKey.id,
+    ...(readOnly ? { readOnlyKey: true as const } : {}),
     // A user-owned App (spec 047) has no organizationId — undefined
     // matches the field's existing "unscoped" convention.
     organizationId: appKey.app.organizationId ?? undefined,

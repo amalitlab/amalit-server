@@ -12,6 +12,7 @@ import { chatMutations } from '../api/graphql/schema/resolvers.mutation.chat.js'
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { testRunAgentId } from '../test/runAgent.js';
 import { encryptWithSecret } from '../test/encryptMemoryWithSecret.js';
+import { waitForLockWaitersOfType } from '../../../shared/test/lockWait.js';
 let root: { id: string; loc: string; memoryId: string }, userId: string, ctx: Context;
 beforeEach(async () => {
   await cleanDb(db);
@@ -457,9 +458,10 @@ it('3501: lazy seed on an unchanged encrypted turn is ciphertext at birth', asyn
  * #6332 A4 (acceptance 24 and 24(c); `memoryRowsEncrypted`, issue comments 8188195945 and 8188217037): through both doors
  * a memory's saved chatbot values are sealed under its key, `user.` and `channel.` alike, and none is left readable. In the
  * `race` case a turn has taken the memory row FOR SHARE (as the store's write door does) and written its value in plaintext
- * when the flip arrives: the flip waits for it, and the pass after the flip seals it. Red on main: the rows stay plaintext.
+ * when the flip arrives: the flip waits for it, and the pass after the flip seals it; `promote-race` is the same race at
+ * the promotion door. Red on main: the rows stay plaintext.
  */
-it.each(['encrypt', 'promote', 'promote-held-back', 'race'])('#6332 A4: %s leaves every saved value of the memory sealed', async method => {
+it.each(['encrypt', 'promote', 'promote-held-back', 'race', 'promote-race'])('#6332 A4: %s leaves every saved value of the memory sealed', async method => {
   const { memoryMutations } = await import('../../core/api/graphql/schema/resolvers.mutation.memory.js');
   const { withTestOperationKey } = await import('../../../shared/test/operationKey.js');
   const { isAuthenticatedDataEnvelope } = await import('../../core/lib/nodeCrypto.js');
@@ -497,7 +499,21 @@ it.each(['encrypt', 'promote', 'promote-held-back', 'race'])('#6332 A4: %s leave
       expect(plain.map((r) => [r.key, r.isEncrypted]).sort()).toEqual([['channel-user-x', false], ['user-x', false]]);
       return;
     }
-    await promote();
+    if (method === 'promote-race') {
+      // BLIND N6 on #9777 (Gemma, AT0.20109.1.76): the promotion door's race. A turn holds the memory row FOR SHARE (the
+      // store's write door) and has written its value with no memory, as a turn of an App-class chat does, when the
+      // promotion arrives: the promotion's FOR UPDATE waits for the turn, and its pass seals the row and keeps it with the
+      // memory. Started only once the turn holds the row, so the promotion cannot take it first.
+      let promoting: Promise<unknown> | null = null;
+      await db.$transaction(async tx => {
+        const [row] = await tx.$queryRaw<Array<{ is_encrypted: boolean }>>`SELECT is_encrypted FROM memories WHERE id = ${memory.id} FOR SHARE`;
+        expect(row.is_encrypted).toBe(false);
+        await save(tx, 'CHANNEL', 'racing-turn');
+        promoting = promote();
+        await waitForLockWaitersOfType(db, 'transactionid');
+      }, { timeout: 30000 });
+      await promoting;
+    } else await promote();
   } else {
     await db.memory.update({ where: { id: memory.id }, data: { class: 'private' } });
     const flip = () => encryptWithSecret(null, { memoryRef: memory.id, dataKey: key.raw.toString('base64') }, ctx);
@@ -516,7 +532,7 @@ it.each(['encrypt', 'promote', 'promote-held-back', 'race'])('#6332 A4: %s leave
   }
   expect((await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).isEncrypted).toBe(true);
   const rows = await db.chatbotValue.findMany({ where: { memoryId: memory.id }, select: { key: true, value: true, isEncrypted: true } });
-  expect(rows).toHaveLength(method === 'race' ? 3 : 2);
+  expect(rows).toHaveLength(method.endsWith('race') ? 3 : 2);
   for (const row of rows) {
     expect(row.isEncrypted, row.key).toBe(true);
     expect(isAuthenticatedDataEnvelope(row.value, key), row.key).toBe(true);

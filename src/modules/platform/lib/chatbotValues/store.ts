@@ -597,12 +597,54 @@ export async function deleteChatbotValuesOfChat(tx: Prisma.TransactionClient, ch
  * #6332 A4 (acceptance 14): a memory is deleted with its Channels (`channelsOfMemory.softDeleteAll`), so the values kept
  * with it go, whoever they are about, and so do the values of every chat of it: the Channels the same delete tombstones
  * and any tombstoned before (BLIND F3 on #9777). A value of the App kept nowhere else stays. A row kept with another memory
- * in a chat a memory merge moved here goes too (security P3 2 on #9777): what a merge does with such rows is item 13
- * (QAOG, held out). Answers a count only.
+ * in a chat moved here goes too (security P3 2 on #9777). A memory merge moves a chat's values with it (A5, QAOG:
+ * `moveChatbotValuesOfChat`), so such a row is left only by a door that moves a chat without them (the offline App-member
+ * split, #6332 plan amendment 2). Answers a count only.
  */
 export async function deleteChatbotValuesOfMemory(tx: Prisma.TransactionClient, memoryId: string): Promise<{ removed: number }> {
   const { count } = await tx.chatbotValue.deleteMany({ where: { OR: [{ memoryId }, { channel: { memoryId } }] } });
   return { removed: count };
+}
+
+/**
+ * #6332 A5 (item 13; QAOG, Holger 2026-12-29: a chat's values move with it): a memory merge moves a chat to another
+ * memory (`channelsOfMemory.rehome`), so the chat's values kept with the memory it leaves move with it, `channel.` and
+ * `channel.user.` alike, in the transaction that moves the chat. A merge takes neither an App-class nor an encrypted
+ * memory, so these rows are plaintext and none needs a key. A row of the chat kept with a third memory is that memory's
+ * and stays as it is. Rows are locked `FOR UPDATE` in id order first.
+ *
+ * A row already kept with the destination at the same place can only be a forged pair (the chat was not in that memory
+ * when the turn kept it there). Moving onto it would break the place index with the place in the error, on every retry.
+ * The store's own rule settles the pair instead (D-2026-12-13-001: the later write wins; a tie keeps the row already kept
+ * with the destination). The line logged names the two memories and the count only. Answers the count moved.
+ */
+export async function moveChatbotValuesOfChat(
+  tx: Prisma.TransactionClient,
+  { channelId, fromMemoryId, toMemoryId }: { channelId: string; fromMemoryId: string; toMemoryId: string },
+): Promise<{ moved: number }> {
+  if (fromMemoryId === toMemoryId) return { moved: 0 };
+  const locked = await tx.$queryRaw<Array<{ id: string; memory_id: string; place: string; updated_at: Date }>>`
+    SELECT v.id, v.memory_id, v.updated_at,
+      json_build_array(v.app_id, v.scope, v.task_id, v.channel_id, v.user_id, v.key, v.item_key)::text AS place
+    FROM chatbot_values v
+    WHERE v.channel_id = ${channelId} AND v.memory_id IN (${fromMemoryId}, ${toMemoryId})
+    ORDER BY v.id FOR UPDATE OF v`;
+  const keptAt = new Map(locked.filter((r) => r.memory_id === toMemoryId).map((r) => [r.place, r]));
+  const gone = new Set<string>();
+  for (const row of locked) {
+    const twin = row.memory_id === fromMemoryId ? keptAt.get(row.place) : undefined;
+    if (!twin) continue;
+    gone.add(row.updated_at > twin.updated_at ? twin.id : row.id);
+  }
+  if (gone.size > 0) {
+    await tx.chatbotValue.deleteMany({ where: { id: { in: [...gone] } } });
+    log.warn({ event: 'chatbot_values.move_twins_settled', fromMemoryId, toMemoryId, settled: gone.size }, 'chatbot values of one place in both memories of a moved chat settled by the later write');
+  }
+  const moving = locked.filter((r) => r.memory_id === fromMemoryId && !gone.has(r.id)).map((r) => r.id);
+  if (moving.length === 0) return { moved: 0 };
+  // Raw, so `updated_at` is not restamped: a move is not a write, and the later-write rule compares real write times.
+  const moved = await tx.$executeRaw`UPDATE chatbot_values SET memory_id = ${toMemoryId} WHERE id = ANY(${moving}::text[])`;
+  return { moved };
 }
 
 /** #6332 A4 (acceptance 14): an App is deleted, so every value of it goes, in `deleteApp`'s transaction. A count only. */
@@ -650,8 +692,8 @@ export function sealChatbotValue(value: unknown, key: EncryptionKey): Prisma.Inp
  * Which rows (BLIND F1 on #9777): those kept with the memory (`memory_id`), whose key it is (`chk_chatbot_value_encrypted`).
  * A chat's row with no memory is one a turn wrote while the memory was App-class (a scratch memory: `keptMemoryId` is null
  * there, chatTurnValues.ts); the memory is no longer App-class once it is encrypted, so the row becomes kept with it, as a
- * turn would now keep it, and is sealed. A row of one of its chats kept with another memory (a Channel a memory merge
- * moved: item 13, QAOG, held out) is that memory's to seal, under its key, and is left as it is here.
+ * turn would now keep it, and is sealed. A row of one of its chats kept with another memory (a chat moved without its
+ * values; a merge moves them, A5) is that memory's to seal, under its key, and is left as it is here.
  *
  * A plaintext row is sealed. A row already marked sealed is left as it is when its envelope authenticates under `key`;
  * one that does not is held back, since sealing it again would hide a value nobody can open. Answers how many rows were
@@ -659,7 +701,7 @@ export function sealChatbotValue(value: unknown, key: EncryptionKey): Prisma.Inp
  * memory id are logged here for the operator (BLIND F5), nothing else.
  *
  * A row of one of its chats kept with another memory goes with this memory's delete (`deleteChatbotValuesOfMemory`
- * follows the chat), though it is left unsealed here; both are what a memory merge decides (item 13, QAOG, held out).
+ * follows the chat), though it is left unsealed here.
  */
 export async function sealChatbotValuesOfMemory(
   tx: Prisma.TransactionClient,
