@@ -8,8 +8,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
-import { generateId } from '../../shared/lib/id.js';
-import { buildPrivateWorld, mcpToolNames, probeGraphql, probeMcp, queryFields, type PrivateWorld } from './privateKeyProbe9906.js';
+import { buildPrivateWorld, makeReadKey, mcpToolNames, probeGraphql, probeMcp, queryFields, type PrivateWorld } from './privateKeyProbe9906.js';
 
 let w: PrivateWorld;
 let keyCtx: Record<string, unknown>;
@@ -17,7 +16,9 @@ let keyAuth: Record<string, unknown>;
 beforeAll(async () => {
   await cleanDb(db);
   w = await buildPrivateWorld();
-  const appKeyId = generateId();
+  // A real key of the ordinary kind that the owner made: the row the private-reading rule would accept but for its flavour.
+  const key = await makeReadKey(w, { prefix: 'hdr_app_', readsPrivateMemory: false });
+  const appKeyId = key.id;
   keyCtx = { workerCredential: null, db, appId: w.appId, appKeyId, roles: ['READER'] };
   keyAuth = { workerCredential: null, appId: w.appId, appKeyId, roles: ['READER'], clientId: `app:${w.appId}` };
 }, 120000);

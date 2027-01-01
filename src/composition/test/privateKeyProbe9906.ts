@@ -22,7 +22,7 @@ import { resolvers } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { createMcpServerInstance } from '../mcp/server.js';
 import { testableOf } from '../mcp/testableTools.js';
-import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+import { APP_PRIVATE_READ_KEY_PREFIX, hashAppKey, type AuthContext } from '../../modules/auth/middleware/auth.js';
 
 export interface PrivateWorld {
   ownerId: string; appId: string; agentId: string;
@@ -178,4 +178,22 @@ export async function probeMcp(w: PrivateWorld, auth: AuthContext, only?: readon
     out.push({ surface: `MCP.${name}`, ...judge(w, vals, ghosts, asked, ghostAsked) });
   }
   return out;
+}
+
+export interface ReadKey { id: string; raw: string; ctx: Record<string, unknown>; auth: Record<string, unknown> }
+/** The test helper that makes a key of the flavour (the creation door is slice C). `over` changes the row. */
+export async function makeReadKey(w: PrivateWorld, over: { createdBy?: string | null; readsPrivateMemory?: boolean; prefix?: string } = {}): Promise<ReadKey> {
+  const raw = `${over.prefix ?? APP_PRIVATE_READ_KEY_PREFIX}${generateId()}`;
+  const row = await db.appKey.create({
+    data: {
+      appId: w.appId, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4),
+      createdBy: over.createdBy === undefined ? w.ownerId : over.createdBy, readsPrivateMemory: over.readsPrivateMemory ?? true,
+    },
+  });
+  const ro = (over.readsPrivateMemory ?? true) ? { readOnlyKey: true as const } : {};
+  return {
+    id: row.id, raw,
+    ctx: { workerCredential: null, db, appId: w.appId, appKeyId: row.id, roles: ['READER'], ...ro },
+    auth: { workerCredential: null, appId: w.appId, appKeyId: row.id, roles: ['READER'], clientId: `app:${w.appId}`, ...ro },
+  };
 }
