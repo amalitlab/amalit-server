@@ -19,7 +19,8 @@ import { memberHoldingTenant } from '../lib/appMemberHolding.js';
 import { lockAppMemberHolding, lockAppMemberHoldingUser } from '../../core/lib/appMemberHolding.js';
 import { moveNodeSubtree } from '../../core/lib/nodeSubtreeMove.js';
 import { issueMemberSplitMove, splitMoveFields } from '../../core/lib/memberSplitMove.js';
-import { encryptNodeFieldsWithKey, decryptNodeFieldsWithKey } from '../../core/lib/nodeCrypto.js';
+import { encryptNodeFieldsWithKey, decryptNodeFieldsWithKey, isAuthenticatedDataEnvelope } from '../../core/lib/nodeCrypto.js';
+import { chatbotValuesOfSplitChats, moveChatbotValuesOfSplitChat } from '../lib/chatbotValues/store.js';
 import { makeKeyVerifier, verifyDataKey } from '../../core/lib/memoryUnlock.js';
 import { decryptStorageKey, encryptStorageKeyForMemory } from '../../core/lib/asset/encryption.js';
 import type { EncryptionKey } from '../../../shared/lib/crypto.js';
@@ -35,7 +36,7 @@ export interface SplitGroupInput {
   objects?:SplitObjectStore;
 }
 /** The tables the apply locks exclusively, without waiting (it refuses rather than queues behind a writer). A test waits on this list. */
-export const SPLIT_LOCKED_TABLES:readonly string[]=['app_member_split_runs', 'apps', 'app_agents', 'app_members', 'agent_subscriptions', 'agent_org_grants', 'agents', 'organizations', 'org_members', 'assets', 'channel_read_states', 'channels', 'comment_meta', 'edges', 'memories', 'memory_shares', 'memory_configs', 'node_revisions', 'nodes', 'pending_edges', 'register_entries', 'sessions', 'users'];
+export const SPLIT_LOCKED_TABLES:readonly string[]=['app_member_split_runs', 'apps', 'app_agents', 'app_members', 'agent_subscriptions', 'agent_org_grants', 'agents', 'organizations', 'org_members', 'assets', 'channel_read_states', 'channels', 'chatbot_values', 'comment_meta', 'edges', 'memories', 'memory_shares', 'memory_configs', 'node_revisions', 'nodes', 'pending_edges', 'register_entries', 'sessions', 'users'];
 /**
  * The apply is one transaction per person: a failed split changes nothing and nobody reads a half-split home. The application is
  * stopped during a run (the runbook), so a long transaction blocks nobody extra. Measured on the maps (#9266): see the runbook.
@@ -172,6 +173,9 @@ async function collect(tx:Tx,input:SplitGroupInput){
     tx.channelReadState.findMany({where:{channelId:{in:channelIds}}}),
     tx.app.findMany({where:{defaultChannelId:{in:channelIds}},select:{id:true,defaultChannelId:true}}),
   ]);
+  // #6332 A6 (QAOG): the chatbot values kept with these memories for their chats. The proof hashes them whole (a sealed value
+  // as its ciphertext), so a value written after the preview makes it stale; the manifest shows only counts.
+  const splitChatValues=await chatbotValuesOfSplitChats(tx,{channelIds,memoryIds:ids});
 
   const historyCensus=revisions.flatMap(revision=>{
     const node=nodes.find(n=>n.id===revision.nodeId);
@@ -233,7 +237,7 @@ async function collect(tx:Tx,input:SplitGroupInput){
   }
   // Canonical rows participate in the proof even though they are not legacy
   // sources. Existing contents, destinations and dependents cannot drift unseen.
-  manifest.proofHash=splitRowSetHash({manifestHash:manifest.proofHash,owner,memories,nodes,edges,revisions,assets,channels,sessions,pending,registers,readStates,defaultApps,comments,referenceCensus,historyRefs,shares,destShares,configs,externalEndpoints,removedEdges:manifest.removedEdges,assetCopies:manifest.assetCopies});
+  manifest.proofHash=splitRowSetHash({manifestHash:manifest.proofHash,owner,memories,nodes,edges,revisions,assets,channels,splitChatValues,sessions,pending,registers,readStates,defaultApps,comments,referenceCensus,historyRefs,shares,destShares,configs,externalEndpoints,removedEdges:manifest.removedEdges,assetCopies:manifest.assetCopies});
   const block=(code:string,affected:string[])=>manifest.blockers.push({code,ids:affected.sort()});
   const participation=await participantAppWhere(tx,{userId:input.ownerUserId},{includeMemberships:true});
   const eligibleApps=participation?await tx.app.findMany({where:{AND:[participation],id:{in:manifest.appIds},deletedAt:null,uninstalledAt:null},select:{id:true}}):[];
@@ -346,6 +350,21 @@ async function collect(tx:Tx,input:SplitGroupInput){
     // An absent or null agentId is a legacy chat and takes the stamp, as before. The source's Agent is asserted (`sourceAgentOf`, #9565).
     if(isChat && data?.agentId!==undefined && data.agentId!==null && data.agentId!==sourceAgentOf(memory))block('CHAT_PERSISTED_AGENT_CONFLICT',[n.id]);
   }
+  // #6332 A6 (QAOG): a moved chat's values move with it, re-sealed under the destination key. Counted per chat (never a key or
+  // a value); a sealed value that does not open under its source's key cannot be re-sealed, so it blocks the group, by row id.
+  const unreadable:string[]=[];
+  for(const channel of channels){
+    const mapped=channel.chatRootNodeId===null?undefined:manifest.nodes.find(n=>n.nodeId===channel.chatRootNodeId);
+    if(!mapped)continue;
+    const rows=splitChatValues.filter(v=>v.channelId===channel.id && v.memoryId===mapped.sourceMemoryId);
+    if(!rows.length)continue;
+    manifest.movedChatValues.push({sourceMemoryId:mapped.sourceMemoryId,channelId:channel.id,appId:mapped.appId,count:rows.length});
+    const memory=sources.find(m=>m.id===mapped.sourceMemoryId)!;
+    const key=memoryKey(input,memory);
+    for(const row of rows)if(row.isEncrypted && (!key || !isAuthenticatedDataEnvelope(row.value,key)))unreadable.push(row.id);
+  }
+  manifest.movedChatValues.sort((a,b)=>a.channelId.localeCompare(b.channelId));
+  if(unreadable.length)block('CHATBOT_VALUE_UNREADABLE',unreadable);
   manifest.proofHash=splitProofHash({proofHash:manifest.proofHash,blockers:manifest.blockers});
   return {manifest,sources,memories,nodes,edges,revisions,assets,channels,sessions,pending,comments,shares,destShares};
 }
@@ -504,6 +523,9 @@ export async function applyMemberSplitGroup(db:PrismaClient,input:SplitApplyInpu
         for(const channel of state.channels.filter(c=>c.chatRootNodeId!==null && remainingIds.has(c.chatRootNodeId))){
           const mapped=mappingById.get(channel.chatRootNodeId!)!;
           await tx.channel.update({where:{id:channel.id},data:{memoryId:target.id,loc:mapped.destLoc}});
+          // #6332 A6 (QAOG): the chat's values move with it, re-sealed under the destination key, in this transaction.
+          const {moved}=await moveChatbotValuesOfSplitChat(tx,{channelId:channel.id,fromMemoryId:source.id,toMemoryId:target.id,sourceKey:cap.sourceKey,destination:{isEncrypted:target.isEncrypted,key:cap.destinationKey}});
+          if(moved!==(m.movedChatValues.find(v=>v.channelId===channel.id)?.count??0))return fail('SPLIT_CHATBOT_VALUE_DRIFT');
         }
       };
       for(const root of roots)await visit(root.nodeId);

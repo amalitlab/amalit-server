@@ -48,6 +48,8 @@ export interface SplitManifest {
   shares:Array<{appId:string;granteeId:string;outcome:'kept'|'narrowed'|'dropped';reason?:string;role:string|null;endsAt:string|null;grantorId:string|null;sourceMemoryIds:string[];droppedAppIds:string[]}>;
   /** Soft-deleted nodes (#9350, QAOC = A): left on the retired old memory, not moved, deleted or altered. `appId` is the App each would have gone to (null when no proof names it). */
   deletedNodes:Array<{sourceMemoryId:string;nodeId:string;appId:string|null}>;
+  /** #6332 A6 (QAOG): per moved chat, how many of its chatbot values move with it to `appId`'s memory. A count only: no key, no value. */
+  movedChatValues:Array<{sourceMemoryId:string;channelId:string;appId:string;count:number}>;
 }
 
 /** Stable value digest; JSON array order is significant. Never emits its input. */
@@ -81,7 +83,7 @@ export function buildMemberSplitManifest(inventories: readonly SplitInventory[],
       })),
       proofs:normalizedSplitProofs(proofs),
     }),sourceMemoryIds:inventories.map(i=>i.memory.id).sort(),appIds:[],
-    blockers:[],nodes:[],edges:[],removedEdges:[],revisions:[],assets:[],assetCopies:[],shares:[],deletedNodes:[],
+    blockers:[],nodes:[],edges:[],removedEdges:[],revisions:[],assets:[],assetCopies:[],shares:[],deletedNodes:[],movedChatValues:[],
   };
   const block=(code:string,ids:string[])=>m.blockers.push({code,ids:[...new Set(ids)].sort()});
   if (!inventories.length || ownerIds.length!==1 || !ownerIds[0]) block('SINGLE_OWNER_GROUP_REQUIRED',m.sourceMemoryIds);

@@ -138,6 +138,16 @@ verified supplied keys, never persisted in plaintext. Historical capture-memory
 ids are retained in the private completion receipt while readable snapshots use
 their new access/encryption memory.
 
+A moved chat's chatbot values (`channel.` and `channel.user.`, amalit-server#6332 A6)
+move with it to the destination memory, in the same transaction: opened under the
+source's verified key and sealed under the destination's, never persisted in
+plaintext when the destination is encrypted. Their write times are kept. The
+manifest's `movedChatValues` lists, per moved chat, the destination App and how many
+values move (a count only, never a key or a value), and the proof hashes the rows,
+so a value written after the preview makes the proof stale. The source memory's own
+values (`user.` values kept with it, not with a chat) do not move. The apply fences
+`chatbot_values` with the other tables.
+
 Exclusively attributable asset rows keep their ids and underlying object key;
 only the row's memory and verified storage-key wrapping change. R203 shared files
 instead get independent rows and object copies in every destination App. Preview
@@ -188,7 +198,9 @@ copy merely because a process exited.
 Blocked groups keep the runtime migration-required refusal. No blocked group is
 counted as migrated. R203 covers cross-App links and shared files only.
 Current explicit blockers include ambiguous external asset references, foreign snapshot capture, a chat
-whose persisted App or Agent differs from the one it moves to, unresolved
+whose persisted App or Agent differs from the one it moves to, a sealed chatbot value
+of a moved chat that does not open under its source's key (`CHATBOT_VALUE_UNREADABLE`,
+by row id), unresolved
 pending edges, source configuration, incompatible comment destinations
 and source policy/integration shapes the shared seam cannot
 carry safely. These unruled classes are not automatically removed or copied. No-App

@@ -69,7 +69,7 @@ describe('#6332 A6: the offline App-member split moves a chat\'s values with it'
   it('moves the moved chat\'s channel. and channel.user. values to the destination; none names the source; the source\'s own value stays', async () => {
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
     expect(p.manifest.blockers).toEqual([]);
-    expect(p.manifest.chatbotValues).toEqual([{ sourceMemoryId: source, channelId, appId: b, count: 2 }]);
+    expect(p.manifest.movedChatValues).toEqual([{ sourceMemoryId: source, channelId, appId: b, count: 2 }]);
     const r = await applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash });
     const target = r.destinations.find((d) => d.appId === b)!.memoryId;
     expect((await db.channel.findUniqueOrThrow({ where: { id: channelId } })).memoryId).toBe(target);
@@ -82,11 +82,12 @@ describe('#6332 A6: the offline App-member split moves a chat\'s values with it'
   });
 
   it('keeps the moved values\' write times (a move is not a write)', async () => {
-    const stamp = new Date('2026-12-01T00:00:00.000Z');
-    await db.$executeRaw`UPDATE chatbot_values SET updated_at = ${stamp} WHERE id = ${topic}`;
+    await db.$executeRaw`UPDATE chatbot_values SET updated_at = updated_at - interval '1 day' WHERE id IN (${topic}, ${goal})`;
+    const stamps = async () => (await db.chatbotValue.findMany({ where: { id: { in: [topic, goal] } }, orderBy: { id: 'asc' } })).map((v) => v.updatedAt.toISOString());
+    const before = await stamps();
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
     await applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash });
-    expect((await db.chatbotValue.findUniqueOrThrow({ where: { id: topic } })).updatedAt.toISOString()).toBe(stamp.toISOString());
+    expect(await stamps()).toEqual(before);
   });
 
   it('re-seals an encrypted source\'s values under the destination key, never in plaintext', async () => {
