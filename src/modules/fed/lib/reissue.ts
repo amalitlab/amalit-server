@@ -81,6 +81,11 @@ async function recordRefusal(db: PrismaClient, row: RegistryReceipt, code: strin
 
 async function presentAll(db: PrismaClient, directory: Directory, serverId: string, oldKid: string): Promise<ReissueReport> {
   const report = empty('presented');
+  // The answer to `done` may have been lost: the registry takes no `gone` or `orphaned` after it, and says so on any call.
+  if ((await present({})).done) {
+    await setReissueDone(db);
+    return report;
+  }
   for (const rows of batches(await heldUnder(db, serverId, oldKid))) {
     const answer = await present({ held: rows.map((row) => row.receipt) });
     for (const [i, row] of rows.entries()) {
@@ -132,6 +137,7 @@ async function takeIssued(db: PrismaClient, directory: Directory, serverId: stri
 async function collect(db: PrismaClient, directory: Directory, serverId: string, oldKid: string): Promise<ReissueReport> {
   const report = empty('collected');
   const waiting = (await heldUnder(db, serverId, oldKid)).filter((row) => row.reissueStatus !== 'invalid');
+  let closed = 0;
   for (const rows of batches(waiting)) {
     let results: ReissueHeldResult[];
     try {
@@ -143,6 +149,8 @@ async function collect(db: PrismaClient, directory: Directory, serverId: string,
     }
     for (const [i, row] of rows.entries()) {
       const item = results[i];
+      // Until the operator has judged, the registry refuses each receipt under the old key for the phase alone.
+      if (item?.status === 'refused' && 'code' in item && item.code === 'REISSUE_CLOSED') closed += 1;
       if (item?.status === 'issued') {
         if (await takeIssued(db, directory, serverId, row, item.receipt)) report.issued += 1;
         else {
@@ -155,7 +163,7 @@ async function collect(db: PrismaClient, directory: Directory, serverId: string,
       } else if (item?.status === 'refused') await recordRefusal(db, row, 'code' in item ? item.code : undefined, report);
     }
   }
-  return report;
+  return waiting.length > 0 && closed === waiting.length ? { ...report, step: 'waiting' } : report;
 }
 
 /** The old key is revoked: what is still signed with it is lost, and the state is cleared. */

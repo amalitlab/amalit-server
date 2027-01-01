@@ -43,16 +43,10 @@ afterEach(() => {
   fillFedSlots();
 });
 
-const ids = new Map<string, string>();
-const identity = (name: string): string => {
-  if (!ids.has(name)) ids.set(name, (ids.size + 1).toString(16).padStart(32, '0'));
-  return ids.get(name)!;
-};
-
 /** The registry signs a receipt for `name`, held by `client`'s server. */
 async function receiptFrom(client: RegistryClient, name: string): Promise<string> {
   const { reservation } = await client.reserve(name);
-  await client.confirm({ reservation, kind: 'user', identityId: identity(name) });
+  await client.confirm({ reservation, kind: 'user' });
   return (await client.commit(reservation)).receipt;
 }
 const own = async () => {
@@ -98,7 +92,7 @@ describe('#8938 S14 reissue', () => {
     fake.openReissue();
 
     expect(await step()).toMatchObject({ step: 'presented', held: 1, gone: 1, orphaned: 1 });
-    expect(sent).toEqual([{ held: [held] }, { gone: ['dana'] }, { orphaned: ['bruno'] }, { done: true }]);
+    expect(sent).toEqual([{}, { held: [held] }, { gone: ['dana'] }, { orphaned: ['bruno'] }, { done: true }]);
     expect(JSON.stringify(sent)).not.toContain(theirs);
     expect(JSON.stringify(sent)).not.toContain('carla');
     expect(await db.registryState.findUniqueOrThrow({ where: { id: 1 } })).toMatchObject({ reissueOldKid: receiptKid(held) });
@@ -113,6 +107,17 @@ describe('#8938 S14 reissue', () => {
     expect((await step()).step).toBe('presented');
     expect(fake.reissueNotes().filter((note) => note.name === 'alice')).toHaveLength(1);
     expect((await row(alice)).reissueStatus).toBe('noted');
+  });
+
+  it('a lost answer to done does not leave the run stuck', async () => {
+    await keep('alice', await receiptFrom(await own(), 'alice'));
+    await db.registryGoneName.create({ data: { name: 'dana' } });
+    fake.openReissue();
+    await (await own()).reissue({ done: true });
+    sent = [];
+    expect((await step()).step).toBe('presented');
+    expect(sent).toEqual([{}]);
+    expect((await db.registryState.findUniqueOrThrow({ where: { id: 1 } })).reissueDoneAt).not.toBeNull();
   });
 
   it('waits for the judgement, then stores the new receipt in place of the old one', async () => {
