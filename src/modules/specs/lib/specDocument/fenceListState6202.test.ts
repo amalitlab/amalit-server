@@ -926,8 +926,8 @@ describe('#6600 known synthetic loss (Xabat ruling B; carried to #8211)', () => 
     ["item-10 empty item", "</textarea>\n- \t```\n[b]:\n> |\n-  **\n* * *\n [b]:\n*  \n   ```", ["marked"]],
     ["closed-fence walk-past", "</textarea>\n> <y>\nx\n0) </div>\n> \n*\n  ```\n-- \n<?x\n   ```\n```\n<y>", ["marked"]],
     ["dash exclusion", "</textarea>\n1. ~~~\n*\n--\n-  \t--\n-  \n  ```\n```\n[b]:", ["marked"]],
-    ["item-10 empty item", "</textarea>\n*  \t**\n0) \n*  \n  ~~~\n</y>\n```\n ~~~\n--\n* =", ["marked"]],
-    ["item-10 empty item", "</textarea>\n1.\t\n- \t\n  ```\n</div>\n\ta\n-\t--\n```\n[a]: /u", ["marked"]],
+    ["item-10 empty item", "</textarea>\n*  \t**\n0) \n*  \n  ~~~\n</y>\n```\n ~~~\n--\n* =", []], // fixed by #9789
+    ["item-10 empty item", "</textarea>\n1.\t\n- \t\n  ```\n</div>\n\ta\n-\t--\n```\n[a]: /u", []], // fixed by #9789
     ["item-10 empty item", "==\n</pre>\n+ \n\ta\n*  \n   ```", ["commonmark", "markdownIt"]],
     ["closed-fence walk-past", "</textarea>\n ~~~\n ~~~\n> <y>\n*  \t**\n>\n````\n[b]:\n<y>\n1.\t~~~\n```\n=", ["marked"]],
     ["setext", "</textarea>\n- _\t__\n*  \t-  \n</div>\n</pre>\n~~~\n<br> x\n\n<?x\n- \n  ~~~\n[a]: /u", ["marked"]],
