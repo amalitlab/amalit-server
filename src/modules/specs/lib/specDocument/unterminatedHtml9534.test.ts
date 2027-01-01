@@ -96,8 +96,8 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
   it.each<[string, string, string[]]>([
     ['a spaced break that ends an item, then the fence under it', '- a\n- - -\n  ```\n```', []],
     ['a closing-hash heading that ends an item, then the fence under it', '- a\n# h #\n  ```\n```', []],
-    ['a spaced break inside an item fence (all three readers lose it as written, as on main)', '- i\n  ```\n- - -\n```', all],
-    ['a closing-hash heading inside an item fence (all three readers lose it as written, as on main)', '- i\n  ```\n# h #\n```', all],
+    ['a spaced break at column 0 ends the item and its fence (all three readers lose it as written, as on main)', '- i\n  ```\n- - -\n```', all],
+    ['a closing-hash heading at column 0 ends the item and its fence (all three readers lose it as written, as on main)', '- i\n  ```\n# h #\n```', all],
     ['two marks `- -` are an item, not a break (pins the break regex at three marks) (all three readers lose it as written, as on main)', '- -\n- i\n  ```\n```', all],
     ['a spaced break nested in an item (all three readers lose it as written, as on main)', '- a\n  - - -\n  ```\n```', all],
     ['a closing-hash heading in a numbered item (all three readers lose it as written, as on main)', '1. a\n   # h #\n   ```\n```', all],
@@ -116,6 +116,8 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
     ['its spaced-break twin', '- a\n- - -\n  ~~~\n`````', '- a\n- - -\n  ~~~\n`````\n~~~~~'],
     ['a closing-hash heading after a blank line, a tilde item fence, a backtick run', '- a\n\n# h #\n  ~~~\n`````', '- a\n\n# h #\n  ~~~\n`````\n~~~~~'],
     ['a spaced break ends the item, a backtick fence, a last line of marked-only closer shape', '- a\n- - -\n  ```\n````~', '- a\n- - -\n  ```\n````~\n````~\n````'],
+    ['a spaced break indented inside the item fence is code there: the last run ends the fence, the closer follows', '- i\n  ```\n  - - -\n```', '- i\n  ```\n  - - -\n```\n```'],
+    ['a closing-hash heading indented inside the item fence', '- i\n  ```\n  # h #\n```', '- i\n  ```\n  # h #\n```\n```'],
     ['a quote around the item, a spaced break exits the quote (the readers keep the anchor as written)', '> - a\n- - -\n  ```\n```', '> - a\n- - -\n  ```\n```'],
     ['a quote around the item, a closing-hash heading exits the quote (the readers keep the anchor as written)', '> - a\n# h #\n  ```\n```', '> - a\n# h #\n  ```\n```'],
   ])('#9683 main\'s output, kept: %s', (_name, body, out) => {
