@@ -735,13 +735,20 @@ async function isPrivateQuestionMemory(db: Pick<Tx, 'memory'>, memoryId: string)
 /**
  * #9739 (c): the member whose private questions the memory holds, or null for any other memory, read once per memory and request:
  * a page of questions reads each memory once, not once per question, and the next request reads it again. Keyed by the
- * request's context object, which GraphQL and MCP build anew per request (as `memoryReadCache`). Read-only surfaces only (the
- * `private` field and a log's shown deciders); a write judges the place inside its own transaction.
+ * request's context object, which GraphQL and MCP build anew per request (as `memoryReadCache`; pinned by
+ * resolvers.privateAskPart2_9739.test.ts, #9933). Read-only surfaces only (the `private` field and a log's shown deciders); a write
+ * judges the place inside its own transaction.
+ *
+ * A context whose `db` is a transaction (#9933): the transaction's context is a copy (`{ ...ctx, db: tx }`, as `withoutRequestCaches`
+ * makes one), a new object with an entry of its own, so it neither reads nor writes the request's entry and its entry is collected with
+ * it. A context whose `db` is swapped in place is no copy, so an entry also remembers the client it read through: a different `db`
+ * starts an empty entry, and an answer read inside a transaction is never reused past it.
  */
-const privateMemberReads = new WeakMap<object, Map<string, Promise<string | null>>>();
+const privateMemberReads = new WeakMap<object, { db: unknown; reads: Map<string, Promise<string | null>> }>();
 function privateQuestionMemberOf(ctx: ContextBase, memoryId: string): Promise<string | null> {
-  let reads = privateMemberReads.get(ctx);
-  if (!reads) { reads = new Map(); privateMemberReads.set(ctx, reads); }
+  let entry = privateMemberReads.get(ctx);
+  if (!entry || entry.db !== ctx.db) { entry = { db: ctx.db, reads: new Map() }; privateMemberReads.set(ctx, entry); }
+  const { reads } = entry;
   let read = reads.get(memoryId);
   if (!read) {
     // A personal memory always has its user (chk_personal_visibility_user), so null here means "not a private place".
@@ -749,7 +756,7 @@ function privateQuestionMemberOf(ctx: ContextBase, memoryId: string): Promise<st
       .then((memory) => (memory && isPrivateQuestionPlace(memory) ? memory.userId : null));
     reads.set(memoryId, read);
     // A rejection is not an answer: drop it so a one-shot fault is not replayed for the rest of the request (as isMemoryReadableCached).
-    read.catch(() => { if (reads?.get(memoryId) === read) reads.delete(memoryId); });
+    read.catch(() => { if (reads.get(memoryId) === read) reads.delete(memoryId); });
   }
   return read;
 }
