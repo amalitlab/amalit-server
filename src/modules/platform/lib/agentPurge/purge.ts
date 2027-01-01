@@ -179,6 +179,7 @@ export const AGENT_PURGE_CASCADE_KEYS: Readonly<Record<string, PurgeCascadeAnswe
   'comment_meta.node_id': 'COMMENT_META',
   'comment_meta.target_node_id': 'COMMENT_META',
   'node_content_validation_reports.node_id': 'NODE_CONTENT_VALIDATION_REPORT',
+  'private_question_holders.node_id': 'PRIVATE_QUESTION_HOLDER', // #9739 part 3
   // Also counted: rows aimed at a node of the memory, which the removal deletes explicitly (no key: #6474).
   'pending_edges.source_id': 'PENDING_EDGE',
   'node_edge_removals.source_id': 'NODE_EDGE_REMOVAL',
@@ -538,6 +539,7 @@ async function removesOf(
       // A comment is always in its target's memory (hadron_check_comment_node), so its own node finds it.
       { kind: 'COMMENT_META', count: await tx.commentMeta.count({ where: { node: { memoryId } } }) },
       { kind: 'NODE_CONTENT_VALIDATION_REPORT', count: await tx.nodeContentValidationReport.count({ where: { node: { memoryId } } }) },
+      { kind: 'PRIVATE_QUESTION_HOLDER', count: await tx.privateQuestionHolder.count({ where: { node: { memoryId } } }) },
       { kind: 'PENDING_EDGE', count: await pendingEdgesGoingWith(tx, memoryId, purgedMemoryIds) },
       { kind: 'NODE_EDGE_REMOVAL', count: await tx.nodeEdgeRemoval.count({ where: { source: { memoryId } } }) },
       { kind: 'INCLUDE_REFERENCE', count: await tx.includeReference.count({ where: { includer: { memoryId } } }) },

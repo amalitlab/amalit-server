@@ -34,7 +34,7 @@ exchangeConnectionsPage grantActions grants heldWorkers homeAssistantInstanceOps
 hostRegistrationsPage hostSweepRuns hostSweepRunsPage impersonationSessions marketplaceAgents
 marketplaceMemories marketplaceOrganizations mcpServers memories memoryAssets memoryConfigTemplates memoryMembers
 myAgentSubscriptions myAgentSubscriptionsPage myChannels myChats myChatsPage myGrants myHostLaunchConsents
-myHostLaunchConsentsPage myPasskeys myPasskeysPage mySignIns myUserApiKeys myUserApiKeysPage nodeEdgeRemovals
+myHostLaunchConsentsPage myPasskeys myPasskeysPage mySignInRemovals mySignIns myUserApiKeys myUserApiKeysPage nodeEdgeRemovals
 nodeEdgeRemovalsPage nodeRevisions nodeRevisionsPage organizations ownerLimits principalGrants publicAgents
 questionLogs questionLogsPage questions quotaCounters rateLimitPolicies registerEntries resendSenders
 resolveAiServiceConfigs resolveAiServiceConfigsPage saturationAlarmWakeRoles scopes secretChangeRequests
@@ -319,6 +319,7 @@ describe('#9615 count-only (acceptances 4 and 5)', () => {
     const memory = await startRateMemoryCounting(db, { settings: onlyFlushNow() });
     try {
       await db.rateLimitPolicy.update({ where: { fieldClass: 'OTHER_READS' }, data: { principalLimit: 1, keyLimit: 1, ipLimit: 1, enforcementMode: 'ENFORCING' } });
+      expect(memory.counter.modeOf('OTHER_READS'), 'memory has not read ENFORCING yet').toBe('LOG_ONLY');
       for (let i = 0; i < 3; i += 1) expect((await post('{ me { id } }')).errors, `call ${i + 1}`).toBeUndefined();
       expect(await db.rateLimitBucket.count(), 'no row before the write of memory').toBe(0);
       await memory.flushNow();
