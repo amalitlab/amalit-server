@@ -56,6 +56,14 @@ describe('suspendIdentity and unsuspendIdentity', () => {
     }
   });
 
+  it('a user deleted here since can still be lifted through the field, by id or by handle; a suspend of the same ref is refused', async () => {
+    await suspend(ctxOf(admin));
+    const handle = (await db.user.findUniqueOrThrow({ where: { id: person } })).handle;
+    await db.user.update({ where: { id: person }, data: { deletedAt: new Date() } });
+    await expect(suspend(ctxOf(admin))).rejects.toThrow(/USER_NOT_FOUND/);
+    expect(await M.unsuspendIdentity!(null, { userRef: handle ?? person }, ctxOf(admin))).toEqual({ userId: person, state: 'active' });
+  });
+
   it('an admin cannot suspend themselves', async () => {
     await expect(suspend(ctxOf(admin), admin)).rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
   });

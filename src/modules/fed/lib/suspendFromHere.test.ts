@@ -111,11 +111,11 @@ describe('suspendIdentityFromHere', () => {
     expect(await flag(who.person)).toBeNull();
   });
 
-  it('the registry down: REGISTRY_UNAVAILABLE, no flag, the attempt recorded as failed', async () => {
+  it('the registry down: REGISTRY_UNAVAILABLE, no flag, the attempt recorded as unknown (the registry may have applied it)', async () => {
     ctx.fake.setDown(true);
     await expect(suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).rejects.toMatchObject({ extensions: { code: 'REGISTRY_UNAVAILABLE' } });
     expect(await flag(who.person)).toBeNull();
-    expect(await outcomes()).toEqual(['failed']);
+    expect(await outcomes()).toEqual(['unknown']);
   });
 
   it("the registry's hourly limit answers REGISTRY_RATE_LIMITED (not REGISTRY_UNAVAILABLE), the attempt recorded as failed", async () => {

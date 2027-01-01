@@ -9,8 +9,9 @@ import { areOrganizationMembershipsWithheld } from '../../../lib/auth/userOrgani
 type Ctx = AuthRequest;
 
 /**
- * The same caller rule as `User.organizationMemberships` (one decision, `areOrganizationMembershipsWithheld`): the person on a person's credential
- * and a platform admin read it; an impersonation, a worker or run, an App or API key, and everyone else get `null`.
+ * The same caller rule as `User.organizationMemberships` (one decision, `areOrganizationMembershipsWithheld`): the person on their own
+ * credential (a session or their own user API key) and a platform admin read it; an impersonation, a worker or run, an App key and everyone
+ * else get `null`.
  */
 export async function userRegistrySuspended(user: { id: string; registrySuspendedAt?: Date | null }, _args: unknown, ctx: Ctx): Promise<boolean | null> {
   if (await areOrganizationMembershipsWithheld(ctx, user.id)) return null;

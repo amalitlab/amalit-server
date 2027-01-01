@@ -10,7 +10,7 @@
  *
  * The request carries the identity id (the one place besides `unsuspend` that may), in a POST body, and nothing else: no reason, no name, no user
  * id. The id is in no log line and no row here: the action row names the actor and the local user, and is written before the call (outcome
- * `attempted`, then `applied` or `failed`).
+ * `attempted`, then `applied`, `failed` for a refusal, or `unknown` when the registry could not be reached).
  */
 import { RegistryClientError } from '@amalit/registry-client';
 import { GraphQLError } from 'graphql';
@@ -43,14 +43,15 @@ async function change(db: PrismaClient, input: { actorUserId: string; targetUser
   if (!identityId) throw refusal('NO_IDENTITY', 'This user has no identity at the registry, so there is nothing to suspend.');
   // The attempt is recorded before the call, so a change the registry applied is never unrecorded (a crash, or a lost answer); the outcome follows.
   const row = await db.registryAdminAction.create({ data: { actorUserId: input.actorUserId, action, targetUserId: input.targetUserId, detail: { outcome: 'attempted' } } });
-  const outcome = (value: 'applied' | 'failed') => db.registryAdminAction.update({ where: { id: row.id }, data: { detail: { outcome: value } } }).catch(() => undefined);
+  const outcome = (value: 'applied' | 'failed' | 'unknown') => db.registryAdminAction.update({ where: { id: row.id }, data: { detail: { outcome: value } } }).catch(() => undefined);
   let answer: SuspensionAnswer;
   try {
     answer = await callRegistry((c) => (action === 'suspend' ? c.suspend(identityId) : c.unsuspend(identityId)), {
       keep: ['NOT_PERMITTED', 'IDENTITY_UNKNOWN', 'RATE_LIMITED'],
     });
   } catch (error) {
-    await outcome('failed');
+    // `failed` only for the registry's own refusal; an unreachable registry may have applied the change before the answer was lost.
+    await outcome(error instanceof RegistryClientError ? 'failed' : 'unknown');
     if (!(error instanceof RegistryClientError)) throw error;
     if (error.code === 'NOT_PERMITTED') throw refusal('REGISTRY_NOT_PERMITTED', 'This server is not permitted to suspend identities at the registry.');
     if (error.code === 'RATE_LIMITED') throw refusal('REGISTRY_RATE_LIMITED', 'The registry limits how often a server may suspend identities. Try again later.');

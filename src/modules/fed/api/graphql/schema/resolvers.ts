@@ -4,7 +4,7 @@
  */
 import { GraphQLError } from 'graphql';
 import { pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
-import { resolveRequiredUserRef } from '../../../../auth/api/graphql/schema/refArgs.js';
+import { resolveUserRefOrEmail } from '../../../../auth/lib/entityRef/userRef.js';
 import type { AuthRequest } from '../../../../auth/lib/auth/authRequest.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { requireFreshPortalPerson } from '../../../../auth/lib/auth/freshPortalSignIn.js';
@@ -54,13 +54,14 @@ export const fedResolvers = {
     },
     suspendIdentity: async (_: unknown, args: { userRef: string }, ctx: Ctx) => {
       const actorUserId = await requireSuspendingAdmin(ctx);
-      const targetUserId = await resolveRequiredUserRef(ctx.db as never, args.userRef);
+      const targetUserId = (await resolveUserRefOrEmail(ctx.db as never, args.userRef)).id;
       const answer = await suspendIdentityFromHere(ctx.db as never, { actorUserId, targetUserId });
       return { userId: targetUserId, state: answer.state };
     },
     unsuspendIdentity: async (_: unknown, args: { userRef: string }, ctx: Ctx) => {
       const actorUserId = await requireSuspendingAdmin(ctx);
-      const targetUserId = await resolveRequiredUserRef(ctx.db as never, args.userRef);
+      // A user deleted here since can still be lifted: the identity stays suspended at the registry until this server lifts it.
+      const targetUserId = (await resolveUserRefOrEmail(ctx.db as never, args.userRef, { includeDeleted: true })).id;
       const answer = await unsuspendIdentityFromHere(ctx.db as never, { actorUserId, targetUserId });
       return { userId: targetUserId, state: answer.state };
     },
