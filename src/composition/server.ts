@@ -233,6 +233,9 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   moduleManifests.auth.routes.session(app);
   // amalit-server#8929: the registry's push of suspensions. No session and no cookie: the change tokens' signatures are the authentication.
   moduleManifests.fed.routes.push(app);
+  // amalit-server#8932: the page that accepts a link from another server, and its two routes. No session and no cookie; mounted after
+  // auth's, at the plan's path under /auth/ (auth may not import fed).
+  moduleManifests.fed.routes.link(app);
 
   // ---------------------------------------------------------------------------
   // GraphQL
