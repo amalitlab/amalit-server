@@ -1,0 +1,41 @@
+/**
+ * amalit-server#9896 — lists who already holds a root under the `amalit.` prefix on this server, read only: the pool's rows (principals of
+ * any status, so a released name counts), the users' handles and the organizations' roots. A held name keeps working; this shows what the rule
+ * that refuses new claims found already taken before it went live. It writes nothing and prints no e-mail address or token: the name, the
+ * kind, the status and the owner's id.
+ *
+ * It is a script to run on a STACK (a development or disposable database). On a production server it needs its own register row: do not
+ * run it there on the strength of this file.
+ *
+ *   pnpm tsx scripts/check-amalit-roots9896.ts
+ *
+ * Exit 0 when nothing holds such a root, 3 when something does (the lines say what).
+ */
+import '../src/composition/hooks.js';
+import { pathToFileURL } from 'node:url';
+import type { PrismaClient } from '../src/generated/prisma/index.js';
+
+/** The prefix the rule refuses (`AMALIT_ROOT_PREFIX` in the pool), matched in any letter case. */
+const PATTERN = 'amalit.%';
+
+export async function listAmalitRoots(
+  db: Pick<PrismaClient, 'principal' | 'user' | 'organization'>,
+  out: (line: string) => void = console.log,
+): Promise<number> {
+  const principals = await db.principal.findMany({ where: { name: { startsWith: 'amalit.', mode: 'insensitive' } }, orderBy: { name: 'asc' }, select: { name: true, kind: true, status: true } });
+  const users = await db.user.findMany({ where: { handle: { startsWith: 'amalit.', mode: 'insensitive' } }, orderBy: { handle: 'asc' }, select: { id: true, handle: true } });
+  const orgs = await db.organization.findMany({ where: { urn: { startsWith: 'amalit.', mode: 'insensitive' } }, orderBy: { urn: 'asc' }, select: { id: true, urn: true } });
+  out(['source', 'root', 'kind_or_id', 'status'].join('\t'));
+  for (const p of principals) out(['principal', p.name, p.kind, p.status].join('\t'));
+  for (const u of users) out(['user', u.handle ?? '-', u.id, '-'].join('\t'));
+  for (const o of orgs) out(['organization', o.urn, o.id, '-'].join('\t'));
+  out(`pattern ${PATTERN}: ${principals.length} principals, ${users.length} users, ${orgs.length} organizations`);
+  return principals.length + users.length + orgs.length;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { db } = await import('../src/shared/integrations/db/client.js');
+  const found = await listAmalitRoots(db);
+  await db.$disconnect();
+  process.exit(found === 0 ? 0 : 3);
+}

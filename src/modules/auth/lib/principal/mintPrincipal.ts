@@ -26,6 +26,37 @@ import { authNeeds } from '../../needs.js';
  */
 const CURRENT_ROOTS_OF_MOVES: ReadonlySet<string> = new Set(FORMER_ORG_ROOTS.values());
 
+/**
+ * amalit-server#9896 (Holger's decision 9 on #9654; cor:urn:010:01): every root that starts with `amalit.` is refused to every
+ * CLAIM, on every server, with and without a registry: the platform's own root after its rename is `amalit.ai`, and whoever held
+ * it (or `amalit.com`, or any name under the prefix) first would block that rename on their server. Not `amalit`, `amalitlab` or
+ * `x.amalit.ai`: the pattern is the prefix `amalit.`, in any letter case, and nothing else. A name already held keeps working: the
+ * rule governs CLAIMING only, as `tmp-` roots do (`held` recordings, renames away and updates that leave the name pass).
+ */
+export const AMALIT_ROOT_PREFIX = 'amalit.';
+
+/** True iff `name` (any case) starts with {@link AMALIT_ROOT_PREFIX}. The one predicate the probe and the claim share. */
+export function isAmalitRoot(name: string): boolean {
+  return name.toLowerCase().startsWith(AMALIT_ROOT_PREFIX);
+}
+
+/** The one amalit.* root an organization may take: the platform's own new name. Written as the URN it is, never as a host. */
+const PLATFORM_RENAME_TARGET = 'hrn:org:amalit.ai'.slice('hrn:org:'.length);
+
+/**
+ * The platform organization's own rename (amalit-server#9896, the gate's ruling): allowed iff the organization being renamed holds,
+ * as STORED, exactly the current root of a former root (the platform's root, {@link CURRENT_ROOTS_OF_MOVES}) and the new name is
+ * exactly {@link PLATFORM_RENAME_TARGET}. The stored row is read here, inside the caller's transaction, whose caller holds the
+ * row's lock: no flag, role, setting or caller property decides it, and an organization that is not that one (a platform admin
+ * acting for another organization included) gets the ordinary refusal. It opens one name for one holder and relaxes nothing else.
+ */
+async function isPlatformOwnRename(db: PrincipalDb, kind: PrincipalKind, name: string, organizationId: string | undefined): Promise<boolean> {
+  if (kind !== 'org' || name !== PLATFORM_RENAME_TARGET || organizationId === undefined) return false;
+  if (db.organization === undefined) return false;
+  const org = await db.organization.findUnique({ where: { id: organizationId }, select: { urn: true } });
+  return org !== null && CURRENT_ROOTS_OF_MOVES.has(org.urn);
+}
+
 /** Root names reserved for the platform — cannot be minted by a user or org. */
 export const RESERVED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([
   'hadron',
@@ -151,7 +182,8 @@ export class RootNameInvalidError extends Error {
   }
 }
 
-type PrincipalDb = Pick<PrismaClient, 'principal'>;
+/** `organization` is read only by the platform organization's own rename (#9896); a db without it cannot be that rename, and the claim is refused. */
+type PrincipalDb = Pick<PrismaClient, 'principal'> & Partial<Pick<PrismaClient, 'organization'>>;
 
 /**
  * The #4400 CHECK that keeps every stored root name lower case (`name = lower(name)`), matched by its quoted name in
@@ -227,6 +259,8 @@ export async function checkRootAvailable(db: PrincipalDb, name: string): Promise
   // that then refuses.
   if (!isValidStoredRootName(lower)) return 'invalid';
   if (isLocallyReservedRoot(lower) || CURRENT_ROOTS_OF_MOVES.has(lower)) return 'taken';
+  // #9896: the probe is a claim probe, so an amalit.* root answers 'taken', the word of a held name (never one that says reserved).
+  if (isAmalitRoot(lower)) return 'taken';
   // #8946: the probe is a CLAIM probe (every generated handle, the bootstrap token and the sign-ups pass through it), so
   // a `tmp-` root answers 'taken', the same word as a reserved name. The mint judges the same name the same way.
   if (isTmpRoot(lower)) return 'taken';
@@ -247,7 +281,7 @@ type MintPolicy = 'claim' | 'held' | 'temporary' | 'rootMove';
 
 async function mintUnder(
   db: PrincipalDb,
-  opts: { kind: PrincipalKind; name: string },
+  opts: { kind: PrincipalKind; name: string; renamingOrganizationId?: string },
   policy: MintPolicy,
 ): Promise<{ id: string }> {
   const name = opts.name.toLowerCase();
@@ -262,6 +296,11 @@ async function mintUnder(
   // #8946: a claim of a `tmp-` root is refused with the same typed error as a reserved word, on the lower-cased name, so
   // the probe and the mint agree. A name the entity already holds (`held`) is only being recorded and passes.
   if ((policy === 'claim' || policy === 'rootMove') && isTmpRoot(name)) throw new RootNameTakenError(name);
+  // #9896: a CLAIM of an amalit.* root is refused, with the same typed error as a held name, unless it is the platform organization's own
+  // rename (judged from the stored row). A name the entity already holds (`held`) is only being recorded and passes.
+  if (policy === 'claim' && isAmalitRoot(name) && !(await isPlatformOwnRename(db, opts.kind, name, opts.renamingOrganizationId))) {
+    throw new RootNameTakenError(name);
+  }
   // The seam mints temporary handles and nothing else: a name that does not start with the prefix is a caller's bug, not
   // a user's input, so it is a plain error, not a typed refusal.
   if (policy === 'temporary' && !isTmpRoot(name)) {
@@ -308,6 +347,11 @@ export async function mintPrincipal(
     held?: true;
     /** Only `scripts/rename/move-org-root.ts`: the move mints the current root of a former root, which no other door may. */
     forRootMove?: true;
+    /**
+     * The organization a rename is for (an organization rename only). It is not a permission: the pool reads that organization's stored
+     * root itself and allows the one rename #9896 names, the platform organization's to `amalit.ai` (see {@link isPlatformOwnRename}).
+     */
+    renamingOrganizationId?: string;
   },
 ): Promise<{ id: string }> {
   return mintUnder(db, opts, opts.forRootMove ? 'rootMove' : opts.held ? 'held' : 'claim');

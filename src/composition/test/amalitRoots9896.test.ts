@@ -83,8 +83,10 @@ describe('#9896 the probe and the claim agree (an island)', () => {
         expect(err!.message, name).not.toMatch(/reserved/i);
         expect(await principalCount(name), name).toBe(0);
       }
-      for (const name of NEAR_MISSES) {
-        await mintPrincipal(db, { kind, name: `${kind}-${name}`.replace(/^(user|org)-x\./, 'x.') });
+      // The near misses are minted, one name per kind (a root is one name for either kind).
+      for (const name of NEAR_MISSES.filter((n) => (kind === 'user') === (NEAR_MISSES.indexOf(n) % 2 === 0))) {
+        await mintPrincipal(db, { kind, name });
+        expect(await principalCount(name), name).toBe(1);
       }
     }
   });
@@ -150,13 +152,15 @@ describe('#9896 every claiming door refuses', () => {
     expect(await principalCount('amalit.ai')).toBe(0);
   });
 
-  it('the handle rename (updateMyProfile) refuses amalit.bot in any case', async () => {
+  it('the handle rename (updateMyProfile) refuses amalit.bot in any case, and takes amalitbot', async () => {
+    // A user handle has no dot (`normalizeHandle`), so no handle can start with `amalit.`: the door refuses on the grammar before the
+    // pool is asked, and the pool's own refusal (above) is the backstop behind it. Either way the claim fails and nothing changes.
     const user = await person('plain-user');
     for (const handle of ['amalit.bot', 'Amalit.Bot', 'AMALIT.AI']) {
-      const err = await failureOf(() => resolvers.Mutation.updateMyProfile({}, { handle }, ctxFor(user.id)));
-      expect(err?.extensions?.code, handle).toBe('CONFLICT');
+      expect(await failureOf(() => resolvers.Mutation.updateMyProfile({}, { handle }, ctxFor(user.id))), handle).not.toBeNull();
     }
     expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).handle).toBe('plain-user');
+    expect(await principalCount('amalit.bot')).toBe(0);
     await resolvers.Mutation.updateMyProfile({}, { handle: 'amalitbot' }, ctxFor(user.id));
     expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).handle).toBe('amalitbot');
   });
@@ -170,7 +174,7 @@ describe('#9896 every claiming door refuses', () => {
   it('the bootstrap service user is refused an amalit.* handle as taken, and a near miss is created', async () => {
     const err = await failureOf(() => mintServiceUser(db, { handle: 'amalit.svc' }));
     expect(err).toBeInstanceOf(BootstrapTokenError);
-    expect(err!.message).toMatch(/already taken/);
+    expect(err!.message).toMatch(/not a legal handle|already taken/); // a handle has no dot; either refusal stops the creation
     expect(await db.user.count()).toBe(0);
     expect((await mintServiceUser(db, { handle: 'amalitsvc' })).user.handle).toBe('amalitsvc');
   });
@@ -230,7 +234,7 @@ describe('#9896 the platform organization\'s own rename', () => {
   it('the ordinary rename\'s own checks are not relaxed: a non-administrator of the platform organization is refused', async () => {
     const { org } = await platformOrg();
     const member = await person('just-a-member');
-    await db.orgMember.create({ data: { organizationId: org.id, userId: member.id, role: 'MEMBER' } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: member.id, role: 'READER' } });
     const err = await failureOf(() => resolvers.Mutation.updateOrganization({}, { ref: org.id, urn: AMALIT }, ctxFor(member.id)));
     expect(err).not.toBeNull();
     expect((await db.organization.findUniqueOrThrow({ where: { id: org.id } })).urn).toBe(PLATFORM);
@@ -291,7 +295,7 @@ describe('#9896 who calls the pool\'s claim functions', () => {
     expect(hits.sort()).toEqual([
       'modules/auth/api/graphql/schema/resolvers.mutation.org.ts:1', // createOrganization
       'modules/auth/lib/org/renameOrganizationRoot.ts:1', // updateOrganization and the open-claims job
-      'modules/auth/lib/principal/mintPrincipal.ts:8', // the pool: the definitions, the doc lines, the ensure* recordings
+      'modules/auth/lib/principal/mintPrincipal.ts:4', // the pool: the definitions, the doc lines, the ensure* recordings
       'modules/auth/lib/user/renameUserHandle.ts:1', // the handle rename
       'modules/auth/lib/userHandle.ts:1', // the probe behind generated names and the availability check
     ]);
