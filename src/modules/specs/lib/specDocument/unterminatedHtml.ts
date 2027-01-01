@@ -4239,6 +4239,12 @@ function markerContentColumn(line: string): number {
   return m === null || THEMATIC_BREAK.test(line) ? 0 : m[1]!.length + m[2]!.length + (m[3]!.length > 4 ? 1 : m[3]!.length);
 }
 
+/** #9916: #9873's plain text, for {@link markedTopFenceOpenAtEnd}: no block quote line, bullet line, link definition or bare carriage return, one `-` line at most. */
+function plainForMarkedDash(text: string): boolean {
+  return !/^ {0,3}>/m.test(text) && !/^ {0,3}(?:(?:[*+]|\d{1,9}[.)])(?:[ \t]|$)|-[ \t]+\S)/m.test(text) &&
+    (text.match(/^ {0,3}-+[ \t]*$/gm)?.length ?? 0) <= 1 && !/^ {0,3}\[[^\]]*\]:/m.test(text) && !/\r(?!\n)/.test(text);
+}
+
 /**
  * #9530 — the run of the fence marked holds open at the end of `text`, read as marked closes it ({@link stepFence}, `'marked'`), or null. A fence
  * opener counts where marked reads it at the top level: at most three spaces in, and less indented than the content column of the last list item
@@ -4265,6 +4271,7 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
   let markerOrFenceSeen = false;
   // The rule took a tag line as paragraph text: a later `<` or list marker line is read differently by the readers and by this walk (a second pass could write again): not modelled.
   let paragraphTagTaken = false;
+  let plain: boolean | undefined; // #9916: read once, where the rule below is reached
   const textLines = text.split('\n');
   for (let at = 0; at < textLines.length; at += 1) {
     const line = textLines[at]!.replace(/\r$/, '');
@@ -4337,8 +4344,9 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
         if (HEADING_OR_RULE_LINE.test(line) || THEMATIC_BREAK.test(line) || (paragraphOpen && !paragraphIndented && /^ {0,3}(?:=+|-+)[ \t]*$/.test(line))) { paragraphOpen = false; paragraphIndented = false; }
         // #9916: marked ends a paragraph that holds a line indented four or more at a `-` line (spaces only after it): the `-` line starts a block of its own
         // (a setext heading where an underline follows, as in the #9810 F4 body), or it underlines the line above it as a heading of its own. Either way what
-        // follows is read as after a paragraph with no indented line.
-        else if (paragraphIndented && /^ {0,3}-+ *$/.test(line)) paragraphIndented = false;
+        // follows is read as after a paragraph with no indented line. Only in a plain text (#9873's gate) and where the next line is text, not an underline
+        // or a blank: elsewhere the pass's CommonMark walk misreads what follows, and the closer this walk wrote is what kept CommonMark's fence closed.
+        else if (paragraphIndented && /^ {0,3}-+ *$/.test(line) && /^ {0,3}[^ \t=-]/.test((textLines[at + 1] ?? '').replace(/\r$/, '')) && (plain ??= plainForMarkedDash(text))) paragraphIndented = false;
         else {
           if (paragraphOpen && indent >= 4) paragraphIndented = true;
           paragraphOpen = true;

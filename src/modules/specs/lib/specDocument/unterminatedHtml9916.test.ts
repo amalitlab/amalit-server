@@ -100,6 +100,20 @@ describe('#9916 item 2: a paragraph holding an indented line, then a `-` line', 
     expect(referencePass(body, quiet)).toBe(`${body}\n\`\`\``);
   });
 
+  // The corpus runs (seed 3 of the 300,000 run) found these two: CommonMark reads the `--` as an underline and what follows as a paragraph that the tag
+  // does not interrupt, where the pass's CommonMark walk finds the anchor live. The marked closer is what keeps them, so the marked walk's rule above
+  // holds only in a plain text and where the line after the `-` line is text: here it is an underline, and a link definition makes the text no plain one.
+  it.each<[string, string]>([
+    ['`===` right after the `--`', 'p\n    c\n--\n===\n</x>\n```x'],
+    ['a link definition line after the `--`', 'p\n    c\n--\nq\n[a]: /u--\n</x>\n```x\n~~~\nx\n~~~'],
+  ])('still closed, CommonMark needs it: %s', (_name, body) => {
+    expect(losers(body)).not.toEqual([]);
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out).toBe(`${body}\n\`\`\``);
+    expect(losers(out)).toEqual([]);
+    expect(referencePass(body, quiet)).toBe(out);
+  });
+
   it('a body no reader can keep stays as it was: a tag line taken as text above the `===`', () => {
     const body = 'p\n    c\nq\n</x>\n===\n</x>\n```x';
     expect(losers(body)).toEqual(['marked']);
