@@ -204,7 +204,8 @@ function clientParams(fn: FnLike, file: string): Set<ts.Identifier> {
     if (ts.isPropertyAssignment(parent) || ts.isMethodDeclaration(fn)) add(1);
     // A wrapped resolver (`withAuth(async (p, args, ctx) => ...)`): the function is an argument of a call.
     else if (ts.isCallExpression(parent) && parent.arguments.includes(fn as ts.Expression) && !ARRAY_CALLBACKS.has(calleeName(parent) ?? '')
-      && /^(args|input|params)$/.test(ts.isIdentifier(fn.parameters[1]!.name) ? fn.parameters[1]!.name.text : '') ) add(1);
+      && (ts.isObjectBindingPattern(fn.parameters[1]!.name)
+        || /^(args|input|params)$/.test(ts.isIdentifier(fn.parameters[1]!.name) ? fn.parameters[1]!.name.text : ''))) add(1);
   }
   // MCP tool: the handler is the last argument of `<x>.tool(...)` or `<x>.registerTool(...)`.
   if (ts.isCallExpression(parent) && parent.arguments[parent.arguments.length - 1] === fn) {
@@ -427,7 +428,7 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
         if (!ts.isPropertyAssignment(p)) continue;
         const key = p.name;
         if (ts.isComputedPropertyName(key)) {
-          if (!(ts.isStringLiteral(key.expression) && !URN_KEYS.has(key.expression.text)) && isOwnTainted(p.initializer)) {
+          if (!(ts.isStringLiteral(key.expression) && !URN_KEYS.has(key.expression.text)) && isTainted(p.initializer)) {
             at(p, 'fail-closed', `where has a computed key fed by a client value: ${p.getText()}; use a plain urn/legacyUrn key`);
           }
           continue;
