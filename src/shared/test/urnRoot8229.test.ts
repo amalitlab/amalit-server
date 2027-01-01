@@ -1,7 +1,7 @@
 /**
  * hadron-server#8229, amalit-server#9653 (cor:urn:030:01): a former organization root (`us.amalit.ai`, which released
  * command-line clients send) is read as the root it stands for (`hadronmemory.com`), by one rule, wherever a client hands
- * the server a URN; and the move script's text matcher shares that rule. Each URN kind and the bare forms resolve the
+ * the server a URN; and the text matcher written for the deleted move script shares that rule. Each URN kind and the bare forms resolve the
  * former root to the root, near-misses are never mapped, and the server never writes the former root. The roots come
  * from the map, never spelled here.
  */
@@ -124,7 +124,7 @@ describe('#8229 every parse wrapper in urn.ts applies the rule', () => {
   });
 });
 
-describe('#8229 the move script matcher (rewriteFormerRootsInText)', () => {
+describe('#8229 the text matcher (rewriteFormerRootsInText)', () => {
   it('rewrites URNs in any scheme, a portal link URN and the listed bare form, and counts them', () => {
     const text = [
       `see hrn:org:${OLD}. and https://${OLD}/app/u/hrn:node:${OLD}:dev:preflight,`,

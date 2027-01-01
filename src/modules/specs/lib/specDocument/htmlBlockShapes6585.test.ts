@@ -165,7 +165,8 @@ describe('#7453 topFenceOpenPastItems', () => {
     ['a second item', '- i\n- j\n\t```\ncode\n```\nx', '```'],
     ['an ordered marker other than 1 continues a paragraph: no answer', 'p\n2. b\n   ```\ncode\n```', null],
     ['an ordered marker other than 1 after a blank line starts an item', 'p\n\n2. b\n   ```\ncode\n```', '```'],
-    ['a nested item: no answer', '- i\n  - j\n```\nx', null],
+    // #9721: the walk reads nested items (a stack of them); the column-0 run ends both and opens a top-level fence in all three readers. It was no answer before.
+    ['a nested item: the column-0 run ends both items and opens a fence (#9721)', '- i\n  - j\n```\nx', '```'],
     ['a quote of plain text above the fence: the run it opens (#9534)', '> q\n```\nx', '```'],
     ['a quote with markup in it: no answer', '> <x>\n```\nx', null],
     ['markup before the fence: no answer', '<x>\n```\nx', null],

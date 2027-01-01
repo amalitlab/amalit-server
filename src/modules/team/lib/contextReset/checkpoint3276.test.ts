@@ -1,11 +1,9 @@
 /** #3276 / ruling0090A: the host's only node write is one atomic reset checkpoint. */
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { code, ctx, M, PROC, NEW_PROC, setUpResetFixture, type ResetFixture } from '../../test/contextResetFixture.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
-import { buildSchema, graphql, defaultFieldResolver } from 'graphql';
-import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../composition/test/servedSchema.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { publishNodeWritten } from '../../../core/lib/events/nodeWritten.js';
 import { nodesUsed } from '../../../core/lib/nodeUse.js';
@@ -21,6 +19,9 @@ import { sweepContextResets, registerContextResetRecovery } from './contextReset
 import { joinHostForKey } from '../../test/agentTeamHost.js';
 vi.mock('../../../../shared/lib/bus/index.js',()=>({getBusClient:vi.fn(async()=>null)}));
 let f:ResetFixture;
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async()=>{ served=await startServedSchema(); });
+afterAll(async()=>{ await served?.stop(); });
 beforeEach(async()=>{f=await setUpResetFixture();vi.mocked(publishNodeWritten).mockClear();vi.mocked(enqueueNodeEmbedding).mockClear();vi.mocked(nodesUsed).mockClear();});
 const nodeCount=()=>db.node.count();
 async function claimed(){const s=await f.collectedReset();await f.step('claimContextReset',{resetId:s.resetId,epoch:0,process:PROC});return s;}
@@ -160,19 +161,19 @@ it.each([
 });
 
 it('GraphQL admits only the narrow input and conceals all unknown targets identically',async()=>{
- const s=await claimed();const schema=buildSchema(typeDefs);
- const fieldResolver=(p:any,a:any,c:any,i:any)=>typeof (resolvers as any)[i.parentType.name]?.[i.fieldName]==='function'?(resolvers as any)[i.parentType.name][i.fieldName](p,a,c,i):defaultFieldResolver(p,a,c,i);
+ const s=await claimed();
  const source='mutation($input:RegisterContextResetRecoveryInput!){registerContextResetRecovery(input:$input){replayed}}';
  const results=[];
  for(const id of [generateId(),'malformed/id']){
-  const out=await graphql({schema,source,variableValues:{input:{appRef:f.app.id,...input(s,{resetId:id})}},contextValue:f.keyCtx(),fieldResolver});
+  const out=await served.run(source,f.keyCtx(),{input:{appRef:f.app.id,...input(s,{resetId:id})}});
   results.push(out.errors?.map(e=>({message:e.message,extensions:e.extensions})));
  }
- expect(results[0]).toEqual(results[1]);expect(results[0]?.[0]?.extensions.code).toBe('CONTEXT_RESET_NOT_FOUND');
+ expect(results[0]).toEqual(results[1]);expect(results[0]?.[0]?.extensions?.code).toBe('CONTEXT_RESET_NOT_FOUND');
  const n=await nodeCount();
- const out=await graphql({schema,source,variableValues:{input:{appRef:f.app.id,...input(s,{checkpoint:{title:'No',content:'No',memoryId:generateId(),loc:'other'}})}},contextValue:f.keyCtx(),fieldResolver});
- expect(out.errors?.[0]?.message).toMatch(/not defined/);expect(await nodeCount()).toBe(n);
- const good=await graphql({schema,source,variableValues:{input:{appRef:f.app.id,...input(s)}},contextValue:f.keyCtx(),fieldResolver});
+ const out=await served.run(source,f.keyCtx(),{input:{appRef:f.app.id,...input(s,{checkpoint:{title:'No',content:'No',memoryId:generateId(),loc:'other'}})}});
+ expect(out.errors?.[0]?.message).toBe('Invalid GraphQL variable input.'); // served: the error boundary conceals the coercion text (it said 'not defined by type' before the move)
+ expect(await nodeCount()).toBe(n);
+ const good=await served.run(source,f.keyCtx(),{input:{appRef:f.app.id,...input(s)}});
  expect(good.errors).toBeUndefined();expect(good.data).toEqual({registerContextResetRecovery:{replayed:false}});
 });
 it('registration failure rolls back its new checkpoint as well',async()=>{

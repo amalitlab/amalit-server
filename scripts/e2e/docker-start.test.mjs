@@ -73,6 +73,15 @@ test('Docker CMD runs the checked-in entrypoint under Doppler and copies its hel
   assert.match(dockerfile, /COPY scripts \.\/scripts\//);
   assert.match(dockerfile, /CMD \["doppler", "run", "--", "sh", "scripts\/docker-start.sh"\]/);
 });
+// amalit-server#9995: tini, from Alpine's package in the image's first `apk add` layer, is PID 1 in front of the unchanged CMD, so
+// orphaned processes are reaped. The image's behaviour (reaping, SIGTERM, the refusing start path) is proven on the built image by QA.
+test('the image runs tini as PID 1 in front of the unchanged CMD, installed in the first apk layer', () => {
+  const dockerfile = readFileSync(new URL('../../Dockerfile', import.meta.url), 'utf8');
+  assert.match(dockerfile, /^RUN apk add --no-cache git curl gnupg tini && \\$/m);
+  assert.equal((dockerfile.match(/^ENTRYPOINT /gm) ?? []).length, 1);
+  assert.match(dockerfile, /^ENTRYPOINT \["\/sbin\/tini", "--"\]\nCMD \["doppler", "run", "--", "sh", "scripts\/docker-start\.sh"\]$/m);
+  assert(!/https?:\/\/\S*tini/i.test(dockerfile), 'tini comes from the package repository, not a download');
+});
 test('migrates/revokes/verifies as owner, then execs server as serve without migrator secret', t => {
   const run = boot(t);
   assert.equal(run.status, 0, run.stderr);

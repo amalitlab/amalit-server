@@ -167,6 +167,31 @@ export async function sendAccessEndNotice(to: string, act?: string): Promise<voi
   await sendAcked({ from: mailSender(), to, ...accessNoticeContentFor(act) });
 }
 
+/** The provider's name as the notice writes it. */
+const PROVIDER_LABEL: Record<string, string> = { apple: 'Apple', google: 'Google', github: 'GitHub' };
+
+/**
+ * amalit-server#9907: the notice to the person whose sign-in support asked to remove. It names the sign-in, the account (the
+ * address it goes to) and the day it is set to take effect. It carries no link and never the reason recorded for support. Until
+ * the portal can stop a request, support is the way to stop it, and the text says so.
+ */
+export function signInRemovalNoticeContent(provider: string, effectiveAt: Date, account: string): { subject: string; html: string } {
+  const brand = brandNameHtml();
+  const label = PROVIDER_LABEL[provider] ?? 'A';
+  const day = effectiveAt.toISOString().slice(0, 10);
+  const who = account.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  return {
+    subject: `Your ${label} sign-in is set to be removed from ${brandName()} on ${day}`,
+    html: `<p>An ${brand} administrator asked to remove the ${label} sign-in from the ${brand} account for ${who}, because it may have been lost. ` +
+      `It is set to be removed on ${day} (UTC) unless the removal is stopped before then. Your email address stays a way to sign in, and your account and its content are kept.</p>` +
+      `<p>If you still use this sign-in, contact ${brand} support before ${day} and ask them to stop the removal. If the removal has already been stopped, nothing changes.</p>`,
+  };
+}
+
+export async function sendSignInRemovalNotice(to: string, provider: string, effectiveAt: Date): Promise<void> {
+  await sendAcked({ from: mailSender(), to, ...signInRemovalNoticeContent(provider, effectiveAt, to) });
+}
+
 /**
  * The public contact form (#7110): to the operator's `CONTACT_EMAIL`, from `EMAIL_FROM`, with the provider's
  * acknowledgement required like every other send. Plain text, so nothing the visitor typed is rendered.

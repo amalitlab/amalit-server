@@ -1,13 +1,15 @@
-import { describe, expect, it, vi } from 'vitest';
-import { graphql, buildSchema } from 'graphql';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parseTeamSpec } from './parse.js';
 import { canonicalizeTeamJson } from '../../../../shared/lib/canonicalizeTeamJson.js';
 import { publishedTeamSpecSchema, publishedTeamSpecSchemaText, TEAM_API_VERSION, validateTeamSpec } from './schema.js';
-import { teamSpecQueries } from '../../api/graphql/schema/resolvers.teamSpec.js';
 import express from 'express';
 import { once } from 'node:events';
 import { mountTeamSpecSchemaRoutes } from '../../api/teamSpecSchema.js';
-import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../composition/test/servedSchema.js';
+
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 
 const spec = () => ({
   apiVersion: TEAM_API_VERSION, kind: 'Team', metadata: { app: 'app-id', org: 'example.org' },
@@ -53,9 +55,7 @@ describe('team schema S1', () => {
     expect(server).not.toContain('"file"');
     expect(client).toContain('"file"');
     expect(client).not.toBe(server);
-    const schema = buildSchema(typeDefs);
-    const result = await graphql({ schema, source: 'query($v:String!){server:teamSpecSchema(apiVersion:$v,form:SERVER) client:teamSpecSchema(apiVersion:$v,form:CLIENT_INPUT)}',
-      variableValues: { v: TEAM_API_VERSION }, rootValue: { teamSpecSchema: (args: { apiVersion: string; form: 'SERVER' | 'CLIENT_INPUT' }) => teamSpecQueries.teamSpecSchema(null, args) } });
+    const result = await served.run('query($v:String!){server:teamSpecSchema(apiVersion:$v,form:SERVER) client:teamSpecSchema(apiVersion:$v,form:CLIENT_INPUT)}', {} as never, { v: TEAM_API_VERSION });
     expect(result.errors).toBeUndefined();
     expect(result.data).toMatchObject({ server, client });
   });
@@ -142,9 +142,7 @@ describe('team schema S1', () => {
     for (const value of [Infinity, '\ud800', { a: undefined }]) expect(() => canonicalizeTeamJson(value)).toThrow();
   });
   it('exposes discovery through the GraphQL wire with nullable form defaulting', async () => {
-    const schema = buildSchema(typeDefs);
-    const result = await graphql({ schema, source: 'query($v:String!){teamSpecSchema(apiVersion:$v,form:null)}',
-      variableValues: { v: TEAM_API_VERSION }, rootValue: { teamSpecSchema: (args: { apiVersion: string; form: null }) => teamSpecQueries.teamSpecSchema(null, args) } });
+    const result = await served.run('query($v:String!){teamSpecSchema(apiVersion:$v,form:null)}', {} as never, { v: TEAM_API_VERSION });
     expect(result.errors).toBeUndefined();
     expect(JSON.parse(result.data!.teamSpecSchema as string)).toEqual(publishedTeamSpecSchema(TEAM_API_VERSION));
   });

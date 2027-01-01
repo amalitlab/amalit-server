@@ -1156,6 +1156,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_sign_in_removal_event_shape",
+      "kind": "check-constraint",
+      "file": "sign-in-removal-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_sign_in_shape",
       "kind": "check-constraint",
       "file": "signin-invariants.sql",
@@ -2299,6 +2305,12 @@
       "name": "hadron_served_prompt_no_truncate",
       "kind": "function",
       "file": "served-prompt-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_sign_in_removal_events_guard",
+      "kind": "function",
+      "file": "sign-in-removal-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -4060,6 +4072,18 @@
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {
+      "name": "sign_in_removal_events.sign_in_removal_events_immutable",
+      "kind": "trigger",
+      "file": "sign-in-removal-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "sign_in_removal_events.sign_in_removal_events_insert_guard",
+      "kind": "trigger",
+      "file": "sign-in-removal-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
       "name": "sign_ins.sign_ins_guard",
       "kind": "trigger",
       "file": "signin-invariants.sql",
@@ -4717,6 +4741,18 @@
       "name": "sessions_user_handle_open_uniq",
       "kind": "unique-index",
       "file": "post-push.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "sign_in_removal_events_one_request_uniq",
+      "kind": "unique-index",
+      "file": "sign-in-removal-invariants.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "sign_in_removal_events_one_terminal_uniq",
+      "kind": "unique-index",
+      "file": "sign-in-removal-invariants.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
     },
     {

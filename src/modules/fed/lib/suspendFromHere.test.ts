@@ -206,3 +206,22 @@ describe('the flag follows the feed (one writer)', () => {
     expect(await flag(who.person)).toBeNull();
   });
 });
+
+describe('#10020 (8) an outcome that cannot be recorded', () => {
+  it('logs fed.suspend.outcome_not_recorded with the action and the outcome, no id, and the mutation still answers', async () => {
+    const inner = globalThis.fetch;
+    // The action row disappears while the registry call is in flight, so recording its outcome finds no row.
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (String(input instanceof Request ? input.url : input).endsWith('/v1/identities/suspend')) await db.registryAdminAction.deleteMany();
+      return inner(input, init);
+    }) as typeof fetch;
+    try {
+      expect(await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'suspended' });
+    } finally { globalThis.fetch = inner; }
+    const line = lines.find((l) => l.includes('fed.suspend.outcome_not_recorded'));
+    expect(line).toBeDefined();
+    expect(JSON.parse(line!)).toMatchObject({ event: 'fed.suspend.outcome_not_recorded', action: 'suspend', outcome: 'applied' });
+    expect(line).not.toContain(who.identityId);
+    expect(line).not.toContain(who.person);
+  });
+});
