@@ -103,6 +103,18 @@ describe('#9721 a nested item\'s fence ends with the item, at every level', () =
     expect(pass(pass(body))).toBe(pass(body));
   });
 
+  // BLIND F1 at 111888cb (Jimmy): a tilde fence opened in the outer item, left of the inner item's content column, ends the inner items, so the later
+  // lines are read from the outer item's column: the inner `````-run is that fence's content, `~~~~` closes it, and the `<!--` after it is live. The head
+  // read the `````-run as a fence of the inner item and left the body lost; the pass now escapes the opener, as it does for any live one.
+  it('lost as written, a tilde fence in the outer item left of the inner item\'s content: the pass escapes the live opener (BLIND F1)', () => {
+    const body = '* a\n  1) b\n    ~~~ x\n        `````\n    ~~~~\n    <!--\n        `````';
+    expect(losers(body)).toEqual(READERS);
+    expect(pass(body)).toBe(body.replace('<!--', '&lt;!--'));
+    expect(mirror(body)).toBe(pass(body));
+    expect(losers(pass(body))).toEqual([]);
+    expect(pass(pass(body))).toBe(pass(body));
+  });
+
   it('a second pass changes nothing', () => {
     for (const body of [...KEPT.map(([, b]) => b), ...MORE_KEPT.map(([, b]) => b), LOST]) expect(pass(pass(body))).toBe(pass(body));
   });

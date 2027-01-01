@@ -1417,7 +1417,10 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       // #5557 — marked closes on its own closer (the run, then any backticks and tildes, then spaces); CommonMark's walk keeps its own.
       // #9512 (item reading only): a line indented to the item's content is read from that column, as the readers read the item, so a run up to three
       // columns past the item's content opens the item's fence even at four or more columns from the line's start (the plain walk reads that as code).
-      const itemContent = fence === null && itemContinuationFences && here.list.length === 0 && listCol > 0 && listDepth === 0 && !/>/.test(line) ? contentInside(line, [{ quote: false, width: listCol }]) : null;
+      // #9721: a line left of a nested item's content column that reaches an outer item's is read from the outer item's column (it ended the inner items).
+      const lineIndent = columnAfter((/^[ \t]*/.exec(line) as RegExpExecArray)[0]);
+      const readCol = itemCols.length > 1 && lineIndent < listCol ? itemCols.filter((c) => c <= lineIndent).pop() ?? listCol : listCol;
+      const itemContent = fence === null && itemContinuationFences && here.list.length === 0 && listCol > 0 && listDepth === 0 && !/>/.test(line) ? contentInside(line, [{ quote: false, width: readCol }]) : null;
       const step = stepFence(within ?? itemContent ?? content, fence, model === 'marked' ? 'marked' : 'commonmark');
       if (!wasOpen && step.open !== null) {
         // #7593 (only while {@link itemContinuationFences} is set): a fence on an item's continuation line (no marker of its own, indented to the item's content, no quote anywhere) is the item's,
@@ -1435,6 +1438,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         // fence is #9534's to judge (it ends the item only where itemEndsOnCut says so), so it is left to that rule.
         if (itemContinuationFences && !fenceCut && !inItem && here.list.length === 0 && listCol > 0 && columnAfter((/^[ \t]*/.exec(line) as RegExpExecArray)[0]) < listCol) listCol = -1;
         fenceInItem = inItem;
+        // #9721: a fence opened in an outer item, left of the nested item's column, ended the nested items.
+        if (inItem && itemCol < listCol && itemCols.length > 1) { itemCols = itemCols.filter((c) => c <= itemCol); listCol = itemCol; }
       }
       fence = step.open;
       // #7260 — a fence line is a line at its quote depth too: the line after a closed fence in a quote is judged against that depth.
