@@ -3669,8 +3669,22 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
     const t = `${text}${sep(closingLines.join('\n'))}${closingLines.join('\n')}`;
     const probe = commonmarkProbeLines ? `${text}${sep(closingLines.join('\n'))}${commonmarkProbeLines.join('\n')}` : t;
     if (!crossed.includes(closingLines)) {
-      if (!hidden(probe, 'commonmark') && !hidden(t, 'marked')) return t;
-      continue;
+      if (hidden(probe, 'commonmark') || hidden(t, 'marked')) continue;
+      // #9830: the empty-item closer is judged by a walk that may read a fence as open where its item's end closed it, so it saves nothing
+      // and a second run appends the bare run that does. The document runs the pass once: where a second run would add a bare run, and that
+      // run alone is live with the item's fence placed in the item, the run is the closer.
+      if (commonmarkProbeLines && !verifyingStable) {
+        verifyingStable = true;
+        let next: string | null;
+        try {
+          next = closeOnce(t);
+        } finally {
+          verifyingStable = false;
+        }
+        const run = next?.startsWith(t) ? /^\n(`{3,}|~{3,})$/.exec(next.slice(t.length))?.[1] : undefined;
+        if (run !== undefined && liveWithItemFences(`${text}${sep(run)}${run}`)) return `${text}${sep(run)}${run}`;
+      }
+      return t;
     }
     // #7708: a crossed closer adds a line (`~~~x`, ```` ```x ````) that opens a fence in any reader outside one, and the plain walk reads a fence
     // on an item's continuation line at the top level: there it took closers that made a body lose the anchor, or that a body which kept it did
