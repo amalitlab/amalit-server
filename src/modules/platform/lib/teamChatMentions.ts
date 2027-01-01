@@ -1,3 +1,4 @@
+import { withoutLineEndCr } from '../../../shared/lib/lineEnd.js';
 /** Mark Markdown code regions without changing offsets used by the mention matcher. */
 function markdownCodeMask(body: string): Uint8Array {
   const mask = new Uint8Array(body.length);
@@ -10,7 +11,7 @@ function markdownCodeMask(body: string): Uint8Array {
   for (let start = 0; start < body.length;) {
     const newline = body.indexOf('\n', start);
     const end = newline < 0 ? body.length : newline + 1;
-    const rawLine = body.slice(start, newline < 0 ? end : newline).replace(/\r$/, '');
+    const rawLine = withoutLineEndCr(body.slice(start, newline < 0 ? end : newline));
     let line = rawLine;
 
     if (fence) {

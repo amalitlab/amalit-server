@@ -19,17 +19,19 @@ import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/auth
 import { withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
 import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
-import { subscribedAgentMemoryAdmitted } from '../../../../core/lib/auth/memorySubscriptionAccess.js';
+import { subscribedAgentMemoriesAdmitted, subscribedAgentMemoryAdmitted } from '../../../../core/lib/auth/memorySubscriptionAccess.js';
 import { type Context,
   type AgentMemoryRole,
   AGENT_INCLUDE,
   canReadMemoryRecord,
   holdsContentReadIndependently,
+  memoryIdsHeldIndependently,
   parseAgentMemoryRole,
   requireAgentAccess,
   requireCallerIdentity,
   requireMemoryWriteAccess,
   userPrincipalOnly, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { listUnfilteredAppInstallations, lockAppInstallation } from '../../../lib/appInstallations.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
@@ -169,8 +171,10 @@ async function attachRead(
   memory: Parameters<typeof sameAppAttachAdmitted>[2] & { id: string },
   rawRole: string | null | undefined,
   lock: boolean,
+  // #10018: the same judgment, answered from a set the caller read once (`AgentMemoryItem.viewerMayChange` asks it of every item of a list).
+  held: (memoryId: string) => Promise<boolean> = (memoryId) => holdsContentReadIndependently(ctx, memoryId),
 ): Promise<{ canRead: boolean; sameAppRead: boolean }> {
-  const independentlyReadable = await holdsContentReadIndependently(ctx, memory.id);
+  const independentlyReadable = await held(memory.id);
   // The ONE route by which App reach may admit an attach (#1357).
   const sameAppRead = (rawRole ?? 'read') === 'read' && (await sameAppAttachAdmitted(ctx, agent, memory, lock));
   return { canRead: independentlyReadable || sameAppRead, sameAppRead };
@@ -245,12 +249,15 @@ export async function requireAgentMemoryGrant(
   // MEMORY_NOT_FOUND). Returns the parsed role for the caller to store.
   rawRole: string | null | undefined,
   ref: string,
+  // #10018: the doors take the defaults (row locks, the per-memory read judgment). The read field `AgentMemoryItem.viewerMayChange`
+  // asks the same gate on the pooled connection (no lock) and answers the read judgment from a set read once per request.
+  options: { lock?: boolean; held?: (memoryId: string) => Promise<boolean>; subscribed?: (memoryId: string) => Promise<boolean> } = {},
 ): Promise<AgentMemoryRole> {
   // Also a KNOWN mutation survivor (harness #8), for #7's reason: `self` feeds
   // only the write check below, which no reachable caller depends on today.
   const self = userPrincipalOnly(ctx);
   // The role asked for only selects the same-App branch here; it is validated after concealment.
-  const { canRead, sameAppRead } = await attachRead(ctx, agent, memory, rawRole, true);
+  const { canRead, sameAppRead } = await attachRead(ctx, agent, memory, rawRole, options.lock ?? true, options.held);
   // Existence-hiding first: every refusal below this line is addressed to
   // someone who already knows the memory exists.
   if (!canRead) throw new MemoryNotFoundError(ref);
@@ -309,7 +316,7 @@ export async function requireAgentMemoryGrant(
   // #3253 / cor:dmo:050:09: a live subscription counts exactly as canonical read, capped by its role.
   // It belongs to the Agent's org, never a different org the caller happens to administer. Other doors stay intact.
   const subscribed = !sameTenant && !publicRead && !(role === 'read' && sameAppRead) &&
-    await subscribedAgentMemoryAdmitted(ctx.db, agent.organizationId, memory.id, role);
+    await (options.subscribed ? options.subscribed(memory.id) : subscribedAgentMemoryAdmitted(ctx.db, agent.organizationId, memory.id, role));
   if (!sameTenant && !publicRead && !(role === 'read' && sameAppRead) && !subscribed) {
     throw new GraphQLError(
       genuinelyPublic
@@ -362,6 +369,92 @@ export async function requireAgentMemoryGrant(
   await assertLinkAllowedForPublicAgent(agent.visibility, memory);
   return role;
 }
+
+/**
+ * #10018: the gate `updateAgentMemoryRole` runs inside its transaction, as one function: the right on the Agent
+ * (`requireAgentAccess`, ADMIN), then the attach gate (`requireAgentMemoryGrant`). The mutation calls it, and so does
+ * {@link mayChangeAgentMemoryItem} (the read field `AgentMemoryItem.viewerMayChange`), so the two cannot drift. `admitAgent`
+ * replaces the first step only for a list that has judged the same Agent already (the same call, read once).
+ */
+export async function requireAgentMemoryChange(
+  ctx: ContextBase,
+  agent: Parameters<typeof requireAgentMemoryGrant>[1],
+  memory: Parameters<typeof requireAgentMemoryGrant>[2],
+  rawRole: string | null | undefined,
+  ref: string,
+  options: Parameters<typeof requireAgentMemoryGrant>[5] & { admitAgent?: () => Promise<void> } = {},
+): Promise<AgentMemoryRole> {
+  await (options.admitAgent ?? (() => requireAgentAccess(ctx, agent, 'ADMIN')))();
+  return requireAgentMemoryGrant(ctx, agent, memory, rawRole, ref, options);
+}
+
+/**
+ * #10018 (cor:dmo:050:09): may this caller change this item (its retrieval mark, the level `updateAgentMemoryRole` judges
+ * when it is sent no role) as that mutation would accept it? The SAME gate the mutation runs (`requireAgentMemoryChange`: the
+ * right on the Agent, ADMIN, and the attach gate at `read`), called here and not copied.
+ * Only a refusal is a false; any other failure propagates, as `passesAgentManageGate` does. The caller's own capability only,
+ * never another person's.
+ */
+export async function mayChangeAgentMemoryItem(
+  ctx: ContextBase,
+  agent: Parameters<typeof requireAgentMemoryGrant>[1],
+  memory: Parameters<typeof requireAgentMemoryGrant>[2],
+  // A list asks this of every item: what it repeats per item is read once per request (see `viewerMayChangeAgentMemoryItem`).
+  shared: { admitAgent?: () => Promise<void>; held?: (memoryId: string) => Promise<boolean>; subscribed?: (memoryId: string) => Promise<boolean> } = {},
+): Promise<boolean> {
+  try {
+    await requireAgentMemoryChange(ctx, agent, memory, 'read', memory.id, { lock: false, ...shared });
+    return true;
+  } catch (e) {
+    if (e instanceof MemoryNotFoundError) return false;
+    if (e instanceof GraphQLError && CHANGE_REFUSAL_CODES.has(String(e.extensions?.code))) return false;
+    throw e;
+  }
+}
+
+/**
+ * `AgentMemoryItem.viewerMayChange` (#10018): {@link mayChangeAgentMemoryItem} for one item of a list. What a list repeats
+ * per item is read once per request, keyed by the request's context object (as `memoryReadCache`): the right on each Agent,
+ * and the memories the caller holds in their own right (the judgment `requireAgentMemoryGrant` asks per memory, answered from
+ * the same function's whole answer).
+ */
+/** The live subscriptions of an Agent's organization to the memories of a list, read in one statement per tick (key: organization, memory). */
+const subscribedOf = tickBatch<string, boolean, ContextBase>(async (ctx, keys) => {
+  const byOrg = new Map<string, string[]>();
+  for (const key of keys) {
+    const [org, memoryId] = key.split(':') as [string, string];
+    byOrg.set(org, [...(byOrg.get(org) ?? []), memoryId]);
+  }
+  const found = new Map<string, boolean>();
+  for (const [org, ids] of byOrg) for (const id of await subscribedAgentMemoriesAdmitted(ctx.db, org, ids, 'read')) found.set(`${org}:${id}`, true);
+  return found;
+}, false);
+// A request's memos are never rebuilt inside the request: the field is a READ, and no mutation that returns an Agent's memory items
+// (addMemoryToAgent, updateAgentMemoryRole, removeMemoryFromAgent return the Agent) changes the rights it reads between its own gate and its answer
+// on the same context object, except the link it wrote, which the field does not judge. A new door that changes a right and then selects
+// this field on the same context must hand the field a fresh context (`withoutRequestCaches`).
+const changeMemos = new WeakMap<object, { agents: Map<string, Promise<void>>; held?: Promise<Set<string>> }>();
+export function viewerMayChangeAgentMemoryItem(
+  ctx: ContextBase,
+  agent: Parameters<typeof requireAgentMemoryGrant>[1] & { id: string },
+  memory: Parameters<typeof requireAgentMemoryGrant>[2],
+): Promise<boolean> {
+  let memo = changeMemos.get(ctx);
+  if (!memo) { memo = { agents: new Map() }; changeMemos.set(ctx, memo); }
+  const m = memo;
+  return mayChangeAgentMemoryItem(ctx, agent, memory, {
+    admitAgent: () => {
+      let gate = m.agents.get(agent.id);
+      if (!gate) { gate = requireAgentAccess(ctx, agent, 'ADMIN'); m.agents.set(agent.id, gate); }
+      return gate;
+    },
+    subscribed: (memoryId) => agent.organizationId == null ? Promise.resolve(false) : subscribedOf(ctx, `${agent.organizationId}:${memoryId}`),
+    held: async (memoryId) => (await (m.held ??= memoryIdsHeldIndependently(ctx).then((ids) => new Set(ids)))).has(memoryId),
+  });
+}
+
+/** The codes the two gates refuse with (a class with no audience, a tenancy or capability refusal, no right on the Agent). */
+const CHANGE_REFUSAL_CODES = new Set(['FORBIDDEN', 'UNAUTHENTICATED', 'BAD_USER_INPUT', 'UNSUPPORTED_MEMORY_CLASS']);
 
 /**
  * Lock the (memory, agent) pair an attachment depends on, then re-read both
@@ -545,8 +638,7 @@ export const agentMemoryMutations = {
               lockedPair.agent.ownerUserId !== agent.ownerUserId) {
             throw new Error('Agent ownership changed; retry the operation');
           }
-          await requireAgentAccess(txCtx, lockedPair.agent, 'ADMIN');
-          grantedRole = await requireAgentMemoryGrant(txCtx, lockedPair.agent, lockedPair.memory, keepRole ? 'read' : role, memoryRef);
+          grantedRole = await requireAgentMemoryChange(txCtx, lockedPair.agent, lockedPair.memory, keepRole ? 'read' : role, memoryRef);
           // After the gate and its concealment, so the refusal says nothing about a memory the caller cannot read.
           if (keepRole && retrieval == null) {
             throw new GraphQLError('Send role, retrieval or both.', { extensions: { code: 'BAD_USER_INPUT' } });
