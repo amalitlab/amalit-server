@@ -55,6 +55,18 @@ export async function directoryCopy(db: PrismaClient | Prisma.TransactionClient,
 }
 
 /**
+ * amalit-server#9908: the stored copy with its age in seconds by the database's clock (the one that stamped it), read in ONE statement so
+ * the age is the copy's own and not that of a copy a concurrent fetch stored meanwhile; null when there is none. Makes no registry call.
+ */
+export async function storedDirectoryWithAge(db: PrismaClient | Prisma.TransactionClient): Promise<{ directory: Directory; ageSeconds: number } | null> {
+  const [row] = await db.$queryRaw<Array<{ directory: unknown; age: number | null }>>`
+    SELECT directory, EXTRACT(EPOCH FROM (clock_timestamp() AT TIME ZONE 'UTC' - directory_fetched_at))::float8 AS age
+    FROM registry_state WHERE id = 1 AND directory IS NOT NULL`;
+  if (!row || row.age === null) return null;
+  return { directory: row.directory as Directory, ageSeconds: row.age };
+}
+
+/**
  * Unsigned garbage under an unknown `kid` can make this server fetch the directory (`verifyChange` cannot read a token without its key), so
  * such fetches are limited: one in this window, for the whole process. A real rotation is retried by the registry until it gets a 204.
  */
