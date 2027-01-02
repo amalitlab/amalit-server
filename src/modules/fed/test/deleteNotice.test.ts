@@ -210,6 +210,42 @@ describe('#8936 the job\'s own sender (not a stub) builds the scope from the row
     expect(mailHtml()).not.toContain('https://b.example.test');
   });
 
+  it('a list that cannot be read is an empty list: the notice is sent without it, and the failure is logged as a code, never the ciphertext (#10119)', async () => {
+    const { encryptToken } = await import('../../../shared/lib/tokenCrypto.js');
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const bad = ['not-a-ciphertext-at-all', encryptToken('{"this is": not json')];
+    for (const [i, ciphertext] of bad.entries()) {
+      providerSend.mockClear(); logged.mockClear();
+      const ana = await linked(`s11-ur${i}`);
+      await adminDelete(ana.id);
+      await db.userDeletionNotice.updateMany({ where: { status: 'PENDING' }, data: { linkedServersCiphertext: ciphertext } });
+      await processUserDeletionNotices(db);
+      expect(providerSend).toHaveBeenCalledTimes(1);
+      expect(mailHtml()).toContain('This deleted your account on');
+      expect(mailHtml()).not.toContain('You asked for a link');
+      expect(await db.userDeletionNotice.findFirstOrThrow({ orderBy: { createdAt: 'desc' } })).toMatchObject({ status: 'SENT', attempts: 1, linkedServersCiphertext: null });
+      const lines = logged.mock.calls.map((c) => c.map(String).join(' ')).join('\n');
+      expect(lines).toContain('linked-servers-unreadable');
+      expect(lines).not.toContain(ciphertext);
+      // Nor the text the ciphertext held, which a JSON parse error quotes (the addresses of the list): only the code is logged.
+      expect(lines).not.toMatch(/not json|this is/);
+    }
+    logged.mockRestore();
+  });
+
+  it('a list longer than 20 names the first 20 in the mail and counts the rest: "and N more" (#10119)', async () => {
+    const { encryptToken } = await import('../../../shared/lib/tokenCrypto.js');
+    const ana = await linked('s11-cap');
+    await adminDelete(ana.id);
+    const many = Array.from({ length: 23 }, (_, i) => ({ id: `srv-${String(i).padStart(2, '0')}`, url: null }));
+    await db.userDeletionNotice.updateMany({ data: { linkedServersCiphertext: encryptToken(JSON.stringify(many)) } });
+    await processUserDeletionNotices(db);
+    expect(mailHtml()).toContain('srv-19');
+    expect(mailHtml()).not.toContain('srv-20');
+    expect(mailHtml()).toContain('<li>and 3 more</li>');
+    expect(mailHtml().match(/<li>/g)).toHaveLength(21);
+  });
+
   it('a list that is not a list is ignored, entries without an id are dropped and a non-string address reads as none', async () => {
     const ana = await linked('s11-op');
     await adminDelete(ana.id);
