@@ -25,13 +25,14 @@
  * are #9907's, and no administrator's account is a target.
  */
 import { GraphQLError } from 'graphql';
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
+import type { Prisma, PrismaClient, User } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { revokeLockedPasskey } from '../passkeys/revoke.js';
 import { notFoundError } from '../../../../shared/lib/refusals.js';
 import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { isEmailSenderConfigured } from '../../auth/email.js';
 import { assertLivePlatformAdmin } from './endAccess.js';
+import { isPlatformAdmin } from '../auth/platformRole.js';
 import { lockAuthorityAnchors } from '../auth/authorityAnchors.js';
 import { clearedProviderColumns, forgetSignIns, type LinkProvider } from './records.js';
 import { connectedSignIns, strongSignIns } from './strongSignIns.js';
@@ -161,7 +162,7 @@ export async function requestSignInRemoval(
       if (!email || !isEmailSenderConfigured()) throw notAvailableYet();
       if (provider === 'passkey') {
         // #10120 catch 4: no administrator's account (an administrator removes their own passkeys themselves).
-        if (user.roles.some((r) => r === 'ADMIN' || r === 'OWNER')) {
+        if (isPlatformAdmin({ roles: user.roles })) {
           throw refuse('SIGN_IN_REMOVAL_TARGET_IS_ADMIN', 'An administrator removes their own passkeys from their account page.');
         }
         // #10120 catch 1: no strong sign-in and at least one passkey, or one answer; it never says which of the two it was.
@@ -262,10 +263,10 @@ export type SignInRemovalDropCode =
   'SIGN_IN_GONE' | 'NO_OTHER_WAY_IN' | 'ACCOUNT_SUSPENDED' | 'ACCOUNT_GONE' | 'ACCOUNT_MERGED' | 'NOTICE_NOT_DELIVERED'
   | 'REQUESTER_NOT_ADMIN'
   // #10120, a passkey request only:
-  | 'STRONG_SIGN_IN_PRESENT' | 'NO_PASSKEYS' | 'PASSKEY_USED' | 'PASSKEY_REGISTERED';
+  | 'STRONG_SIGN_IN_PRESENT' | 'NO_PASSKEYS' | 'PASSKEY_USED' | 'PASSKEY_REGISTERED' | 'TARGET_IS_ADMIN';
 
 /** What the account's passkeys show at the end of a passkey request (#10120), read under the account's lock. */
-interface PasskeyFacts { mayBeRemoved: boolean; live: number; usedSinceRequest: boolean; registeredSinceRequest: boolean }
+interface PasskeyFacts { hasStrongSignIn: boolean; live: number; usedSinceRequest: boolean; registeredSinceRequest: boolean }
 
 /**
  * #10120 catch 2. A passkey was USED since the request when the account's person signed in with one of its passkeys (a
@@ -282,9 +283,8 @@ async function passkeyFactsAtEnd(tx: Prisma.TransactionClient, user: Parameters<
       EXISTS (SELECT 1 FROM passkey_credentials p, req WHERE p.owner_id = ${user.id} AND p.registered_at >= req.at) AS registered,
       EXISTS (SELECT 1 FROM passkey_credentials p, req WHERE p.owner_id = ${user.id} AND p.last_used_at >= req.at) AS assertion,
       EXISTS (SELECT 1 FROM sign_ins s, req WHERE s.user_id = ${user.id} AND s.completed_by_passkey_id IS NOT NULL AND s.completed_at >= req.at) AS sign_in`;
-  const live = Number(f.live);
   return {
-    mayBeRemoved: await passkeysMayBeRemoved(tx, user), live,
+    hasStrongSignIn: (await strongSignIns(tx, user)).length > 0, live: Number(f.live),
     usedSinceRequest: f.assertion || f.sign_in, registeredSinceRequest: f.registered,
   };
 }
@@ -293,7 +293,7 @@ async function passkeyFactsAtEnd(tx: Prisma.TransactionClient, user: Parameters<
 export const SIGN_IN_REMOVAL_BATCH = 50;
 
 interface DueRow {
-  request_id: string; account_user_id: string; provider: RemovalTarget; actor_user_id: string; requested_at: Date; notice_status: string | null;
+  request_id: string; account_user_id: string; provider: RemovalTarget; actor_user_id: string; notice_status: string | null;
 }
 
 /**
@@ -303,7 +303,7 @@ interface DueRow {
  * (`requesterLive`, judged by `assertLivePlatformAdmin`). `anotherWayIn` is the predicate behind `mySignIns.canDisconnect`.
  */
 function dropReason(
-  user: (Parameters<typeof anotherWayIn>[0] & { deletedAt: Date | null; localSuspendedAt: Date | null; registrySuspendedAt: Date | null }) | null,
+  user: (Parameters<typeof anotherWayIn>[0] & { deletedAt: Date | null; localSuspendedAt: Date | null; registrySuspendedAt: Date | null; roles: User['roles'] }) | null,
   merged: boolean, requesterLive: boolean, due: DueRow, passkeys: PasskeyFacts | null,
 ): SignInRemovalDropCode | null {
   if (!user || user.deletedAt) return 'ACCOUNT_GONE';
@@ -315,7 +315,9 @@ function dropReason(
   if (due.provider === 'passkey') {
     // #10120: judged again on the account as it is now (catches 1 and 2). The strong sign-in is named apart from "none left".
     if (!passkeys) throw new Error('passkey request judged without the account\'s passkeys');
-    if (!passkeys.mayBeRemoved && passkeys.live > 0) return 'STRONG_SIGN_IN_PRESENT';
+    // Catch 4 again at the end: a target made an administrator meanwhile is no one's to remove.
+    if (isPlatformAdmin({ roles: user.roles })) return 'TARGET_IS_ADMIN';
+    if (passkeys.hasStrongSignIn) return 'STRONG_SIGN_IN_PRESENT';
     if (passkeys.live === 0) return 'NO_PASSKEYS';
     if (passkeys.registeredSinceRequest) return 'PASSKEY_REGISTERED';
     if (passkeys.usedSinceRequest) return 'PASSKEY_USED';
@@ -357,7 +359,7 @@ export async function processDueSignInRemovals(
     try {
       const result = await db.$transaction(async (tx) => {
         const [due] = await tx.$queryRaw<DueRow[]>`
-          SELECT r.request_id, r.account_user_id, r.provider, r.actor_user_id, r.occurred_at AS requested_at, n.status::text AS notice_status
+          SELECT r.request_id, r.account_user_id, r.provider, r.actor_user_id, n.status::text AS notice_status
           FROM sign_in_removal_events r
           LEFT JOIN sign_in_removal_notices n ON n.request_id = r.request_id
           WHERE r.kind = 'requested'
@@ -397,6 +399,8 @@ export async function processDueSignInRemovals(
           const set = await tx.$queryRaw<Array<{ id: string }>>`
             SELECT id FROM passkey_credentials WHERE owner_id = ${due.account_user_id} AND revoked_at IS NULL ORDER BY id FOR UPDATE`;
           const ids = set.map((p) => p.id);
+          // retry: false: a passkey still in its first window here (impossible after seven days, and a later registration ends the
+          // request) that would close as cancelled rolls the pass back (WindowCrossed), and the next pass judges it again.
           for (const id of ids) await revokeLockedPasskey(tx, id, { retry: false });
           await tx.$executeRaw`
             INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, removed_passkey_ids, occurred_at)

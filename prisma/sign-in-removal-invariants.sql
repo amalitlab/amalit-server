@@ -13,7 +13,7 @@ ALTER TABLE sign_in_removal_events ADD CONSTRAINT chk_sign_in_removal_event_shap
   AND (kind = 'requested') = (effective_at IS NOT NULL)
   AND (kind = 'dropped') = (drop_code IS NOT NULL)
   AND (reason IS NULL OR (reason = btrim(reason) AND char_length(reason) BETWEEN 1 AND 1000))
-  AND (drop_code IS NULL OR drop_code IN ('SIGN_IN_GONE', 'NO_OTHER_WAY_IN', 'ACCOUNT_SUSPENDED', 'ACCOUNT_GONE', 'ACCOUNT_MERGED', 'NOTICE_NOT_DELIVERED', 'REQUESTER_NOT_ADMIN', 'STRONG_SIGN_IN_PRESENT', 'NO_PASSKEYS', 'PASSKEY_USED', 'PASSKEY_REGISTERED'))
+  AND (drop_code IS NULL OR drop_code IN ('SIGN_IN_GONE', 'NO_OTHER_WAY_IN', 'ACCOUNT_SUSPENDED', 'ACCOUNT_GONE', 'ACCOUNT_MERGED', 'NOTICE_NOT_DELIVERED', 'REQUESTER_NOT_ADMIN', 'STRONG_SIGN_IN_PRESENT', 'NO_PASSKEYS', 'PASSKEY_USED', 'PASSKEY_REGISTERED', 'TARGET_IS_ADMIN'))
   AND (kind NOT IN ('applied', 'dropped') OR actor_kind = 'system')
   AND (kind <> 'requested' OR actor_kind = 'administrator')
   AND (kind <> 'stopped' OR actor_kind IN ('administrator', 'account'))

@@ -25,6 +25,8 @@ import { processSignInRemovalNotices } from '../../jobs/sendUserDeletionNotices.
 import { portalPersonCtx } from '../../test/portalPerson.js';
 import { strongSignIns } from '../../test/strongSignIn.js';
 import { processDueSignInRemovals } from './signInRemoval.js';
+import { createHash } from 'node:crypto';
+import { decideCeremonyAssertion } from '../passkeys/ceremony.js';
 import { restorePasskeyClockOffset, setPasskeyClockOffset } from '../../test/passkeyClockOffsetSeam.js';
 
 const M = signInRemovalMutations as any;
@@ -84,6 +86,23 @@ const requestPasskeys = async (over: Record<string, unknown> = {}) =>
   M.requestSignInRemoval({}, { userRef: sue, provider: 'PASSKEY', reason: REASON, ...over }, await adminCtx());
 const signInBy = (passkeyId: string, userId = sue) =>
   db.$transaction((tx) => createSignIn(tx, { userId, method: 'email', passkeyId }));
+
+/** One assertion through `decideCeremonyAssertion` (the step every passkey proof ends in): 'right' matches the ceremony's challenge. */
+async function assertWith(passkeyId: string, challenge: 'right' | 'wrong'): Promise<boolean> {
+  const [row] = await db.$queryRaw<any[]>`SELECT credential_id, public_key, counter, owner_id FROM passkey_credentials WHERE id = ${passkeyId}`;
+  const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
+  const bound = Buffer.from(`challenge-${generateId()}`);
+  const ceremonyId = generateId();
+  const nonce = sha(generateId());
+  await db.$executeRaw`INSERT INTO passkey_ceremonies (id, purpose, browser_nonce_hash, challenge_hash, expires_at)
+    VALUES (${ceremonyId}, 'SIGN_IN', ${nonce}, ${sha(bound)}, (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') + interval '5 minutes')`;
+  const used = challenge === 'right' ? bound : Buffer.from('some-other-challenge');
+  const verified = {
+    passkeyId, ownerId: row.owner_id, credentialId: Buffer.from(row.credential_id), publicKeyFingerprint: sha(Buffer.from(row.public_key)),
+    priorCounter: Number(row.counter), newCounter: 0, challengeHash: sha(used),
+  };
+  return db.$transaction(async (tx) => (await decideCeremonyAssertion(tx, { ceremonyId, browserNonceHash: nonce, purpose: 'SIGN_IN', verified })) !== null);
+}
 
 let p1: string;
 let p2: string;
@@ -162,10 +181,17 @@ describe('who may ask (#10120 catch 4: exactly #9907\'s callers)', () => {
     expect(await codeOf(requestPasskeys({ userRef: admin }))).toBe('SIGN_IN_REMOVAL_OWN_ACCOUNT');
   });
 
-  it('refuses another administrator\'s account', async () => {
-    const ada2 = await mkUser('ada2-10120', { roles: ['ADMIN'] });
-    await seedPasskey(ada2);
-    expect(await codeOf(requestPasskeys({ userRef: ada2 }))).toBe('SIGN_IN_REMOVAL_TARGET_IS_ADMIN');
+  it('refuses another administrator\'s account, an ADMIN and an OWNER alike', async () => {
+    for (const role of ['ADMIN', 'OWNER'] as const) {
+      const other = await mkUser(`other-${role}-10120`, { roles: [role] });
+      await seedPasskey(other);
+      expect(await codeOf(requestPasskeys({ userRef: other }))).toBe('SIGN_IN_REMOVAL_TARGET_IS_ADMIN');
+    }
+  });
+
+  it('refuses a suspended account on a passkey request', async () => {
+    await db.user.update({ where: { id: sue }, data: { registrySuspendedAt: new Date() } });
+    expect(await codeOf(requestPasskeys())).toBe('SIGN_IN_REMOVAL_ACCOUNT_SUSPENDED');
   });
 });
 
@@ -222,6 +248,18 @@ describe('the takes-effect job (#10120 catches 1 and 3): the passkeys at the END
     expect((await passkeyRow(p1)).revoked_at).toBeNull();
   });
 
+  it('is dropped when the account was made an administrator (ADMIN or OWNER) after the request', async () => {
+    for (const role of ['ADMIN', 'OWNER'] as const) {
+      await db.user.update({ where: { id: sue }, data: { roles: ['READER'] } });
+      const id = await requestDue();
+      await db.user.update({ where: { id: sue }, data: { roles: [role] } });
+      await processDueSignInRemovals(db as any);
+      expect((await terminalOf(id))[0]).toMatchObject({ kind: 'dropped', drop_code: 'TARGET_IS_ADMIN' });
+      expect((await passkeyRow(p1)).revoked_at).toBeNull();
+      await db.$executeRaw`TRUNCATE sign_in_removal_events, sign_in_removal_notices`;
+    }
+  });
+
   it('is dropped when no passkey is left to remove', async () => {
     const id = await requestDue();
     await db.$executeRaw`UPDATE passkey_credentials SET revoked_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::timestamp(3) WHERE owner_id = ${sue}`;
@@ -264,9 +302,10 @@ describe('the passkeys show the person is not locked out (#10120 catch 2)', () =
     expect((await passkeyRow(p2)).revoked_at).toBeNull();
   });
 
-  it('a verified assertion during the window (its use time moved forward) ends it too', async () => {
+  it('a verified assertion through the real deciding step ends it', async () => {
     const id = await requestDue();
-    await db.$executeRaw`UPDATE passkey_credentials SET last_used_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::timestamp(3) WHERE id = ${p1}`;
+    expect(await assertWith(p1, 'right')).toBe(true);
+    expect((await passkeyRow(p1)).last_used_at).not.toBeNull();
     await processDueSignInRemovals(db as any);
     expect((await terminalOf(id))[0]).toMatchObject({ kind: 'dropped', drop_code: 'PASSKEY_USED' });
   });
@@ -280,10 +319,10 @@ describe('the passkeys show the person is not locked out (#10120 catch 2)', () =
     expect((await terminalOf(id))[0]).toMatchObject({ kind: 'applied' });
   });
 
-  it('a failed attempt (a ceremony opened, never completed) neither stops nor extends it', async () => {
+  it('a failed assertion through the real deciding step (wrong challenge) neither stops nor extends it', async () => {
     const id = await requestDue();
-    await db.$executeRaw`INSERT INTO passkey_ceremonies (id, purpose, browser_nonce_hash, challenge_hash, expires_at)
-      VALUES (${generateId()}, 'SIGN_IN', ${'a'.repeat(64)}, ${'b'.repeat(64)}, (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') + interval '5 minutes')`;
+    expect(await assertWith(p1, 'wrong')).toBe(false);
+    expect((await passkeyRow(p1)).last_used_at).toBeNull();
     await processDueSignInRemovals(db as any);
     expect((await terminalOf(id))[0]).toMatchObject({ kind: 'applied' });
   });
@@ -337,19 +376,38 @@ describe('the notice says what happens, in the passkeys\' own words', () => {
 });
 
 describe('the record (#10120: who, when, which passkeys)', () => {
-  it('holds removed_passkey_ids only on an applied passkey row', async () => {
+  const insert = (id: string, o: { kind: string; provider?: string; actor?: 'system' | 'administrator' | 'account'; drop?: string; ids?: string }) => db.$executeRawUnsafe(
+    `INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, drop_code, occurred_at, removed_passkey_ids)
+     VALUES ('${generateId()}', '${id}', '${o.kind}', '${sue}', '${o.provider ?? 'passkey'}',
+       ${o.actor === 'administrator' ? `'${admin}'` : o.actor === 'account' ? `'${sue}'` : 'NULL'}, '${o.actor ?? 'system'}',
+       ${o.drop ? `'${o.drop}'` : 'NULL'}, (clock_timestamp() AT TIME ZONE 'UTC'), ${o.ids ?? 'NULL'})`);
+  const shape = /chk_sign_in_removal_event_shape/;
+
+  it('refuses a list on a stopped row (an otherwise valid stopped row is accepted without it)', async () => {
     const id = await requestDue();
-    const row = (kind: string, extra: string) => db.$executeRawUnsafe(
-      `INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, occurred_at, removed_passkey_ids${extra})
-       VALUES ('${generateId()}', '${id}', '${kind}', '${sue}', 'passkey', NULL, 'system', (clock_timestamp() AT TIME ZONE 'UTC'), ARRAY['x']${kind === 'dropped' ? ", 'NO_PASSKEYS'" : ''})`);
-    await expect(row('stopped', '')).rejects.toThrow();
-    await expect(row('dropped', ', drop_code')).rejects.toThrow();
+    await expect(insert(id, { kind: 'stopped', actor: 'administrator', ids: "ARRAY['x']" })).rejects.toThrow(shape);
+    await insert(id, { kind: 'stopped', actor: 'administrator' });
   });
 
-  it('refuses an applied passkey row that names no passkeys', async () => {
+  it('refuses a list on a dropped row', async () => {
     const id = await requestDue();
-    await expect(db.$executeRaw`INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, occurred_at)
-      VALUES (${generateId()}, ${id}, 'applied', ${sue}, 'passkey', NULL, 'system', (clock_timestamp() AT TIME ZONE 'UTC'))`).rejects.toThrow();
+    await expect(insert(id, { kind: 'dropped', drop: 'NO_PASSKEYS', ids: "ARRAY['x']" })).rejects.toThrow(shape);
+  });
+
+  it('refuses a list on an applied row of a provider sign-in', async () => {
+    const id = await requestDue();
+    await expect(insert(id, { kind: 'applied', provider: 'passkey', ids: "ARRAY['x']" })).resolves.toBeDefined();
+    const other = generateId();
+    await db.$executeRaw`INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, reason, effective_at, occurred_at)
+      VALUES (${generateId()}, ${other}, 'requested', ${sue}, 'google', ${admin}, 'administrator', 'r',
+        (clock_timestamp() AT TIME ZONE 'UTC') + interval '7 days', (clock_timestamp() AT TIME ZONE 'UTC'))`;
+    await expect(insert(other, { kind: 'applied', provider: 'google', ids: "ARRAY['x']" })).rejects.toThrow(shape);
+  });
+
+  it('refuses an applied passkey row with no list, and with an empty one', async () => {
+    const id = await requestDue();
+    await expect(insert(id, { kind: 'applied' })).rejects.toThrow(shape);
+    await expect(insert(id, { kind: 'applied', ids: "ARRAY[]::text[]" })).rejects.toThrow(shape);
   });
 });
 
@@ -372,10 +430,9 @@ describe('S5 stays: no other path lets an administrator revoke a passkey (struct
     expect(offenders).toEqual([]);
   });
 
-  it('nothing but the revoke module sets revoked_at on a passkey', () => {
+  it('exactly the owner\'s revoke module and the first passkey\'s cancel link set revoked_at on a passkey', () => {
     const writers = files.filter((f) => /UPDATE\s+passkey_credentials[\s\S]{0,400}revoked_at\s*=/i.test(readFileSync(f, 'utf8')) || /passkeyCredential\.update(Many)?\([\s\S]{0,200}revokedAt/.test(readFileSync(f, 'utf8')))
       .map((f) => relative(SRC, f)).sort();
-    expect(writers).toEqual(expect.arrayContaining(['modules/auth/lib/passkeys/revoke.ts']));
-    expect(writers.filter((w) => /resolvers|\/mcp\//.test(w))).toEqual([]);
+    expect(writers).toEqual(['modules/auth/lib/passkeys/cancel.ts', 'modules/auth/lib/passkeys/revoke.ts']);
   });
 });

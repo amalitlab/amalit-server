@@ -182,6 +182,9 @@ export async function sendAccessEndNotice(to: string, act?: string): Promise<voi
   await sendAcked({ from: mailSender(), to, ...accessNoticeContentFor(act) });
 }
 
+/** The account's address, safe inside the notice's HTML. */
+const escapeAccount = (account: string): string => account.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
 /** The provider's name as the notice writes it. */
 const PROVIDER_LABEL: Record<string, string> = { apple: 'Apple', google: 'Google', github: 'GitHub' };
 
@@ -195,7 +198,7 @@ export function signInRemovalNoticeContent(provider: string, effectiveAt: Date, 
   if (provider === 'passkey') return passkeyRemovalNoticeContent(effectiveAt, account);
   const label = PROVIDER_LABEL[provider] ?? 'A';
   const day = effectiveAt.toISOString().slice(0, 10);
-  const who = account.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const who = escapeAccount(account);
   return {
     subject: `Your ${label} sign-in is set to be removed from ${brandName()} on ${day}`,
     html: `<p>An ${brand} administrator asked to remove the ${label} sign-in from the ${brand} account for ${who}, because it may have been lost. ` +
@@ -211,7 +214,7 @@ export function signInRemovalNoticeContent(provider: string, effectiveAt: Date, 
 function passkeyRemovalNoticeContent(effectiveAt: Date, account: string): { subject: string; html: string } {
   const brand = brandNameHtml();
   const day = effectiveAt.toISOString().slice(0, 10);
-  const who = account.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const who = escapeAccount(account);
   return {
     subject: `Your passkeys are set to be removed from ${brandName()} on ${day}`,
     html: `<p>An ${brand} administrator asked to remove the passkeys from the ${brand} account for ${who}, because they may all have been lost. ` +

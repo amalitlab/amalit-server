@@ -22,7 +22,6 @@ import {
   type RemovalTarget, type SignInRemovalAdminView, type SignInRemovalOwnView,
 } from '../../../lib/signIns/signInRemoval.js';
 
-
 const forbidden = () => new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
 // PASSKEY (#10120): the account's passkeys, not a provider sign-in. The same door, the same callers.
 const PUBLIC_NAME = { apple: 'APPLE', google: 'GOOGLE', github: 'GITHUB', passkey: 'PASSKEY' } as const satisfies Record<RemovalTarget, string>;
