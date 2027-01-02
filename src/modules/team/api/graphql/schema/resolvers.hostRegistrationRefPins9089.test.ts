@@ -9,8 +9,8 @@
  *  3. `ref` answers `null`, never the worker id, for a stored worker the request did not list (what a concurrent second
  *     registration leaves behind). The field holds only text the host itself sent.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GraphQLError, buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GraphQLError } from 'graphql';
 import { randomBytes } from 'node:crypto';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -20,7 +20,7 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js'
 import { ensureAgentTeamHost, joinHostForKey } from '../../../test/agentTeamHost.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -84,13 +84,12 @@ beforeEach(async () => {
   await ensureAgentTeamHost(db, app.id, 'orca1');
 });
 
-/** Runs a document through the executed schema, with the same field resolvers the server uses. */
-const fieldResolver = (p: any, a: any, c: any, i: any) =>
-  typeof (resolvers as any)[i.parentType.name]?.[i.fieldName] === 'function'
-    ? (resolvers as any)[i.parentType.name][i.fieldName](p, a, c, i)
-    : defaultFieldResolver(p, a, c, i);
+/** Runs a document through the served schema (the deployment's resolver map, through Apollo). */
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 const run = (source: string, contextValue: Context, variableValues?: Record<string, unknown>) =>
-  graphql({ schema: buildSchema(typeDefs as unknown as string), source, variableValues, contextValue, fieldResolver });
+  served.run(source, contextValue, variableValues);
 
 describe('#9089 item 1: a padded or case-variant duplicate', () => {
   const DUPLICATE = /listed twice/;
