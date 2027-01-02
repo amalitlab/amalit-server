@@ -51,7 +51,7 @@ const PLATFORM_RENAME_TARGET = 'amalit.ai';
  * role, setting or caller property decides it, and an organization that is not that one (a platform admin
  * acting for another organization included) gets the ordinary refusal. It opens one name for one holder and relaxes nothing else.
  */
-async function isPlatformOwnRename(db: PrincipalDb, kind: PrincipalKind, name: string, organizationId: string | undefined): Promise<boolean> {
+export async function isPlatformOwnRename(db: PrincipalDb, kind: PrincipalKind, name: string, organizationId: string | undefined): Promise<boolean> {
   if (kind !== 'org' || name !== PLATFORM_RENAME_TARGET || organizationId === undefined) return false;
   if (db.organization === undefined) return false;
   const org = await db.organization.findUnique({ where: { id: organizationId }, select: { urn: true, deletedAt: true } });
@@ -254,16 +254,23 @@ export type RootAvailability = 'free' | 'invalid' | 'taken';
  * joined server a word the registry reserves answers 'free' here and is refused by the claim. Returns true when `name` (lowercased) is free to mint, with the reason otherwise (#4516 F5): `'invalid'` for a name the rule
  * refuses (however free), `'taken'` for a reserved word or a claimed row.
  */
-export async function checkRootAvailable(db: PrincipalDb, name: string): Promise<RootAvailability> {
+export async function checkRootAvailable(
+  db: PrincipalDb,
+  name: string,
+  /** The organization a rename probes for (#10026), as in `mintPrincipal`'s option of that name: not a permission, judged by {@link isPlatformOwnRename}. */
+  opts: { renamingOrganizationId?: string } = {},
+): Promise<RootAvailability> {
   const lower = name.toLowerCase();
   // #4481: a name outside the #4415 rule is not available to mint — the probe
   // and the mint must agree, or an availability check would green-light a mint
   // that then refuses.
   if (!isValidStoredRootName(lower)) return 'invalid';
   if (isLocallyReservedRoot(lower) || READ_AS_ROOTS.has(lower)) return 'taken';
-  // #9896: the probe is a claim probe, so an amalit.* root answers 'taken', the word of a held name (never one that says reserved). That
-  // includes `amalit.ai` while the platform organization's own rename may still mint it: the rename is judged in `mintUnder`, not here.
-  if (isAmalitRoot(lower)) return 'taken';
+  // #9896: the probe is a claim probe, so an amalit.* root answers 'taken', the word of a held name (never one that says reserved).
+  // #10026: the one exception is the mint's own (`isPlatformOwnRename`, the same function, read from the stored row), so a preview of the platform
+  // organization's rename to `amalit.ai` reads free exactly when the mint would take it; the rest of the probe (the pool's rows) still applies.
+  // Every other caller passes no organization, so the exception never applies to them.
+  if (isAmalitRoot(lower) && !(await isPlatformOwnRename(db, 'org', lower, opts.renamingOrganizationId))) return 'taken';
   // #8946: the probe is a CLAIM probe (every generated handle, the bootstrap token and the sign-ups pass through it), so
   // a `tmp-` root answers 'taken', the same word as a reserved name. The mint judges the same name the same way.
   if (isTmpRoot(lower)) return 'taken';

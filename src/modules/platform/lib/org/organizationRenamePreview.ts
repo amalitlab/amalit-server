@@ -115,7 +115,7 @@ export async function previewOrganizationRename(
     const unchanged = (): Pick<OrganizationRenamePreview, 'storedAddresses' | 'pinsChanged' | 'oldAddressNotCountedReason'> => ({
       storedAddresses: STORED_ADDRESS_FIELDS.map((f) => ({ table: f.table, field: f.field, count: 0 })), pinsChanged: 0, oldAddressNotCountedReason: null,
     });
-    const problem = await organizationRootProblem(tx, currentUrn, newUrn);
+    const problem = await organizationRootProblem(tx, currentUrn, newUrn, organizationId);
     // A name that is not valid: nothing can be planned under it, and the answer says only that.
     if (problem === 'invalid') return { ...empty, ...(await counted()), blockers: [{ reason: 'INVALID', subject: 'NAME', count: 1 }] };
     // The current name: the rename changes no address (`updateOrganization` writes the other settings only).

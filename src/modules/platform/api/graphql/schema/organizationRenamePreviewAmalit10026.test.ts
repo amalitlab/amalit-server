@@ -141,12 +141,13 @@ describe('#10026 one predicate', () => {
     // Defined once, in the pool; the mint and the probe use it; the gate and the preview carry no copy of its rule.
     expect((pool.match(/function isPlatformOwnRename/g) ?? []).length).toBe(1);
     expect((pool.match(/isPlatformOwnRename\(/g) ?? []).length).toBeGreaterThanOrEqual(3); // the definition, the mint, the probe
-    for (const copy of [gate, previewLib]) {
+    const code = (t: string) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+    for (const copy of [code(gate), code(previewLib)]) {
       expect(copy).not.toMatch(/function isPlatformOwnRename/);
       expect(copy).not.toMatch(/amalit\.ai|READ_AS_ROOTS|FORMER_ORG_ROOTS/);
     }
     // The preview hands the organization it previews to the gate, and the gate to the probe: no caller value decides it.
-    expect(previewLib).toMatch(/organizationRootProblem\(tx, currentUrn, newUrn, organizationId\)/);
-    expect(gate).toMatch(/renamingOrganizationId/);
+    expect(code(previewLib)).toMatch(/organizationRootProblem\(tx, currentUrn, newUrn, organizationId\)/);
+    expect(code(gate)).toMatch(/renamingOrganizationId/);
   });
 });
