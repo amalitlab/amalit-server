@@ -724,6 +724,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_link_proof_results_shape",
+      "kind": "check-constraint",
+      "file": "link-proof-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_memory_chunk_overlap_valid",
       "kind": "check-constraint",
       "file": "post-push.sql",
@@ -958,6 +964,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_pending_login_link_proof",
+      "kind": "check-constraint",
+      "file": "link-proof-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_pending_login_provider_nonce",
       "kind": "check-constraint",
       "file": "login-nonce-invariants.sql",
@@ -1045,6 +1057,12 @@
       "name": "chk_register_owner",
       "kind": "check-constraint",
       "file": "post-push.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_registry_refused_links_expiry",
+      "kind": "check-constraint",
+      "file": "link-proof-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
