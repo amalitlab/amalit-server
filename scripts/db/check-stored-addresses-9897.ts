@@ -14,9 +14,9 @@
  * Its output carries addresses (names of organizations and memories) and ids: read it where the server's own logs are read, not in a public place.
  *
  * What is read:
- *  - ADDRESSES, each by the lookup `includeUrnTarget` uses (the live address first, then the alias map, an ambiguous address naming nothing):
+ *  - ADDRESSES (the fields are the shared list `STORED_ADDRESS_FIELDS`, which the rename preview counts too), each by the lookup `includeUrnTarget` uses (the live address first, then the alias map, an ambiguous address naming nothing):
  *      app_runs.entry_node_urn and .cur_node_urn, of runs that are PENDING or RUNNING (a finished run keeps the address it had);
- *      agent_schedules.entry_node_urn and agent_webhooks.entry_node_urn (live rows, enabled or not), web_fetch_poll_bindings.entry_node_urn
+ *      agent_schedules.entry_node_urn and agent_webhooks.entry_node_urn (live rows, enabled or not), webfetch_poll_bindings.entry_node_urn
  *      (not cancelled), trigger_detachments.entry_node_urn;
  *      agents, app_agents, app_agent_customizations and workers: boot_prompt_urn.
  *    An address "opens" when it leads to a live node of a live memory. That is identity only: an alias gives no access, so this does not say that
@@ -35,7 +35,8 @@
 // The composition fills what `core` asks of the modules above it; a stand-alone process that reads through the shared code loads it first.
 import '../../src/composition/hooks.js';
 import { pathToFileURL } from 'node:url';
-import { PrismaClient } from '../../src/generated/prisma/index.js';
+import { Prisma, PrismaClient } from '../../src/generated/prisma/index.js';
+import { STORED_ADDRESS_FIELDS } from '../../src/modules/platform/lib/org/storedAddressFields.js';
 import { includeUrnTarget } from '../../src/modules/core/lib/includes/includeUrnTarget.js';
 import { AutomationPinError, captureAutomationPin, parseAutomationPin } from '../../src/modules/platform/lib/automation/pins.js';
 import { configSelection } from '../../src/modules/platform/lib/automation/identities.js';
@@ -74,52 +75,28 @@ async function* pages<T>(read: (after: string | null) => Promise<T[]>, size: num
     after = keyOf(rows[rows.length - 1]!);
   }
 }
-/** `{ id: { gt: after } }` for the page after `after` (the first page has none), ordered by the same key. */
+/** `{ id: { gt: after } }` for the page after `after` (the first page has none), ordered by the same key. Used by the pin scan. */
 const gt = (after: string | null, key = 'id') => (after === null ? {} : { [key]: { gt: after } });
 const order = (size: number, key = 'id') => ({ orderBy: { [key]: 'asc' as const }, take: size });
 
 type Db = PrismaClient;
 
-const SEP = '\u0000';
-/** Rows keyed by (appId, agentId), a page at a time: the key is `appId SEP agentId`. */
-const pairAfter = (after: string | null) => {
-  if (after === null) return {};
-  const [appId, agentId] = after.split(SEP) as [string, string];
-  return { OR: [{ appId: { gt: appId } }, { appId, agentId: { gt: agentId } }] };
-};
-const pairOrder = (size: number) => ({ orderBy: [{ appId: 'asc' as const }, { agentId: 'asc' as const }], take: size });
-const pairKey = (r: { appId: string; agentId: string }) => `${r.appId}${SEP}${r.agentId}`;
-
-/** Every stored address of the fields above, with the id of the node the row also names, when it has one. */
-async function* storedAddresses(db: Db, size: number): AsyncGenerator<Stored> {
-  const live = { status: { in: ['PENDING', 'RUNNING'] as Array<'PENDING' | 'RUNNING'> } };
-  for await (const r of pages((a) => db.appRun.findMany({ where: { ...live, ...gt(a) }, select: { id: true, entryNodeUrn: true, entryNodeId: true, curNodeUrn: true }, ...order(size) }), size)) {
-    yield { table: 'app_runs', id: r.id, field: 'entry_node_urn', address: r.entryNodeUrn, nodeId: r.entryNodeId };
-    if (r.curNodeUrn) yield { table: 'app_runs', id: r.id, field: 'cur_node_urn', address: r.curNodeUrn };
-  }
-  for await (const r of pages((a) => db.agentSchedule.findMany({ where: { deletedAt: null, ...gt(a) }, select: { id: true, entryNodeUrn: true, entryNodeId: true }, ...order(size) }), size)) {
-    yield { table: 'agent_schedules', id: r.id, field: 'entry_node_urn', address: r.entryNodeUrn, nodeId: r.entryNodeId };
-  }
-  for await (const r of pages((a) => db.agentWebhook.findMany({ where: { deletedAt: null, ...gt(a) }, select: { id: true, entryNodeUrn: true, entryNodeId: true }, ...order(size) }), size)) {
-    yield { table: 'agent_webhooks', id: r.id, field: 'entry_node_urn', address: r.entryNodeUrn, nodeId: r.entryNodeId };
-  }
-  for await (const r of pages((a) => db.webFetchPollBinding.findMany({ where: { cancelledAt: null, ...gt(a, 'jobId') }, select: { jobId: true, entryNodeUrn: true }, ...order(size, 'jobId') }), size, (r) => r.jobId)) {
-    yield { table: 'web_fetch_poll_bindings', id: r.jobId, field: 'entry_node_urn', address: r.entryNodeUrn };
-  }
-  for await (const r of pages((a) => db.triggerDetachment.findMany({ where: gt(a), select: { id: true, entryNodeUrn: true }, ...order(size) }), size)) {
-    yield { table: 'trigger_detachments', id: r.id, field: 'entry_node_urn', address: r.entryNodeUrn };
-  }
-  for await (const r of pages((a) => db.agent.findMany({ where: { deletedAt: null, bootPromptUrn: { not: null }, ...gt(a) }, select: { id: true, bootPromptUrn: true, bootPromptNodeId: true }, ...order(size) }), size)) {
-    yield { table: 'agents', id: r.id, field: 'boot_prompt_urn', address: r.bootPromptUrn!, nodeId: r.bootPromptNodeId };
-  }
-  for await (const r of pages((a) => db.worker.findMany({ where: { bootPromptUrn: { not: null }, ...gt(a) }, select: { id: true, bootPromptUrn: true, bootPromptNodeId: true }, ...order(size) }), size)) {
-    yield { table: 'workers', id: r.id, field: 'boot_prompt_urn', address: r.bootPromptUrn!, nodeId: r.bootPromptNodeId };
-  }
-  for await (const r of pages((a) => db.appAgent.findMany({ where: { bootPromptUrn: { not: null }, ...pairAfter(a) }, select: { appId: true, agentId: true, bootPromptUrn: true, bootPromptNodeId: true }, ...pairOrder(size) }), size, pairKey)) {
-    yield { table: 'app_agents', id: `${r.appId}/${r.agentId}`, field: 'boot_prompt_urn', address: r.bootPromptUrn!, nodeId: r.bootPromptNodeId };
-  }
-  for await (const r of pages((a) => db.appAgentCustomization.findMany({ where: { bootPromptUrn: { not: null }, ...pairAfter(a) }, select: { appId: true, agentId: true, bootPromptUrn: true, bootPromptNodeId: true }, ...pairOrder(size) }), size, pairKey)) {
-    yield { table: 'app_agent_customizations', id: `${r.appId}/${r.agentId}`, field: 'boot_prompt_urn', address: r.bootPromptUrn!, nodeId: r.bootPromptNodeId };
+/**
+ * Every stored address of the fields in the shared list (`STORED_ADDRESS_FIELDS`, the list the rename preview counts), a page at a time by keyset on the
+ * field's own key, with the id of the node the row also names, when it has one. Exported so a test can pin the preview's counts to what this reads.
+ */
+export async function* storedAddresses(db: Db, size: number): AsyncGenerator<Stored> {
+  for (const f of STORED_ADDRESS_FIELDS) {
+    const column = Prisma.raw(`t.${f.field}`);
+    const nodeId = f.nodeId === null ? Prisma.sql`NULL::text` : Prisma.raw(`t.${f.nodeId}`);
+    const rows = pages((after) => db.$queryRaw<Array<{ k: string; label: string; address: string; node_id: string | null }>>(Prisma.sql`
+      SELECT (${Prisma.raw(f.key)}) AS k, (${Prisma.raw(f.label)}) AS label, ${column} AS address, ${nodeId} AS node_id
+      FROM ${Prisma.raw(f.table)} t
+      WHERE ${Prisma.raw(f.live)} AND ${column} IS NOT NULL ${after === null ? Prisma.empty : Prisma.sql`AND (${Prisma.raw(f.key)}) > ${after}`}
+      ORDER BY k LIMIT ${size}`), size, (r) => r.k);
+    for await (const r of rows) {
+      yield { table: f.table, id: r.label, field: f.field, address: r.address, nodeId: f.nodeId === null ? undefined : r.node_id };
+    }
   }
 }
 

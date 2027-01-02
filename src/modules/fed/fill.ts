@@ -6,6 +6,7 @@
  * The later slices of the registry epic (amalitlab/amalit-registry#1, Part C) replace the answers that are still an island's.
  */
 import { authNeeds } from '../auth/needs.js';
+import { accountLinkedServers } from './lib/accountLinkedServers.js';
 import { erasePersonRegistryRows } from './lib/erasePersonRegistryRows.js';
 import { registrySourceUnlinked } from './lib/registrySourceUnlinked.js';
 import { activeRegistryConfig } from '../../shared/lib/registryConfig.js';
@@ -27,7 +28,7 @@ export function fillFedSlots(): void {
     const { wordAgeSeconds } = await registryStateAges(db);
     return wordAgeSeconds === null || wordAgeSeconds > FEED_SILENCE_SECONDS;
   });
-  authNeeds.provide('accountLinkedServers', 'fed', async () => []);
+  authNeeds.provide('accountLinkedServers', 'fed', accountLinkedServers);
   // amalit-server#8925: a host script that writes a name asks this first.
   authNeeds.provide('registryRowsWithoutSettings', 'fed', (db) => registryRowsWithoutSettings(db));
 }
