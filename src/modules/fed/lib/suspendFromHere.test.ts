@@ -15,6 +15,8 @@ import { joinFake, leaveFake, startPushApp, type JoinedFake } from '../test/regi
 let ctx: JoinedFake;
 let b: RegistryClient;
 let lines: string[];
+// The fields every log line carries from the logger itself; the rest of a line is the event's own (#10055).
+const LOGGER_KEYS = ['level', 'release', 'service', 'time'];
 let restoreLog: () => void;
 
 async function setUp(canSuspend: boolean) {
@@ -204,5 +206,36 @@ describe('the flag follows the feed (one writer)', () => {
     expect(await flag(who.person)).not.toBeNull();
     await pullFeed(db);
     expect(await flag(who.person)).toBeNull();
+  });
+});
+
+describe('#10020 (8), #10055 an outcome that cannot be recorded', () => {
+  // This test swaps `globalThis.fetch` and deletes EVERY action row while the registry call is in flight: it is fine only while the file runs serially
+  // (no other test of the file may be in the middle of a call or reading action rows), as it does today.
+  const lose = async (path: string, run: () => Promise<unknown>) => {
+    const inner = globalThis.fetch;
+    // The action row disappears while the registry call is in flight, so recording its outcome finds no row.
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (String(input instanceof Request ? input.url : input).endsWith(path)) await db.registryAdminAction.deleteMany();
+      return inner(input, init);
+    }) as typeof fetch;
+    try { return await run(); } finally { globalThis.fetch = inner; }
+  };
+
+  it.each([
+    ['suspend', 'suspended', '/v1/identities/suspend', 'applied'],
+    ['unsuspend', 'active', '/v1/identities/unsuspend', 'applied'],
+  ] as const)('%s: logs fed.suspend.outcome_not_recorded as one warn line with exactly these keys, naming no id, and the mutation still answers', async (action, state, path, outcome) => {
+    if (action === 'unsuspend') await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person });
+    const act = action === 'suspend' ? suspendIdentityFromHere : unsuspendIdentityFromHere;
+    lines.length = 0;
+    expect(await lose(path, () => act(db, { actorUserId: who.admin, targetUserId: who.person }))).toEqual({ state });
+    const found = lines.filter((l) => l.includes('fed.suspend.outcome_not_recorded'));
+    expect(found).toHaveLength(1);
+    const parsed = JSON.parse(found[0]!) as Record<string, unknown>;
+    // The exact key set of the event's own fields: a field added to the line (an actor, a target, an action row id) fails this, not only the ids checked below.
+    expect(Object.keys(parsed).filter((k) => !LOGGER_KEYS.includes(k)).sort()).toEqual(['action', 'event', 'outcome']);
+    expect(parsed).toMatchObject({ event: 'fed.suspend.outcome_not_recorded', action, outcome, level: 'warn' });
+    for (const id of [who.identityId, who.person, who.admin]) expect(found[0]).not.toContain(id);
   });
 });
