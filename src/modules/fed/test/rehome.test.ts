@@ -1,5 +1,5 @@
 /** amalit-server#8938 (S14, item 5) — a rehome, against the shared fake: this server `eu` and the home server `us`, which is revoked. */
-import { createPrivateKey } from 'node:crypto';
+import { createPrivateKey, type JsonWebKey } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decodeJwt } from 'jose';
 import { buildHop, type RegistryClient } from '@amalit/registry-client';
