@@ -24,6 +24,7 @@ import { processSignInRemovalNotices } from '../../jobs/sendUserDeletionNotices.
 import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { portalPersonCtx } from '../../test/portalPerson.js';
 import { processDueSignInRemovals } from './signInRemoval.js';
+import { recordSignIn } from './records.js';
 
 const M = signInRemovalMutations as any;
 const codeOf = async (p: Promise<unknown>): Promise<string> =>
@@ -77,6 +78,8 @@ beforeEach(async () => {
   admin = await mkUser('ada9907b', { roles: ['ADMIN'] });
   sue = await mkUser('sue9907b');
   await db.providerSignInRecord.createMany({ data: [{ userId: sue, provider: 'apple', addedVia: 'signup' }, { userId: sue, provider: 'google', addedVia: 'signup' }] as any });
+  // Connected well before any request the rows below make (#10153: a sign-in connected after the request is not the one asked about).
+  await db.$executeRaw`UPDATE provider_sign_in_records SET added_at = (clock_timestamp() AT TIME ZONE 'UTC') - interval '60 days'`;
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 
@@ -221,6 +224,61 @@ describe('#9907 (5)(9) dropped, with an event, never removed', () => {
     await db.user.update({ where: { id: sue }, data: { appleId: null } });
     expect(await processDueSignInRemovals(db as any)).toBe(1);
     await dropped(id, 'SIGN_IN_GONE');
+  });
+
+  // #10153 (Victor's ruling, cor:aut:030:01): a request is for the sign-in connected when support made it, not for the provider.
+  const reconnect = async (providerId: string) => {
+    await db.user.update({ where: { id: sue }, data: { appleId: null } });
+    await db.providerSignInRecord.deleteMany({ where: { userId: sue, provider: 'apple' } });
+    await db.user.update({ where: { id: sue }, data: { appleId: providerId } });
+    await db.$transaction((tx) => recordSignIn(tx, { userId: sue, provider: 'apple', via: 'provider_fresh_sign_in' }));
+  };
+
+  it('SIGN_IN_GONE: another account of the provider was connected after the request, and the new sign-in stays', async () => {
+    const id = await requestDue();
+    await reconnect('a-another-account');
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    await dropped(id, 'SIGN_IN_GONE');
+    expect((await userRow()).appleId).toBe('a-another-account');
+    expect((await signInRecords()).map((r) => r.provider)).toEqual(['apple', 'google']);
+  });
+
+  it('SIGN_IN_GONE: the same account connected again after the request is not lost either', async () => {
+    const id = await requestDue();
+    await reconnect('a-sue9907b');
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    await dropped(id, 'SIGN_IN_GONE');
+    expect((await userRow()).appleId).toBe('a-sue9907b');
+  });
+
+  it('a sign-in with no record, or a record with no date, was there before records were kept: removed as today', async () => {
+    const noRecord = await requestDue({ provider: 'apple' });
+    await db.providerSignInRecord.deleteMany({ where: { userId: sue, provider: 'apple' } });
+    const noDate = await requestDue({ provider: 'google' });
+    await db.$executeRaw`UPDATE provider_sign_in_records SET added_at = NULL WHERE user_id = ${sue} AND provider = 'google'`;
+    expect(await processDueSignInRemovals(db as any)).toBe(2);
+    expect(await terminalOf(noRecord)).toEqual([{ kind: 'applied', actor_user_id: null, actor_kind: 'system', drop_code: null }]);
+    expect(await terminalOf(noDate)).toEqual([{ kind: 'applied', actor_user_id: null, actor_kind: 'system', drop_code: null }]);
+    expect(await userRow()).toMatchObject({ appleId: null, googleId: null });
+  });
+
+  it('a sign-in connected in the very instant of the request is not later: removed as today (the strict comparison, on the stored values)', async () => {
+    const id = await requestDue();
+    await db.$executeRaw`UPDATE provider_sign_in_records p SET added_at = e.occurred_at
+      FROM sign_in_removal_events e WHERE p.user_id = ${sue} AND p.provider = 'apple' AND e.request_id = ${id}`;
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    expect(await terminalOf(id)).toEqual([{ kind: 'applied', actor_user_id: null, actor_kind: 'system', drop_code: null }]);
+  });
+
+  it('a sign-in connected before the request and left alone is removed as today', async () => {
+    const id = await requestDue();
+    const [{ before }] = await db.$queryRaw<Array<{ before: boolean }>>`
+      SELECT p.added_at < e.occurred_at AS before FROM provider_sign_in_records p, sign_in_removal_events e
+      WHERE p.user_id = ${sue} AND p.provider = 'apple' AND e.request_id = ${id}`;
+    expect(before).toBe(true);
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    expect(await terminalOf(id)).toEqual([{ kind: 'applied', actor_user_id: null, actor_kind: 'system', drop_code: null }]);
+    expect((await userRow()).appleId).toBeNull();
   });
 
   it('NO_OTHER_WAY_IN: no other sign-in and no address would be left', async () => {
