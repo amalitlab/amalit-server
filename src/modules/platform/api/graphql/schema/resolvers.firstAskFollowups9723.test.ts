@@ -376,7 +376,12 @@ describe('#9861: the log made by someone else while the first ask waits for the 
     await untilBlocked(WAITS_ON_APP_ROW);
     maker.release();
     await maker.done;
-    expect((await refused).extensions.code).toBe('QUESTION_LOG_EXISTS');
+    const error = await refused;
+    expect(error.extensions.code).toBe('QUESTION_LOG_EXISTS');
+    // Which door refused: the locked attempt's own (it found the node under the App row lock), not the next plan's. Plan again would also end in QUESTION_LOG_EXISTS,
+    // with the plan's wording ("is not a question log"), so the code alone cannot tell the guard `there?.role === QUESTION_LOG_ROLE` from `if (there)`.
+    expect(error.message).toContain('already holds a node (or a deleted one)');
+    expect(error.message).not.toContain('is not a question log');
     expect(await logsIn(orgMem.id)).toHaveLength(0);
     expect(await db.node.count({ where: { memoryId: orgMem.id } })).toBe(1); // the holder's node, and nothing of the ask's
     expect(await audits()).toHaveLength(0);
