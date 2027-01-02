@@ -2163,8 +2163,9 @@ export const coreTypeDefs = `#graphql
     enabled: Boolean!
     "Set by applying a required template (#1334). A locked rule refuses every ordinary edit and delete (RULE_LOCKED); unlockNodeRoleRule is the deliberate step."
     locked: Boolean!
-    "The template this rule was copied from, if any (provenance only; no live link)."
+    "The template this rule was copied from, if any (provenance only; no live link). Null unless the caller may manage the template's owner, as memoryConfigTemplate would show it."
     sourceTemplateId: ID
+    "The template, answered as memoryConfigTemplate answers it: null unless the caller may manage the template's owner, or when it is not there. A deleted template is shown, with deleted: true, to such a caller."
     sourceTemplate: NodeRoleRuleSourceTemplate
     "Optimistic-concurrency token: pass it as expectedRevision to update or delete."
     revision: Int!
@@ -2191,6 +2192,7 @@ export const coreTypeDefs = `#graphql
     field: String!
     "REFERENCE_UNAVAILABLE: deleted, unreadable to the organization, or not a task."
     reason: String!
+    "The template, answered as memoryConfigTemplate answers it: null unless the caller may manage the template's owner, or when it is not there. A deleted template is shown, with deleted: true, to such a caller."
     sourceTemplate: NodeRoleRuleSourceTemplate
     ref: String
     refState: NodeRoleRuleRefState!
@@ -5101,7 +5103,8 @@ export const coreTypeDefs = `#graphql
     you read it is refused CONFLICT (extensions.currentRevision) and nothing is
     written; omitted, the last writer wins. A rule you may not manage reads as
     NOT_FOUND. A LOCKED rule (#1334) is refused with RULE_LOCKED (extensions
-    ruleId, role, sourceTemplateId) for EVERY caller: unlock it first
+    ruleId, role, and sourceTemplateId, which is null unless you may manage the
+    template's owner) for EVERY caller: unlock it first
     (unlockNodeRoleRule) or re-apply its required template.
     """
     updateNodeRoleRule(ref: ID!, input: UpdateNodeRoleRuleInput!, expectedRevision: Int): NodeRoleRulePayload!

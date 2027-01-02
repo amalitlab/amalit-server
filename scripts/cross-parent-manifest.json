@@ -1862,10 +1862,11 @@
       "target": "NodeRoleRule"
     },
     "MemoryConfigDefaultSkip.sourceTemplate": {
-      "class": "parent-implies-child",
-      "audience": "a skip record is reachable only through MemoryConfig.defaultSkips, which re-asks canManageMemoryConfig itself; the template's id, name and deleted flag go to that memory's manager (the same projection as NodeRoleRule.sourceTemplate)",
-      "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryConfig.ts::defaultSkips",
-      "target": "NodeRoleRuleSourceTemplate"
+      "class": "self-gated",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryConfig.ts::sourceTemplate",
+      "gate": "sourceTemplateOf",
+      "target": "NodeRoleRuleSourceTemplate",
+      "note": "hadron-internal#198: the parent's audience is the memory's managers, which is wider than the template's (a template of another owner, or of one the caller no longer manages, is not theirs to read). sourceTemplateOf answers as memoryConfigTemplate does: the id, name and deleted flag go to a caller who manages the template's owner (canManageOwner), null to everyone else; pinned by src/composition/test/sourceTemplateGate198.test.ts, with a mutant per field."
     },
     "MemoryConfigBulkApplyEntry.error": {
       "class": "parent-implies-child",
@@ -1883,7 +1884,7 @@
     "MemoryConfigApplyResult.template": {
       "class": "closed-projection",
       "projection": "NodeRoleRuleSourceTemplate",
-      "why": "id, name, deleted; the caller passed managedTemplate on this template before applying",
+      "why": "id, name, deleted; the caller passed managedTemplate on this template before applying (this is the applyMemoryConfigTemplate answer only: a rule or skip that names a template reads it through sourceTemplateOf)",
       "target": "NodeRoleRuleSourceTemplate"
     },
     "MemoryConfigTemplatePayload.template": {
@@ -2147,9 +2148,11 @@
       "target": "NodeEdgeRemoval"
     },
     "NodeRoleRule.sourceTemplate": {
-      "class": "open",
-      "evidence": "private follow-up (hadron-internal#30); details withheld",
-      "target": "NodeRoleRuleSourceTemplate"
+      "class": "self-gated",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.memoryConfig.ts::sourceTemplate",
+      "gate": "sourceTemplateOf",
+      "target": "NodeRoleRuleSourceTemplate",
+      "note": "hadron-internal#198: as MemoryConfigDefaultSkip.sourceTemplate. NodeRoleRule.sourceTemplateId and the RULE_LOCKED refusal's sourceTemplateId go through the same gate (visibleSourceTemplateId)."
     },
     "NodeRoleRulePayload.rule": {
       "class": "parent-implies-child",
