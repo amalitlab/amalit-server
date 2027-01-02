@@ -23,7 +23,8 @@
  * hadron-internal#302 (cor:aut:030:01): a leg is for ONE step, decided here from the `next` page the request names, from a fixed
  * map ({@link NEXT_PAGE_STEP}), never from the fallback page {@link nextPageOf} gives. A `next` the server does not serve is
  * refused at the start; no `next` is a leg for no step, which confirms but is spent by none. The step is stored with the leg
- * (the email leg at once, an IdP leg through its pending login state), and only that step may spend it.
+ * (the email leg at once, an IdP leg through its pending login state), and only that step may spend it. The email start also
+ * refuses a step no email confirmation can be spent for ({@link EMAIL_LEG_REFUSED_STEPS}), with the same answer.
  *
  * Every refusal is one uniform answer. Consuming a confirmed fresh sign-in is `consumeFreshSignIn`, for the
  * ceremony steps (PR2 register, PR3 revoke); the step that consumes clears the cookie with
@@ -119,6 +120,13 @@ export function legStepOf(v: unknown, env: NodeJS.ProcessEnv = process.env): { p
   if (typeof v !== 'string' || !Object.hasOwn(CEREMONY_NEXT_PAGES, v) || !servedNextPages(env).includes(v as NextPage)) return null;
   return { page: v as NextPage, step: NEXT_PAGE_STEP[v as NextPage] };
 }
+/**
+ * The steps an email leg is never started for. Removing a passkey takes another passkey or a provider sign-in, never an emailed
+ * link (`revoke.ts` refuses an email confirmation, cor:aut:040:08), and its page offers no email form; an email leg for it could
+ * be confirmed and then spent by nothing. The email start refuses such a `next` with the answer it gives a `next` it does not
+ * know, at the same point (before the limiters and any lookup), so the two cannot be told apart. The IdP starts still take it.
+ */
+export const EMAIL_LEG_REFUSED_STEPS: ReadonlySet<FreshSignInPurpose> = new Set<FreshSignInPurpose>(['revoke']);
 /** The step a confirmation started from `next` is for, in the email's and confirm page's words. */
 const purposeOf = (next: NextPage | null): CeremonyLinkPurpose => {
   if (next === null) return 'confirm';
@@ -317,7 +325,7 @@ export function mountFreshSignInRoutes(
   const validateEmailLeg: RequestHandler = (req, res, next) => {
     const email = (req.body as { email?: unknown } | undefined)?.email;
     const leg = legStepOf((req.body as { next?: unknown } | undefined)?.next, env);
-    if (!originAllowed(req) || !leg) return void refuseJson(res);
+    if (!originAllowed(req) || !leg || (leg.step !== null && EMAIL_LEG_REFUSED_STEPS.has(leg.step))) return void refuseJson(res);
     res.locals.leg = leg;
     if (typeof email !== 'string' || !email.trim() || email.trim().length > EMAIL_MAX_LENGTH || !email.includes('@')) {
       return void res.status(400).json({ error: 'Email is required' });
