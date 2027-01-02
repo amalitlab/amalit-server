@@ -6,17 +6,19 @@
 ALTER TABLE sign_in_removal_events DROP CONSTRAINT IF EXISTS chk_sign_in_removal_event_shape;
 ALTER TABLE sign_in_removal_events ADD CONSTRAINT chk_sign_in_removal_event_shape CHECK (
   kind IN ('requested', 'stopped', 'applied', 'dropped')
-  AND provider IN ('apple', 'google', 'github')
+  AND provider IN ('apple', 'google', 'github', 'passkey')
   AND actor_kind IN ('administrator', 'account', 'system')
   AND (actor_user_id IS NULL) = (actor_kind = 'system')
   AND (kind = 'requested') = (reason IS NOT NULL)
   AND (kind = 'requested') = (effective_at IS NOT NULL)
   AND (kind = 'dropped') = (drop_code IS NOT NULL)
   AND (reason IS NULL OR (reason = btrim(reason) AND char_length(reason) BETWEEN 1 AND 1000))
-  AND (drop_code IS NULL OR drop_code IN ('SIGN_IN_GONE', 'NO_OTHER_WAY_IN', 'ACCOUNT_SUSPENDED', 'ACCOUNT_GONE', 'ACCOUNT_MERGED', 'NOTICE_NOT_DELIVERED', 'REQUESTER_NOT_ADMIN'))
+  AND (drop_code IS NULL OR drop_code IN ('SIGN_IN_GONE', 'NO_OTHER_WAY_IN', 'ACCOUNT_SUSPENDED', 'ACCOUNT_GONE', 'ACCOUNT_MERGED', 'NOTICE_NOT_DELIVERED', 'REQUESTER_NOT_ADMIN', 'STRONG_SIGN_IN_PRESENT', 'NO_PASSKEYS', 'PASSKEY_USED', 'PASSKEY_REGISTERED'))
   AND (kind NOT IN ('applied', 'dropped') OR actor_kind = 'system')
   AND (kind <> 'requested' OR actor_kind = 'administrator')
   AND (kind <> 'stopped' OR actor_kind IN ('administrator', 'account'))
+  AND (kind = 'applied' AND provider = 'passkey') = (removed_passkey_ids IS NOT NULL)
+  AND (removed_passkey_ids IS NULL OR cardinality(removed_passkey_ids) > 0)
 );
 -- amalit-server#9970 slice 3: who wrote the row, and how long the notice runs. Two checks of their own, each added beside the
 -- shape check so a release that cannot yet write a violating row can carry them.

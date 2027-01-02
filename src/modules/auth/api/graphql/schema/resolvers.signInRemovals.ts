@@ -19,13 +19,14 @@ import { isPlatformAdmin } from '../../../lib/auth/platformRole.js';
 import { resolveUserRef } from '../../../lib/entityRef/userRef.js';
 import {
   readMySignInRemovals, requestSignInRemoval, SIGN_IN_REMOVAL_REASON_MAX, stopSignInRemoval,
-  type SignInRemovalAdminView, type SignInRemovalOwnView,
+  type RemovalTarget, type SignInRemovalAdminView, type SignInRemovalOwnView,
 } from '../../../lib/signIns/signInRemoval.js';
-import type { LinkProvider } from '../../../lib/signIns/records.js';
+
 
 const forbidden = () => new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
-const PUBLIC_NAME = { apple: 'APPLE', google: 'GOOGLE', github: 'GITHUB' } as const satisfies Record<LinkProvider, string>;
-const FROM_PUBLIC: Record<string, LinkProvider> = { APPLE: 'apple', GOOGLE: 'google', GITHUB: 'github' };
+// PASSKEY (#10120): the account's passkeys, not a provider sign-in. The same door, the same callers.
+const PUBLIC_NAME = { apple: 'APPLE', google: 'GOOGLE', github: 'GITHUB', passkey: 'PASSKEY' } as const satisfies Record<RemovalTarget, string>;
+const FROM_PUBLIC: Record<string, RemovalTarget> = { APPLE: 'apple', GOOGLE: 'google', GITHUB: 'github', PASSKEY: 'passkey' };
 
 /** The reason: trimmed, 1 to 1000 code points, and text the database can store. */
 function removalReason(reason: string | null | undefined): string {

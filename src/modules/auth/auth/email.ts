@@ -192,6 +192,7 @@ const PROVIDER_LABEL: Record<string, string> = { apple: 'Apple', google: 'Google
  */
 export function signInRemovalNoticeContent(provider: string, effectiveAt: Date, account: string): { subject: string; html: string } {
   const brand = brandNameHtml();
+  if (provider === 'passkey') return passkeyRemovalNoticeContent(effectiveAt, account);
   const label = PROVIDER_LABEL[provider] ?? 'A';
   const day = effectiveAt.toISOString().slice(0, 10);
   const who = account.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -200,6 +201,22 @@ export function signInRemovalNoticeContent(provider: string, effectiveAt: Date, 
     html: `<p>An ${brand} administrator asked to remove the ${label} sign-in from the ${brand} account for ${who}, because it may have been lost. ` +
       `It is set to be removed on ${day} (UTC) unless the removal is stopped before then. Your email address stays a way to sign in, and your account and its content are kept.</p>` +
       `<p>If you still use this sign-in, contact ${brand} support before ${day} and ask them to stop the removal. If the removal has already been stopped, nothing changes.</p>`,
+  };
+}
+
+/**
+ * amalit-server#10120: the notice that support asked to remove every passkey of the account. Same shape as the sign-in notice:
+ * the account, the day, no link, never the reason. Using a passkey before the day stops it, and the text says so.
+ */
+function passkeyRemovalNoticeContent(effectiveAt: Date, account: string): { subject: string; html: string } {
+  const brand = brandNameHtml();
+  const day = effectiveAt.toISOString().slice(0, 10);
+  const who = account.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  return {
+    subject: `Your passkeys are set to be removed from ${brandName()} on ${day}`,
+    html: `<p>An ${brand} administrator asked to remove the passkeys from the ${brand} account for ${who}, because they may all have been lost. ` +
+      `They are set to be removed on ${day} (UTC) unless the removal is stopped before then. Your email address stays a way to sign in, and your account and its content are kept.</p>` +
+      `<p>If you still have one of your passkeys, use one of them to sign in before ${day}: that stops the removal. You can also contact ${brand} support before ${day} and ask them to stop it. If the removal has already been stopped, nothing changes.</p>`,
   };
 }
 

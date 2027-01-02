@@ -686,11 +686,16 @@ export const authTypeDefs = `#graphql
     changeReference: String!
   }
 
-  "A social sign-in provider an account can hold one sign-in of."
+  """
+  A social sign-in provider an account can hold one sign-in of. PASSKEY is not one: it names the account's passkeys, and only
+  a sign-in removal request (requestSignInRemoval, SignInRemoval.provider, MySignInRemoval.provider) ever carries it
+  (amalit-server#10120); MySignIn.provider and connectable never do.
+  """
   enum SignInProvider {
     APPLE
     GOOGLE
     GITHUB
+    PASSKEY
   }
 
   enum SignInRemovalState {
@@ -892,6 +897,14 @@ export const authTypeDefs = `#graphql
     an account with no email address or a server that cannot send the notice (SIGN_IN_REMOVAL_NOT_AVAILABLE_YET), a merged or
     suspended account, a sign-in the account does not have, a second open request for it, and more than three requests for one
     account in 24 hours. The reason is kept for good: write no personal data into it beyond what support needs.
+
+    PASSKEY (amalit-server#10120, hrn:node:hadronmemory.com:specs:cor:aut:040:08, Exceptions): support removes EVERY passkey of
+    someone who lost them all and has no strong sign-in. Same door, notice, stop and seven days; refused with
+    SIGN_IN_REMOVAL_USE_STRONG_SIGN_IN (one answer, whether the account has a strong sign-in or no passkey), for an
+    administrator's account (SIGN_IN_REMOVAL_TARGET_IS_ADMIN) and for the caller's own. At the end the request is dropped, and
+    nothing is removed, when the account has a strong sign-in, no passkey left, a passkey used (signed in with, or a verified
+    assertion) since the request, or one registered since. What is removed is the set of passkeys at the end: each is revoked
+    as the owner's own revocation does (the sign-ins it created end, its record stays). Support never registers a passkey.
     """
     requestSignInRemoval(userRef: ID!, provider: SignInProvider!, reason: String!): SignInRemoval!
     """

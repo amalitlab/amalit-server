@@ -11160,7 +11160,7 @@ model SignInRemovalEvent {
   /// requested, stopped, applied or dropped (CHECK).
   kind          String
   accountUserId String   @map("account_user_id")
-  /// apple, google or github (CHECK).
+  /// apple, google, github or passkey (CHECK); `passkey` is a request to remove every passkey of the account (#10120).
   provider      String
   /// The administrator or the account's person; NULL only for the job's events.
   actorUserId   String?  @map("actor_user_id")
@@ -11172,6 +11172,8 @@ model SignInRemovalEvent {
   effectiveAt   DateTime? @map("effective_at")
   /// Only on `dropped`: why the job did not remove (closed set, CHECK).
   dropCode      String?  @map("drop_code")
+  /// Only on an `applied` row of a passkey request (#10120): the passkeys the job revoked, the set at the end.
+  removedPasskeyIds String[] @map("removed_passkey_ids")
   occurredAt    DateTime @default(now()) @map("occurred_at")
 
   @@index([requestId])

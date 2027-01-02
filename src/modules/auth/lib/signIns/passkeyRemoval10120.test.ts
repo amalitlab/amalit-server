@@ -323,9 +323,15 @@ describe('the notice says what happens, in the passkeys\' own words', () => {
     expect(html).not.toContain('A sign-in');
   });
 
-  it('is sent by the existing notice job, and the address stays a way in', async () => {
+  it('is sent by the existing notice job to the address at request time, naming the passkeys', async () => {
     const out = await requestPasskeys();
-    expect(await processSignInRemovalNotices(db as any)).toBeGreaterThanOrEqual(1);
+    const sent: Array<{ to: string; provider?: string }> = [];
+    const n = await processSignInRemovalNotices(db as any, {
+      configured: () => true,
+      send: async (to, _act, notice) => { sent.push({ to, provider: notice?.provider }); },
+    });
+    expect(n).toBe(1);
+    expect(sent).toEqual([{ to: 'sue10120@example.test', provider: 'passkey' }]);
     expect((await db.signInRemovalNotice.findUniqueOrThrow({ where: { requestId: out.id } })).status).toBe('SENT');
   });
 });
