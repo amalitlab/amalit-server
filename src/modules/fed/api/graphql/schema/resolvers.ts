@@ -1,5 +1,5 @@
 /**
- * fed's resolvers (amalit-server#8931, S7): the two fields of {@link fedTypeDefs}, both for the signed-in person about their own account.
+ * fed's resolvers (amalit-server#8931, S7; #8938): the fields of {@link fedTypeDefs}. Those of S7 are for the signed-in person about their own account.
  * `accountLinkOptions` needs the person as themselves; `issueAccountLink` needs the portal sign-in of the last ten minutes.
  */
 import { GraphQLError } from 'graphql';
@@ -16,7 +16,8 @@ import { authNeeds, type LinkedServer } from '../../../../auth/needs.js';
 import { accountLinkedServers } from '../../../lib/accountLinkedServers.js';
 import { issueLink } from '../../../lib/issueLink.js';
 import { linkOptions, type LinkOptions, type LinkProofMethod } from '../../../lib/linkOptions.js';
-import { takeLinkSlot } from '../../../lib/linkRate.js';
+import { takeLinkSlot, takeRehomeSlot } from '../../../lib/linkRate.js';
+import { rehomeState, requestRehome } from '../../../lib/rehome.js';
 import { suspendIdentityFromHere, unsuspendIdentityFromHere } from '../../../lib/suspendFromHere.js';
 
 type Ctx = AuthRequest;
@@ -48,6 +49,11 @@ export const fedResolvers = {
       const userId = await requirePersonAsThemselves(ctx, signInRequired);
       return linkOptions(ctx.db as never, userId);
     },
+    homeServerState: async (_: unknown, __: unknown, ctx: Ctx) => {
+      const userId = await requirePersonAsThemselves(ctx, signInRequired);
+      const { status, ...holder } = await rehomeState(ctx.db as never, userId);
+      return { ...holder, rehome: status };
+    },
     accountDeletionScope: async (_: unknown, __: unknown, ctx: Ctx) => {
       const userId = await requirePersonAsThemselves(ctx, signInRequired);
       if (authNeeds.use('registryMode')() !== 'registry') return { thisServerOnly: false, servers: [] };
@@ -70,6 +76,18 @@ export const fedResolvers = {
         return await issueLink(ctx.db as never, { userId, targetServer: args.targetServer, proof });
       } catch (error) {
         release();
+        throw error;
+      }
+    },
+    requestRehome: async (_: unknown, __: unknown, ctx: Ctx) => {
+      const userId = await requireFreshPortalPerson(ctx);
+      const release = takeRehomeSlot(userId);
+      // A request that reached the registry counts, whatever it answered.
+      let sent = false;
+      try {
+        return (await requestRehome(ctx.db as never, userId, () => { sent = true; })).status;
+      } catch (error) {
+        if (!sent) release();
         throw error;
       }
     },

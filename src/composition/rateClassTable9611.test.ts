@@ -99,6 +99,7 @@ describe('#9611 what the rows say', () => {
     'Mutation.judgeChatReply',
     'Mutation.recordAppAction',
     'Mutation.recordPiiAccess',
+    'Mutation.requestRehome', // #8938: its own in-memory hourly limit (lib/linkRate.ts).
     'Mutation.revealSecret',
     'Mutation.runChatTurn',
     'Mutation.setAppPiiAccessList',
@@ -147,7 +148,7 @@ describe('#9611 what the rows say', () => {
       FAN_OUT_READS: 86 + 1,
       SESSION_CREDENTIALS: 4,
       WRITES: 419 + 9 + 2 + 1,
-      OTHER_READS: 230 + 1 + 1,
+      OTHER_READS: 230 + 1 + 1 + 1, // the last: #8938's Query.homeServerState
     } satisfies Partial<Record<FieldClass, number>>;
     for (const [c, n] of Object.entries(pinned)) expect(byClass(c), c).toHaveLength(n);
     // No class charges a row unless it is pinned above, and the total is what the pins add up to.

@@ -16,7 +16,7 @@ const taken = new Map<string, number[]>();
 /** Accounts that never come back would stay until restart: past this many, a call drops every expired entry. */
 const SWEEP_ABOVE = 1000;
 
-function live(userId: string, now: number): number[] {
+function live(taken: Map<string, number[]>, userId: string, now: number): number[] {
   const kept = (taken.get(userId) ?? []).filter((at) => now - at < LINK_RATE_WINDOW_MS);
   if (kept.length === 0) taken.delete(userId);
   else taken.set(userId, kept);
@@ -25,9 +25,21 @@ function live(userId: string, now: number): number[] {
 
 /** Takes one of the account's slots, or refuses `RATE_LIMITED` with the seconds until the oldest one frees. Returns the release. */
 export function takeLinkSlot(userId: string, now: number = Date.now()): () => void {
-  if (taken.size > SWEEP_ABOVE) for (const id of [...taken.keys()]) live(id, now);
-  const kept = live(userId, now);
-  if (kept.length >= LINKS_PER_HOUR) {
+  return take(taken, LINKS_PER_HOUR, userId, now);
+}
+
+/** amalit-server#8938: at most 5 rehome requests an hour per account, held the same way. */
+export const REHOMES_PER_HOUR = 5;
+const rehomes = new Map<string, number[]>();
+
+export function takeRehomeSlot(userId: string, now: number = Date.now()): () => void {
+  return take(rehomes, REHOMES_PER_HOUR, userId, now);
+}
+
+function take(taken: Map<string, number[]>, perHour: number, userId: string, now: number): () => void {
+  if (taken.size > SWEEP_ABOVE) for (const id of [...taken.keys()]) live(taken, id, now);
+  const kept = live(taken, userId, now);
+  if (kept.length >= perHour) {
     const retryAfterSeconds = Math.max(1, Math.ceil((kept[0]! + LINK_RATE_WINDOW_MS - now) / 1000));
     throw new GraphQLError('Too many requests.', { extensions: { code: 'RATE_LIMITED', retryAfterSeconds } });
   }
@@ -42,4 +54,5 @@ export function takeLinkSlot(userId: string, now: number = Date.now()): () => vo
 
 export function resetLinkRateForTests(): void {
   taken.clear();
+  rehomes.clear();
 }

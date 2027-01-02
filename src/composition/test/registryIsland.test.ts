@@ -120,7 +120,7 @@ describe('#8921 the registry settings and a server', () => {
     }
     // The jobs the server would start outside a test: the feed jobs and the reissue watch are off for want of a registry.
     vi.stubEnv('NODE_ENV', 'development');
-    for (const name of ['refreshDirectory', 'refreshPrefixLength', 'pullFeed', 'reissueWatch']) {
+    for (const name of ['refreshDirectory', 'refreshPrefixLength', 'pullFeed', 'reissueWatch', 'rehomePoll']) {
       expect(fedJobs.find((j) => j.name === name)?.disabledReason(), name).toBe('no registry is configured');
     }
     expect(outbound).toEqual([]);

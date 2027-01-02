@@ -75,6 +75,7 @@ const LOOPS: Record<string, { file: string; constant: string; job: string }> = {
   startFeedLoop: { file: 'src/modules/fed/jobs/feedJobs.ts', constant: 'FEED_PULL_JOB', job: 'feed-pull' },
   // amalit-server#8938
   startReissueLoop: { file: 'src/modules/fed/jobs/feedJobs.ts', constant: 'REISSUE_JOB', job: 'reissue-watch' },
+  startRehomeLoop: { file: 'src/modules/fed/jobs/feedJobs.ts', constant: 'REHOME_JOB', job: 'rehome-poll' },
   // #7098
   startTaskStallEvaluatorLoop: { file: 'src/modules/proj/jobs/taskStallEvaluator.ts', constant: 'TASK_STALL_JOB', job: 'task-stall' },
   startTaskMatcherLoop: { file: 'src/modules/proj/jobs/taskMatcher.ts', constant: 'TASK_MATCHER_JOB', job: 'task-matcher' },
@@ -103,7 +104,7 @@ describe('#7100 every loop the server starts has a pass line', () => {
       for (const [, name] of source.matchAll(STARTER_CALL)) started.add(name);
     }
     expect([...started].sort()).toEqual([...Object.keys(LOOPS), ...NOT_LOOPS].sort());
-    expect(Object.keys(LOOPS)).toHaveLength(38);
+    expect(Object.keys(LOOPS)).toHaveLength(39);
   });
 
   it.each(Object.entries(LOOPS))('%s names its job and runs its pass through runJobPass', (_starter, { file, constant, job }) => {

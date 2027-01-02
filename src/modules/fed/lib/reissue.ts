@@ -36,11 +36,13 @@ export interface ReissueReport {
   review: number;
   refused: number;
   mismatch: number;
+  /** New receipts not stored because the row changed while the call was out. */
+  replaced: number;
   lost: number;
 }
 
 const empty = (step: ReissueReport['step']): ReissueReport => ({
-  step, held: 0, gone: 0, orphaned: 0, issued: 0, review: 0, refused: 0, mismatch: 0, lost: 0,
+  step, held: 0, gone: 0, orphaned: 0, issued: 0, review: 0, refused: 0, mismatch: 0, replaced: 0, lost: 0,
 });
 
 const batches = <T>(list: readonly T[]): T[][] =>
@@ -114,13 +116,15 @@ export type Taken = 'stored' | 'mismatch' | 'replaced';
 /** Stores a new receipt only if it verifies and says what the old one said, about this server as holder. Exported for its tests. */
 export async function takeIssued(db: PrismaClient, directory: Directory, serverId: string, row: RegistryReceipt, receipt: string): Promise<Taken> {
   try {
+    // The old side is decoded, not verified: it is this server's own stored row, never a receipt from an answer.
     const [next, old] = [await verifyReceipt(receipt, directory.registryKeys), decodeJwt(row.receipt)];
     const holder = old.holder as { server?: string; kid?: string } | undefined;
     const same = next.iss === old.iss && next.name === old.name && next.kind === old.kind && next.sub === old.sub
       && next.holder.server === serverId && holder?.server === serverId && next.holder.kid === holder.kid;
     if (!same) return 'mismatch';
-  } catch {
-    // Neither read can be trusted past a failure, and one bad receipt must not stop the ones after it.
+  } catch (error) {
+    // Neither read can be trusted past a failure, and one bad receipt must not stop the ones after it. The code, never the text.
+    log.error({ event: 'fed.reissue.unreadable', principalId: row.principalId, code: codeOf(error) ?? 'UNKNOWN' });
     return 'mismatch';
   }
   return db.$transaction(async (tx) => {
@@ -158,7 +162,7 @@ async function collect(db: PrismaClient, directory: Directory, serverId: string,
         else if (taken === 'mismatch') {
           report.mismatch += 1;
           log.error({ event: 'fed.reissue.mismatch', principalId: row.principalId });
-        }
+        } else report.replaced += 1;
       } else if (item?.status === 'review') {
         report.review += 1;
         await setStatus(db, row, 'review');
