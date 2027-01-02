@@ -71,14 +71,15 @@ describe('suspendIdentity and unsuspendIdentity', () => {
     }
     const owner = (await db.user.create({ data: { email: 'owner@example.test', handle: 'own', roles: ['OWNER'] } })).id;
     expect(await suspend(ctxOf(owner, {}, 0, ['OWNER']))).toEqual({ userId: person, state: 'suspended' });
-    // #10020 (5): each refusal by its code. A stale sign-in and an App key are refused by the fresh sign-in; an impersonation carries no
-    // platform role and is refused before it.
+    // #10020 (5), #10055: each refusal by its code, on both mutations. A stale sign-in and an App key are refused by the fresh sign-in; an
+    // impersonation carries no platform role and is refused before it.
     for (const [ctx, code] of [
       [ctxOf(admin, {}, 11 * 60_000), 'FRESH_SIGN_IN_REQUIRED'],
       [ctxOf(admin, { appKeyId: 'a' }), 'FRESH_SIGN_IN_REQUIRED'],
       [ctxOf(admin, { impersonation: { actorUserId: 'x' } }), 'FORBIDDEN'],
     ] as const) {
       await expect(M.unsuspendIdentity!(null, { userRef: person }, ctx)).rejects.toMatchObject({ extensions: { code } });
+      await expect(suspend(ctx)).rejects.toMatchObject({ extensions: { code } });
     }
   });
 

@@ -3,9 +3,8 @@
  * Pins: each fails on main (the mutation, the query and the alarm type do not exist there).
  */
 import { evaluateStaleSweeps, insertSweepRun, validateSweepRun } from '../../../lib/agentTasks/sweepRuns.js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { randomBytes } from 'node:crypto';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -19,6 +18,9 @@ import { joinHostForKey } from '../../../test/agentTeamHost.js';
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 const Q = resolvers.Query as any;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 
@@ -87,12 +89,9 @@ describe('record and read (acceptance: readable as hostSweepRuns by App particip
   });
 
   it('the real GraphQL path accepts ISO DateTime strings (the scalar hands the resolver a string, #4255 Cloe P1)', async () => {
-    const schema = buildSchema(typeDefs);
-    const fieldResolver = (p: any, a: any, c: any, i: any) =>
-      typeof (resolvers as any)[i.parentType.name]?.[i.fieldName] === 'function' ? (resolvers as any)[i.parentType.name][i.fieldName](p, a, c, i) : defaultFieldResolver(p, a, c, i);
     const source = 'mutation($input: RecordHostSweepRunInput!){ recordHostSweepRun(input: $input){ runId endedAt applied } }';
     const input = { ...run({ planned: 1, applied: 1, lines: [{ worker: 'Kit', outcome: 'APPLIED', reason: 'DIED' }] }), startedAt: ago(1).toISOString(), endedAt: ago(0.5).toISOString() };
-    const out = await graphql({ schema, source, variableValues: { input }, contextValue: hostCtx(), fieldResolver });
+    const out = await served.run(source, hostCtx(), { input });
     expect(out.errors).toBeUndefined();
     expect(out.data!.recordHostSweepRun).toMatchObject({ applied: 1 });
     expect(validateSweepRun({ ...input, mode: 'APPLY' } as any, new Date()).ok).toBe(true);

@@ -160,10 +160,11 @@ describe('#9739 (b) the private descriptions say who reads a worker\'s private q
   });
 });
 
-/** Every read method of a model's delegate: a change of the read path (findFirst for findUnique, a count) is still seen by the helper below. */
-const MEMORY_READ_METHODS = ['findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany', 'count', 'aggregate'] as const;
+/** Every read method of a model's delegate (raw SQL is not one): a change of the read path (findFirst for findUnique, a count, a groupBy) is still seen by the helper below. */
+const MEMORY_READ_METHODS = ['findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany', 'count', 'aggregate', 'groupBy'] as const;
 /**
- * A client that sees every read of `memory`, by whatever method (#9933): `reads()` counts them, and `failFirst` rejects the first one once.
+ * A client that sees every read of `memory` made through the delegate's read methods above, `groupBy` included (#9933, #10019); a raw query
+ * (`$queryRaw`) does not go through the delegate and is not seen: `reads()` counts them, and `failFirst` rejects the first one once.
  * Each test that leans on it asserts `reads() > 0` (or `faults() === 1`), so a read path the helper cannot see fails the test instead of
  * passing on a count of nothing.
  */
@@ -183,6 +184,24 @@ function watchMemoryReads(target: typeof db, options: { failFirst?: boolean } = 
   } }) : (t as unknown as Record<string | symbol, unknown>)[p] });
   return { db: watched as typeof db, reads: () => reads, faults: () => faults };
 }
+
+describe('watchMemoryReads sees each read method of the memory delegate (#10019)', () => {
+  // `groupBy` is a read of the delegate like `count` and `aggregate`: a read path that switched to it must be counted, and must take the one-shot fault.
+  it.each(['findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany', 'count', 'aggregate', 'groupBy'] as const)('counts a %s read', async (method) => {
+    const watch = watchMemoryReads(db);
+    const call = (watch.db.memory as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[method]!;
+    await call.call(watch.db.memory, method === 'aggregate' ? { _count: true } : method === 'groupBy' ? { by: ['id'] } : method === 'count' ? {} : { where: { id: '00000000-0000-0000-0000-000000000000' } }).catch(() => undefined);
+    expect(watch.reads()).toBe(1);
+  });
+
+  it('a groupBy read takes the one-shot fault of failFirst, and the next one does not', async () => {
+    const watch = watchMemoryReads(db, { failFirst: true });
+    await expect(watch.db.memory.groupBy({ by: ['id'] })).rejects.toThrow('one-shot fault');
+    await expect(watch.db.memory.groupBy({ by: ['id'] })).resolves.toBeDefined();
+    expect(watch.reads()).toBe(2);
+    expect(watch.faults()).toBe(1);
+  });
+});
 
 describe('#9739 (c) Question.private reads each memory once per request', () => {
   it('a page of private and shared questions: one memory read per memory, and a new request reads again', async () => {
