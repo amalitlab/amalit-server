@@ -33,8 +33,8 @@
  * FORBIDDEN pin, the narrow-catch fault pin (it kills only a BROADENED catch,
  * and the unfolded code propagates the fault too) and the MCP shape pin.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { GraphQLError, buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, describe, it, expect, beforeEach, vi } from 'vitest';
+import { GraphQLError } from 'graphql';
 import { createHash } from 'node:crypto';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -45,7 +45,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { SHAPE_HADRON_START_SESSION } from '../../../mcp/platformToolShapes.js';
 import { startSessionAppRefRefusal } from './resolvers.mutation.session.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 
 const M = resolvers.Mutation as any;
@@ -356,19 +356,12 @@ describe('#4836 — V58\'s exception: a caller with reach keeps an authorization
 });
 
 describe('#4836 — the envelope through the real GraphQL schema (full execution)', () => {
-  const schema = buildSchema(typeDefs);
-  const fieldResolver = (p: any, a: any, c: any, i: any) =>
-    typeof (resolvers as any)[i.parentType.name]?.[i.fieldName] === 'function'
-      ? (resolvers as any)[i.parentType.name][i.fieldName](p, a, c, i)
-      : defaultFieldResolver(p, a, c, i);
-  const exec = (appRef: string, contextValue: unknown) =>
-    graphql({
-      schema,
-      source: 'mutation($input: SessionInput!){ startSession(input: $input){ id } }',
-      variableValues: { input: { id: generateId(), tool: 'claude-code', appRef } },
-      contextValue,
-      fieldResolver,
-    });
+  let served: Awaited<ReturnType<typeof startServedSchema>>;
+  beforeAll(async () => { served = await startServedSchema(); });
+  afterAll(async () => { await served?.stop(); });
+  const exec = (appRef: string, contextValue: Context) =>
+    served.run('mutation($input: SessionInput!){ startSession(input: $input){ id } }', contextValue,
+      { input: { id: generateId(), tool: 'claude-code', appRef } });
 
   it('a missing App and an existing-but-inaccessible App answer the SAME bytes over the wire', async () => {
     // Each assertion below is tied to the value its call SENT (#4853): the constants are what the
