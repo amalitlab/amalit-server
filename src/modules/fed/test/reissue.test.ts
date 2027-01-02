@@ -12,6 +12,8 @@ import { refreshDirectory } from '../lib/directoryCopy.js';
 import { linkOptions } from '../lib/linkOptions.js';
 import { receiptKid, storeReceipt } from '../lib/receiptStore.js';
 import { setRegistryClientForTests } from '../lib/registryClient.js';
+import { RegistryReceiptRefused } from '../../auth/lib/registry/renameRefusals.js';
+import { confirmRootInTx, reserveRoot } from '../lib/rootClaims.js';
 import { REISSUE_LOCK, runReissue, runReissueUnderLock, takeIssued } from '../lib/reissue.js';
 
 const realFetch = globalThis.fetch;
@@ -279,6 +281,46 @@ describe('#8938 S14 reissue', () => {
     for (const spy of spies) spy.mockRestore();
   });
 
+  it('a row replaced while the call is out is counted as replaced, not as issued or a mismatch', async () => {
+    const alice = await keep('alice', await receiptFrom(await own(), 'alice'));
+    fake.openReissue();
+    await step();
+    await judge();
+    meanwhile = () => db.registryReceipt.update({ where: { principalId: alice }, data: { receipt: 'newer' } });
+    expect(await step()).toMatchObject({ issued: 0, mismatch: 0, replaced: 1 });
+    expect((await row(alice)).receipt).toBe('newer');
+  });
+
+  it('a stored receipt that names another holder takes no new one', async () => {
+    const old = await receiptFrom(await own(), 'alice');
+    const alice = await keep('alice', old);
+    fake.openReissue();
+    await step();
+    await judge();
+    const issued = (await (await own()).reissue({ held: [old] })).held![0] as { receipt: string };
+    const directory = await refreshDirectory(db);
+    const [head, payload, signature] = old.split('.') as [string, string, string];
+    const said = JSON.parse(Buffer.from(payload, 'base64url').toString()) as { holder: { server: string } };
+    said.holder.server = 'us';
+    await db.registryReceipt.update({ where: { principalId: alice }, data: { receipt: [head, Buffer.from(JSON.stringify(said)).toString('base64url'), signature].join('.') } });
+    expect(await takeIssued(db, directory, 'eu', await row(alice), issued.receipt)).toBe('mismatch');
+  });
+
+  it('the registry refuses a rename of an account whose receipt was lost', async () => {
+    const alice = await keep('alice', await receiptFrom(await own(), 'alice'));
+    fake.openReissue();
+    await step();
+    await judge();
+    fake.closeReissue({ acceptIncomplete: true });
+    await step();
+    expect((await row(alice)).reissueStatus).toBe('lost');
+    await refreshDirectory(db);
+    await expect((async () => {
+      const reservation = await reserveRoot('alice2', { renameOfPrincipalId: alice });
+      await db.$transaction((tx) => confirmRootInTx(tx, reservation, { kind: 'user', principalId: alice, renameOfPrincipalId: alice }));
+    })()).rejects.toBeInstanceOf(RegistryReceiptRefused);
+  });
+
   it('an account erased while its new receipt is being stored is not written back', async () => {
     const old = await receiptFrom(await own(), 'alice');
     const alice = await keep('alice', old);
@@ -299,8 +341,12 @@ describe('#8938 S14 reissue', () => {
     });
     await deleted;
     const taking = takeIssued(db, directory, 'eu', asSent, issued.receipt);
-    // Long enough for the store to reach the row and wait on it; the erasure then commits first.
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    // Until the store waits on the row; the erasure then commits first.
+    await vi.waitFor(async () => {
+      const [{ n }] = await db.$queryRaw<[{ n: bigint }]>`
+        SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      expect(Number(n)).toBeGreaterThan(0);
+    }, { timeout: 5000, interval: 20 });
     commit();
     await erasing;
     expect(await taking).toBe('replaced');

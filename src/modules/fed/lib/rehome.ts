@@ -55,30 +55,34 @@ export async function rehomeState(db: PrismaClient, userId: string): Promise<Hom
 
 /** Writes on the row only while it holds the receipt that was sent. */
 async function setStatus(db: PrismaClient, row: RegistryReceipt, rehomeStatus: Exclude<RehomeStatus, 'none'>): Promise<void> {
+  // The time the person asked: asking again while it waits, and every poll, keep it.
+  const waiting = row.rehomeStatus === 'requested' || row.rehomeStatus === 'review';
   await db.registryReceipt.updateMany({
     where: { principalId: row.principalId, receipt: row.receipt },
-    data: { rehomeStatus, ...(rehomeStatus === 'requested' ? { rehomeRequestedAt: new Date() } : {}) },
+    data: { rehomeStatus, ...(waiting ? {} : { rehomeRequestedAt: new Date() }) },
   });
 }
 
 /** Stores an issued receipt only if it verifies and names the same account with this server as holder. */
-async function takeIssued(db: PrismaClient, directory: Directory, serverId: string, row: RegistryReceipt, receipt: string): Promise<boolean> {
+async function takeIssued(db: PrismaClient, directory: Directory, serverId: string, row: RegistryReceipt, receipt: string): Promise<'stored' | 'mismatch' | 'replaced'> {
   try {
+    // The old side is decoded, not verified: it is this server's own stored row, never a receipt from an answer.
     const [next, old] = [await verifyReceipt(receipt, directory.registryKeys), decodeJwt(row.receipt)];
     const same = next.iss === old.iss && next.kind === 'user' && old.kind === 'user' && next.name === old.name && next.sub === old.sub
       && next.holder.server === serverId;
-    if (!same) return false;
+    if (!same) return 'mismatch';
   } catch (error) {
     log.error({ event: 'fed.rehome.unreadable', principalId: row.principalId, code: codeOf(error) ?? 'UNKNOWN' });
-    return false;
+    return 'mismatch';
   }
-  await db.$transaction(async (tx) => {
+  return db.$transaction(async (tx) => {
     // Locked: a link, a rename or an erasure that committed meanwhile wins, and nothing is written back.
     const [now] = await tx.$queryRaw<Array<{ receipt: string }>>`
       SELECT receipt FROM registry_receipts WHERE principal_id = ${row.principalId} FOR UPDATE`;
-    if (now?.receipt === row.receipt) await storeReceipt(tx, { principalId: row.principalId, receipt, hops: [], holderServer: serverId });
+    if (now?.receipt !== row.receipt) return 'replaced';
+    await storeReceipt(tx, { principalId: row.principalId, receipt, hops: [], holderServer: serverId });
+    return 'stored';
   });
-  return true;
 }
 
 /** Presents one stored receipt and chain, and records the answer. `REHOME_CLOSED` is thrown for the caller to read. */
@@ -92,8 +96,13 @@ async function present(db: PrismaClient, directory: Directory, serverId: string,
     return 'refused';
   }
   if (answer.status === 'issued') {
-    if (await takeIssued(db, directory, serverId, row, answer.receipt)) return 'done';
-    log.error({ event: 'fed.rehome.mismatch', principalId: row.principalId });
+    const taken = await takeIssued(db, directory, serverId, row, answer.receipt);
+    if (taken === 'stored') return 'done';
+    if (taken === 'mismatch') {
+      log.error({ event: 'fed.rehome.mismatch', principalId: row.principalId });
+      // Asked for and not settled: the job asks again.
+      await setStatus(db, row, 'requested');
+    }
     return 'requested';
   }
   const status = answer.status === 'noted' ? 'requested' : answer.status;
@@ -129,17 +138,24 @@ export async function pollRehomes(db: PrismaClient): Promise<{ asked: number; do
   const report = { asked: 0, done: 0 };
   const serverId = activeRegistryConfig()?.serverId;
   if (!serverId) return report;
-  const rows = await db.registryReceipt.findMany({ where: { rehomeStatus: { in: ['requested', 'review'] } }, orderBy: { principalId: 'asc' } });
+  const waiting = await db.registryReceipt.findMany({ where: { rehomeStatus: { in: ['requested', 'review'] } }, orderBy: { principalId: 'asc' } });
+  const live = await db.user.findMany({ where: { principalId: { in: waiting.map((row) => row.principalId) }, deletedAt: null }, select: { principalId: true } });
+  const alive = new Set(live.map((user) => user.principalId));
+  // A deleted account's owner is no longer asking.
+  const rows = waiting.filter((row) => alive.has(row.principalId));
   if (rows.length === 0) return report;
   const directory = await refreshDirectory(db);
+  let failed: { error: unknown } | null = null;
   for (const row of rows) {
     report.asked += 1;
     try {
       if (await present(db, directory, serverId, row) === 'done') report.done += 1;
     } catch (error) {
-      if (codeOf(error) !== 'REHOME_CLOSED') throw error;
-      await setStatus(db, row, 'closed');
+      if (codeOf(error) === 'REHOME_CLOSED') await setStatus(db, row, 'closed');
+      else failed ??= { error };
     }
   }
+  // One account's failure does not stop the ones after it; the pass still fails with it.
+  if (failed) throw failed.error;
   return report;
 }

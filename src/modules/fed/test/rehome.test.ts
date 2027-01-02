@@ -130,6 +130,60 @@ describe('#8938 S14 rehome', () => {
     expect(calls()).toBe(2);
   });
 
+  it('one account that fails does not stop the others, and the pass fails with it', async () => {
+    const asked = [await cameFromUs('alice'), await cameFromUs('bruno')];
+    revokeAndOpen();
+    for (const person of asked) await requestRehome(db, person.userId);
+    fake.settleRehome('alice', 'eu', 'approve');
+    fake.settleRehome('bruno', 'eu', 'approve');
+    let failures = 1;
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (String(input).includes('/v1/receipts/rehome') && failures-- > 0) {
+        return new Response(JSON.stringify({ error: { code: 'BAD_REQUEST' } }), { status: 400, headers: { 'content-type': 'application/json' } });
+      }
+      return fake.fetch(input, init);
+    }) as typeof fetch;
+    await expect(pollRehomes(db)).rejects.toThrow();
+    const holders = await Promise.all(asked.map(async (person) => (await row(person.principalId)).holderServer));
+    expect(holders.sort()).toEqual(['eu', 'us']);
+  });
+
+  it('an account deleted after asking is not presented again', async () => {
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    await requestRehome(db, alice.userId);
+    await db.user.update({ where: { id: alice.userId }, data: { deletedAt: new Date() } });
+    expect(await pollRehomes(db)).toEqual({ asked: 0, done: 0 });
+    expect(calls()).toBe(1);
+  });
+
+  it('the time the person asked is kept by the polls and by asking again', async () => {
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    await requestRehome(db, alice.userId);
+    const first = (await row(alice.principalId)).rehomeRequestedAt;
+    expect(first).toBeInstanceOf(Date);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await pollRehomes(db);
+    await requestRehome(db, alice.userId);
+    expect((await row(alice.principalId)).rehomeRequestedAt).toEqual(first);
+  });
+
+  it('a receipt replaced while the call is out is not answered as done', async () => {
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    await requestRehome(db, alice.userId);
+    fake.settleRehome('alice', 'eu', 'approve');
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const answer = await fake.fetch(input, init);
+      if (String(input).includes('/v1/receipts/rehome')) await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: { receipt: 'newer' } });
+      return answer;
+    }) as typeof fetch;
+    await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: { receipt: alice.receipt } });
+    expect(await pollRehomes(db)).toEqual({ asked: 1, done: 0 });
+    expect((await row(alice.principalId)).receipt).toBe('newer');
+  });
+
   it('a new receipt under another name is not stored', async () => {
     const alice = await cameFromUs('alice');
     const other = await cameFromUs('erin');
