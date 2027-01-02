@@ -48,7 +48,7 @@ const CLOSER_STAYS: Array<[string, string, string]> = [
 describe('#9960 slice 1: where CommonMark and marked read an item\'s lazy line differently, the pass does not cost a reader the anchor', () => {
   describe.each(AS_WRITTEN)('%s', (_name, body, keeps) => {
     it.each(READERS)('%s as written', (reader) => {
-      expect(lives(body, reader)).toBe(keeps.includes(reader));
+      expect(lives(body, reader)).toBe((keeps as string[]).includes(reader));
     });
 
     it('the pass leaves it byte for byte, and the mirror agrees', () => {
