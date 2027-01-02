@@ -397,6 +397,18 @@ describe('#8938 S14 rehome', () => {
     expect(await ask()).toBe('requested');
   });
 
+  it('a directory that cannot be refreshed keeps the slot', async () => {
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (String(input).includes('/v1/directory')) throw new Error('the registry is down');
+      return fake.fetch(input, init);
+    }) as typeof fetch;
+    const ask = () => asGraphql().Mutation.requestRehome!(null, {}, signedIn(alice.userId));
+    for (let i = 0; i < 5; i += 1) await expect(ask()).rejects.not.toMatchObject(refusedWith('RATE_LIMITED'));
+    await expect(ask()).rejects.toMatchObject(refusedWith('RATE_LIMITED'));
+  });
+
   it('says whether this server is the home', async () => {
     const alice = await cameFromUs('alice');
     const state = () => asGraphql().Query.homeServerState!(null, {}, signedIn(alice.userId));

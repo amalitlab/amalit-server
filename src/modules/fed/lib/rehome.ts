@@ -138,7 +138,11 @@ export async function requestRehome(db: PrismaClient, userId: string, onSend?: (
   if (!row || !replaceable(row, serverId)) throw notNeeded();
   const directory = await directoryCopy(db, REQUEST_COPY_MAX_AGE_SECONDS).catch(async (error: unknown) => {
     if (!(error instanceof CopiesStale)) throw error;
-    return refreshDirectory(db);
+    // A refresh that fails keeps the slot: otherwise a failing registry is asked once for every request, without limit.
+    return refreshDirectory(db).catch((failed: unknown) => {
+      onSend?.();
+      throw failed;
+    });
   });
   if (!isRevoked(directory, row.holderServer)) throw notNeeded();
   onSend?.();
