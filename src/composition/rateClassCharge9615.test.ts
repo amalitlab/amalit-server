@@ -50,7 +50,7 @@ mergeUsersPreview myChannelMembership nextNode node nodeAuthoringCheck nodeRevis
 orgBootPromptSigning organization previewAgentSchedule previewAutomation principalGrant publicOrganization question
 questionLog recoveryNode registerEntry resendSender resolveAIConfig resolveUrn scope secretChangeRequest serverInfo
 signingRequest slackConnection teamSpecSchema telegramConnection ticker user verifyNode verifyQuestion worker
-appQuestionDeciders userAccessEndRecords accountLinkOptions homeServerState`.split(/\s+/);
+appQuestionDeciders userAccessEndRecords accountLinkOptions accountDeletionScope homeServerState`.split(/\s+/);
 const TOOLS = `agent_processes agent_task_lint agent_ticker_subscription_list check_node_schema get_automation_team_snapshot_grant
 get_comment get_node get_object get_question get_recovery_node get_run get_signing_request list_apps
 list_automation_team_snapshot_grants list_comments list_memories list_question_logs list_questions list_scopes

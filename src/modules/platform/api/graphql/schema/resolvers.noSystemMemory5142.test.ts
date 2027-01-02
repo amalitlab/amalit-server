@@ -10,18 +10,19 @@
  * Gate conditions (Victor's FIT, #5142): each refusal stays after the caller's gate, so a caller the gate refuses gets
  * the same answer with or without the system memory (cor:dmo:050:23), and before any write.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
-import { ApolloServer } from '@apollo/server';
+import { afterAll, beforeAll, describe, it, expect, beforeEach } from 'vitest';
 import { buildSchema } from 'graphql';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js'; // the description check reads the SDL
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 
-const server = new ApolloServer<Context>({ typeDefs, resolvers: resolvers as never, formatError: formatGraphQLError, includeStacktraceInErrorResponses: false });
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 
 let manager: { id: string };
 let reader: { id: string };
@@ -43,9 +44,8 @@ const OPS: Record<string, () => { query: string; variables: Record<string, unkno
 const NAMES = Object.keys(OPS);
 
 async function wireError(op: string, userId: string | undefined) {
-  const r = await server.executeOperation(OPS[op](), { contextValue: { db, roles: userId ? ['READER'] : [], userId } as Context });
-  if (r.body.kind !== 'single') throw new Error('expected a single result');
-  const { errors } = r.body.singleResult;
+  const { query, variables } = OPS[op]();
+  const { errors } = await served.run(query, { db, roles: userId ? ['READER'] : [], userId } as Context, variables);
   expect(errors).toHaveLength(1);
   return { message: errors![0].message, extensions: errors![0].extensions };
 }
@@ -115,10 +115,9 @@ describe('#5142: the code is reached only past the gate (cor:dmo:050:23)', () =>
   it('startChat: a caller past App identification whose App does not install the Agent gets the same not-found answer', async () => {
     const own = await db.organization.create({ data: { id: generateId(), name: 'nsm5142-other', urn: 'nsm5142-other' } });
     const otherApp = (await db.app.create({ data: { id: generateId(), name: 'app-5142-other', urn: 'nsm5142-other:app-5142-other', organizationId: own.id, members: { create: { userId: outsider.id, role: 'member' } } } })).id;
-    const call = () => server.executeOperation(
-      { query: 'mutation($a: ID!, $p: ID){ startChat(agentRef: $a, appRef: $p){ chatId } }', variables: { a: agent.id, p: otherApp } },
-      { contextValue: { db, roles: ['READER'], userId: outsider.id } as Context },
-    ).then((r) => (r.body.kind === 'single' ? r.body.singleResult.errors?.map((e) => ({ message: e.message, extensions: e.extensions })) : null));
+    const call = () => served.run('mutation($a: ID!, $p: ID){ startChat(agentRef: $a, appRef: $p){ chatId } }',
+      { db, roles: ['READER'], userId: outsider.id } as Context, { a: agent.id, p: otherApp },
+    ).then((r) => r.errors?.map((e) => ({ message: e.message, extensions: e.extensions })));
     const before = await call();
     expect(before?.[0]?.extensions?.code).toBe('AGENT_NOT_FOUND');
     await dropSystemMemory();

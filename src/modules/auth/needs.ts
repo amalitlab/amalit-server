@@ -222,7 +222,12 @@ export interface AuthNeeds {
    */
   rootHolderServer: (db: PrismaClient, principalId: string) => Promise<RootHolder | null>;
   registryFeedSilent: (db: PrismaClient | Prisma.TransactionClient) => Promise<boolean>;
-  accountLinkedServers: (db: PrismaClient, userId: string) => Promise<string[]>;
+  /**
+   * The servers this account asked links to, with each one's address from the directory copy (`null` when the server is no longer in
+   * it), ordered by id (amalit-server#8936). Read-only: no registry call. The server says only what it knows: it issued a link to each,
+   * and does not know that the person used it.
+   */
+  accountLinkedServers: (db: PrismaClient | Prisma.TransactionClient, userId: string) => Promise<LinkedServer[]>;
   registryRowsWithoutSettings: (db: PrismaClient) => Promise<boolean>;
 
   /** QOJ / #838: platform returns only collision rows the requester may read. Read-only; no locks. */
@@ -295,6 +300,9 @@ export interface AuthNeeds {
 const previewUnavailable = async (): Promise<never> => {
   throw new Error('Merge preview is unavailable because its owning module is not installed.');
 };
+
+/** A server an account asked a link to (amalit-server#8936): its id, and its address when it is still in the directory copy. */
+export interface LinkedServer { id: string; url: string | null }
 
 export const authNeeds = defineNeeds<AuthNeeds>('auth', {
   userMergeCollisions: { otherwise: previewUnavailable },

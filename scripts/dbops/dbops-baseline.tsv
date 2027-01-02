@@ -78,16 +78,16 @@ chat read	platform-admin	TeamChatReadPage	19	-
 chat read	member	TeamChatReadHead	34	-
 chat read	member	TeamChatReadPage	34	-
 chat read	member-session	TeamChatReadHead	47	-
-chat read	member-session	TeamChatReadPage	116	-
+chat read	member-session	TeamChatReadPage	117	-
 event read	platform-admin	AgentTeamEventsPage	9	-
 event read	member	AgentTeamEventsPage	9	-
 event read	member-session	AgentTeamEventsPage	12	-
 team roster	platform-admin	TeamRoster	60	-
 team roster	member	TeamRoster	62	-
 team roster	member-session	TeamRoster	65	-
-wake poll	host-key	DueWakes	194	0.1
-wake poll	member-session	DueWakes	122	0.1
-delivery-batch read	host-key	DeliveryBatches	115	-
-delivery-batch read	member-session	DeliveryBatches	104	-
-acknowledgement	host-key	AcknowledgeDeliveryBatches	47	-
-acknowledgement	member-session	AcknowledgeDeliveryBatches	99	-
+wake poll	host-key	DueWakes	195	0.1
+wake poll	member-session	DueWakes	123	0.1
+delivery-batch read	host-key	DeliveryBatches	116	-
+delivery-batch read	member-session	DeliveryBatches	105	-
+acknowledgement	host-key	AcknowledgeDeliveryBatches	49	-
+acknowledgement	member-session	AcknowledgeDeliveryBatches	101	-

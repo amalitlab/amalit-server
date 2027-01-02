@@ -54,6 +54,31 @@ export const fedTypeDefs = `#graphql
     expiresAt: DateTime!
   }
 
+  """
+  What deleting the signed-in person's account reaches (amalit-server#8936). Deleting is per server: it never reaches another server, and
+  tells the registry nothing (hrn:node:hadronmemory.com:specs:cor:aut:020:03). The server says only what it knows: 'linkedServers' are the
+  servers it issued links to, which may never have been used; it does not know of accounts made onward from them.
+  """
+  type AccountDeletionScope {
+    "True on a server that has joined a registry; false on an island, where the account exists nowhere else."
+    thisServerOnly: Boolean!
+    "The servers this account asked links to, by id with an address when the server is still in the directory copy. Empty on an island. ${PAGE_ARGS_TEXT}"
+    linkedServers(limit: Int, offset: Int): LinkedServersPage!
+  }
+
+  "One page of AccountDeletionScope.linkedServers. The address is null for a server no longer in the directory copy."
+  type LinkedServersPage {
+    items: [LinkedServerRef!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "A server this account asked a link to: its id, and its address when it is still in the directory copy."
+  type LinkedServerRef {
+    id: String!
+    url: String
+  }
+
   "The identity's state at the registry after a suspend or an unsuspend of it: 'suspended', or 'active' when no suspension of any server stands."
   type IdentitySuspension {
     userId: ID!
@@ -76,6 +101,8 @@ export const fedTypeDefs = `#graphql
     homeServerState: HomeServerState!
     "For the signed-in person, about their own account: where it can be taken, and by which sign-in."
     accountLinkOptions: AccountLinkOptions!
+    "For the signed-in person, about their own account: what deleting it reaches, and the servers it asked links to."
+    accountDeletionScope: AccountDeletionScope!
   }
 
   extend type Mutation {
