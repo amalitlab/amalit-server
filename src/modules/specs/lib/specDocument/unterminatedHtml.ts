@@ -1083,6 +1083,8 @@ const TAG_ONLY_LINE = /^ {0,3}<\/?(?!(?:script|style|pre|textarea)[\s/>])[A-Za-z
 const DECLARATION_OR_PI_LINE = /^ {0,3}(?:<![A-Za-z][^\n>]*>|<\?[^\n>]*\?>)$/;
 /** #9919: the refused-paragraph reading of a `=` line is on; the closing pass turns it off for one read, to see whether a body is hidden only through it. */
 let equalsGateOn = true;
+/** #9954: whether a declaration or a processing-instruction line counts in the refused-paragraph reading; off in the escape stage, which keeps main's reading of every body (QA, Colette; QA's carry at f68e6fc2). */
+let declarationsOn = true;
 /** #9919: set when the refused-paragraph reading made a `=` line paragraph text, so the closing pass asks the second question only for such a body. */
 let equalsGateUsed = false;
 /** #9534 — set only while {@link liveInItemReading} is asked to (`endOnCut`), for {@link closePastItemFence}: an item's continuation-line fence that a less indented line cuts then ends its item in the walk. */
@@ -1730,7 +1732,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         if (prev === 'marker' && indent < 4) markerWidth = inner.trim().length + 1;
         paraIndented = prev === 'other' && inner.trim() !== '' && (indent >= 4 || (prevBefore === 'other' && paraIndented));
         paraLastIndented = paraIndented && indent >= 4; // a line indented four or more that leaves paraIndented set is one of the paragraph's (no second trim: #153's budget)
-        paraRefused = prev === 'other' && (((innerNoCr.charCodeAt(0) === 60 || /^ {1,3}</.test(innerNoCr.slice(0, 4))) && (TAG_ONLY_LINE.test(innerNoCr) || (prevBefore === 'other' && DECLARATION_OR_PI_LINE.test(innerNoCr)))) || (paraRefused && paraRefusedDepth === depth && !LIST_MARKER_LINE.test(innerNoCr)));
+        paraRefused = prev === 'other' && (((innerNoCr.charCodeAt(0) === 60 || /^ {1,3}</.test(innerNoCr.slice(0, 4))) && (TAG_ONLY_LINE.test(innerNoCr) || (declarationsOn && prevBefore === 'other' && DECLARATION_OR_PI_LINE.test(innerNoCr)))) || (paraRefused && paraRefusedDepth === depth && !LIST_MARKER_LINE.test(innerNoCr)));
         paraRefusedDepth = depth;
       }
     }
@@ -4651,14 +4653,16 @@ function markedTopFenceOpenAtEnd(text: string): string | null {
  */
 export function neutraliseBodyEnd(text: string, onNoCloser?: () => void, meter?: LookupMeter): string {
   // #6473 comes last: a start the first pass escaped no longer matches it.
-  // #9954 (QA, Colette): the escape keeps main's reading of a `=` line (an underline in every reader). The refused-paragraph reading belongs to the closer's question
-  // (which fence marked holds open); where the escape began to read a body by it, `code` / `<?x?>` / `===` / `</textarea>` / item fence lost the anchor that main's escape had saved.
-  equalsGateOn = false;
+  // #9954 (QA, Colette): the escape stage reads every body as main does: a declaration or instruction line is no refused-paragraph line there. The
+  // refused-paragraph reading of such a line belongs to the closer's question (which fence marked holds open); where the escape began to read a body by it,
+  // `code` / `<?x?>` / `===` / `</textarea>` / item fence lost the anchor that main's escape had saved. (The first fix switched the whole `=` gate off here and
+  // changed bodies that keep their anchor, QA's carry at f68e6fc2: only this reading is new, so only it is off.)
+  declarationsOn = false;
   let escaped: string;
   try {
     escaped = escapeUnterminatedHtml(text, meter);
   } finally {
-    equalsGateOn = true;
+    declarationsOn = true;
   }
   const pre = escapeHashInterruptedListFence(escaped);
   const closed = closeFenceAtEnd(pre, onNoCloser);

@@ -113,6 +113,14 @@ describe('#9954 a declaration or a processing-instruction line above a = line', 
         for (const render of Object.values(readers)) expect(keepsAnchor(pass(body), render)).toBe(true);
       });
     }
+    // QA's carry at f68e6fc2 (P3): a body that keeps its anchor as written stays byte for byte: the escape stage must not read a `===` under a tag line as an
+    // underline (the first fix switched the whole `=` gate off there and escaped the two fence lines).
+    it('a tag line, `===` and a raw-text end tag above an item fence: no escape, as main (the body keeps its anchor)', () => {
+      const body = L('- b', '<x>', '===', '</textarea>', '  ~~~', '  ```');
+      expect(pass(body)).toBe(body);
+      expect(referencePass(body, () => undefined)).toBe(body);
+      for (const render of Object.values(readers)) expect(keepsAnchor(pass(body), render)).toBe(true);
+    });
     const OLD: Array<[string, string, string]> = [
       ['after a blank line', L('p', '', D, '===', '</x>', '```x'), '\n```'],
       ['after a heading', L('# h', D, '===', '</x>', '```x'), '\n```'],
