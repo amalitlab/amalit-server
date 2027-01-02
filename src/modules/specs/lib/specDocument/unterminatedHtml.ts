@@ -5014,10 +5014,20 @@ export function neutraliseBodyEnd(text: string, onNoCloser?: () => void, meter?:
   declarationsOn = false;
   // SCRATCH #10180 round 1: the escape stage reads items as main did before #9889 (the #9721 readings named in R1 are off there only).
   const offBefore = H9721.off;
-  if (process.env.R1) H9721.off = new Set(process.env.R1.split(','));
   let escaped: string;
   try {
-    escaped = escapeUnterminatedHtml(text, meter);
+    if (process.env.R1MODE === 'union' && process.env.R1) {
+      // SCRATCH round 1b: main's escapes, plus the old reading's escape on a line main's escape leaves as it is.
+      const mine = escapeUnterminatedHtml(text, meter);
+      H9721.off = new Set(process.env.R1.split(','));
+      const old = escapeUnterminatedHtml(text, meter);
+      H9721.off = offBefore;
+      const a = mine.split('\n'), o = old.split('\n'), t = text.split('\n');
+      escaped = a.length === o.length && a.length === t.length ? a.map((l, i) => (l === t[i] && o[i] !== t[i] ? o[i]! : l)).join('\n') : mine;
+    } else {
+      if (process.env.R1) H9721.off = new Set(process.env.R1.split(','));
+      escaped = escapeUnterminatedHtml(text, meter);
+    }
   } finally {
     declarationsOn = true;
     H9721.off = offBefore;
