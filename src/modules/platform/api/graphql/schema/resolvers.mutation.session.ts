@@ -3540,8 +3540,8 @@ export const sessionMutations = {
           //
           // Against End access, which deletes the person's unredeemed nonces: a start must not write one after it, so the judge runs inside
           // `issueConnectStart`'s transaction, after that transaction took the person's user anchor shared (End access holds it exclusively).
-          // `liveTxContext` orders a sign-in or API-key credential a second way: it locks that row `FOR SHARE`, which End access's update of
-          // the row waits for. A token with no sign-in row is ordered by the anchor alone.
+          // `liveTxContext` also judges a sign-in, API-key or worker-session credential under a lock on that credential's row (for a
+          // sign-in, the row End access's update waits for). A caller presenting none of these is ordered by the anchor alone.
           judgeCaller: async (tx) => { await liveTxContext(ctx, tx); },
         });
         return {
