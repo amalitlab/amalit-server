@@ -670,6 +670,7 @@ describe('S3 filter audience and transport boundaries', () => {
   it('carries nullable structured pairs through actual GraphQL and applies the untagged filter without fallback', async () => {
     vi.stubEnv('TEAM_TAGS_ENABLED', 'true');
     await humanSays(manager.id, 'known empty');
+    // Started here, after the env stub above, not in a beforeAll: a hoisted start would run before the stub is in place.
     const served = await startServedSchema();
     const result = await served.run('query($app:ID!){teamChatMessages(appRef:$app,untagged:true){total items{teamTags{headId label}}}}', ctx(manager.id), {app: app.id}).finally(() => served.stop());
     expect(result.errors).toBeUndefined();
