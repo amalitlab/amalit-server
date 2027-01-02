@@ -68,14 +68,24 @@ describe('#8029 (2) a `<` line above the break that no HTML block holds open the
 
 describe('#8029 the walk keeps the old answer where it cannot tell (each equal to what main answered)', () => {
   it.each([
-    ['a closer at another column than its opener', `- a\n  ${F}\n  x\n   ${F}\n\n- - -\n\n  ${F}`],
-    ['a closer shorter than its opener', `- a\n  ${F}\`\n  x\n  ${F}\n\n- - -\n\n  ${F}`],
-    ['a closer of the other character', `- a\n  ${F}\n  x\n  ~~~\n\n- - -\n\n  ${F}`],
-    ['an opener that shares its line with the list marker', `- ${F}\n  x\n  ${F}\n\n- - -\n\n  ${F}`],
     ['a quote around the item', `> - a\n>   ${F}\n>   x\n>   ${F}\n\n- - -\n\n  ${F}`],
     ['a `<` line in the break\'s own run', `T\n<a>\n- - -\n\n  ${F}`],
   ])('%s', (_name, body) => {
     expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+
+  // The walk cannot tell for these five, but the line-by-line models of #9975 can (an item's fence is its own; the fence under the break is a top-level
+  // one in marked and in CommonMark): the run of the last fence is appended, and every reader keeps the anchor.
+  it.each([
+    ['a closer at another column than its opener', `- a\n  ${F}\n  x\n   ${F}\n\n- - -\n\n  ${F}`],
+    ['a closer shorter than its opener', `- a\n  ${F}\`\n  x\n  ${F}\n\n- - -\n\n  ${F}`],
+    ['a closer of the other character', `- a\n  ${F}\n  x\n  ~~~\n\n- - -\n\n  ${F}`],
+    ['an opener that shares its line with the list marker', `- ${F}\n  x\n  ${F}\n\n- - -\n\n  ${F}`],
+    ['a `<` line inside a fence directly above the break', `- a\n\n${F}\n<div>\n${F}\n- - -\n\n  ${F}`],
+  ])('%s: closed by the models (#9975)', (_name, body) => {
+    expect(losers(body)).toEqual(['commonmark', 'markdownIt', 'marked']);
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n${F}`);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
 
   it('a backtick run with a backtick in its info string is no fence, so the break and the fence under it are top level', () => {

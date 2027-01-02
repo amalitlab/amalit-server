@@ -65,14 +65,16 @@ describe('#9523 a column-0 fence after a list item with an indented fence line',
   });
 
   // The list-marker guard of the column 0-1 branch (#9843): a fence at column 0 or 1 with NO list item above it is not this branch's, even when an
-  // item stands below it. These bodies are left as written and lose the anchor in every reader (a known limit, not a wish: without the guard the pass
-  // closes them, and on the five seeds x 60,000 it would fix 273 more bodies with no new loss, which is #9844's to judge).
-  describe('a column-0 fence with a list item only below it is left as written', () => {
-    for (const body of [` \`\` x\n${F}\n- b\n  ~~~`, `  \`\`  \n\`\`\`\`\`~\n- a\n  ${F}`]) {
+  // item stands below it. The branch leaves these bodies as written (they lose the anchor in every reader: without the guard it would close them, and on
+  // the five seeds x 60,000 that fixes 273 more bodies with no new loss, which is #9844's to judge). #9975: the line-by-line models of marked's and
+  // CommonMark's open fences read both (an item's fence is its own, the run before it opens a fence in both families), so the run that closes both is appended.
+  describe('a column-0 fence with a list item only below it: closed by the models of #9975, not by the column 0-1 branch', () => {
+    for (const [body, closer] of [[` \`\` x\n${F}\n- b\n  ~~~`, F], [`  \`\`  \n\`\`\`\`\`~\n- a\n  ${F}`, '`````']] as const) {
       it(JSON.stringify(body), () => {
         expect(losers(body)).toEqual(ALL);
-        expect(neutraliseBodyEnd(body, () => {})).toBe(body);
-        expect(referencePass(body, () => {})).toBe(body);
+        expect(neutraliseBodyEnd(body, () => {})).toBe(`${body}\n${closer}`);
+        expect(referencePass(body, () => {})).toBe(`${body}\n${closer}`);
+        expect(losers(`${body}\n${closer}`)).toEqual([]);
       });
     }
   });

@@ -95,12 +95,12 @@ describe('hadron-internal#205: a fence line, a run of blanks, then a carriage re
   }, 120_000);
 
   it.each([
-    ['  ````   \ry', '  ````   \ry'],
+    ['  ````   \ry', '  ````   \ry\n````'],
     ['  ~~~~\t\t\ry', '  ~~~~\t\t\ry'],
     ['  ```` js  \r\n', '  ```` js  \r\n````'],
     ['  ```   ', '  ```   \n```'],
     ['a\n\n  ```` x  y', 'a\n\n  ```` x  y\n````'],
-    ['  ```` js \ry', '  ```` js \ry'],
+    ['  ```` js \ry', '  ```` js \ry\n````'],
   ])('%j gives %j', (body, written) => {
     expect(neutraliseBodyEnd(body, quiet)).toBe(written);
   });

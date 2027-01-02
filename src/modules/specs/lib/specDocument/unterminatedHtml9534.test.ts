@@ -82,9 +82,18 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
   });
 
   // KNOWN LIMITS: shapes the new reading does not model; each comes back as main returns it, with the readers that lose it listed.
+  // #9975: the first four rows were KNOWN LIMITS until the line-by-line models of the fence marked holds open and the fence CommonMark holds open read them: each
+  // now comes out with the closers for both families, and every reader keeps the anchor. The pins of the #9975 rows are in bothFencesOpen9975.test.ts.
+  it.each<[string, string, string]>([
+    ['a line of two backticks, with a fence marked closes at a run and a tilde (#9529, #9530): the walk names no run', '```\n `````~\n- i\n  ```\n``\n```', '```\n `````~\n- i\n  ```\n``\n```\n```'],
+    ['a thematic break of spaced dashes', '- - -\n- i\n  ```\n```', '- - -\n- i\n  ```\n```\n```'],
+    ['a heading with a closing hash run', '# h #\n- i\n  ```\n```', '# h #\n- i\n  ```\n```\n```'],
+    ['a tag with text after it under the item paragraph', '- a\n<x>y\n  ~~~\n````', '- a\n<x>y\n  ~~~\n````\n````\n~~~x\n~~~'],
+  ])('closed by the models of #9975: %s', (_name, body, out) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(out);
+    expect(losers(out)).toEqual([]);
+  });
   it.each<[string, string, string, string[]]>([
-    ['a line of two backticks, with a fence marked closes at a run and a tilde (#9529, #9530): the walk names no run', '```\n `````~\n- i\n  ```\n``\n```', '```\n `````~\n- i\n  ```\n``\n```\n`````~\n`````', ['marked']],
-    ['a tag with text after it under the item paragraph', '- a\n<x>y\n  ~~~\n````', '- a\n<x>y\n  ~~~\n````\n~~~~', ['commonmark', 'markdownIt']],
     ['a heading that ENDS the item (marked reads a hash line there as its own, #6204): left alone', '- a\n##\n  ~~~\n````', '- a\n##\n  ~~~\n````\n~~~~', []],
   ])('KNOWN LIMIT: %s', (_name, body, out, lost) => {
     expect(neutraliseBodyEnd(body, quiet)).toBe(out);
@@ -96,17 +105,28 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
   it.each<[string, string, string[]]>([
     ['a spaced break that ends an item, then the fence under it', '- a\n- - -\n  ```\n```', []],
     ['a closing-hash heading that ends an item, then the fence under it', '- a\n# h #\n  ```\n```', []],
+    ['two marks `- -` are an item, not a break (pins the break regex at three marks) (all three readers lose it as written, as on main)', '- -\n- i\n  ```\n```', all],
+  ])('#9683 left as main returns it: %s', (_name, body, lost) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(body);
+    expect(losers(body)).toEqual(lost);
+  });
+
+  // #9975: the rows above that all three readers lose as written and that #9683 left as main returns them: the line-by-line models answer for them, and the closers
+  // they write keep the anchor in every reader (the body's own lines stay, the closers are appended).
+  it.each<[string, string, string[]]>([
     ['a spaced break at column 0 ends the item and its fence (all three readers lose it as written, as on main)', '- i\n  ```\n- - -\n```', all],
     ['a closing-hash heading at column 0 ends the item and its fence (all three readers lose it as written, as on main)', '- i\n  ```\n# h #\n```', all],
-    ['two marks `- -` are an item, not a break (pins the break regex at three marks) (all three readers lose it as written, as on main)', '- -\n- i\n  ```\n```', all],
     ['a spaced break nested in an item (all three readers lose it as written, as on main)', '- a\n  - - -\n  ```\n```', all],
     ['a closing-hash heading in a numbered item (all three readers lose it as written, as on main)', '1. a\n   # h #\n   ```\n```', all],
     ['a closing-hash heading after a fence opened in an item and a blank line (all three readers lose it as written, as on main)', '- i\n  ```\n\n# h #\n  ```', all],
     ['a heading text beyond the modelled characters (`!`) (all three readers lose it as written, as on main)', '# h! #\n- i\n  ```\n```', all],
     ['a heading text beyond the modelled characters (`/`) (all three readers lose it as written, as on main)', '# a/b #\n- i\n  ```\n```', all],
-  ])('#9683 left as main returns it: %s', (_name, body, lost) => {
-    expect(neutraliseBodyEnd(body, quiet)).toBe(body);
+  ])('#9975 closed by the models: %s', (_name, body, lost) => {
     expect(losers(body)).toEqual(lost);
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out.startsWith(body)).toBe(true);
+    expect(out).not.toBe(body);
+    expect(losers(out)).toEqual([]);
   });
 
   // #9683 (BLIND at db28dc9c, P2 2): the lines where a tilde fence stands in the item under them, a quote-list exit, and a closer of the other kind: main already writes the
@@ -143,7 +163,7 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
   // Guards, each a body from the generated old-against-new run: returned as main returns it, the same readers losing the anchor (but the first two rows, which #9681 closes).
   it.each<[string, string, string, string[]]>([
     ['a type 6 tag line (`</div>`) interrupts a paragraph, and the last line is an item\'s fence: its run, then the run marked holds open (#9681)', '1. a\n</div>\n ````\n- a\n\ncode\n- i\n  ```', '1. a\n</div>\n ````\n- a\n\ncode\n- i\n  ```\n```\n````', []],
-    ['KNOWN LIMIT (#9529, #9530): a closer that closes nothing stays where the walk (with the item ended by a cut fence) would not take the run: main\'s closer', '- a\n  ~~~\n````\n  `````~\n  `````  \n```', '- a\n  ~~~\n````\n  `````~\n  `````  \n```\n```', ['marked']],
+    ['a closer that closes nothing (#9529, #9530, was a KNOWN LIMIT): #9975 writes the one run that closes both families, not main\'s closer', '- a\n  ~~~\n````\n  `````~\n  `````  \n```', '- a\n  ~~~\n````\n  `````~\n  `````  \n```\n`````', []],
     ['a type 6 tag line under an item paragraph, the item\'s fence, then the run marked holds open (#9681)', '- a\n</div>\n  ~~~\n````', '- a\n</div>\n  ~~~\n````\n````', []],
   ])('%s', (_name, body, out, lost) => {
     expect(neutraliseBodyEnd(body, quiet)).toBe(out);
@@ -173,9 +193,9 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
     expect(neutraliseBodyEnd(out, quiet)).toBe(out);
   });
 
-  // Marked holds a fence open as well (#9683, "both open"): the pair is no answer, the body comes back as main returns it, the listed readers losing it (none for the rows that main\'s closer or the author\'s own pair already settles).
+  // Marked holds a fence open as well (#9683, "both open"): the pair of #9682 is no answer, and the body comes back as main returns it (or, #9975, with the closers for both families where the models read it), the listed readers losing it (none for the rows that main\'s closer or the author\'s own pair already settles).
   it.each<[string, string, string, string[]]>([
-    ['a top-level fence marked holds open at the end (the last line opens it)', '1. a\n ```\n<x/>\n`````~\n   ~~~', '1. a\n ```\n<x/>\n`````~\n   ~~~', all],
+    ['a top-level fence marked holds open at the end (the last line opens it): #9975 closes both (`G`, `Fx`, `F`)', '1. a\n ```\n<x/>\n`````~\n   ~~~', '1. a\n ```\n<x/>\n`````~\n   ~~~\n```\n~~~x\n~~~', []],
     ['the pair is no settled output where marked holds a top-level fence open: an author body that ends `Gx`, `G` still gets main\'s closer', '1. a\n ```\n<x/>\n`````~\n   ~~~\n```x\n```', '1. a\n ```\n<x/>\n`````~\n   ~~~\n```x\n```\n\n-\n  ~~~~~', []],
     ['an author body ending `Gx`, `G` with a bare CR inside the open fence: the settled check refuses it as the writer does (the output is the same either way here: equivalent mutant)', '# h\n````  \nx\ry\n `````~\n- i\n  ```\n  ~~~\n````x\n````', '# h\n````  \nx\ry\n `````~\n- i\n  ```\n  ~~~\n````x\n````', []],
     ['a bare CR is a line end to the readers and not to the walk: left to the other passes', '# h\r````  \r `````~\r- i\r  ```\r  ~~~', '# h\r````  \r `````~\r- i\r  ```\r  ~~~', ['commonmark', 'markdownIt']],

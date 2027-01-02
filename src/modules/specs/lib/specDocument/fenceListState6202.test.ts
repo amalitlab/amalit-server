@@ -301,10 +301,12 @@ describe('#6204 hash line between list and fence', () => {
     expect(neutraliseBodyEnd(body)).toBe(`${body}\n~~~`);
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
-  // #6414's conservative rule leaves the walk out of this one; the hash-line escape must not step in for a real heading of any level.
-  it.each(['#', '# h', '##', '## h'])('leaves the fence after a %j heading alone when an earlier fence sits in the list', heading => {
+  // #6414's conservative rule leaves the walk out of this one; the hash-line escape must not step in for a real heading of any level. #9975: the
+  // models of marked's and CommonMark's open fences close it (the heading ends the item in marked, so `~~~` is a top-level fence), with no escape.
+  it.each(['#', '# h', '##', '## h'])('closes, never escapes, the fence after a %j heading when an earlier fence sits in the list', heading => {
     const body = `- z\n  \`\`\`\n  c\n- a\n${heading}\n  ~~~`;
-    expect(neutraliseBodyEnd(body)).toBe(body);
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n~~~`);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
   // The last line is code inside a fence that is already open: rewriting it would show the entities in the code block.
   // #6580 closes that outer fence at the end (unterminatedHtml6580.test.ts); the lines it holds are still not rewritten.
@@ -326,10 +328,15 @@ describe('#6204 hash line between list and fence', () => {
   // item's marker nor a continuation of it (the other three: a quote, a thematic break, and one under an earlier closed fence). #7593 moved the body that
   // held the second guard to the test below, where the closer now fits it; #7779 gave the guard its own bodies back. Without the guard each is escaped.
   it.each([
-    '- z\n  ```\n  c\n  ```\n- a\n##\n  ~~~',
     '- z\n  ```\n  c\n  ```\n- a\n> q\n#x\n  ~~~',
   ])('leaves %j byte for byte', body => {
     expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+  // #9975: the first body of the guard above: the heading ends the item in marked, the models read the run after it as a top-level fence and close it (still no escape).
+  it('closes, never escapes, the fence after a heading that follows a closed item fence (#9975)', () => {
+    const body = '- z\n  ```\n  c\n  ```\n- a\n##\n  ~~~';
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n~~~`);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
   // #9524: a quote ends the item, so the fence after the `#x` line is a top-level one: it is closed (never escaped), and every reader keeps the anchor.
   it('closes, never escapes, the fence after a quote and a `#x` line', () => {

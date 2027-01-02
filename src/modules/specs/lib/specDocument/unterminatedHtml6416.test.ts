@@ -92,7 +92,8 @@ describe('#6713 review: exact output, CRLF and parent-green preservation', () =>
 
   // An empty-looking marker line inside a fence a list item holds is code: the empty-item rule does not apply, the answer stays conservative (as on main).
   it('an empty marker line inside a list fence keeps the conservative answer', () => {
-    expect(neutraliseBodyEnd('- a\n  ```\n-\n\n  ~~~')).toBe('- a\n  ```\n-\n\n  ~~~');
+    // #9975: the models read the body (the item's fence is its own, the `-` is code in it) and close the run that is left open at the end, in both families.
+    expect(neutraliseBodyEnd('- a\n  ```\n-\n\n  ~~~')).toBe('- a\n  ```\n-\n\n  ~~~\n~~~');
   });
 
   // An empty-looking marker line inside an open top-level fence is code, not an item: the open fence gets its closer.
