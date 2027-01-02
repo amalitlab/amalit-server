@@ -102,7 +102,7 @@ async function change(db: PrismaClient, input: { actorUserId: string; targetUser
   if (!state) {
     // Loud, and without the word, which is the registry's to explain.
     log.error({ event: 'fed.suspend.state_unknown', action });
-    throw new Error('The registry answered an identity state this server does not know.');
+    throw new Error('The registry applied the change, but answered an identity state this server does not know. Do not repeat the request; check the identity\'s state first.');
   }
   return { state };
 }

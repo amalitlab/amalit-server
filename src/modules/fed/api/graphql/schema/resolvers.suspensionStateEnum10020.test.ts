@@ -71,15 +71,19 @@ describe('#10020 (1) IdentitySuspension.state is an enum in capitals', () => {
     expect(await run('suspendIdentity')).toEqual({ data: { suspendIdentity: { userId: person, state: 'DELETED' } } });
   });
 
-  it('a word the registry should not send is a loud error, logged as fed.suspend.state_unknown without the word, id or user', async () => {
+  /** Runs `field` while the registry answers `word` as the state; restores fetch after. */
+  async function runWithWord(field: 'suspendIdentity' | 'unsuspendIdentity', word: string) {
     const inner = globalThis.fetch;
     globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const real = await inner(input, init);
-      if (!String(input instanceof Request ? input.url : input).endsWith('/v1/identities/suspend')) return real;
-      return new Response(JSON.stringify({ state: 'frozen' }), { status: 200, headers: { 'content-type': 'application/json' } });
+      if (!String(input instanceof Request ? input.url : input).match(/\/v1\/identities\/(un)?suspend$/)) return real;
+      return new Response(JSON.stringify({ state: word }), { status: 200, headers: { 'content-type': 'application/json' } });
     }) as typeof fetch;
-    let result: Awaited<ReturnType<typeof run>>;
-    try { result = await run('suspendIdentity'); } finally { globalThis.fetch = inner; }
+    try { return await run(field); } finally { globalThis.fetch = inner; }
+  }
+
+  it('a word the registry should not send is a loud error, logged as fed.suspend.state_unknown without the word, id or user', async () => {
+    const result = await runWithWord('suspendIdentity', 'frozen');
     expect(result.data).toBeNull();
     expect(result.errors).toHaveLength(1);
     expect(JSON.stringify(result.errors)).not.toContain('frozen');
@@ -91,5 +95,32 @@ describe('#10020 (1) IdentitySuspension.state is an enum in capitals', () => {
     expect(line).toBeDefined();
     expect(JSON.parse(line!)).toMatchObject({ event: 'fed.suspend.state_unknown', action: 'suspend' });
     for (const secret of ['frozen', identityId, person]) expect(line).not.toContain(secret);
+  });
+
+  // amalit-server#10127 (BLIND F1, F4): both mutations, and the wrong-case word (the table is exact: `Suspended` is not `suspended`).
+  describe.each(['suspendIdentity', 'unsuspendIdentity'] as const)('%s with a word outside the three', (field) => {
+    it.each(['frozen', 'Suspended'])('the word %j is refused; the error says the registry applied the change and leaks neither word, id nor user', async (word) => {
+      if (field === 'unsuspendIdentity') await run('suspendIdentity');
+      await db.registryAdminAction.deleteMany({});
+      const result = await runWithWord(field, word);
+      expect(result.data).toBeNull();
+      expect(result.errors).toHaveLength(1);
+      const error = result.errors![0]!;
+      expect(error.extensions?.code).toBe('INTERNAL_SERVER_ERROR');
+      expect(error.message).toMatch(/registry applied the change/);
+      for (const secret of [word, identityId, person, admin]) expect(JSON.stringify(result.errors)).not.toContain(secret);
+      expect(await db.registryAdminAction.findMany({ select: { detail: true } })).toEqual([{ detail: { outcome: 'applied-unknown' } }]);
+      expect(lines.filter((l) => l.includes('fed.suspend.state_unknown')).length).toBeGreaterThan(0);
+    });
+
+    // The registry client itself refuses an empty state before this code sees it: a different door, not the applied-unknown one.
+    it('the empty word is refused by the registry client (REGISTRY_UNAVAILABLE), never recorded as applied', async () => {
+      if (field === 'unsuspendIdentity') await run('suspendIdentity');
+      await db.registryAdminAction.deleteMany({});
+      const result = await runWithWord(field, '');
+      expect(result.data).toBeNull();
+      expect(result.errors![0]!.extensions?.code).toBe('REGISTRY_UNAVAILABLE');
+      expect(JSON.stringify(await db.registryAdminAction.findMany({ select: { detail: true } }))).not.toContain('"applied');
+    });
   });
 });
