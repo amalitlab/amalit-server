@@ -42,7 +42,7 @@ const lib = (targetUserId: string, provider: 'apple' | 'google' = 'apple', actor
 const seedRequested = (account: string, provider: string, actor: string, hoursAgo: number) => db.$executeRaw`
   INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, reason, effective_at, occurred_at)
   VALUES (${generateId()}, ${generateId()}, 'requested', ${account}, ${provider}, ${actor}, 'administrator', 'x',
-    (clock_timestamp() AT TIME ZONE 'UTC') + interval '7 days',
+    (clock_timestamp() AT TIME ZONE 'UTC') - make_interval(hours => ${hoursAgo}::int) + interval '7 days',
     (clock_timestamp() AT TIME ZONE 'UTC') - make_interval(hours => ${hoursAgo}::int))`;
 
 /**
