@@ -51,6 +51,8 @@ const EXCLUDED: Array<[string, string]> = [
   // #8932: accepting a link from another server (fed). Each route has its own limiter (the start 10 per 15 minutes per address, the
   // page and its script 60 a minute), as the email routes do; no credential is presented, the link is a one-use token.
   ['GET', '/auth/link'], ['GET', '/auth/link/link.js'], ['POST', '/auth/link/start'], ['POST', '/auth/link/cancel'],
+  // #8933 (S8b): the proof and complete routes, each with its own limiter of the start's size.
+  ['POST', '/auth/link/proof'], ['POST', '/auth/link/complete'],
 ];
 
 const savedClientId = process.env.MICROSOFT_CLIENT_ID;
