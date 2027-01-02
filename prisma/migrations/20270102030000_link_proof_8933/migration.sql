@@ -24,6 +24,8 @@ ALTER TABLE "registry_refused_links" ADD COLUMN IF NOT EXISTS "hops" JSONB;
 ALTER TABLE "registry_refused_links" ADD COLUMN IF NOT EXISTS "proof_account_id" TEXT;
 ALTER TABLE "registry_refused_links" ADD COLUMN IF NOT EXISTS "expires_at" TIMESTAMP(3);
 
+-- The invariants, verbatim from prisma/link-proof-invariants.sql (which post-push.sql includes):
+-- amalit-server#8933 (S8b): the proof-only provider leg of accepting a link, and the refused attempt's record. Idempotent. One
 -- source, shared verbatim with migration 20270102030000_link_proof_8933.
 --
 -- A link-proof state carries the SHA-256 of the link ceremony's secret and nothing that could sign anyone in: no return_to, no

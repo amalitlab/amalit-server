@@ -58,8 +58,8 @@ const ISLAND_PAGE = ceremonyShell({
 
 /**
  * The page's script. The fragment leaves the address before anything else runs and before any request; the token then lives only in
- * this tab's `sessionStorage`, and is removed when the ceremony ends or is cancelled. On any refusal the page forgets the link and
- * asks for a new one. Not every refusal uses the id up: it is recorded as used only once check 2 has run.
+ * this tab's `sessionStorage`, and is removed when the ceremony ends or is cancelled. On a refusal with its code the page forgets the
+ * link and asks for a new one; a limit, a fault or a lost connection keeps it, so a reload tries again (#10110 BLIND F6). Not every refusal uses the id up: it is recorded as used only once check 2 has run.
  */
 export const LINK_PAGE_SCRIPT = `(()=>{
 const KEY='amalit.link',CEREMONY='amalit.link.ceremony';
@@ -68,32 +68,36 @@ if(hash){history.replaceState(null,'',location.pathname+location.search);try{ses
 let link=hash;if(!link){try{link=sessionStorage.getItem(KEY)||'';}catch(e){}}
 const $=id=>document.getElementById(id),status=$('status'),ask=$('ask'),go=$('continue'),cancel=$('cancel');
 const forget=()=>{try{sessionStorage.removeItem(KEY);sessionStorage.removeItem(CEREMONY);}catch(e){}};
-const messages={LINK_PROOF_FAILED:'The account you signed in with is not the one this link was made for. Ask for a new link on the server you came from.',LINK_SIGN_IN_IN_USE:'That sign-in already belongs to another account on this server, so no account was created. Ask this server\'s admin for help.',LINK_REFUSED:'This link cannot be used here. Ask for a new link on the server you came from.',LINK_HANDLE_TAKEN_HERE:'This name is already used on this server, so the account cannot be created here. This server\\'s admin has been told.',REGISTRY_UNAVAILABLE:'This server cannot check the link right now. Ask for a new link on the server you came from, and try again later.',RATE_LIMITED:'Too many tries from here. Wait a few minutes, then ask for a new link.'};
+const messages={LINK_PROOF_FAILED:'The account you signed in with is not the one this link was made for. Ask for a new link on the server you came from.',LINK_SIGN_IN_IN_USE:'That sign-in already belongs to another account on this server, so no account was created. Ask this server\'s admin for help.',LINK_REFUSED:'This link cannot be used here. Ask for a new link on the server you came from.',LINK_HANDLE_TAKEN_HERE:'This name is already used on this server, so the account cannot be created here. This server\\'s admin has been told.',REGISTRY_UNAVAILABLE:'This server cannot check the link right now. Ask for a new link on the server you came from, and try again later.',RATE_LIMITED:'Too many tries from here. Wait a few minutes, then reload this page.',RETRY:'Something went wrong on this server. Reload this page to try again.'};
+// The link and the ceremony are forgotten only on an answer that is final (a result, or a refusal with its code); a limit, a fault or
+// a lost connection keeps them, so a reload tries again (#10110 BLIND F6).
+const final=r=>r.ok||r.status===400;
+const failed=(r,out)=>r.status===400?messages[out&&out.error&&out.error.code]||messages.LINK_REFUSED:r.status===429?messages.RATE_LIMITED:messages.RETRY;
 if(!link){status.textContent='There is no link to accept. Open the link from the server you came from again.';return;}
 const post=(path,body)=>fetch('${LINK_PAGE_PATH}/'+path,{method:'POST',credentials:'omit',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
 const done={created:'Your account is created. Sign in with the account you just used.',updated:'Your account here is up to date. Sign in as usual.',unchanged:'Your account here was not changed. Sign in as usual.'};
 if(new URLSearchParams(location.search).get('resume')==='1'){
  let ceremony='';try{ceremony=sessionStorage.getItem(CEREMONY)||'';}catch(e){}
  post('complete',{link,ceremony}).then(async r=>{
-  const out=await r.json().catch(()=>({}));forget();
-  if(!r.ok){status.textContent=messages[out&&out.error&&out.error.code]||messages.LINK_REFUSED;return;}
+  const out=await r.json().catch(()=>({}));if(final(r))forget();
+  if(!r.ok){status.textContent=failed(r,out);return;}
   status.textContent=done[out.result]||done.updated;
   if(out.next){const a=document.createElement('a');a.href=out.next;a.textContent='Sign in';status.append(' ',a);}
- }).catch(()=>{forget();status.textContent=messages.REGISTRY_UNAVAILABLE;});
+ }).catch(()=>{status.textContent=messages.RETRY;});
  return;
 }
 post('start',{link}).then(async r=>{
  const out=await r.json().catch(()=>({}));
- if(!r.ok){forget();status.textContent=messages[out&&out.error&&out.error.code]||messages.LINK_REFUSED;return;}
+ if(!r.ok){if(final(r))forget();status.textContent=failed(r,out);return;}
  try{sessionStorage.setItem(CEREMONY,out.ceremony);}catch(e){}
  $('handle').textContent=out.handle;$('issuer').textContent=(out.issuer&&(out.issuer.url||out.issuer.id))||'';
  ask.hidden=false;go.focus();
  go.onclick=async()=>{go.disabled=true;cancel.disabled=true;
   const r=await post('proof',{link,ceremony:out.ceremony}).catch(()=>null);const next=r&&r.ok?await r.json().catch(()=>({})):null;
   if(next&&typeof next.redirect==='string'){location.assign(next.redirect);return;}
-  forget();ask.hidden=true;status.textContent=messages.LINK_REFUSED;};
+  if(r&&final(r))forget();ask.hidden=true;status.textContent=r?failed(r,{}):messages.RETRY;};
  cancel.onclick=async()=>{cancel.disabled=true;go.disabled=true;try{await post('cancel',{link,ceremony:out.ceremony});}catch(e){}forget();ask.hidden=true;status.textContent='Cancelled. No account was created.';};
-}).catch(()=>{forget();status.textContent=messages.REGISTRY_UNAVAILABLE;});
+}).catch(()=>{status.textContent=messages.RETRY;});
 })();`;
 
 const STATUS: Record<AcceptLinkRefused['code'], number> = { LINK_REFUSED: 400, LINK_HANDLE_TAKEN_HERE: 400, REGISTRY_UNAVAILABLE: 503 };
@@ -134,7 +138,7 @@ async function handleProof(req: Request, res: Response): Promise<void> {
       res.status(400).json({ error: { code: 'LINK_REFUSED' } });
       return;
     }
-    res.status(200).json(await startLinkProofLeg(db, { provider: method, ceremonyHash: pending.ceremonyHash }));
+    res.status(200).json(await startLinkProofLeg({ provider: method, ceremonyHash: pending.ceremonyHash }));
   } catch (error) {
     if (error instanceof LinkProofUnavailable) {
       res.status(400).json({ error: { code: 'LINK_REFUSED' } });
@@ -172,23 +176,20 @@ async function handleCancel(req: Request, res: Response): Promise<void> {
 
 export function mountLinkRoutes(app: Express): void {
   const pages = rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: false, legacyHeaders: false });
-  const starts = rateLimit({
+  // The start, the proof and the complete each get their own limiter of this size (a new store each: express-rate-limit refuses a
+  // shared one).
+  const linkLimiter = () => rateLimit({
     windowMs: LINK_START_WINDOW_MS, limit: LINK_START_LIMIT, standardHeaders: false, legacyHeaders: false,
     handler: (_req, res) => { res.set(HEADERS).status(429).json({ error: { code: 'RATE_LIMITED' } }); },
   });
+  const starts = linkLimiter();
   app.get(`${LINK_PAGE_PATH}/link.js`, pages, (_req, res) => { res.set(HEADERS).type('application/javascript').send(LINK_PAGE_SCRIPT); });
   app.get(LINK_PAGE_PATH, pages, (_req, res) => { res.set(HEADERS).type('html').send(activeRegistryConfig() ? PAGE : ISLAND_PAGE); });
   app.post(`${LINK_PAGE_PATH}/start`, starts, (req, res) => { void handleStart(req, res); });
   app.post(`${LINK_PAGE_PATH}/cancel`, pages, (req, res) => { void handleCancel(req, res); });
   // S8b: limited like the start route, each with its own budget.
-  const proofs = rateLimit({
-    windowMs: LINK_START_WINDOW_MS, limit: LINK_START_LIMIT, standardHeaders: false, legacyHeaders: false,
-    handler: (_req, res) => { res.set(HEADERS).status(429).json({ error: { code: 'RATE_LIMITED' } }); },
-  });
-  const completes = rateLimit({
-    windowMs: LINK_START_WINDOW_MS, limit: LINK_START_LIMIT, standardHeaders: false, legacyHeaders: false,
-    handler: (_req, res) => { res.set(HEADERS).status(429).json({ error: { code: 'RATE_LIMITED' } }); },
-  });
+  const proofs = linkLimiter();
+  const completes = linkLimiter();
   app.post(`${LINK_PAGE_PATH}/proof`, proofs, (req, res) => { void handleProof(req, res); });
   app.post(`${LINK_PAGE_PATH}/complete`, completes, (req, res) => { void handleComplete(req, res); });
 }

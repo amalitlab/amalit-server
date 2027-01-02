@@ -1,7 +1,7 @@
 /**
  * amalit-server#8933 (S8b) — completing a link on server `b`, after S8a's start, for a person whose name `a` holds. Run against the
  * registry's fake. The provider leg is stood in for by the proof result it writes (`link_proof_results`); the leg itself is pinned in
- * `src/modules/auth/api/linkProofLeg.test.ts`.
+ * `src/composition/test/linkProofLeg8933.test.ts`.
  */
 import { createPrivateKey, type JsonWebKey } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -156,6 +156,24 @@ describe('#8933 the proof', () => {
     expect(await code(acceptLinkStart(db, t))).toBe('LINK_REFUSED');
   });
 
+  it('#10110 BLIND F11: Apple\'s team changed between start and complete: the proof fails at complete too', async () => {
+    const pat = await personAtA();
+    const t = await linkOf('a', pat.receipt, { m: 'apple', value: AP, team: TEAM_B });
+    const { ceremony } = await acceptLinkStart(db, t);
+    await proved(ceremony, 'apple', AP);
+    vi.stubEnv('APPLE_TEAM_ID', 'OTHERTEAM1');
+    expect(await code(completeLink(db, { link: t, ceremony }))).toBe('LINK_PROOF_FAILED');
+    expect(await db.user.count()).toBe(0);
+  });
+
+  it('#10110 BLIND F11: a GitHub id outside the users.github_id range is refused, not a fault', async () => {
+    const pat = await personAtA();
+    const big = '2147483648';
+    const t = await linkOf('a', pat.receipt, { m: 'github', value: big });
+    expect(await code(accept(t, 'github', big))).toBe('LINK_PROOF_FAILED');
+    expect(await db.user.count()).toBe(0);
+  });
+
   it('a proof by another provider than bind.m is refused', async () => {
     const pat = await personAtA();
     const t = await linkOf('a', pat.receipt, { m: 'google', value: G });
@@ -199,6 +217,14 @@ describe('#8933 an id that already has an account here: never a sign-in', () => 
     expect(await db.registryReceipt.count()).toBe(0);
   });
 
+  it('#10110 BLIND F11: a deleted account with the id is never attached: refused and recorded, still deleted', async () => {
+    const pat = await personAtA();
+    const gone = await existing(pat.sub, 'pat', { googleId: G, deletedAt: new Date() });
+    expect(await code(accept(await linkOf('a', pat.receipt, { m: 'google', value: G }), 'google', G))).toBe('LINK_REFUSED');
+    expect((await db.user.findUniqueOrThrow({ where: { id: gone.id } })).deletedAt).not.toBeNull();
+    expect(await db.registryRefusedLink.count({ where: { existingUserId: gone.id } })).toBe(1);
+  });
+
   it('with the proven sign-in attached: the stored receipt and chain are replaced, and nothing else', async () => {
     const pat = await personAtA();
     const mine = await existing(pat.sub, 'pat', { googleId: G });
@@ -222,6 +248,37 @@ describe('#8933 an id that already has an account here: never a sign-in', () => 
     expect(await db.principal.findUnique({ where: { name: 'pat' } })).toMatchObject({ status: 'released', releaseReason: 'rename' });
     expect(await db.registryReceipt.findUnique({ where: { principalId: user.principalId! } })).toMatchObject({ receipt: renamed });
     expect(await db.registryReceipt.findUnique({ where: { principalId: mine.principalId } })).toBeNull();
+  });
+
+  it('#10110 SECOND F1: a rename into a name held here by another account refuses LINK_HANDLE_TAKEN_HERE and changes nothing', async () => {
+    const pat = await personAtA();
+    const mine = await existing(pat.sub, 'pat', { googleId: G });
+    // An account of this server alone (no identity id) holds the new name, with no principal: the rename's update is what finds it.
+    await db.user.create({ data: { handle: 'pat2' } });
+    const renamed = await renameAtA(pat.receipt, 'pat2');
+    const t = await linkOf('a', renamed, { m: 'google', value: G });
+    const { ceremony } = await acceptLinkStart(db, t);
+    await proved(ceremony, 'google', G);
+    expect(await code(completeLink(db, { link: t, ceremony }))).toBe('LINK_HANDLE_TAKEN_HERE');
+    expect(await db.user.findUniqueOrThrow({ where: { id: mine.id } })).toMatchObject({ handle: 'pat', principalId: mine.principalId });
+    // Rolled back whole: the link stays pending until it expires, and so does its proof.
+    expect(await db.registryPendingLink.count()).toBe(1);
+    expect(await db.linkProofResult.count()).toBe(1);
+  });
+
+  it('#10110 SECOND F3, BLIND F3: two links of one person completed at once create one account; the other updates it', async () => {
+    const pat = await personAtA();
+    const starts = [];
+    for (let i = 0; i < 2; i++) {
+      const t = await linkOf('a', pat.receipt, { m: 'google', value: G });
+      const { ceremony } = await acceptLinkStart(db, t);
+      await proved(ceremony, 'google', G);
+      starts.push({ link: t, ceremony });
+    }
+    const outs = await Promise.all(starts.map((s) => completeLink(db, s).then((o) => o.result, (e: unknown) => `fault: ${String(e)}`)));
+    expect(outs.sort()).toEqual(['created', 'updated']);
+    expect(await db.user.count({ where: { identityId: pat.sub } })).toBe(1);
+    expect(await db.registryPendingLink.count()).toBe(0);
   });
 
   it('gate condition 1: the holder, then C with an older receipt: the account is not renamed backwards', async () => {

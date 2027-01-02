@@ -229,7 +229,7 @@ export function mountProviderSignInRoutes(app: Express): void {
       // amalit-server#8933 (S8b): the proof-only leg of accepting a link, before any user is resolved. It records GitHub's numeric id
       // and never reaches the upsert below (which claims a row by username). After the GITHUB_ORG check, so that gate covers it.
       if (pending.linkProofHash) {
-        await completeLinkProofLeg(req, res, { provider: 'github', linkProofHash: pending.linkProofHash, accountId: String(ghUser.id) });
+        await completeLinkProofLeg(res, { provider: 'github', linkProofHash: pending.linkProofHash, accountId: String(ghUser.id) });
         return;
       }
 
@@ -428,7 +428,7 @@ export function mountProviderSignInRoutes(app: Express): void {
       // amalit-server#8933 (S8b): the proof-only leg of accepting a link, before any user is resolved: never resolveGoogleUser, which
       // attaches a sign-in to an account with the same verified email.
       if (pending.linkProofHash) {
-        await completeLinkProofLeg(req, res, { provider: 'google', linkProofHash: pending.linkProofHash, accountId: identity.sub });
+        await completeLinkProofLeg(res, { provider: 'google', linkProofHash: pending.linkProofHash, accountId: identity.sub });
         return;
       }
 
@@ -613,7 +613,7 @@ export function mountProviderSignInRoutes(app: Express): void {
       // amalit-server#8933 (S8b): the proof-only leg of accepting a link, before any user is resolved: never resolveAppleUser. The
       // cross-site POST carries no cookie of this site; the context came in the pending login state.
       if (pending.linkProofHash) {
-        await completeLinkProofLeg(req, res, { provider: 'apple', linkProofHash: pending.linkProofHash, accountId: identity.sub });
+        await completeLinkProofLeg(res, { provider: 'apple', linkProofHash: pending.linkProofHash, accountId: identity.sub });
         return;
       }
 

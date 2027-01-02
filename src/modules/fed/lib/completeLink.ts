@@ -135,7 +135,7 @@ type Decision = { done: CompletedLink } | { refused: CompleteLinkCode; attempt?:
  */
 export async function completeLink(
   db: PrismaClient,
-  input: { link: unknown; ceremony: unknown; emailAddress?: unknown },
+  input: { link: unknown; ceremony: unknown },
 ): Promise<CompletedLink> {
   // The island rule: the routes refuse, and nothing is read.
   if (!activeRegistryConfig()) throw new CompleteLinkRefused('LINK_REFUSED');
@@ -148,16 +148,25 @@ export async function completeLink(
   const ceremonyHash = sha256Hex(ceremony);
 
   const decision = await db.$transaction(async (tx): Promise<Decision> => {
-    // 1. The account that holds the id, then the pending row: the order S8a takes them in (#9595 rule 2).
-    await tx.$queryRaw`SELECT id FROM users WHERE identity_id = ${parts.sub} FOR UPDATE`;
-    const rows = await tx.$queryRaw<{ identity_id: string; link_hash: string; ceremony_hash: string; expires_at: Date; flagged_at: Date | null; proof_method: string }[]>`
-      SELECT identity_id, link_hash, ceremony_hash, expires_at, flagged_at, proof_method
-      FROM registry_pending_links WHERE jti = ${parts.jti} FOR UPDATE`;
-    const row = rows[0];
+    type PendingRow = { identity_id: string; link_hash: string; ceremony_hash: string; expires_at: Date; flagged_at: Date | null; proof_method: string };
+    const pending = (lock: boolean) => (lock
+      ? tx.$queryRaw<PendingRow[]>`SELECT identity_id, link_hash, ceremony_hash, expires_at, flagged_at, proof_method
+          FROM registry_pending_links WHERE jti = ${parts.jti} FOR UPDATE`
+      : tx.$queryRaw<PendingRow[]>`SELECT identity_id, link_hash, ceremony_hash, expires_at, flagged_at, proof_method
+          FROM registry_pending_links WHERE jti = ${parts.jti}`);
     // A wrong secret or link leaves the row alone: it is someone else's ceremony, or none.
-    if (!row || row.identity_id !== parts.sub || !sameDigest(row.link_hash, sha256Hex(link)) || !sameDigest(row.ceremony_hash, ceremonyHash)) {
-      throw new CompleteLinkRefused('LINK_REFUSED');
-    }
+    const matches = (r: PendingRow | undefined): r is PendingRow => !!r && r.identity_id === parts.sub
+      && sameDigest(r.link_hash, sha256Hex(link)) && sameDigest(r.ceremony_hash, ceremonyHash);
+    // 0. The link and the ceremony are checked before any lock: an unverified token body takes no lock on anyone's row (#10110
+    // SECOND F2).
+    if (!matches((await pending(false))[0])) throw new CompleteLinkRefused('LINK_REFUSED');
+    // 1. One complete per identity at a time: with no account yet there is no users row to lock, and two links of one person (two
+    // starts) would both create it (#10110 SECOND F3, BLIND F3). Then the account that holds the id, then the pending row, the order
+    // S8a takes them in (#9595 rule 2), re-read under the lock.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'fed.completeLink:' + parts.sub}, 0))`;
+    await tx.$queryRaw`SELECT id FROM users WHERE identity_id = ${parts.sub} FOR UPDATE`;
+    const row = (await pending(true))[0];
+    if (!matches(row)) throw new CompleteLinkRefused('LINK_REFUSED');
     const end = async (refused: CompleteLinkCode, attempt?: RefusedAttempt): Promise<Decision> => {
       await tx.registryPendingLink.delete({ where: { jti: parts.jti } });
       await claimLinkProof(tx, ceremonyHash);
@@ -225,7 +234,9 @@ export async function completeLink(
           });
           principalId = renamed.newPrincipalId;
         } catch (error) {
-          if (error instanceof RootNameTakenError) return end('LINK_HANDLE_TAKEN_HERE');
+          // The name is held here. It may come from a unique violation, which aborts the transaction: nothing more may run in it, so
+          // the refusal is thrown and the whole transaction rolls back; the link stays pending until it expires (#10110 SECOND F1).
+          if (error instanceof RootNameTakenError) throw new CompleteLinkRefused('LINK_HANDLE_TAKEN_HERE');
           throw error;
         }
         // The receipt belonged to the old name's principal; the new one gets it below.

@@ -13,7 +13,7 @@
  * link is kept here. Apple's callback is a cross-site POST, so no cookie of this site arrives with it: the context travels in
  * `pending_login_states`, as for every other leg.
  */
-import type { Request, Response } from 'express';
+import type { Response } from 'express';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { buildAppleAuthUrl } from '../../auth/apple.js';
@@ -48,14 +48,11 @@ export class LinkProofUnavailable extends Error {
 /**
  * Where to send the browser: the provider's authorize address for a proof-only leg. Writes a pending login state carrying
  * `linkProofHash` and no `return_to` or `client_state` (the database refuses them together). Sweeps expired proof results on the way,
- * as `createPendingLoginState` sweeps expired states.
+ * as `createPendingLoginState` sweeps expired states; `fed`'s registry-row sweep runs {@link sweepExpiredLinkProofs} as well.
  */
-export async function startLinkProofLeg(
-  db: PrismaClient,
-  input: { provider: LinkProofProvider; ceremonyHash: string },
-): Promise<{ redirect: string }> {
+export async function startLinkProofLeg(input: { provider: LinkProofProvider; ceremonyHash: string }): Promise<{ redirect: string }> {
   if (!HEX64.test(input.ceremonyHash) || !isSignInProviderConfigured(input.provider)) throw new LinkProofUnavailable();
-  await db.linkProofResult.deleteMany({ where: { expiresAt: { lt: new Date() } } });
+  await sweepExpiredLinkProofs();
   const state = randomBytes(16).toString('hex');
   if (input.provider === 'github') {
     await createPendingLoginState(state, { provider: 'github', data: { redirect: '/', linkProofHash: input.ceremonyHash } });
@@ -77,7 +74,6 @@ export async function startLinkProofLeg(
  * A second leg of the same ceremony replaces the first one's result.
  */
 export async function completeLinkProofLeg(
-  _req: Request,
   res: Response,
   input: { provider: LinkProofProvider; linkProofHash: string; accountId: string },
 ): Promise<void> {
@@ -88,6 +84,14 @@ export async function completeLinkProofLeg(
     update: { provider: input.provider, accountId: input.accountId, expiresAt },
   });
   res.status(303).set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }).location(LINK_PROOF_RESUME_PATH).end();
+}
+
+/**
+ * Deletes every proof result past its five minutes: an abandoned leg keeps a provider account id no longer than until the next sweep
+ * (#10110 BLIND F1, LOCAL F3). Returns how many it deleted.
+ */
+export async function sweepExpiredLinkProofs(client: Pick<PrismaClient, 'linkProofResult'> = db): Promise<number> {
+  return (await client.linkProofResult.deleteMany({ where: { expiresAt: { lt: new Date() } } })).count;
 }
 
 /**

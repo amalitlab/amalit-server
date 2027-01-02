@@ -28,8 +28,18 @@ describe('#8922 the sweep of expired registry rows', () => {
     await pending('expired', past);
     await pending('live', future);
     await db.registryUsedLinkId.createMany({ data: [{ jti: 'expired', expiresAt: past }, { jti: 'live', expiresAt: future }] });
-    expect(await runRegistryRowSweep(db)).toEqual({ ran: true, value: { pendingLinks: 1, usedLinkIds: 1, refusedLinksEmptied: 0 } });
+    expect(await runRegistryRowSweep(db)).toEqual({ ran: true, value: { pendingLinks: 1, usedLinkIds: 1, refusedLinksEmptied: 0, linkProofsDeleted: 0 } });
     expect(await rows()).toEqual({ pending: ['live'], used: ['live'] });
+  });
+
+  it('#10110 BLIND F1: a proof result past its five minutes is deleted by the sweep, not only when another leg starts', async () => {
+    const h = (c: string) => c.repeat(64);
+    await db.linkProofResult.createMany({ data: [
+      { ceremonyHash: h('a'), provider: 'google', accountId: 'g-old', expiresAt: new Date(Date.now() - 1) },
+      { ceremonyHash: h('b'), provider: 'google', accountId: 'g-live', expiresAt: new Date(Date.now() + 60_000) },
+    ] });
+    expect(await runRegistryRowSweep(db)).toEqual({ ran: true, value: { pendingLinks: 0, usedLinkIds: 0, refusedLinksEmptied: 0, linkProofsDeleted: 1 } });
+    expect((await db.linkProofResult.findMany()).map((r) => r.accountId)).toEqual(['g-live']);
   });
 
   it('does nothing while another process holds its lock', async () => {

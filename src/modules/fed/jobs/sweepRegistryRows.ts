@@ -6,6 +6,7 @@
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 import { withSweepLock, type SweepLockResult } from '../../../shared/lib/sweepLock.js';
+import { sweepExpiredLinkProofs } from '../../auth/lib/registry/linkProof.js';
 
 export const REGISTRY_ROW_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 export const REGISTRY_ROW_SWEEP_LOCK = 'registry-rows';
@@ -17,6 +18,8 @@ export interface SweptRegistryRows {
   pendingLinks: number;
   usedLinkIds: number;
   refusedLinksEmptied: number;
+  /** `auth`'s proof results past their five minutes (#10110 BLIND F1). */
+  linkProofsDeleted: number;
 }
 
 async function sweep(db: PrismaClient): Promise<SweptRegistryRows> {
@@ -28,7 +31,8 @@ async function sweep(db: PrismaClient): Promise<SweptRegistryRows> {
     UPDATE registry_refused_links SET receipt = NULL, hops = NULL, proof_account_id = NULL
     WHERE expires_at < clock_timestamp() AT TIME ZONE 'UTC'
       AND (receipt IS NOT NULL OR hops IS NOT NULL OR proof_account_id IS NOT NULL)`;
-  return { pendingLinks, usedLinkIds, refusedLinksEmptied };
+  const linkProofsDeleted = await sweepExpiredLinkProofs(db);
+  return { pendingLinks, usedLinkIds, refusedLinksEmptied, linkProofsDeleted };
 }
 
 export function runRegistryRowSweep(db: PrismaClient): Promise<SweepLockResult<SweptRegistryRows>> {
@@ -43,7 +47,7 @@ export function startRegistryRowSweepLoop(db: PrismaClient): void {
     try {
       await runJobPass(REGISTRY_ROW_SWEEP_JOB, () => runRegistryRowSweep(db), {
         lockHeld: (result) => !result.ran,
-        didWork: (result) => result.ran && result.value.pendingLinks + result.value.usedLinkIds + result.value.refusedLinksEmptied > 0,
+        didWork: (result) => result.ran && result.value.pendingLinks + result.value.usedLinkIds + result.value.refusedLinksEmptied + result.value.linkProofsDeleted > 0,
       });
     } catch (error) {
       // The code only: a row here holds hashes of link secrets.

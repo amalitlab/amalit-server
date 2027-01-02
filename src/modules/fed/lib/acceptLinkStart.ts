@@ -402,6 +402,9 @@ export async function findPendingForCeremony(
   if (!row || row.identityId !== shape.sub || !sameDigest(row.linkHash, sha256Hex(linkToken as string))
     || !sameDigest(row.ceremonyHash, ceremonyHash) || row.expiresAt.getTime() <= Date.now() || row.flaggedAt !== null
     || Date.now() >= shape.exp * 1000 || row.proofMethod !== shape.method) return null;
-  const bind = bindClaimSchema.safeParse(linkClaimsSchema.parse(payloadOf(linkToken as string)).bind);
+  // safeParse: a body that fails the schema refuses like any other mismatch, never a fault (#10110 BLIND F5).
+  const claims = linkClaimsSchema.safeParse(payloadOf(linkToken as string));
+  if (!claims.success) return null;
+  const bind = bindClaimSchema.safeParse(claims.data.bind);
   return { method: shape.method, team: bind.success ? bind.data.team : undefined, ceremonyHash };
 }

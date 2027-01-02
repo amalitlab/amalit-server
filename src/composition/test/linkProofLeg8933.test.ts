@@ -80,7 +80,7 @@ const CEREMONY = h('the link ceremony secret');
 
 /** Start a proof-only leg as `POST /auth/link/proof` does, then have the provider send the browser back to the callback. */
 async function leg(provider: 'github' | 'google' | 'apple', ceremonyHash = CEREMONY) {
-  const { redirect } = await startLinkProofLeg(db, { provider, ceremonyHash });
+  const { redirect } = await startLinkProofLeg({ provider, ceremonyHash });
   const authorize = new URL(redirect);
   const state = authorize.searchParams.get('state')!;
   if (provider !== 'github' && !('nonce' in claims[provider])) {
@@ -122,7 +122,7 @@ describe('#8933 the proof-only leg', () => {
   });
 
   it('the start writes a state with the ceremony hash and nothing that could sign in', async () => {
-    const { redirect } = await startLinkProofLeg(db, { provider: 'google', ceremonyHash: CEREMONY });
+    const { redirect } = await startLinkProofLeg({ provider: 'google', ceremonyHash: CEREMONY });
     const state = new URL(redirect).searchParams.get('state')!;
     expect(await db.pendingLoginState.findUniqueOrThrow({ where: { state } })).toMatchObject({
       provider: 'google', linkProofHash: CEREMONY, returnTo: null, clientState: null, ceremonyNonceHash: null,
@@ -147,6 +147,13 @@ describe('#8933 the proof-only leg', () => {
     await db.linkProofResult.update({ where: { ceremonyHash: CEREMONY }, data: { expiresAt: new Date(Date.now() - 1) } });
     expect(await db.$transaction((tx) => claimLinkProof(tx, CEREMONY))).toBeNull();
     expect(await db.linkProofResult.count()).toBe(0);
+  });
+
+  it('#10110 BLIND F11: a second leg of the same ceremony replaces the first one\'s result', async () => {
+    await leg('github');
+    ghIdentity = { ...ghIdentity, id: 5151 };
+    await leg('github');
+    expect(await db.linkProofResult.findMany()).toMatchObject([{ ceremonyHash: CEREMONY, provider: 'github', accountId: '5151' }]);
   });
 
   it('Apple\'s cross-site POST callback completes the leg without any cookie', async () => {
