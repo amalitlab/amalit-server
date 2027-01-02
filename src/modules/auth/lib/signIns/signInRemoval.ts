@@ -243,7 +243,7 @@ interface DueRow {
  */
 function dropReason(
   user: (Parameters<typeof anotherWayIn>[0] & { deletedAt: Date | null; localSuspendedAt: Date | null; registrySuspendedAt: Date | null }) | null,
-  merged: boolean, requesterLive: boolean, due: DueRow,
+  merged: boolean, requesterLive: boolean, due: DueRow, connectedAfterRequest: boolean,
 ): SignInRemovalDropCode | null {
   if (!user || user.deletedAt) return 'ACCOUNT_GONE';
   if (merged) return 'ACCOUNT_MERGED';
@@ -252,6 +252,9 @@ function dropReason(
   if (!requesterLive) return 'REQUESTER_NOT_ADMIN';
   if (due.notice_status !== 'SENT') return 'NOTICE_NOT_DELIVERED';
   if (!connectedSignIns(user).includes(due.provider)) return 'SIGN_IN_GONE';
+  // A request is for the sign-in connected when support made it (cor:aut:030:01, Victor's ruling on #10153): one of the same provider
+  // connected later, another account or the same one again, is not the lost one, and is not removed.
+  if (connectedAfterRequest) return 'SIGN_IN_GONE';
   if (!anotherWayIn(user, due.provider)) return 'NO_OTHER_WAY_IN';
   return null;
 }
@@ -312,7 +315,14 @@ export async function processDueSignInRemovals(
         if (await stateOf(tx, due.request_id) !== 'OPEN') return 'skipped' as const;
         const user = await tx.user.findUnique({ where: { id: due.account_user_id } });
         const merged = !!await tx.userMerge.findUnique({ where: { sourceUserId: due.account_user_id }, select: { sourceUserId: true } });
-        const drop = dropReason(user, merged, requesterLive, due);
+        // Judged in SQL on the stored values, after the account lock (a connect takes it, so the record read here is final): the record's
+        // `added_at` later than the request's `occurred_at`. No record, or no `added_at`: there before records were kept, unchanged.
+        const [{ later }] = await tx.$queryRaw<Array<{ later: boolean }>>`
+          SELECT COALESCE(p.added_at > e.occurred_at, false) AS later
+          FROM sign_in_removal_events e
+          LEFT JOIN provider_sign_in_records p ON p.user_id = e.account_user_id AND p.provider = e.provider
+          WHERE e.request_id = ${due.request_id} AND e.kind = 'requested'`;
+        const drop = dropReason(user, merged, requesterLive, due, later);
         if (drop) {
           await tx.$executeRaw`
             INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, drop_code, occurred_at)
