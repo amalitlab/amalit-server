@@ -3159,7 +3159,7 @@ function markedItemReading(text: string): { reading: string; betweenItemColumns:
   try {
     topFenceOpenPastItems(text, true, true);
   } finally {
-    between = lineBetweenItemColumns === true;
+    between = (lineBetweenItemColumns as boolean | null) === true; // the walk sets it; tsc narrows it to the false assigned above
     lazyDisputes = previous;
     lineBetweenItemColumns = previousBetween;
   }
