@@ -66,13 +66,15 @@ export function isKnownFamily(family: string | null | undefined): boolean {
  * only the constant known list; it echoes no session's value (not this caller's either), so it never names anyone.
  */
 export function familyNote(family: string | null | undefined): string | null {
-  if (!family?.trim() || isKnownFamily(family)) return null;
+  // A stored value that is no token at all (normalizes to null) is not "a custom family" either; say nothing of it.
+  if (normalizeFamily(family) === null || isKnownFamily(family)) return null;
   return `This family is not one the platform knows, so it is recorded as a custom family (still accepted, still matched on). Check it for a typo. The known families are: ${KNOWN_FAMILIES.join(', ')}.`;
 }
 
 /** #10032 — how a roster shows a family: its name when known, `custom` when it is not, null when there is none. */
 export function familyRosterLabel(family: string | null | undefined): string | null {
-  return !family?.trim() ? null : isKnownFamily(family) ? family : 'custom';
+  const f = normalizeFamily(family);
+  return f === null ? (family?.trim() ? 'custom' : null) : isKnownFamily(f) ? f : 'custom';
 }
 
 /** Normalize an explicit family: trimmed, lowercased, and a valid token — or null when it isn't one. */

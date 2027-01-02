@@ -25,6 +25,7 @@ describe('#10032 roster family label', () => {
   it('the roster text line names a custom family as custom, with the value', () => {
     const base: any = { role: null, bound: true, liveSession: true, launchableFamilies: [], free: false, freeFamilies: [], unavailable: null, unavailableFamilies: [], startedTaskIds: [], pendingTaskIds: [], waitingOnTaskIds: [], alarmEventIds: [], unreactedChildTaskId: null };
     expect(renderRosterEntry({ ...base, family: 'claud' }, new Date())).toContain('bound as custom (claud)');
+    expect(renderRosterEntry({ ...base, family: 'custom' }, new Date())).toContain('bound as custom (custom)');
     expect(renderRosterEntry({ ...base, family: 'claude' }, new Date())).toContain('bound as claude');
   });
 });

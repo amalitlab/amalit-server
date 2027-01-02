@@ -1,5 +1,4 @@
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
-import { familyRosterLabel, isKnownFamily } from '../../../../platform/lib/family.js';
 // #1707 — Task Management slice T3: the team roster (plan
 // design:agent-tasks §7.4). Matching itself has no public surface: the
 // platform assigns (src/modules/proj/lib/agentTasks/matcher.ts). Host registration is a
@@ -11,6 +10,7 @@ import { familyRosterLabel, isKnownFamily } from '../../../../platform/lib/famil
 // exactly like an absent one (APP_NOT_FOUND). Each worker is rendered through
 // the same sanitized party projection as tasks, never the Worker object.
 
+import { familyRosterLabel, isKnownFamily } from '../../../../platform/lib/family.js';
 import { GraphQLError } from 'graphql';
 import { matchingModelGroupNames } from '../../../lib/agentTasks/modelGroups.js';
 import { type Context, passesAgentManageGate, withoutRequestCaches, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';

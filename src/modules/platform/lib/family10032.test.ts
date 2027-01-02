@@ -49,6 +49,19 @@ describe('#10032 the known families are the classifier table', () => {
     }
   });
 
+  it('the roster label is the normalized family (an alias shows as its canonical family); a family named custom is still unknown', () => {
+    expect(familyRosterLabel('Anthropic')).toBe('claude');
+    expect(familyRosterLabel('openai')).toBe('codex');
+    expect(isKnownFamily('custom')).toBe(false);
+    expect(familyRosterLabel('custom')).toBe('custom');
+  });
+
+  it('a stored value that is no family token is not called a custom family: no note, and the label says custom', () => {
+    expect(normalizeFamily('Has Space')).toBeNull();
+    expect(familyNote('Has Space')).toBeNull();
+    expect(familyRosterLabel('Has Space')).toBe('custom');
+  });
+
   it('no family stays no family: not known, no note, no label', () => {
     for (const f of [null, undefined, '', '   ']) {
       expect(isKnownFamily(f)).toBe(false);
