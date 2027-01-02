@@ -3177,20 +3177,22 @@ function commonmarkLiveInItems(text: string): boolean {
 }
 
 /**
- * #9960 slice 1 (cor:spc:030:02 (b), Victor's spec note and Xenophon's gate on #9960) — `out`, what the passes appended to `pre`, unless the body
+ * #9960 slice 1 (cor:spc:030:02 (b), Victor's spec note and Xenophon's gate on #9960) — `out`, what the passes appended to `pre` (`text` after its escapes), unless the body
  * holds a line that CommonMark and marked take differently ({@link markedItemReading}) and the closer costs the anchor in a reading that keeps it
  * as written: marked's (CommonMark's walk on marked's item reading) or CommonMark's own. The fences after such a line pair differently in the two,
  * so a closer chosen for one can open a fence in the other: where the pass cannot be sure, the body stays as written, as #9889 does for the nested
  * form. A body lost as written in that reading keeps its closer (it costs nothing there). Cost: one line walk, and at most eight scans, only where
  * a closer was appended and a disputed line stands in the body.
  */
-function keepAsWrittenWhereItemReadingsDiffer(pre: string, out: string): string {
+function keepAsWrittenWhereItemReadingsDiffer(text: string, pre: string, out: string): string {
   if (out === pre || !out.startsWith(pre)) return out;
-  const marked = markedItemReading(pre);
+  // Judged on the author's text, not on `pre`: the rule is about a reader that keeps the anchor as written, and an escape of the first pass can
+  // itself save a reader (a `<!--` line), so a closer that costs that reader after the escape costs it nothing the author's text had.
+  const marked = markedItemReading(text);
   if (marked === null) return out;
   const added = out.slice(pre.length);
   const costsMarked = commonmarkLiveInItems(marked) && !commonmarkLiveInItems(marked + added);
-  const costsCommonmark = commonmarkLiveInItems(pre) && !commonmarkLiveInItems(out);
+  const costsCommonmark = commonmarkLiveInItems(text) && !commonmarkLiveInItems(text + added);
   return costsMarked || costsCommonmark ? pre : out;
 }
 
@@ -4574,5 +4576,5 @@ export function neutraliseBodyEnd(text: string, onNoCloser?: () => void): string
   // second pass finds the closer there and writes nothing (a body an earlier stage changed is read by the same rule).
   // #9682: the fence only CommonMark and markdown-it hold open, left open by the closers above: `Gx`, then `G`.
   // #9960: and none of them where CommonMark and marked read an item's lines differently and the closer costs a reading that keeps the anchor.
-  return keepAsWrittenWhereItemReadingsDiffer(pre, closeBareTextareaAtEnd(closeCommonmarkOnlyFenceAtEnd(pre, closed, closeMarkedOnlyFenceAtEnd(closeMarkedHeldFenceAtEnd(closed)))));
+  return keepAsWrittenWhereItemReadingsDiffer(text, pre, closeBareTextareaAtEnd(closeCommonmarkOnlyFenceAtEnd(pre, closed, closeMarkedOnlyFenceAtEnd(closeMarkedHeldFenceAtEnd(closed)))));
 }
