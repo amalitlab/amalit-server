@@ -219,7 +219,8 @@ describe('#8933 an id that already has an account here: never a sign-in', () => 
 
   it('#10110 BLIND F11: a deleted account with the id is never attached: refused and recorded, still deleted', async () => {
     const pat = await personAtA();
-    const gone = await existing(pat.sub, 'pat', { googleId: G, deletedAt: new Date() });
+    // Under an older handle: S8a's start refuses a name a deleted account still holds, before this branch is reached.
+    const gone = await existing(pat.sub, 'pat-old', { googleId: G, deletedAt: new Date() });
     expect(await code(accept(await linkOf('a', pat.receipt, { m: 'google', value: G }), 'google', G))).toBe('LINK_REFUSED');
     expect((await db.user.findUniqueOrThrow({ where: { id: gone.id } })).deletedAt).not.toBeNull();
     expect(await db.registryRefusedLink.count({ where: { existingUserId: gone.id } })).toBe(1);
