@@ -84,15 +84,15 @@ describe('#8274 F1, #9653: the root and its former root are not mintable by an o
   });
   // #8290 item 17: the reservation must not stand in the way of the organization that already holds the root.
   describe('the organization that already holds the root', () => {
-    const moved = async () => {
+    const holder = async () => {
       const principal = await db.principal.create({ data: { name: NEW, kind: 'org' } });
-      const org = await db.organization.create({ data: { id: generateId(), name: 'Moved', urn: NEW, principalId: principal.id } });
+      const org = await db.organization.create({ data: { id: generateId(), name: 'Holder', urn: NEW, principalId: principal.id } });
       await db.orgMember.create({ data: { organizationId: org.id, userId: owner.id, role: 'ADMIN' } });
       return { org, principal };
     };
 
     it('updateOrganization with its root unchanged mints nothing and succeeds', async () => {
-      const { org, principal } = await moved();
+      const { org, principal } = await holder();
       await expect(resolvers.Mutation.updateOrganization({}, { ref: org.id, urn: NEW, name: 'Renamed' }, ctx())).resolves.toBeTruthy();
       expect(await db.organization.findUniqueOrThrow({ where: { id: org.id }, select: { urn: true, name: true, principalId: true } }))
         .toEqual({ urn: NEW, name: 'Renamed', principalId: principal.id });
@@ -100,7 +100,7 @@ describe('#8274 F1, #9653: the root and its former root are not mintable by an o
     });
 
     it('the principal backfill passes it by: it already holds its principal', async () => {
-      const { org, principal } = await moved();
+      const { org, principal } = await holder();
       await expect(ensureOrgPrincipal(db, { id: org.id, urn: NEW, principalId: principal.id })).resolves.toBeUndefined();
       expect(await db.principal.count({ where: { name: NEW } })).toBe(1);
     });

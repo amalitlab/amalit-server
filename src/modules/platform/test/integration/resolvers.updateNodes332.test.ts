@@ -3,27 +3,27 @@
  * One test per acceptance line of the gate (CHECKED, round 4). Each node is judged by the single update's own gates.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { BATCH_UPDATE_MAX_NODES } from '../../../lib/batchUpdate.js';
-import { encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
-import { parseDataKey } from '../../../../../shared/lib/crypto.js';
-import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { BATCH_UPDATE_MAX_NODES } from '../../../core/lib/batchUpdate.js';
+import { encryptNodeFieldsWithKey } from '../../../core/lib/nodeCrypto.js';
+import { parseDataKey } from '../../../../shared/lib/crypto.js';
+import { sessionKeyCache } from '../../../core/lib/sessionKeyCache.js';
 
 
 // Pass-through spies: the real functions still run, the tests read what a write announced and what it queued.
-vi.mock('../../../lib/events/nodeWritten.js', async (orig) => {
-  const m = await orig<typeof import('../../../lib/events/nodeWritten.js')>();
+vi.mock('../../../core/lib/events/nodeWritten.js', async (orig) => {
+  const m = await orig<typeof import('../../../core/lib/events/nodeWritten.js')>();
   return { ...m, publishNodeWritten: vi.fn(m.publishNodeWritten) };
 });
-vi.mock('../../../services/embedding/enqueue.js', async (orig) => {
-  const m = await orig<typeof import('../../../services/embedding/enqueue.js')>();
+vi.mock('../../../core/services/embedding/enqueue.js', async (orig) => {
+  const m = await orig<typeof import('../../../core/services/embedding/enqueue.js')>();
   return { ...m, enqueueNodeEmbedding: vi.fn(m.enqueueNodeEmbedding) };
 });
-import { publishNodeWritten } from '../../../lib/events/nodeWritten.js';
-import { enqueueNodeEmbedding } from '../../../services/embedding/enqueue.js';
+import { publishNodeWritten } from '../../../core/lib/events/nodeWritten.js';
+import { enqueueNodeEmbedding } from '../../../core/services/embedding/enqueue.js';
 
 const M = resolvers.Mutation as any;
 let orgId: string, otherOrgId: string, writerId: string, readerId: string, outsiderId: string;

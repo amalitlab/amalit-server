@@ -79,7 +79,7 @@ async function org(name: string): Promise<string> {
 
 /** A worker of `target` bound by the holder: its credential, as the bind issued it. `via` is the holder's own context. */
 async function credentialOf(target: App, via: Context = person()): Promise<Credential> {
-  const workerId = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: target.id, agentId: target.agentId, name: `W${generateId().slice(-4)}`, slug: `w-${generateId().slice(-6)}`, role: 'engineer' } })).id;
+  const workerId = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: target.id, agentId: target.agentId, name: `W${generateId().slice(-12)}`, slug: `w-${generateId().slice(-6)}`, role: 'engineer' } })).id;
   const session = await M.startSession({}, { input: { id: generateId(), workerRef: workerId, appRef: target.id } }, via);
   const row = await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId: session.id } });
   return { id: row.id, sessionId: session.id, workerId, appId: target.id, raw: S.credential(session) as string };

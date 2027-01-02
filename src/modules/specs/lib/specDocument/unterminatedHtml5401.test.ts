@@ -124,7 +124,8 @@ describe('#5401 item 3: a hidden tag behind text the walk once turned down', () 
   // Reading the boundary as `<=` would take the strict test there and leave the `<xmp>` live: every reader then loses the anchor.
   it.each([
     ['a script end tag after it', '<script/<!<xmp>\n</script>', '<script/<!&lt;xmp>\n</script>'],
-    ['a style start, an xmp end tag after it', '<style/<!<xmp></xmp>', '&lt;style/<!&lt;xmp></xmp>'],
+    // #10077: the `<xmp>` is live to every reader and its own end tag ends the body, and `<style/` is text to every reader: the body stays as written (main escaped both).
+    ['a style start, an xmp end tag after it', '<style/<!<xmp></xmp>', '<style/<!<xmp></xmp>'],
     ['after a paragraph', 'x\n\n<script/<!<xmp>\n</script>', 'x\n\n<script/<!&lt;xmp>\n</script>'],
   ])('a raw start that is the candidate itself, %s: %j', (_label, body, expected) => {
     expect(escapeUnterminatedHtml(body)).toBe(expected);

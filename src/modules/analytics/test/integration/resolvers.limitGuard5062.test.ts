@@ -10,11 +10,11 @@
  * rest (the gate's pre-check clause). The default stays 20. Access answers are unchanged.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { LIST_PAGE_MAX } from '../../../../../shared/api/graphql/listTake.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { LIST_PAGE_MAX } from '../../../../shared/api/graphql/listTake.js';
 
 const Q = resolvers.Query as any;
 const ROWS = LIST_PAGE_MAX + 5; // past the default of 20 and past the ceiling, so a ceiling shows (five rows over it)

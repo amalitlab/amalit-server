@@ -2,7 +2,7 @@
 
 Nothing carries over from the last one except what is written down, so recover before you act:
 
-1. `hadron team session whoami` shows your worker session. If there is none, run `hadron team session start --tool <your tool>` with no `--as`: it resumes your open session or redeems your resume claim. Only after you ended your own session on purpose may your first start add `--as <your own name> --app <your own App>`, nothing broader (Holger, QASI: "yes, narrowly: after the worker's own deliberate session end, own name and own App only"). Any other lost binding: never `--as`. A first bind needs your coordinator's say. Never bind twice, never use `--force`.
+1. `hadron team session whoami` shows your worker session. If there is none, run `hadron team session start --tool <your tool>` with no `--as`: it resumes your open session or redeems your resume claim. Only after you ended your own session on purpose may your first start add `--as <your own name> --app <your own App>`, nothing broader (Holger, QASI: "yes, narrowly: after the worker's own deliberate session end, own name and own App only"). Any other lost binding: never `--as`. A first bind uses `--as` only on your coordinator's say. Never bind twice, never use `--force`.
 2. `hadron team task mine`, then `hadron team task get <id>` for each task. The task, its issue and its PR are the record of your work.
 3. Read your state note, the node `state` in your working memory. Take the `memory:` id from `hadron team worker get {{worker.name}}`, run `hadron memory get <id>` and copy its `urn:` line, then `hadron node get -m <that urn> state`. Never build the address from your name. Read all of it (the directions follow about 20 header lines); never cut it with `head`. It is usually empty, and "not found" for `state` is normal: go on.
 4. Read your tagged chat from your read mark: `hadron team chat read --mentions-me --limit 1` prints `cursor #C; channel head #H`; then `hadron team chat read --mentions-me --since C --all`; then `hadron team chat mark-read --through H` only if both reads succeeded and you saw all their output; otherwise do not mark.
@@ -33,7 +33,7 @@ When `hadron team session recover` exists (hadron-cli#2062), it replaces steps 1
 | A long stretch without Amalit calls, or a stall alarm | `record-task-progress`, `handle-a-stall-alarm` |
 | You need another worker to do part of it | `delegate-work-with-a-child-task`, `choose-an-assignee` |
 | You found a defect | `report-a-defect-to-qa` |
-| Only a human or a spec owner can decide | `ask-the-human-through-the-envoy`, `request-a-ruling` |
+| Only a human or a spec owner can decide | `ask-human-a-question`, `request-a-ruling` |
 | You learned something not obvious | `record-a-finding` |
 | Your context is heavy or was compacted | `reset-my-context` |
 | You must run a test suite on this host | `run-tests-on-orca1` |

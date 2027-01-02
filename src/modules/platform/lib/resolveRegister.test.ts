@@ -659,6 +659,16 @@ describe('RegisterViewChannel name, loc and activity follow the viewer\'s host-m
       expect(block).toContain(`- team \u2014 ama:mem:${appMem.urn}:chats:team: both, install default; read + post; no messages yet`);
     });
 
+    it('the order of the block does not depend on a loc the viewer cannot read', async () => {
+      const mem = await db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:org-only-3`, name: 'org-only-3', class: 'knowledge', visibility: 'ORGANIZATION' } });
+      const aaa = (await ensureChannelWithRoot(db, { memoryId: mem.id, loc: 'chats:aaa', name: 'aaa', createdBy: admin.id })).channel;
+      await M.createRegisterEntry({}, { input: { ownerRef: org.urn, channelRef: aaa.id, attendeeRef: worker.id, role: 'WATCH' } }, ctx(admin.id));
+      // Hidden locs 'aaa' and 'zz-secret' lie on both sides of the readable 'team'; the hidden rows come first, by id, whatever their locs.
+      const block = renderDerivedBlocks(await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(outsider.id), accessActor: ctx(admin.id) }));
+      const order = block.split('\n').filter((l) => l.startsWith('- ')).map((l) => (l.match(/^- channel (\S+)/)?.[1] ?? 'open'));
+      expect(order).toEqual([...[aaa.id, secret.id].sort(), 'open']);
+    });
+
     it('a reader sees the block as it was', async () => {
       const block = renderDerivedBlocks(await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) }));
       expect(block).toContain('- secret \u2014 ama:mem:');

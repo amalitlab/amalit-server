@@ -132,7 +132,11 @@ async function attendeeColumns(
     // #2458 (cor:dmo:050:11): the worker's OWN open session finishes under the agent it was bound with; any other reader
     // sees the live row.
     const placed = actingSessionId ? await openSessionPlacement(db, w.id, actingSessionId) : null;
-    return { workerId: w.id, agentId: placed?.agentId ?? w.agentId, appId: w.appId, organizationId: w.app.organizationId, attendeeUrn: urn, heldByUserId: w.heldByUserId };
+    const agentId = placed?.agentId ?? w.agentId;
+    // #3628 (item 3, cor:dmo:090:04): a worker survives an uninstall (cor:agt:020:02) but reads the App's data only through an INSTALLED Agent, the one whose columns are
+    // taken here (the placed one for the worker's own open session). Without an installation its rows are inert, as they are for a bare Agent attendee below: read by no one (the real doors delete such rows; this is a defensive state).
+    if (!(await resolveAppInstallation(db, w.appId, agentId))) return null;
+    return { workerId: w.id, agentId, appId: w.appId, organizationId: w.app.organizationId, attendeeUrn: urn, heldByUserId: w.heldByUserId };
   }
   // An Agent-in-App attendee EXISTS only as a live install: without the
   // AppAgent row the pair is fabricated, and resolving it would hand the
@@ -288,15 +292,29 @@ export async function collectWorkersRegisterRows(db: Prisma.TransactionClient, w
   if (workers.length === 0) return new Map();
   const apps = await db.app.findMany({ where: { id: { in: [...new Set(workers.map((w) => w.appId))] } }, select: { id: true, organizationId: true } });
   const orgOf = new Map(apps.map((a) => [a.id, a.organizationId] as const));
+  // #3628 (item 3): a worker whose Agent has no installation in its App reads, and is woken by, nothing. This read takes no session, so the Agent judged is `worker.agentId` (the
+  // single read judges the placed Agent of the worker's own open session). Statements do not follow the Agents (#7092): ONE read of the physical installations of every (App, Agent)
+  // pair, and one read of the installations of the Apps the pairs that read left out belong to (an Agent installed only by derivation).
+  const pairs = [...new Map(workers.map((w) => [`${w.appId}\u0000${w.agentId}`, { appId: w.appId, agentId: w.agentId }] as const)).values()];
+  const physical = await db.appAgent.findMany({ where: { OR: pairs, agent: { deletedAt: null } }, select: { appId: true, agentId: true } });
+  const installed = new Map<string, boolean>(physical.map((r) => [`${r.appId}\u0000${r.agentId}`, true]));
+  // The pairs the physical read left out (an Agent installed only by derivation is normal: the roles an Agent imports): ONE read of the installations of those Apps, judged in memory.
+  const missed = pairs.filter((pair) => !installed.has(`${pair.appId}\u0000${pair.agentId}`));
+  if (missed.length > 0) {
+    const derived = await listAppInstallations(db, [...new Set(missed.map((pair) => pair.appId))]);
+    const have = new Set(derived.map((i) => `${i.appId}\u0000${i.agentId}`));
+    for (const pair of missed) installed.set(`${pair.appId}\u0000${pair.agentId}`, have.has(`${pair.appId}\u0000${pair.agentId}`));
+  }
+  const live = workers.filter((w) => installed.get(`${w.appId}\u0000${w.agentId}`));
   const members = await db.channelMember.findMany({
-    where: { workerId: { in: workers.map((w) => w.id) }, ...LIVE_MEMBER },
+    where: { workerId: { in: live.map((w) => w.id) }, ...LIVE_MEMBER },
     select: MEMBER_SELECT,
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
   const rules = await liveRulesOn(db, [...new Set(members.map((m) => m.channelId))], [...orgOf.keys()], [...new Set([...orgOf.values()].filter((o): o is string => !!o))]);
   return new Map(workers.map((w) => [
     w.id,
-    viewRows(
+    !installed.get(`${w.appId}\u0000${w.agentId}`) ? [] : viewRows(
       members.filter((m) => m.workerId === w.id).map((m) => ({ ...m, workerId: w.id })),
       { appId: w.appId, organizationId: orgOf.get(w.appId) ?? null, agentId: w.agentId, workerId: w.id },
       rules,
@@ -619,10 +637,23 @@ export function snapshotRowsAsEntries(snap: RunRegisterSnapshot): EntryRow[] {
 }
 
 /** The view as the GraphQL `RegisterViewRow` list: the raw entry row for the nested `RegisterEntry` field. */
+/**
+ * The order a VIEWER is shown rows in: the loc's, for the rows whose loc is shown; a hidden loc must not order its row, or the order tells the viewer what
+ * it hides. `''` sorts a hidden row before every readable one, and its id orders the hidden rows among themselves; do not "fix" it to the real loc.
+ * One comparator for the projection and the briefing block, so the two cannot disagree.
+ */
+export function compareRowsForViewer(
+  a: { viewerCanRead: boolean; channel: { loc: string; id: string } },
+  b: { viewerCanRead: boolean; channel: { loc: string; id: string } },
+): number {
+  const key = (r: { viewerCanRead: boolean; channel: { loc: string } }) => (r.viewerCanRead ? r.channel.loc : '');
+  return key(a).localeCompare(key(b)) || a.channel.id.localeCompare(b.channel.id);
+}
+
 export function toGqlRegisterRows(view: RegisterView) {
   // A Channel whose host memory the VIEWER cannot read keeps its id, kind and deleted flag and the row its reason (cor:dmo:090:05), and loses
   // the name, loc and activity, as `RegisterEntry.channel` does for the same viewer (cor:acl:110:02). The id and the deleted flag are not gated.
-  const rows = view.rows.map((r) => ({
+  const rows = [...view.rows].sort(compareRowsForViewer).map((r) => ({
     // The entry's description is owner-written text about the Channel, so it follows the same viewer's read as the Channel's name (hadron-internal#301):
     // the row, its disclosure and its reason stay (cor:dmo:090:05), the text does not. The owner-side read (`canReadRegisterEntry`) is a different surface.
     entry: r.viewerCanRead ? r.raw : { ...r.raw, description: null },
@@ -636,13 +667,8 @@ export function toGqlRegisterRows(view: RegisterView) {
     canPost: r.canPost === 'UNKNOWN' ? null : r.canPost,
     disclosure: r.disclosure,
     attendeeUrn: r.attendeeUrn,
-    // Not in the schema: only the order below reads it. '' sorts a hidden row before every readable one, and its id orders the hidden rows among
-    // themselves; do not "fix" it to the real loc, which would let the order tell the viewer what the row hides.
-    sortLoc: r.viewerCanRead ? r.channel.loc : '',
   }));
-  // The order is the loc's, for the rows whose loc is shown; a hidden loc must not order its row, or the order tells the viewer what it hides.
-  rows.sort((a, b) => a.sortLoc.localeCompare(b.sortLoc) || a.channel.id.localeCompare(b.channel.id));
-  return rows.map(({ sortLoc: _sortLoc, ...row }) => row);
+  return rows;
 }
 
 /** S5's reason as one human line. */
@@ -683,7 +709,7 @@ export function renderDerivedBlocks(view: RegisterView | null, opts?: { workingM
 
 function renderChannelsBlock(view: RegisterView | null): string {
   if (!view || view.rows.length === 0) return '';
-  const lines = view.rows.map((r) => {
+  const lines = [...view.rows].sort(compareRowsForViewer).map((r) => {
     // A Channel whose host memory this VIEWER cannot read is named by its id alone: its name, loc and watermark are the fields the outward
     // projection withholds (`toGqlRegisterRows`), and this text reaches the same reader by the Worker prompt, the recovery reads and `amalit_whoami`.
     const open = r.viewerCanRead;

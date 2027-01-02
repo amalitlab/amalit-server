@@ -7,8 +7,7 @@
  * (#2045) and no wider, and the gate is judged BEFORE anything is resolved, so a masked caller learns nothing (not even
  * BOOT_PROMPT_NOT_SET).
  */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -16,12 +15,15 @@ import { computeApprovalHash } from '../../../../core/lib/approvalHash.js';
 import { BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_NODE_TYPE, withCompileWrite } from '../../../lib/bootPrompt.js';
 import { sha256Hex, type CompiledProvenance } from '../../../lib/bootCompile/provenance.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { setAppBootPromptPointer } from '../../../test/appBootPrompt.js';
 import { addInstallWorker } from '../../../test/installWorker.js';
 
 const M = resolvers.Mutation as any;
 const R = resolvers as any;
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 let org: any, app: any, agent: any, admin: any, member: any, stranger: any, worker: any, memoryId: string;
 
 const ctxOf = (userId: string | undefined, extra: Partial<Context> = {}): Context =>
@@ -231,21 +233,12 @@ describe('#2708 the public SDL', () => {
   it('executes the three fields through the schema, with the refusal enum and the decision shape', async () => {
     const node = await compiled('x');
     await pointAgent(node);
-    const response = await graphql({
-      schema: buildSchema(typeDefs),
-      source: `query($w: ID!, $a: ID!) {
+    const response = await served.run(
+      `query($w: ID!, $a: ID!) {
         worker(ref: $w) { bootPromptServe { refusal served { pointerLevel compiledNodeId servedRevSeq provenanceRevSeq compiledContentHash } } }
         agent(ref: $a) { bootPromptServe { refusal served { pointerLevel servedRevSeq } } }
         app(ref: "${app.id}") { appAgents { bootPromptServe { refusal served { pointerLevel } } } }
-      }`,
-      variableValues: { w: worker.id, a: agent.id },
-      contextValue: ctx(),
-      fieldResolver: (parent, args, context, info) => {
-        const fields = R[info.parentType.name] as Record<string, Function> | undefined;
-        const fn = fields?.[info.fieldName];
-        return typeof fn === 'function' ? fn(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-      },
-    });
+      }`, ctx(), { w: worker.id, a: agent.id });
     expect(response.errors).toBeUndefined();
     expect(response.data).toMatchObject({
       worker: { bootPromptServe: { refusal: null, served: { pointerLevel: 'AGENT', compiledNodeId: node, servedRevSeq: 1, provenanceRevSeq: 1, compiledContentHash: sha256Hex('x') } } },
@@ -253,15 +246,7 @@ describe('#2708 the public SDL', () => {
       app: { appAgents: [{ bootPromptServe: { refusal: null, served: { pointerLevel: 'AGENT' } } }] },
     });
     await db.node.update({ where: { id: node }, data: { approvedRevNo: null, approvedAt: null, approvedByInfo: null, approvalHash: null } });
-    const refused = await graphql({
-      schema: buildSchema(typeDefs),
-      source: 'query($w: ID!) { worker(ref: $w) { bootPromptServe { refusal served { servedRevSeq } } } }',
-      variableValues: { w: worker.id }, contextValue: ctx(),
-      fieldResolver: (parent, args, context, info) => {
-        const fn = (R[info.parentType.name] as Record<string, Function> | undefined)?.[info.fieldName];
-        return typeof fn === 'function' ? fn(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-      },
-    });
+    const refused = await served.run('query($w: ID!) { worker(ref: $w) { bootPromptServe { refusal served { servedRevSeq } } } }', ctx(), { w: worker.id });
     expect(refused.errors).toBeUndefined();
     expect(refused.data).toEqual({ worker: { bootPromptServe: { refusal: 'BOOT_PROMPT_NOT_APPROVED', served: null } } });
   });

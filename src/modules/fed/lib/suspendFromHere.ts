@@ -5,12 +5,13 @@
  *
  * **One writer of the local flag** (Xan's gate on #8935, after Victor's FIT): this code never writes `users.registry_suspended_at`. After the
  * call it pulls the feed from the cursor, and S9's `applyChanges` writes the flag in the feed's order; if the pull fails, or takes longer than
- * `SUSPEND_PULL_WITHIN_MS` (amalit-server#10020), the registry's push does it.
+ * `SUSPEND_PULL_WITHIN_MS` (amalit-server#10020), the registry's push does it. Writing the flag from the registry's answer instead would go
+ * around that order. Say an `unsuspend` is answered `active`, and another server's suspension of the same identity is applied here before
+ * this server clears the flag: the clear would wipe that suspension for good, since the cursor has already passed it.
  *
  * **The pull is not serialized against a push** (#10020): the push route takes no lock and neither does this pull around its requests, so a
  * push may apply changes while the pull is in flight. The order holds in `applyChanges`, which applies each change under a lock on the state
- * row and writes nothing for a change at or below the cursor: an older change the pull carries cannot undo a newer one a push applied. A write of the flag from the answer would go around that order: an `unsuspend` answered `active`, then another server's suspension applied
- * before the clear, would be wiped for good, the cursor having passed it.
+ * row and writes nothing for a change at or below the cursor: an older change the pull carries cannot undo a newer one a push applied.
  *
  * The request carries the identity id, in a POST body, and nothing else: no reason, no name, no user id. `suspend` and `unsuspend` are the only requests
  * that do. The id is in no log line and no row here: the action row names the actor and the local user, and is written before the call (outcome
@@ -27,9 +28,22 @@ import { within } from './within.js';
 
 export type SuspendAction = 'suspend' | 'unsuspend';
 
+/** An identity's state at the registry, as the API's enum `IdentitySuspensionState` spells it (amalit-server#10020 item 1, QAUF A). */
+export type IdentitySuspensionState = 'SUSPENDED' | 'ACTIVE' | 'DELETED';
+
+/**
+ * The registry's words for an identity's state (cor:urn:010:06: active, suspended or deleted) and the enum value each becomes. The registry
+ * client only checks for a non-empty string, so this table is the check.
+ */
+const STATE_OF_REGISTRY_WORD: ReadonlyMap<string, IdentitySuspensionState> = new Map([
+  ['suspended', 'SUSPENDED'],
+  ['active', 'ACTIVE'],
+  ['deleted', 'DELETED'],
+]);
+
 export interface SuspensionAnswer {
-  /** The identity's state at the registry after the call: `suspended`, or `active` when no suspension of any server or operator stands. */
-  state: string;
+  /** The identity's state at the registry after the call: SUSPENDED while any server's or the operator's suspension stands, ACTIVE when none does, DELETED for an identity the operator deleted. */
+  state: IdentitySuspensionState;
 }
 
 /**
@@ -60,8 +74,8 @@ async function change(db: PrismaClient, input: { actorUserId: string; targetUser
   if (!identityId) throw refusal('NO_IDENTITY', 'This user has no identity at the registry, so there is nothing to suspend.');
   // The attempt is recorded before the call, so a change the registry applied is never unrecorded (a crash, or a lost answer); the outcome follows.
   const row = await db.registryAdminAction.create({ data: { actorUserId: input.actorUserId, action, targetUserId: input.targetUserId, detail: { outcome: 'attempted' } } });
-  const outcome = (value: 'applied' | 'failed' | 'unknown') => db.registryAdminAction.update({ where: { id: row.id }, data: { detail: { outcome: value } } }).catch(() => { log.warn({ event: 'fed.suspend.outcome_not_recorded', action, outcome: value }); });
-  let answer: SuspensionAnswer;
+  const outcome = (value: 'applied' | 'applied-unknown' | 'failed' | 'unknown') => db.registryAdminAction.update({ where: { id: row.id }, data: { detail: { outcome: value } } }).catch(() => { log.warn({ event: 'fed.suspend.outcome_not_recorded', action, outcome: value }); });
+  let answer: { state: string };
   try {
     answer = await callRegistry((c) => (action === 'suspend' ? c.suspend(identityId) : c.unsuspend(identityId)), {
       keep: ['NOT_PERMITTED', 'IDENTITY_UNKNOWN', 'RATE_LIMITED'],
@@ -79,10 +93,18 @@ async function change(db: PrismaClient, input: { actorUserId: string; targetUser
     }
     throw error;
   }
-  await outcome('applied');
+  // A state word outside the spec's three (amalit-server#10020 item 1, Xan's ruling): the registry applied the call, so the record says applied,
+  // with the answer unknown (`applied-unknown`): not rolled back, not dropped. The mutation then fails loudly, after the pull.
+  const state = STATE_OF_REGISTRY_WORD.get(answer.state);
+  await outcome(state ? 'applied' : 'applied-unknown');
   // The registry has the change; the flag here follows the feed, in its order. A failed or late pull is the push's to cover.
   await within(opts.pullWithinMs ?? SUSPEND_PULL_WITHIN_MS, (signal) => pullFeed(db, { signal })).catch((error: unknown) => log.warn({ event: 'fed.suspend.pull_failed', action, error: error instanceof Error ? error.name : 'unknown' }));
-  return { state: answer.state };
+  if (!state) {
+    // Loud, and without the word, which is the registry's to explain.
+    log.error({ event: 'fed.suspend.state_unknown', action });
+    throw new Error('The registry answered an identity state this server does not know.');
+  }
+  return { state };
 }
 
 /** Suspends the local user's identity across the network. The target must be a live user with an identity id (`NO_IDENTITY` otherwise). */

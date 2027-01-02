@@ -322,6 +322,59 @@ describe('#9870 each re-check inside a private ask\'s transaction, alone (SECURI
     expect(await footprint()).toEqual(before);
   });
 
+  // #10021 (SECURITY F1 of #9949): the holding's own checks in `requirePrivateAskRight`, one change each, made while the ask waits on
+  // the anchor, after the holding was read and judged before the transaction. Measured by mutants (see the PR): the `class` change
+  // is pinned by `isPrivateQuestionPlace` alone (C reads neither `class` nor `appMemberHolding`, and nothing else refuses it). A
+  // soft-delete is refused FORBIDDEN by the write door's own memory access check even without `holding.deletedAt`, and an encryption
+  // by C (and the FOR SHARE anchor) even without `isEncrypted`, so those two checks are second lines: the deletion test pins the
+  // outcome, not the check, and the encryption check has no test of its own (it is the note below).
+
+  it('#10021 the member\'s memory is deleted while the ask waits: refused, nothing written (the outcome; the write door refuses it too)', async () => {
+    await askAs(as(mia.id));
+    const holding = (await holdingOf(rupali.id))!;
+    const before = await footprint();
+    expect(await askAcross(() => db.memory.update({ where: { id: holding.id }, data: { deletedAt: new Date() } }))).toBe('FORBIDDEN');
+    expect(await footprint()).toEqual(before);
+  });
+
+  it('#10021 the member\'s memory stops being a personal memory while the ask waits: refused as unavailable, nothing written', async () => {
+    await askAs(as(mia.id));
+    const holding = (await holdingOf(rupali.id))!;
+    const before = await footprint();
+    expect(await askAcross(() => db.memory.update({ where: { id: holding.id }, data: { class: 'private' } }))).toBe('QUESTION_PRIVATE_UNAVAILABLE');
+    expect(await footprint()).toEqual(before);
+  });
+
+  // SECURITY F1 of #10023: the three terms that keep the ask inside the asker's App and the member's own memory. App deletion
+  // moves a live holding (`detachAppOwnerMemories`: `appId` set to null and `appMemberHolding` cleared); each row makes one such change.
+  // `appId` and `userId` are each pinned by their own term (mutant red). `!holding.appMemberHolding` is a second line: `isPrivateQuestionPlace`
+  // reads `appMemberHolding` too and refuses with the same code, so its row pins the outcome, not that term.
+
+  it('#10021 the member\'s memory is re-homed to another App while the ask waits: refused as unavailable, nothing written', async () => {
+    await askAs(as(mia.id));
+    const holding = (await holdingOf(rupali.id))!;
+    const other = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'Other', urn: 'other9739.example:other' } });
+    const before = await footprint();
+    expect(await askAcross(() => db.memory.update({ where: { id: holding.id }, data: { appId: other.id } }))).toBe('QUESTION_PRIVATE_UNAVAILABLE');
+    expect(await footprint()).toEqual(before);
+  });
+
+  it('#10021 the member\'s memory is handed to another person while the ask waits: refused as unavailable, nothing written', async () => {
+    await askAs(as(mia.id));
+    const holding = (await holdingOf(rupali.id))!;
+    const before = await footprint();
+    expect(await askAcross(() => db.memory.update({ where: { id: holding.id }, data: { userId: stranger.id } }))).toBe('QUESTION_PRIVATE_UNAVAILABLE');
+    expect(await footprint()).toEqual(before);
+  });
+
+  it('#10021 the member\'s memory stops being their holding while the ask waits: refused as unavailable, nothing written (the outcome; the place check refuses it too)', async () => {
+    await askAs(as(mia.id));
+    const holding = (await holdingOf(rupali.id))!;
+    const before = await footprint();
+    expect(await askAcross(() => db.memory.update({ where: { id: holding.id }, data: { appMemberHolding: false } }))).toBe('QUESTION_PRIVATE_UNAVAILABLE');
+    expect(await footprint()).toEqual(before);
+  });
+
   // C, the encryption and mirror check of `writePrivateAsk`: neither change can land between A and C, because the ask holds the
   // memory's FOR SHARE anchor from before A to the end and an encryption or a mirror attach waits on it (§3.2, §5.4); one made
   // earlier is refused by A (encryption) or by C alone (a source, which A and the door gates never read: the case

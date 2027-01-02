@@ -40,11 +40,12 @@ describe('#9958 F5: every filler of afterMemorySoftDeleted is platformAfterMemor
   });
 
   describe('the function removes the values kept with the memory and those of its chats', () => {
-    let app: string, memoryId: string, otherMemoryId: string;
+    let app: string, memoryId: string, otherMemoryId: string, userId: string;
     beforeEach(async () => {
       await cleanDb(db);
       const org = await db.organization.create({ data: { id: generateId(), name: 'f5', urn: `f5-${generateId()}` } });
       const user = await db.user.create({ data: { id: generateId(), handle: `f5-${generateId()}` } });
+      userId = user.id;
       app = (await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Tutor', urn: `${org.urn}:tutor` } })).id;
       const memory = (slug: string) => db.memory.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:${slug}`, name: slug, class: 'knowledge', visibility: 'ORGANIZATION' } });
       memoryId = (await memory('gone')).id;
@@ -57,6 +58,23 @@ describe('#9958 F5: every filler of afterMemorySoftDeleted is platformAfterMemor
     it('removes only the deleted memory\'s values', async () => {
       await db.$transaction((tx) => platformAfterMemorySoftDeleted(tx, { memoryId }));
       expect((await db.chatbotValue.findMany({ where: { appId: app }, select: { key: true } })).map((r) => r.key)).toEqual(['kept']);
+    });
+
+    // #10046 F8: the title says "and those of its chats"; the rows above are App-scope ones, so dropping the `channel` arm of the
+    // delete would stay green there. These are chat values: one kept with the deleted memory's chat, one kept with ANOTHER
+    // memory in that chat (a chat moved here, security P3 2 on #9777), and a chat of the other memory that must stay.
+    it('removes the values of the deleted memory\'s chats, whichever memory keeps them, and only those', async () => {
+      const chat = async (mid: string, loc: string) => {
+        const root = await db.node.create({ data: { memoryId: mid, loc, name: loc, nodeType: 'chat', data: {}, createdBy: userId } });
+        return (await db.channel.create({ data: { memoryId: mid, loc, name: loc, chatRootNodeId: root.id, createdBy: userId } })).id;
+      };
+      const goneChat = await chat(memoryId, 'chat:gone'), keptChat = await chat(otherMemoryId, 'chat:kept');
+      const chatValue = (channelId: string, kept: string, key: string) => db.chatbotValue.create({ data: { appId: app, scope: 'CHANNEL', channelId, memoryId: kept, key, value: key, writtenByKind: 'AGENT' } });
+      await chatValue(goneChat, memoryId, 'chat-gone-with-memory');
+      await chatValue(goneChat, otherMemoryId, 'chat-gone-kept-elsewhere');
+      await chatValue(keptChat, otherMemoryId, 'chat-kept');
+      await db.$transaction((tx) => platformAfterMemorySoftDeleted(tx, { memoryId }));
+      expect((await db.chatbotValue.findMany({ where: { appId: app }, select: { key: true }, orderBy: { key: 'asc' } })).map((r) => r.key)).toEqual(['chat-kept', 'kept']);
     });
   });
 });

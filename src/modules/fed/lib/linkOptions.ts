@@ -2,7 +2,7 @@
  * amalit-server#8931 (S7, plan A6): what a person may do about taking their account to another server, read from this server's own
  * tables. No registry call (D-2026-12-25-003: the registry is never told which servers a person uses).
  *
- * The reason codes are a list that grows: S14 adds `RECEIPT_REPLACED`, so a client reads an unknown one as "not available".
+ * The reason codes are a list that grows (S14 added `RECEIPT_REPLACED`), so a client reads an unknown one as "not available".
  */
 import type { Directory, DirectoryServer } from '@amalit/registry-client';
 import { GraphQLError } from 'graphql';
@@ -10,14 +10,14 @@ import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { isSuspendedHere } from '../../auth/lib/registry/credentialSuspension.js';
 import { activeRegistryConfig, type RegistryConfig } from '../../../shared/lib/registryConfig.js';
 import { CopiesStale, directoryCopy } from './directoryCopy.js';
-import { readReceipt } from './receiptStore.js';
+import { readReceipt, receiptKid } from './receiptStore.js';
 import { hasOpenClaim } from './rootClaims.js';
 
 /** The directory copy a link may be issued on: 60 minutes (D-2026-12-25-003). Older, or none: `COPIES_STALE`. */
 export const LINK_COPY_MAX_AGE_SECONDS = 60 * 60;
 
 export type LinkProofMethod = 'google' | 'github' | 'apple' | 'email';
-export type LinkUnavailableReason = 'ISLAND' | 'REGISTRY_CLAIM_OPEN' | 'ACCOUNT_SUSPENDED' | 'COPIES_STALE';
+export type LinkUnavailableReason = 'ISLAND' | 'REGISTRY_CLAIM_OPEN' | 'ACCOUNT_SUSPENDED' | 'COPIES_STALE' | 'RECEIPT_REPLACED';
 
 export interface LinkOptions {
   available: boolean;
@@ -50,7 +50,8 @@ export type LinkContext =
 /**
  * The options and what they were read from. `available` is false, with its reason, for: an island (`ISLAND`, judged first and with no
  * read); an account with no stored receipt or with a claim still open (`REGISTRY_CLAIM_OPEN`: nothing is linked while the name is
- * unsettled); a suspended account (`ACCOUNT_SUSPENDED`); a directory copy older than 60 minutes or none (`COPIES_STALE`).
+ * unsettled); a suspended account (`ACCOUNT_SUSPENDED`); a directory copy older than 60 minutes or none (`COPIES_STALE`); a receipt whose
+ * registry key the copy no longer shows as `current` or `verify_only` (`RECEIPT_REPLACED`, #8938: after a reissue the chain is ended).
  */
 export async function linkContext(db: Reader, userId: string): Promise<LinkContext> {
   const config = activeRegistryConfig();
@@ -70,6 +71,9 @@ export async function linkContext(db: Reader, userId: string): Promise<LinkConte
     if (error instanceof CopiesStale) return { ok: false as const, options: UNAVAILABLE('COPIES_STALE') };
     throw error;
   }
+  const kid = receiptKid(receipt.receipt);
+  const keyState = directory.registryKeys.find((key) => key.kid === kid)?.state;
+  if (keyState !== 'current' && keyState !== 'verify_only') return { ok: false as const, options: UNAVAILABLE('RECEIPT_REPLACED') };
   const proofs: LinkProofMethod[] = [];
   if (user.googleId) proofs.push('google');
   if (user.githubId !== null) proofs.push('github');
