@@ -64,7 +64,9 @@ const expectStep = (res: Response, step: 'options (/passkeys/register/start)' | 
 
 /** A confirmed GitHub fresh sign-in in one browser; returns that browser's sign-in cookie. */
 async function signInLeg(): Promise<string> {
-  const start = await realFetch(`${base}/passkeys/sign-in/github/start`, { method: 'POST', redirect: 'manual', headers: { origin: ORIGIN } });
+  const start = await realFetch(`${base}/passkeys/sign-in/github/start`, {
+    method: 'POST', redirect: 'manual', headers: { origin: ORIGIN, 'content-type': 'application/x-www-form-urlencoded' }, body: 'next=register',
+  });
   const browser = cookieNamed(start, 'amalit_ceremony_browser');
   const state = new URL(start.headers.get('location')!).searchParams.get('state')!;
   const cb = await realFetch(`${base}/auth/github/callback?code=c&state=${state}`, { redirect: 'manual' });

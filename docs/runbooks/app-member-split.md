@@ -150,8 +150,10 @@ how many values move and how many of them are restamped (counts only, never a ke
 or a value). The proof hashes the rows whole; the `movedChatValues` entries are hashed
 beside them as belt and braces (#10046 .93 F3): each is derived from rows and a mapping the
 proof already covers, so no test can tell a proof with them from one without, and none pins
-them. A value of a moved chat written after the preview makes the proof stale. If the apply
-would move a different number of values than the manifest counted, it refuses with
+them. A value that moves, written after the preview, makes the proof stale.
+A row of a moved chat kept with another source memory is not in what moves,
+so it does not.
+If the apply would move a different number of values than the manifest counted, it refuses with
 `SPLIT_CHATBOT_VALUE_DRIFT` and nothing moves. The apply fences
 `chatbot_values` with the other tables.
 

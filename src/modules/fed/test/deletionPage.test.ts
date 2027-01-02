@@ -69,6 +69,13 @@ describe('#8936 the confirmation page on a registry server', () => {
     expect(s.details).toEqual([['You asked for a link from here to', 'https://b.example.test, https://c.example.test']]);
   });
 
+  it('a list longer than 20 names the first 20 and counts the rest: "and N more" (#10119)', async () => {
+    const ids = Array.from({ length: 23 }, (_, i) => `gone-${String(i).padStart(2, '0')}`);
+    const bo = await self('s11p-cap', { links: ids });
+    const s = await summaryOf(orgMutations.deleteUser(undefined, {}, person(bo.id)), bo.key);
+    expect(s.details).toEqual([['You asked for a link from here to', `${ids.slice(0, 20).join(', ')}, and 3 more`]]);
+  });
+
   it('a server that left the directory is named by its id', async () => {
     const bo = await self('s11p-bo', { links: ['b', 'gone-server'] });
     const s = await summaryOf(orgMutations.deleteUser(undefined, {}, person(bo.id)), bo.key);

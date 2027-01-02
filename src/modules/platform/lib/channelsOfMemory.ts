@@ -96,7 +96,13 @@ async function rehome(
   // The merge holds both memory rows FOR SHARE, so neither App can change under this read.
   const apps = new Map((await tx.memory.findMany({ where: { id: { in: [from.memory_id, toMemoryId] } }, select: { id: true, appId: true } }))
     .map((m) => [m.id, m.appId]));
-  if (from.memory_id !== toMemoryId && mergeCrossesApps(apps.get(from.memory_id) ?? null, apps.get(toMemoryId) ?? null)) {
+  // #10070: a memory with no row is a fault, never read as "no App". The throw rolls the chat's whole move back.
+  const appOf = (memoryId: string): string | null => {
+    const appId = apps.get(memoryId);
+    if (appId === undefined) throw new Error(`rehome: memory ${memoryId} is gone; nothing was moved`);
+    return appId;
+  };
+  if (from.memory_id !== toMemoryId && mergeCrossesApps(appOf(from.memory_id), appOf(toMemoryId))) {
     if ((await lockChatValuesKeptWith(tx, { channelId, memoryId: from.memory_id })) > 0) {
       throw mergeChatValuesOfOtherAppError(await countChatsHoldingValues(tx, from.memory_id));
     }
