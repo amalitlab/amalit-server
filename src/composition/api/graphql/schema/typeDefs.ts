@@ -1172,6 +1172,18 @@ const restTypeDefs = `#graphql
     """
     family: String
     """
+    #10032 — whether family is one the platform knows: the families its classifier derives (claude, codex, gemini, glm),
+    one table, never a second list. False for a session with no family and for a well-formed token it does not know
+    (a typo such as claud, or a deliberate custom family): such a token is still accepted and still matched on. Additive;
+    advisory, never authorization.
+    """
+    familyKnown: Boolean!
+    """
+    #10032 — for a session whose family is a token the platform does not know: a note saying so and listing the known
+    families; null when the family is known or the session has none. A constant text: it holds no session's value.
+    """
+    familyNote: String
+    """
     #4291 — the effort this session runs at (hrn:node:hadronmemory.com:specs:cor:agt:060:04), as the launcher applied it and the session
     reported it at start, on a resume or through updateSession. Null until reported; NOT_APPLICABLE for a family with no
     effort control. A report, never a control: nothing makes a running session adopt a value.
@@ -4965,6 +4977,8 @@ const restTypeDefs = `#graphql
     not refuse this caller for this item (hrn:node:hadronmemory.com:specs:cor:dmo:050:09). Read from the same gate the mutation
     checks (the right on the Agent, and the attach gate at read), so the two cannot drift. Only the caller's own capability;
     false, never null, for a caller who can read the item but not change it.
+    A hint for showing or hiding a control, never an authorization: every mutation re-runs the gate, and within one request a later
+    mutation root can read an answer built before an earlier root changed a right.
     """
     viewerMayChange: Boolean!
     createdAt: DateTime!
@@ -7885,7 +7899,7 @@ const restTypeDefs = `#graphql
       reference: AgentTaskReferenceFilter
       "#2663: true narrows to finished tasks with at least one undisposed finding; false/omitted do not narrow. Existing App read scope, before paging (hrn:node:hadronmemory.com:specs:cor:agt:050:30)."
       unresolvedFindings: Boolean
-      "Case-insensitive substring of the title or description, 1 to 200 characters after trimming (else BAD_USER_INPUT). Percent, underscore and backslash match literally. ANDed with every other filter."
+      "Case-insensitive substring of the title, the description or the task handle (AT48.1 matches AT48.1 and AT48.10 to AT48.18), 1 to 200 characters after trimming (else BAD_USER_INPUT). Percent, underscore and backslash match literally. ANDed with every other filter, applied to the whole set before paging and inside the App read gate. Until #10066 the handle was not searched, so an existing text can now return more rows."
       text: String
       "True: overdue on the server clock (the database clock). Two arms: a pending task, not started, whose start-by has passed; or a pending or started task whose finish-by has passed and which has not ended. An ended (finished or cancelled) task and a backlog task are never overdue, and neither is a task with neither time. Blocking is ignored. False: all other tasks. Not an alarm: listing raises nothing."
       overdue: Boolean
@@ -7957,7 +7971,7 @@ const restTypeDefs = `#graphql
       reference: AgentTaskReferenceFilter
       "#2663: true narrows to finished tasks with at least one undisposed finding; false/omitted do not narrow. Existing App read scope, before paging (hrn:node:hadronmemory.com:specs:cor:agt:050:30)."
       unresolvedFindings: Boolean
-      "Case-insensitive substring of the title or description, 1 to 200 characters after trimming (else BAD_USER_INPUT). Percent, underscore and backslash match literally. ANDed with every other filter."
+      "Case-insensitive substring of the title, the description or the task handle (AT48.1 matches AT48.1 and AT48.10 to AT48.18), 1 to 200 characters after trimming (else BAD_USER_INPUT). Percent, underscore and backslash match literally. ANDed with every other filter, applied to the whole set before paging and inside the App read gate. Until #10066 the handle was not searched, so an existing text can now return more rows."
       text: String
       "True: overdue on the server clock (the database clock). Two arms: a pending task, not started, whose start-by has passed; or a pending or started task whose finish-by has passed and which has not ended. An ended (finished or cancelled) task and a backlog task are never overdue, and neither is a task with neither time. Blocking is ignored. False: all other tasks. Not an alarm: listing raises nothing."
       overdue: Boolean
@@ -17597,6 +17611,10 @@ const restTypeDefs = `#graphql
     liveSession: Boolean!
     "The binding's model family: its newest open session's (hrn:node:hadronmemory.com:specs:cor:agt:060:04), kept while the session is quiet. Null when unbound or none was reported."
     family: String
+    "#10032 — whether family is one the platform knows (the classifier's own table); false when there is none or it is a custom token. Additive; advisory, never authorization."
+    familyKnown: Boolean!
+    "#10032 — family as the roster shows it: the name when known, custom when it is a token the platform does not know (a typo is visible), null when there is none (such a bound worker is in state NO_FAMILY)."
+    familyLabel: String
     "Self-reported model of the same newest open binding as family, retained while quiet. Null when unbound or unreported; advisory, never authorization."
     model: String
     "When that binding last reported its model; null when unbound or never reported. Not inferred from session activity."

@@ -1,7 +1,6 @@
 /** #3628 item2: the non-null setter answers the snapshot written before commit. */
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentImport, createDbAgentOrgGrant } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -106,15 +105,13 @@ for (const kind of ['ROW', 'DERIVED'] as const) for (const clear of [false, true
   });
 }
 
-const schema = buildSchema(typeDefs);
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 async function wireSet(f: Awaited<ReturnType<typeof fixture>>, clear = false) {
-  return graphql({ schema, source: `mutation($a:String!,$g:String!,$n:String) {
+  return served.run(`mutation($a:String!,$g:String!,$n:String) {
     setAppAgentBootPrompt(appRef:$a,agentRef:$g,nodeRef:$n) { __typename agent { id } bootPromptRef }
-  }`, variableValues: { a: f.app.id, g: f.agent.id, n: clear ? null : f.node.id }, contextValue: f.ctx,
-  fieldResolver: (parent, args, context, info) => {
-    const fn = (resolvers as any)[info.parentType.name]?.[info.fieldName];
-    return typeof fn === 'function' ? fn(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-  } });
+  }`, f.ctx, { a: f.app.id, g: f.agent.id, n: clear ? null : f.node.id });
 }
 for (const kind of ['ROW', 'DERIVED'] as const) {
   it(`${kind} exposes the committed pointer through the actual GraphQL field, not the raw membership slot`, async () => {

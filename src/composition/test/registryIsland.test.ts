@@ -118,9 +118,9 @@ describe('#8921 the registry settings and a server', () => {
       http.closeAllConnections();
       await new Promise<void>((resolve) => http.close(() => resolve()));
     }
-    // The jobs the server would start outside a test: the three feed jobs are off for want of a registry.
+    // The jobs the server would start outside a test: the feed jobs and the reissue watch are off for want of a registry.
     vi.stubEnv('NODE_ENV', 'development');
-    for (const name of ['refreshDirectory', 'refreshPrefixLength', 'pullFeed']) {
+    for (const name of ['refreshDirectory', 'refreshPrefixLength', 'pullFeed', 'reissueWatch']) {
       expect(fedJobs.find((j) => j.name === name)?.disabledReason(), name).toBe('no registry is configured');
     }
     expect(outbound).toEqual([]);

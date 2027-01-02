@@ -27,6 +27,17 @@ describe('#9410 reference boot prompt core', () => {
     expect(s).toContain('never use `--force`');
   });
 
+  it('step 1 says a first bind uses --as only on the coordinator\'s say (#10043), once', () => {
+    const s = line('1. ');
+    expect(s).toContain("A first bind uses `--as` only on your coordinator's say.");
+    expect(s).not.toContain('A first bind needs');
+  });
+
+  it('the procedures table names the ask-a-human task the node names, not the retired one (#10043)', () => {
+    expect(core).toContain('`ask-human-a-question`');
+    expect(core).not.toContain('ask-the-human-through-the-envoy');
+  });
+
   it('direction 7 names the variable and the literal host it falls back to, and no other host', () => {
     const s = line('7. **Sign what leaves the team.**');
     expect(s).toContain('({{worker.url}})');

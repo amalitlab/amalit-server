@@ -248,10 +248,14 @@ describe('#9920 what the leg keeps, unchanged by dropping auth_time (each red ag
 // amalit-server#10008 (follow-ups of #9945): the confirmation of another account's Google id, end to end, and the leg's Confirm guards.
 describe('#10008 a Google confirmation of another account is refused for the step and is not spent', () => {
   const PAGE = '/passkeys/sign-ins/disconnect/github';
+  // The page's link goes to the portal's account settings, so the portal's address is set (without one the page has no link).
+  beforeEach(() => { vi.stubEnv('FRONTEND_URL', 'https://portal.example.test'); });
   const page = (jar: Map<string, string>, method: 'GET' | 'POST', query = '') => realFetch(`${base}${PAGE}${query}`, { method, redirect: 'manual',
     headers: { origin: ORIGIN, cookie: cookieHeader(jar), ...(method === 'POST' ? { 'content-type': 'application/x-www-form-urlencoded' } : {}) }, ...(method === 'POST' ? { body: '' } : {}) });
   // The server's sentence for a confirmation of another account than the one open in account settings (signInLinkRoutes.ts, account_mismatch).
-  const MISMATCH = 'You confirmed a different account from the one open in account settings. Nothing was changed.';
+  const MISMATCH = 'You confirmed a different account from the one open in account settings. Nothing was changed. To confirm again, go back to account settings and confirm with the account that is open there.';
+  // The link on that page says what it does (amalit-server#10045): a verb, not only a place.
+  const CONFIRM_AGAIN_LINK = '>Go back and confirm again</a>';
   const where = async (r: Response) => `${r.headers.get('location') ?? ''}${await r.text()}`;
 
   it('a step opened for account A and confirmed with B\'s Google account says it was another account, changes nothing, and leaves B\'s confirmation unspent', async () => {
@@ -263,8 +267,15 @@ describe('#10008 a Google confirmation of another account is refused for the ste
     // The portal named A (the account the person has open); the confirmation on this browser is B's.
     const asked = await page(jar, 'GET', `?account=${a.id}`);
     for (const [k, v] of jarOf(asked)) jar.set(k, v);
-    expect(await where(asked)).toContain(MISMATCH);
-    expect(await where(await page(jar, 'POST'))).toContain(MISMATCH);
+    const asks = [asked, await page(jar, 'POST')];
+    // Both statuses (the refusal is a 403 page, for the GET that names A and for the POST), and the page leaves nothing of B in its body (#10045).
+    expect(asks.map((r) => r.status)).toEqual([403, 403]);
+    for (const r of asks) {
+      const body = await where(r.clone());
+      expect(body).toContain(MISMATCH);
+      expect(body).toContain(CONFIRM_AGAIN_LINK);
+      for (const bs of [b.id, b.email!, 'g-b']) expect(body, `the page leaks ${bs}`).not.toContain(bs);
+    }
     // Nothing changed on A or on B, and B's confirmation is still there, unspent (read the row after).
     expect((await db.user.findUniqueOrThrow({ where: { id: a.id } })).githubId).toBe(7001);
     expect((await db.user.findUniqueOrThrow({ where: { id: b.id } })).googleId).toBe('g-b');
@@ -278,9 +289,25 @@ describe('#10008 a Google confirmation of another account is refused for the ste
     expect(await spend(a.id)).toBeNull();
     expect(await spend(b.id)).not.toBeNull();
   });
+
+  // The control (#10045): the same step with A's own Google account is not refused as another account, and it goes through.
+  it('the same step confirmed with A\'s own Google account works: no mismatch page, and the disconnect is done', async () => {
+    const a = await mk({ githubId: 7001, googleId: 'g-a', email: 'a@example.test' });
+    const { jar, cb } = await googleLeg('disconnect-github', 'g-a');
+    expect(cb.status).toBe(303);
+    expect((await confirm(jar)).status).toBe(200);
+    const asked = await page(jar, 'GET', `?account=${a.id}`);
+    for (const [k, v] of jarOf(asked)) jar.set(k, v);
+    expect(asked.status).toBe(200);
+    expect(await where(asked)).not.toContain(MISMATCH);
+    const done = await page(jar, 'POST');
+    expect(done.status).toBe(200);
+    expect(await where(done)).not.toContain(MISMATCH);
+    expect((await db.user.findUniqueOrThrow({ where: { id: a.id } })).githubId).toBeNull();
+  });
 });
 
-describe('#10008 Confirm spends a leg once, and only before it expires (each red against a mutant removing the guard in confirmFreshSignIn)', () => {
+describe('#10008 Confirm spends a leg once, and only before it expires (the expiry row and the SQL-alone row are each red against a mutant removing the guard in confirmFreshSignIn; the route row also holds on the set-once trigger)', () => {
   it('a confirmed leg is not confirmed a second time (confirmed_at IS NULL)', async () => {
     await mk({ googleId: 'g-sub-1' });
     const { jar } = await googleLeg('register', 'g-sub-1');

@@ -35,6 +35,31 @@ describe('#9493 the memory-only test harness', () => {
     for (const name of small.toolNames()) expect(small.toolDescription(name), name).toBe(full.toolDescription(name));
   });
 
+  it('takes the same two parameters as the full server\'s harness: the caller and the session options', () => {
+    expect(memoryOnly.length).toBe(fullServer.length);
+  });
+
+  it('carries the options that change no answer here (session id, reconnect, client key, a multi-app resolution) and serves the same tools and descriptions', () => {
+    const withOptions = memoryOnly(auth, { sessionId: 's-9493', cachedAppResolution: { kind: 'multi-app' }, isReconnect: true, clientKey: 'c-9493' });
+    expect(withOptions.toolNames()).toEqual(small.toolNames());
+    for (const name of small.toolNames()) expect(withOptions.toolDescription(name), name).toBe(small.toolDescription(name));
+  });
+
+  it('every value of its option type is one the full server takes (by type)', () => {
+    const mine: NonNullable<Parameters<typeof memoryOnly>[1]> = { sessionId: 's', cachedAppResolution: null, isReconnect: false, clientKey: null };
+    const theirs: NonNullable<Parameters<typeof fullServer>[1]> = mine;
+    expect(theirs).toBe(mine);
+  });
+
+  it('refuses the options that change an answer on the full server: a restored selection, and an App resolution that names an App', () => {
+    for (const key of ['restoredMemoryUrn', 'restoredOrgId', 'restoredScopeId']) {
+      expect(() => memoryOnly(auth, { [key]: 'x' } as never), key).toThrow(/Keep this test on the full server/);
+    }
+    expect(() => memoryOnly(auth, { cachedAppResolution: { kind: 'single-app', appId: 'a' } } as never)).toThrow(/names one/);
+    // @ts-expect-error a restored selection is not in the type
+    expect(() => memoryOnly(auth, { restoredOrgId: 'o' })).toThrow();
+  });
+
   it('has the shape of the full server\'s harness', () => {
     for (const key of Object.keys(full)) expect(typeof (small as unknown as Record<string, unknown>)[key], key).toBe('function');
   });
