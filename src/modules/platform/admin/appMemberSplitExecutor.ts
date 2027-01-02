@@ -20,7 +20,7 @@ import { lockAppMemberHolding, lockAppMemberHoldingUser } from '../../core/lib/a
 import { moveNodeSubtree } from '../../core/lib/nodeSubtreeMove.js';
 import { issueMemberSplitMove, splitMoveFields } from '../../core/lib/memberSplitMove.js';
 import { encryptNodeFieldsWithKey, decryptNodeFieldsWithKey, isAuthenticatedDataEnvelope } from '../../core/lib/nodeCrypto.js';
-import { chatbotValuesOfSplitChats, moveChatbotValuesOfSplitChat } from '../lib/chatbotValues/store.js';
+import { countChatbotValuesLeftWithSplitSources, chatbotValuesOfSplitChats, moveChatbotValuesOfSplitChat } from '../lib/chatbotValues/store.js';
 import { makeKeyVerifier, verifyDataKey } from '../../core/lib/memoryUnlock.js';
 import { decryptStorageKey, encryptStorageKeyForMemory } from '../../core/lib/asset/encryption.js';
 import type { EncryptionKey } from '../../../shared/lib/crypto.js';
@@ -359,10 +359,11 @@ async function collect(tx:Tx,input:SplitGroupInput){
   // source's App may be the right App for such a value and the stamp alone cannot tell: Slice C must revisit this restamp.
   // A row of a moved chat already kept with its destination would collide with, or silently join, the arriving values; a row
   // of a moved chat kept with no memory is not the split's to place. Both are refused by row id (Jamir BLIND P2-2, P2-3).
-  const unreadable:string[]=[],foreignApp:string[]=[],occupied:string[]=[],unkept:string[]=[];
+  const unreadable:string[]=[],foreignApp:string[]=[],occupied:string[]=[],unkept:string[]=[],movedChannelIds:string[]=[];
   for(const channel of channels){
     const mapped=channel.chatRootNodeId===null?undefined:manifest.nodes.find(n=>n.nodeId===channel.chatRootNodeId);
     if(!mapped)continue;
+    movedChannelIds.push(channel.id);
     const destination=memories.find(x=>x.appMemberHolding && x.appId===mapped.appId);
     for(const v of splitChatValues)if(v.channelId===channel.id && ((destination && v.memoryId===destination.id) || v.memoryId===null))(v.memoryId===null?unkept:occupied).push(v.id);
     const rows=splitChatValues.filter(v=>v.channelId===channel.id && v.memoryId===mapped.sourceMemoryId);
@@ -375,6 +376,9 @@ async function collect(tx:Tx,input:SplitGroupInput){
     for(const row of rows)if(row.isEncrypted && (!key || !isAuthenticatedDataEnvelope(row.value,key)))unreadable.push(row.id);
   }
   manifest.movedChatValues.sort((a,b)=>a.channelId.localeCompare(b.channelId));
+  // #10046 F5: the values the split does NOT move stay with the retired source; the manifest reports how many, per source memory
+  // and scope (counts only). Not hashed into the proof: the apply stores what it finds under its own table lock.
+  manifest.leftChatbotValues=(await countChatbotValuesLeftWithSplitSources(tx,{memoryIds:sourceIds,movedChannelIds})).map(g=>({sourceMemoryId:g.memoryId,scope:g.scope,count:g.count}));
   if(unreadable.length)block('CHATBOT_VALUE_UNREADABLE',unreadable);
   if(foreignApp.length)block('CHATBOT_VALUE_APP_CONFLICT',foreignApp.sort());
   if(occupied.length)block('CHATBOT_VALUE_DESTINATION_OCCUPIED',occupied.sort());

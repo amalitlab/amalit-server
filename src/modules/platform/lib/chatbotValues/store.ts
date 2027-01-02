@@ -6,7 +6,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { GraphQLError } from 'graphql';
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
+import type { ChatbotValueScope, Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { log } from '../../../../shared/lib/log/index.js';
 import { encryptString, type EncryptionKey } from '../../../../shared/lib/crypto.js';
 import { decryptNodeFieldsWithKey, isAuthenticatedDataEnvelope } from '../../../core/lib/nodeCrypto.js';
@@ -597,9 +597,10 @@ export async function deleteChatbotValuesOfChat(tx: Prisma.TransactionClient, ch
  * #6332 A4 (acceptance 14): a memory is deleted with its Channels (`channelsOfMemory.softDeleteAll`), so the values kept
  * with it go, whoever they are about, and so do the values of every chat of it: the Channels the same delete tombstones
  * and any tombstoned before (BLIND F3 on #9777). A value of the App kept nowhere else stays. A row kept with another memory
- * in a chat moved here goes too (security P3 2 on #9777). Both doors that move a chat move its values with it (QAOG: a
- * memory merge, A5, `moveChatbotValuesOfChat`; the offline App-member split, A6, `moveChatbotValuesOfSplitChat`), so such a
- * row is one no door wrote. Answers a count only.
+ * in a chat moved here goes too (security P3 2 on #9777). Both doors that move a chat move its values with it from now on
+ * (QAOG: a memory merge, A5, `moveChatbotValuesOfChat`; the offline App-member split, A6, `moveChatbotValuesOfSplitChat`),
+ * so such a row is one neither door writes today. A merge or split that ran before A5 and A6 moved its chats WITHOUT their
+ * values, so a chat moved then can still have rows kept with the memory it left (#10046 F5). Answers a count only.
  */
 export async function deleteChatbotValuesOfMemory(tx: Prisma.TransactionClient, memoryId: string): Promise<{ removed: number }> {
   const { count } = await tx.chatbotValue.deleteMany({ where: { OR: [{ memoryId }, { channel: { memoryId } }] } });
@@ -679,6 +680,26 @@ export async function chatbotValuesOfSplitChats(
   { channelIds, memoryIds }: { channelIds: string[]; memoryIds: string[] },
 ) {
   return tx.chatbotValue.findMany({ where: { channelId: { in: channelIds }, OR: [{ memoryId: { in: memoryIds } }, { memoryId: null }] }, orderBy: { id: 'asc' } });
+}
+
+/**
+ * #10046 (AT0.20109.1.90 F5): how many chatbot values the offline App-member split leaves kept with each source memory, by
+ * scope: every value kept with one of `memoryIds` except those of the chats that move (`movedChannelIds`), which travel with
+ * their chat. A memory's own values (`APP`, `TASK` and `user.` ones) and a value of a chat that stays are left. A count per
+ * (memory, scope), in that order; no key, place or value.
+ */
+export async function countChatbotValuesLeftWithSplitSources(
+  tx: Prisma.TransactionClient,
+  { memoryIds, movedChannelIds }: { memoryIds: string[]; movedChannelIds: string[] },
+): Promise<Array<{ memoryId: string; scope: ChatbotValueScope; count: number }>> {
+  const groups = await tx.chatbotValue.groupBy({
+    by: ['memoryId', 'scope'],
+    where: { memoryId: { in: memoryIds }, OR: [{ channelId: null }, { channelId: { notIn: movedChannelIds } }] },
+    _count: { _all: true },
+  });
+  return groups
+    .map((g) => ({ memoryId: g.memoryId!, scope: g.scope, count: g._count._all }))
+    .sort((x, y) => x.memoryId.localeCompare(y.memoryId) || x.scope.localeCompare(y.scope));
 }
 
 /**
@@ -790,9 +811,9 @@ export function sealChatbotValue(value: unknown, key: EncryptionKey): Prisma.Inp
  * Which rows (BLIND F1 on #9777): those kept with the memory (`memory_id`), whose key it is (`chk_chatbot_value_encrypted`).
  * A chat's row with no memory is one a turn wrote while the memory was App-class (a scratch memory: `keptMemoryId` is null
  * there, chatTurnValues.ts); the memory is no longer App-class once it is encrypted, so the row becomes kept with it, as a
- * turn would now keep it, and is sealed. A row of one of its chats kept with another memory (no door moves a chat without
- * its values: a merge moves them, A5, and so does the member split, A6) is that memory's to seal, under its key, and is left
- * as it is here.
+ * turn would now keep it, and is sealed. A row of one of its chats kept with another memory (since A5 and A6 the merge and the member split move a
+ * chat with its values; one moved before them left its rows with the memory it left) is that memory's to seal, under its
+ * key, and is left as it is here.
  *
  * A plaintext row is sealed. A row already marked sealed is left as it is when its envelope authenticates under `key`;
  * one that does not is held back, since sealing it again would hide a value nobody can open. Answers how many rows were
