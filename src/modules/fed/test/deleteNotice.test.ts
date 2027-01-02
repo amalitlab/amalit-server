@@ -11,7 +11,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { decryptToken } from '../../../shared/lib/tokenCrypto.js';
 import { deleteUserAccount } from '../../auth/controller/operations/deleteUser.js';
 import { processUserDeletionNotices } from '../../auth/jobs/sendUserDeletionNotices.js';
-import { accountDeletionNoticeContent } from '../../auth/auth/email.js';
+import { accountDeletionNoticeContent, deletionServerLabel } from '../../auth/auth/email.js';
 import type { LinkedServer } from '../../auth/needs.js';
 import { refreshDirectory } from '../lib/directoryCopy.js';
 import { setRegistryClientForTests } from '../lib/registryClient.js';
@@ -76,7 +76,7 @@ describe('#8936 the mail after an administrator deletes the account', () => {
     expect(sent).toEqual([[
       { id: 'b', url: 'https://b.example.test' }, { id: 'c', url: 'https://c.example.test' }, { id: 'gone-server', url: null },
     ]]);
-    const html = accountDeletionNoticeContent({ registry: true, linkedServers: sent[0] }).html;
+    const html = accountDeletionNoticeContent({ registry: true, server: deletionServerLabel(), linkedServers: sent[0] }).html;
     // The server by its address, not the product's name: `Amalit` is the same on every server (Victor's FIT).
     expect(html).toContain('<p>This deleted your account on eu only.</p>');
     expect(html).not.toContain('on Amalit only');
@@ -91,6 +91,25 @@ describe('#8936 the mail after an administrator deletes the account', () => {
     const html = accountDeletionNoticeContent({ registry: true, linkedServers: [{ id: 'x', url: 'https://<b>"x"</b>.test' }] }).html;
     expect(html).not.toContain('<b>');
     expect(html).toContain('&lt;b&gt;');
+  });
+
+  it('the server label is BASE_URL when it is an http(s) address (a trailing slash is kept as set), else the registry id; the mail escapes it (#10119)', () => {
+    expect(deletionServerLabel({ BASE_URL: ' https://eu.example.test/ ' } as never)).toBe('https://eu.example.test/');
+    expect(accountDeletionNoticeContent({ registry: true, server: deletionServerLabel({ BASE_URL: 'https://eu.example.test/' } as never) }).html)
+      .toContain('<p>This deleted your account on https://eu.example.test/ only.</p>');
+    expect(deletionServerLabel({ BASE_URL: 'eu.example.test' } as never)).toBe('this server');
+    expect(deletionServerLabel({ ...process.env, BASE_URL: 'eu.example.test' })).toBe('eu');
+    const tricky = 'https://a.test/?x=1&y=<b>';
+    const html = accountDeletionNoticeContent({ registry: true, server: deletionServerLabel({ BASE_URL: tricky } as never) }).html;
+    expect(html).toContain('on https://a.test/?x=1&amp;y=&lt;b&gt; only.');
+    expect(html).not.toContain('<b>');
+    expect(accountDeletionNoticeContent({ registry: true }).html).toContain('on this server only.');
+  });
+
+  it('an island mail does not read the server label at all: a BASE_URL set on an island appears nowhere in it (#10119)', () => {
+    const html = accountDeletionNoticeContent({ registry: false, server: 'https://leak.example.test' }).html;
+    expect(html).not.toContain('leak.example.test');
+    expect(html).not.toContain('This deleted your account on');
   });
 
   it('an account with no link, and an island, get no list', () => {

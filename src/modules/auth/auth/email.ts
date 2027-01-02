@@ -82,17 +82,25 @@ async function sendAcked(message: Parameters<Resend['emails']['send']>[0]): Prom
  * #1647: tell a user an administrator erased their account. The text deliberately carries NO reason: the reason is an
  * audit record, not something the notice discloses. Throws when the provider refuses, so the caller can count a try.
  */
-export function accountDeletionNoticeContent(opts: { registry?: boolean; linkedServers?: LinkedServer[] } = {}): { subject: string; html: string } {
+/**
+ * The server by its own address, for the deletion mail (Victor's FIT, #8936): `BASE_URL` when it is an http(s) address, else the id this server
+ * has at the registry, else 'this server'. The caller reads it on the registry branch only and hands it to the mail through `opts.server`
+ * (amalit-server#10119); the text is not escaped here.
+ */
+export function deletionServerLabel(env: NodeJS.ProcessEnv = process.env): string {
+  const base = env.BASE_URL?.trim();
+  return base && /^https?:\/\//.test(base) ? base : activeRegistryConfig(env)?.serverId ?? 'this server';
+}
+
+export function accountDeletionNoticeContent(opts: { registry?: boolean; linkedServers?: LinkedServer[]; server?: string } = {}): { subject: string; html: string } {
   const brand = brandNameHtml();
   // amalit-server#8936: on a registry server the mail says the deletion was this server's only, and names the servers it issued links to
   // (the same sentences as the confirmation page: it says only what it knows). The address is the server's, escaped like any tenant text.
   const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const servers = opts.registry ? opts.linkedServers ?? [] : [];
-  // Victor's FIT (#8936): the server by its own address, not the product's name (`brand` is the same on every server). Without an address
-  // set, the id this server has at the registry.
-  const base = process.env.BASE_URL?.trim();
-  const here = esc(base && /^https?:\/\//.test(base) ? base : activeRegistryConfig()?.serverId ?? 'this server');
-  const scope = opts.registry ? `<p>This deleted your account on ${here} only.</p>` : '';
+  // Victor's FIT (#8936): the server by its own address, not the product's name (`brand` is the same on every server): `opts.server`, which
+  // the caller computes on the registry branch only ({@link deletionServerLabel}); escaped here, like any tenant text.
+  const scope = opts.registry ? `<p>This deleted your account on ${esc(opts.server ?? 'this server')} only.</p>` : '';
   const { shown, more } = cappedLinkedServers(servers);
   const linked = servers.length === 0 ? '' :
     `<p>${LINKED_SERVERS_LABEL}:</p><ul>${shown.map((s) => `<li>${esc(s.url ?? s.id)}</li>`).join('')}${more > 0 ? `<li>and ${more} more</li>` : ''}</ul><p>${LINKED_SERVERS_ADVICE}</p>`;
@@ -132,7 +140,7 @@ export async function sendRootNotice(to: string, n: RootNoticeContent): Promise<
 }
 
 /** `registry`: the server has joined a registry (the notice job asks the slot); its mail says the deletion was this server's only. */
-export async function sendAccountDeletionNotice(to: string, scope?: { registry: true; linkedServers: LinkedServer[] }): Promise<void> {
+export async function sendAccountDeletionNotice(to: string, scope?: { registry: true; linkedServers: LinkedServer[]; server: string }): Promise<void> {
   await sendAcked({ from: mailSender(), to, ...accountDeletionNoticeContent(scope) });
 }
 
