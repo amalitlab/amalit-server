@@ -133,6 +133,64 @@ describe('#9907 (8) exactly once', () => {
   });
 });
 
+describe('#9907 (8) a request another replica holds', () => {
+  it('is skipped, not waited for: the job ends the next one at once', async () => {
+    const heldId = await requestDue({ hoursFromNow: -48 });
+    const tom = await mkUser('tom9907c');
+    const next = await requestDue({ user: tom, provider: 'google' });
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let claimed!: () => void;
+    const isClaimed = new Promise<void>((r) => { claimed = r; });
+    // The other replica's claim on the earlier request, held open.
+    const other = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM sign_in_removal_events WHERE request_id = ${heldId} AND kind = 'requested' FOR UPDATE`;
+      claimed();
+      await held;
+    }, { timeout: 20_000 });
+    await isClaimed;
+    const ran = await Promise.race([
+      processDueSignInRemovals(db as any),
+      new Promise<'waited'>((r) => setTimeout(() => r('waited'), 3_000)),
+    ]);
+    release();
+    await other;
+    expect(ran).toBe(1);
+    expect((await terminalOf(next)).map((e) => e.kind)).toEqual(['applied']);
+    expect(await terminalOf(heldId)).toEqual([]);
+  });
+});
+
+describe('#9907 (8) a stop that commits while the job waits for the account', () => {
+  it('is judged after the account lock: the job leaves it stopped, writes nothing and reports no failure', async () => {
+    const id = await requestDue();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => { locked = r; });
+    // A stop in progress: it holds the account row (as stopSignInRemoval does) and commits its `stopped` row later.
+    const stop = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${sue} FOR UPDATE`;
+      locked();
+      await held;
+      await tx.$executeRaw`INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, occurred_at)
+        VALUES (${generateId()}, ${id}, 'stopped', ${sue}, 'apple', ${sue}, 'account', (clock_timestamp() AT TIME ZONE 'UTC'))`;
+    }, { timeout: 20_000 });
+    await isLocked;
+    const job = processDueSignInRemovals(db as any);
+    // The job has claimed the request and waits for the account row.
+    await new Promise((r) => setTimeout(r, 300));
+    release();
+    await stop;
+    expect(await job).toBe(0);
+    expect((await terminalOf(id)).map((e) => e.kind)).toEqual(['stopped']);
+    expect((await userRow()).appleId).toBe('a-sue9907b');
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
+  });
+});
+
 describe('#9907 (5)(9) dropped, with an event, never removed', () => {
   const dropped = async (id: string, code: string) => {
     expect(await terminalOf(id)).toEqual([{ kind: 'dropped', actor_user_id: null, actor_kind: 'system', drop_code: code }]);
