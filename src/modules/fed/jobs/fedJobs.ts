@@ -2,7 +2,7 @@ import type { ModuleJob } from '../../../shared/lib/moduleManifest.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { activeRegistryConfig } from '../../../shared/lib/registryConfig.js';
 import { startReportOpenClaimsLoop } from './reportOpenClaims.js';
-import { startDirectoryLoop, startFeedLoop, startPrefixLengthLoop, startReissueLoop } from './feedJobs.js';
+import { startDirectoryLoop, startFeedLoop, startPrefixLengthLoop, startReissueLoop, startRehomeLoop } from './feedJobs.js';
 import { startRegistryRowSweepLoop } from './sweepRegistryRows.js';
 
 const offUnlessRegistry = (): string | null => {
@@ -37,4 +37,6 @@ export const fedJobs: readonly ModuleJob[] = [
   { name: 'pullFeed', disabledReason: offUnlessRegistry, start: () => { startFeedLoop(db); } },
   // amalit-server#8938: one step of a reissue, when the registry has one open; nothing is sent otherwise.
   { name: 'reissueWatch', disabledReason: offUnlessRegistry, start: () => { startReissueLoop(db); } },
+  // amalit-server#8938: asks again for the rehomes people asked for; it sends nothing for anyone who did not ask.
+  { name: 'rehomePoll', disabledReason: offUnlessRegistry, start: () => { startRehomeLoop(db); } },
 ];

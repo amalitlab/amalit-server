@@ -1,5 +1,5 @@
 /**
- * fed's resolvers (amalit-server#8931, S7): the two fields of {@link fedTypeDefs}, both for the signed-in person about their own account.
+ * fed's resolvers (amalit-server#8931, S7; #8938): the fields of {@link fedTypeDefs}. Those of S7 are for the signed-in person about their own account.
  * `accountLinkOptions` needs the person as themselves; `issueAccountLink` needs the portal sign-in of the last ten minutes.
  */
 import { GraphQLError } from 'graphql';
@@ -14,7 +14,8 @@ import { carriesNoPlatformRole, isPlatformAdmin } from '../../../../auth/lib/aut
 import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { issueLink } from '../../../lib/issueLink.js';
 import { linkOptions, type LinkOptions, type LinkProofMethod } from '../../../lib/linkOptions.js';
-import { takeLinkSlot } from '../../../lib/linkRate.js';
+import { takeLinkSlot, takeRehomeSlot } from '../../../lib/linkRate.js';
+import { rehomeState, requestRehome } from '../../../lib/rehome.js';
 import { suspendIdentityFromHere, unsuspendIdentityFromHere } from '../../../lib/suspendFromHere.js';
 
 type Ctx = AuthRequest;
@@ -46,6 +47,11 @@ export const fedResolvers = {
       const userId = await requirePersonAsThemselves(ctx, signInRequired);
       return linkOptions(ctx.db as never, userId);
     },
+    homeServerState: async (_: unknown, __: unknown, ctx: Ctx) => {
+      const userId = await requirePersonAsThemselves(ctx, signInRequired);
+      const { holderServer, holderRevoked, status } = await rehomeState(ctx.db as never, userId);
+      return { holderServer, holderRevoked, rehome: status };
+    },
   },
   Mutation: {
     issueAccountLink: async (_: unknown, args: { targetServer: string; proof: string }, ctx: Ctx) => {
@@ -55,6 +61,16 @@ export const fedResolvers = {
       const release = takeLinkSlot(userId);
       try {
         return await issueLink(ctx.db as never, { userId, targetServer: args.targetServer, proof });
+      } catch (error) {
+        release();
+        throw error;
+      }
+    },
+    requestRehome: async (_: unknown, __: unknown, ctx: Ctx) => {
+      const userId = await requireFreshPortalPerson(ctx);
+      const release = takeRehomeSlot(userId);
+      try {
+        return (await requestRehome(ctx.db as never, userId)).status;
       } catch (error) {
         release();
         throw error;

@@ -24,6 +24,8 @@ export async function storeReceipt(db: Db, { principalId, receipt, hops, holderS
       holder_server = EXCLUDED.holder_server,
       -- #8938: a reissue's status belongs to the receipt it was given for; a new receipt starts without one.
       reissue_status = CASE WHEN registry_receipts.receipt = EXCLUDED.receipt THEN registry_receipts.reissue_status END,
+      rehome_status = CASE WHEN registry_receipts.receipt = EXCLUDED.receipt THEN registry_receipts.rehome_status END,
+      rehome_requested_at = CASE WHEN registry_receipts.receipt = EXCLUDED.receipt THEN registry_receipts.rehome_requested_at END,
       stored_at = CASE WHEN registry_receipts.receipt = EXCLUDED.receipt AND registry_receipts.hops = EXCLUDED.hops
         THEN registry_receipts.stored_at ELSE EXCLUDED.stored_at END`;
 }

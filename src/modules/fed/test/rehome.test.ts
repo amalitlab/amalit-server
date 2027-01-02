@@ -1,0 +1,186 @@
+/** amalit-server#8938 (S14, item 5) — a rehome, against the shared fake: this server `eu` and the home server `us`, which is revoked. */
+import { createPrivateKey } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { decodeJwt } from 'jose';
+import { buildHop, type RegistryClient } from '@amalit/registry-client';
+import { FakeRegistry } from '@amalit/registry-client/fake';
+import { db } from '../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { log } from '../../../shared/lib/log/index.js';
+import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { fillFedSlots } from '../fill.js';
+import { refreshDirectory } from '../lib/directoryCopy.js';
+import { resetLinkRateForTests } from '../lib/linkRate.js';
+import { storeReceipt } from '../lib/receiptStore.js';
+import { setRegistryClientForTests } from '../lib/registryClient.js';
+import { pollRehomes, rehomeState, requestRehome } from '../lib/rehome.js';
+
+const realFetch = globalThis.fetch;
+let fake: FakeRegistry;
+let us: { client: RegistryClient; kid: string; privateJwk: JsonWebKey };
+
+beforeEach(async () => {
+  await cleanDb(db);
+  resetLinkRateForTests();
+  fake = new FakeRegistry();
+  const { privateJwk, kid } = await fake.addServer({ id: 'eu' });
+  us = await fake.addServer({ id: 'us' });
+  vi.stubEnv('REGISTRY_URL', fake.url);
+  vi.stubEnv('REGISTRY_SERVER_ID', 'eu');
+  vi.stubEnv('REGISTRY_SERVER_KEYRING', JSON.stringify([{ ...privateJwk, kid }]));
+  setRegistryClientForTests(null);
+  globalThis.fetch = fake.fetch;
+  fillFedSlots();
+});
+
+afterEach(() => {
+  globalThis.fetch = realFetch;
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  setRegistryClientForTests(null);
+  fillFedSlots();
+});
+
+/** A user here that came over from `us`: the receipt `us` holds and the one hop to this server. */
+async function cameFromUs(name: string) {
+  const { reservation } = await us.client.reserve(name);
+  await us.client.confirm({ reservation, kind: 'user' });
+  const { receipt } = await us.client.commit(reservation);
+  const sub = decodeJwt(receipt).sub!;
+  const hop = await buildHop({ issuer: 'us', kid: us.kid, privateKey: createPrivateKey({ key: us.privateJwk, format: 'jwk' }), audience: 'eu', sub, receipt });
+  const principal = await db.principal.create({ data: { name, kind: 'user' } });
+  const user = await db.user.create({ data: { handle: name, principalId: principal.id, identityId: sub } });
+  await storeReceipt(db, { principalId: principal.id, receipt, hops: [hop], holderServer: 'us' });
+  return { userId: user.id, principalId: principal.id, receipt, sub };
+}
+const row = (principalId: string) => db.registryReceipt.findUniqueOrThrow({ where: { principalId } });
+const calls = () => fake.calls().filter((call) => call.path === '/v1/receipts/rehome').length;
+const revokeAndOpen = () => {
+  fake.setServerState('us', 'revoked');
+  fake.openRehome('us');
+};
+const refusedWith = (code: string) => ({ extensions: { code } });
+
+describe('#8938 S14 rehome', () => {
+  it('a person whose home server is revoked asks, and the registry notes the name', async () => {
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    expect(await requestRehome(db, alice.userId)).toEqual({ status: 'requested' });
+    expect(await row(alice.principalId)).toMatchObject({ rehomeStatus: 'requested', receipt: alice.receipt, holderServer: 'us' });
+    expect(await rehomeState(db, alice.userId)).toEqual({ holderServer: 'us', holderRevoked: true, status: 'requested' });
+    expect(fake.rehomeNotes()).toEqual([{ name: 'alice', server: 'eu', verdict: 'noted' }]);
+  });
+
+  it('after the operator approves, the next poll stores the new receipt with this server as holder and no hops', async () => {
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    await requestRehome(db, alice.userId);
+    fake.settleRehome('alice', 'eu', 'approve');
+    expect(await pollRehomes(db)).toEqual({ asked: 1, done: 1 });
+    const after = await row(alice.principalId);
+    expect(after).toMatchObject({ holderServer: 'eu', hops: [], rehomeStatus: null, rehomeRequestedAt: null });
+    expect(decodeJwt(after.receipt)).toMatchObject({ name: 'alice', sub: alice.sub, holder: { server: 'eu' } });
+    expect((await db.user.findUniqueOrThrow({ where: { id: alice.userId } })).identityId).toBe(alice.sub);
+    expect(await pollRehomes(db)).toEqual({ asked: 0, done: 0 });
+  });
+
+  it('refuses where there is nothing to replace, with no call: a joined holder, a holder here, no chain', async () => {
+    const alice = await cameFromUs('alice');
+    await expect(requestRehome(db, alice.userId)).rejects.toMatchObject(refusedWith('REHOME_NOT_NEEDED'));
+    revokeAndOpen();
+    await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: { hops: [] } });
+    await expect(requestRehome(db, alice.userId)).rejects.toMatchObject(refusedWith('REHOME_NOT_NEEDED'));
+    await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: { hops: ['x'], holderServer: 'eu' } });
+    await expect(requestRehome(db, alice.userId)).rejects.toMatchObject(refusedWith('REHOME_NOT_NEEDED'));
+    expect(calls()).toBe(0);
+  });
+
+  it('outside a run the person is told it is not open', async () => {
+    const alice = await cameFromUs('alice');
+    fake.setServerState('us', 'revoked');
+    await expect(requestRehome(db, alice.userId)).rejects.toMatchObject(refusedWith('REHOME_NOT_OPEN'));
+    expect((await row(alice.principalId)).rehomeStatus).toBeNull();
+  });
+
+  it('a chain the registry does not accept is recorded as refused', async () => {
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: { hops: ['not.a.hop'] } });
+    await expect(requestRehome(db, alice.userId)).rejects.toMatchObject(refusedWith('REHOME_REFUSED'));
+    expect((await row(alice.principalId)).rehomeStatus).toBe('refused');
+  });
+
+  it('the run closing ends a waiting request', async () => {
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    await requestRehome(db, alice.userId);
+    fake.closeRehome();
+    await pollRehomes(db);
+    expect((await row(alice.principalId)).rehomeStatus).toBe('closed');
+  });
+
+  it('nothing is sent for an account that did not ask', async () => {
+    const alice = await cameFromUs('alice');
+    await cameFromUs('bruno');
+    await cameFromUs('carla');
+    revokeAndOpen();
+    await requestRehome(db, alice.userId);
+    await pollRehomes(db);
+    expect(fake.rehomeNotes().map((note) => note.name)).toEqual(['alice']);
+    expect(calls()).toBe(2);
+  });
+
+  it('a new receipt under another name is not stored', async () => {
+    const alice = await cameFromUs('alice');
+    const other = await cameFromUs('erin');
+    revokeAndOpen();
+    await requestRehome(db, alice.userId);
+    fake.settleRehome('alice', 'eu', 'approve');
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const answer = await fake.fetch(input, init);
+      if (!String(input).includes('/v1/receipts/rehome')) return answer;
+      return new Response(JSON.stringify({ status: 'issued', receipt: other.receipt }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    const errors = vi.spyOn(log, 'error').mockImplementation((() => undefined) as never);
+    expect(await pollRehomes(db)).toEqual({ asked: 1, done: 0 });
+    expect(errors).toHaveBeenCalledWith({ event: 'fed.rehome.mismatch', principalId: alice.principalId });
+    expect((await row(alice.principalId)).receipt).toBe(alice.receipt);
+  });
+
+  it('needs the person on a fresh sign-in, and refuses the sixth request in an hour', async () => {
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    await refreshDirectory(db);
+    const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    const ctx = (ageMs: number, extra: Record<string, unknown> = {}): Context =>
+      ({ workerCredential: null, db, userId: alice.userId, roles: ['READER'], portalHumanUserId: alice.userId, login: { method: 'email', at: Date.now() - ageMs }, ...extra }) as unknown as Context;
+    for (const refused of [ctx(11 * 60_000), ctx(0, { apiKeyId: 'key' }), ctx(0, { impersonation: { adminUserId: 'admin' } })]) {
+      await expect(M.requestRehome!(null, {}, refused)).rejects.toThrow();
+    }
+    expect(calls()).toBe(0);
+    for (let i = 0; i < 5; i += 1) expect(await M.requestRehome!(null, {}, ctx(0))).toBe('requested');
+    await expect(M.requestRehome!(null, {}, ctx(0))).rejects.toMatchObject(refusedWith('RATE_LIMITED'));
+    expect(calls()).toBe(5);
+  });
+
+  it('an island answers not revoked and refuses the request', async () => {
+    const alice = await cameFromUs('alice');
+    for (const name of ['REGISTRY_URL', 'REGISTRY_SERVER_ID', 'REGISTRY_SERVER_KEYRING']) vi.stubEnv(name, undefined);
+    setRegistryClientForTests(null);
+    expect(await rehomeState(db, alice.userId)).toMatchObject({ holderRevoked: false });
+    await expect(requestRehome(db, alice.userId)).rejects.toMatchObject(refusedWith('ISLAND'));
+  });
+
+  it('no name, identity id, receipt or hop is in a log line', async () => {
+    const lines: unknown[] = [];
+    for (const level of ['info', 'warn', 'error'] as const) vi.spyOn(log, level).mockImplementation(((entry: unknown) => { lines.push(entry); }) as never);
+    const alice = await cameFromUs('zelda');
+    revokeAndOpen();
+    await requestRehome(db, alice.userId);
+    fake.settleRehome('zelda', 'eu', 'approve');
+    await pollRehomes(db);
+    const said = JSON.stringify(lines);
+    expect(said).toContain('fed.rehome.requested');
+    for (const secret of ['zelda', alice.sub, alice.receipt.split('.')[1]!]) expect(said).not.toContain(secret);
+  });
+});

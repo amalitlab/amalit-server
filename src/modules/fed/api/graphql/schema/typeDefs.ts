@@ -60,12 +60,29 @@ export const fedTypeDefs = `#graphql
     state: String!
   }
 
+  type HomeServerState {
+    "The server that holds this account's name at the registry, as this server last stored it; null where it stored none."
+    holderServer: String
+    "Whether the registry has revoked that server."
+    holderRevoked: Boolean!
+    "Where the person's request to move stands: none, requested, review, refused or closed."
+    rehome: String!
+  }
+
   extend type Query {
+    "The signed-in person's home server and any request to move from it (amalit-server#8938)."
+    homeServerState: HomeServerState!
     "For the signed-in person, about their own account: where it can be taken, and by which sign-in."
     accountLinkOptions: AccountLinkOptions!
   }
 
   extend type Mutation {
+    """
+    Tells the Amalit registry that this account exists on this server, so that this server can become its home
+    (amalit-server#8938). Only where the account's home server is revoked. Needs a sign-in of the last ten minutes. Answers requested,
+    review or done.
+    """
+    requestRehome: String!
     """
     Issues a link that takes the signed-in person's account to another server (the server id, or an address the person typed that
     matches a joined server of the directory). Needs the portal sign-in of the last ten minutes (hrn:node:hadronmemory.com:specs:cor:aut:020:03), not an API key, an App key

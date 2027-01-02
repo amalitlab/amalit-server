@@ -12528,6 +12528,9 @@ model RegistryReceipt {
   storedAt     DateTime @default(now()) @map("stored_at")
   /// amalit-server#8938 — `noted`, `refused`, `invalid` (the receipt failed the registry's check), `review`, `issued` or `lost`.
   reissueStatus String? @map("reissue_status")
+  /// amalit-server#8938 — `requested`, `review`, `refused` or `closed`; null where the person asked for no rehome.
+  rehomeStatus      String?   @map("rehome_status")
+  rehomeRequestedAt DateTime? @map("rehome_requested_at")
 
   principal Principal @relation(fields: [principalId], references: [id], onDelete: Cascade)
 

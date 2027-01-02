@@ -13,6 +13,7 @@ import { withSweepLock } from '../../../shared/lib/sweepLock.js';
 import { refreshDirectory } from '../lib/directoryCopy.js';
 import { pullFeed, pullFeedIfSilent } from '../lib/pullFeed.js';
 import { runReissueUnderLock } from '../lib/reissue.js';
+import { pollRehomes } from '../lib/rehome.js';
 import { callRegistry } from '../lib/registryClient.js';
 import { setPrefixLength } from '../lib/registryState.js';
 
@@ -21,10 +22,12 @@ export const DIRECTORY_REFRESH_JOB = 'directory-refresh';
 export const PREFIX_LENGTH_JOB = 'prefix-length';
 export const FEED_PULL_JOB = 'feed-pull';
 export const REISSUE_JOB = 'reissue-watch';
+export const REHOME_JOB = 'rehome-poll';
 
 export const DIRECTORY_REFRESH_INTERVAL_MS = 4 * 60 * 1000;
 export const FEED_CHECK_INTERVAL_MS = 60 * 1000;
 export const REISSUE_CHECK_INTERVAL_MS = 5 * 60 * 1000;
+export const REHOME_POLL_INTERVAL_MS = 10 * 60 * 1000;
 export const PREFIX_LENGTH_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 const codeOf = (error: unknown): string => {
@@ -89,6 +92,16 @@ export function startReissueLoop(db: PrismaClient): () => void {
     await runJobPass(REISSUE_JOB, () => runReissueUnderLock(db), {
       lockHeld: (result) => !result.ran,
       didWork: (result) => result.ran && result.value.step !== 'idle' && result.value.step !== 'skipped',
+    });
+  });
+}
+
+/** amalit-server#8938: asks the registry again, every ten minutes, for the rehomes people asked for. */
+export function startRehomeLoop(db: PrismaClient): () => void {
+  return loop('rehome', REHOME_POLL_INTERVAL_MS, async () => {
+    await runJobPass(REHOME_JOB, () => withSweepLock('registry-rehome', () => pollRehomes(db)), {
+      lockHeld: (result) => !result.ran,
+      didWork: (result) => result.ran && result.value.asked > 0,
     });
   });
 }
