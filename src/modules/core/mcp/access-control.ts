@@ -1095,8 +1095,9 @@ export async function filterReadableMemoryIds(
   // function over the same candidate ids, so a row is admitted exactly when the per-row call would have admitted it.
   const grantReachIds = memories.length > 0 && isPureAppKeyShape(auth)
     ? await memoryAccessRules().readGrantReach.reach({ db, caller: auth, onlyIds: memories.map((memory) => memory.id) }) : undefined;
-  // #7552: handed in by a caller, it is used whether or not a row is personal; the row gate reads it only for a personal row
-  // (`memory.class === 'personal' && ...`), so it changes no answer.
+  // #7552: handed in by a caller, it is used whether or not a row is personal or private; the row gate reads it only in its
+  // personal-or-private arm (`memory.class === 'personal' || memory.class === 'private'`), after that arm refuses a run a private row
+  // (#9906 added private: the private-reading App key's rows are in the same set), so it changes no answer.
   const personalAppKeyIds = opts.personalAppKeyIds ?? (memories.some(memory => memory.class === 'personal' || memory.class === 'private')
     ? new Set(await memoryAccessRules().personalKeyReach.reach({ db, caller: auth })) : undefined);
   const ownCandidates = memories.filter((memory) => memoryAccessRules().ownAppIdMemory.mayBe(auth, memory));
