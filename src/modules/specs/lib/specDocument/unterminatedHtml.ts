@@ -2901,6 +2901,8 @@ function itemEndedBeforeFence(body: string, hit: number): boolean {
   }
   return judged;
 }
+/** Test seam (#10179): the item-end guard, for a test that judges it against the scan it replaced. */
+export const itemEndedBeforeFenceForTests = itemEndedBeforeFence;
 const BARE_ITEM_START = /^( {0,3})([-+*]|\d{1,9}[.)])(?:([ \t]+)|$)/;
 const INDENTED_FENCE = /^[ \t]+(?:`{3}|~{3})/;
 /** #9862 (F3) — a run of one container: per line, how many characters of its marker or indent come off. `itemQuote` for a list item that opens with a quote. */
