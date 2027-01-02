@@ -1090,7 +1090,14 @@ const BLANK_REST = /[ \t]*\r?(?=\n|$)/y;
  * item's continuation line in the item, as the readers do. Everywhere else the walk keeps its older reading, which other pins rely on.
  */
 let itemContinuationFences = false;
-/** #9919 (tags), #9954 (declarations and instructions, below): a line that is a tag and nothing else, with nothing after its `>` (`</x> ` and `<?x?> y` are no refused line: marked's rule ends at the `>`). Marked's `lheading` refuses a heading whose text holds one. A declaration and a processing instruction are {@link DECLARATION_OR_PI_LINE}; a comment (already right), a CDATA section, a tag that does not start the line and the raw-text tags (`script`, `style`, `pre`, `textarea`: their own rules read them) are not. */
+/**
+ * #9919, #10004: a line marked's `lheading` refuses as a heading's text that the walk reads as paragraph text here: one that starts with `<` (at
+ * most three spaces in) and ends in `>` with no `>` between, marked's own pattern `<[^\n>]+>$`. That is a tag (`</x>`, `<x a>`) and also
+ * a line that is no tag (`<1 x>`, `<<!x>`, `<1 <!x>`, `<1 <?x?>`); `</x> ` with a blank after the `>` is no refused line, for marked's rule ends at the `>`.
+ * Left to their own rules: a line that starts a raw-text block (`<script`, `<style`, `<pre`, `<textarea`, and their end tags) and a line that starts
+ * a comment, a declaration, a processing instruction or CDATA (`<!`, `<?`), which the walk reads as raw regions, not as paragraph text; a declaration or instruction line below a paragraph line is `DECLARATION_OR_PI_LINE` (#9954).
+ */
+const ANGLE_LINE = /^ {0,3}<(?!\/?(?:script|style|pre|textarea)[\s/>]|[!?])[^\n>]+>$/;
 /**
  * #9994: whether `header` is a line markdown-it's table rule takes as the header row of a ONE-column table: indented by at most three columns,
  * holding a `|`, and (split at the pipes that no backslash escapes, with an empty first and last cell dropped) exactly one cell. markdown-it's
@@ -1113,7 +1120,6 @@ function oneColumnPipeHeader(header: string): boolean {
   return cells.length === 1;
 }
 
-const TAG_ONLY_LINE = /^ {0,3}<\/?(?!(?:script|style|pre|textarea)[\s/>])[A-Za-z][A-Za-z0-9-]*(?:[ \t][^\n>]*)?\/?>$/;
 /** #9954: a declaration or a processing-instruction line (`<?x?>`: a `<?x>` line is no instruction in CommonMark and stays with its own reading), nothing after its `>` (spaces and tabs after it are not taken: marked's rule ends at the `>`), counted only below a paragraph line (as the first line of a block it is raw HTML of its own). */
 const DECLARATION_OR_PI_LINE = /^ {0,3}(?:<![A-Za-z][^\n>]*>|<\?[^\n>]*\?>)$/;
 /** #9919: the refused-paragraph reading of a `=` line is on; the closing pass turns it off for one read, to see whether a body is hidden only through it. */
@@ -1217,7 +1223,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   let paraIndented = false;
   // #9916: the paragraph line just read is indented four or more. A `--` under a line that is not is an underline to marked too (its heading starts after the indented line).
   let paraLastIndented = false;
-  // #9919: the paragraph the walk is in holds a line marked's `lheading` refuses (a line that is only a tag, `LHEADING_REFUSES`), so marked reads no setext heading in it and a `=` line
+  // #9919: the paragraph the walk is in holds a line marked's `lheading` refuses (`ANGLE_LINE`: a line from `<` to `>` with no `>` between, a tag or not; #10004), so marked reads no setext heading in it and a `=` line
   // after it is paragraph text, not an underline (CommonMark and markdown-it read the underline). Only this paragraph counts, read per line.
   let paraRefused = false;
   // #9919: the quote depth the flag was set at, and a list item's line starts another paragraph: the flag does not carry into either.
@@ -1686,7 +1692,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         tableOpen = prev === 'other' && (tableOpen || tableHere || (prevKindBefore === 'other' && /^ {0,3}(?=[^|]*\|)[ \t|:-]+\r?$/.test(innerNoCr)));
         paraIndented = prev === 'other' && inner.trim() !== '' && (indent >= 4 || (prevKindBefore === 'other' && paraIndented));
         paraLastIndented = paraIndented && indent >= 4; // a line indented four or more that leaves paraIndented set is one of the paragraph's (no second trim: #153's budget)
-        paraRefused = prev === 'other' && (((innerNoCr.charCodeAt(0) === 60 || /^ {1,3}</.test(innerNoCr.slice(0, 4))) && (TAG_ONLY_LINE.test(innerNoCr) || (prevKindBefore === 'other' && declarationsOn && DECLARATION_OR_PI_LINE.test(innerNoCr)))) || (paraRefused && paraRefusedDepth === depth && !LIST_MARKER_LINE.test(innerNoCr)));
+        paraRefused = prev === 'other' && (((innerNoCr.charCodeAt(0) === 60 || /^ {1,3}</.test(innerNoCr.slice(0, 4))) && (ANGLE_LINE.test(innerNoCr) || (prevKindBefore === 'other' && declarationsOn && DECLARATION_OR_PI_LINE.test(innerNoCr)))) || (paraRefused && paraRefusedDepth === depth && !LIST_MARKER_LINE.test(innerNoCr)));
         paraRefusedDepth = depth;
       }
     }
@@ -4128,7 +4134,7 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
   const blankFirst = !legacy && DANGLING_LINK_LABEL.test(trimmed.slice(trimmed.lastIndexOf('\n') + 1)) && !lastBlockMayHoldHtml(trimmed);
   const sep = (closer: string): string => (text.endsWith('\n') ? '' : '\n') + (blankFirst && closer.includes('\n') ? '\n' : '');
   // #9919 (Victor's FIT): a body only marked hides, and only through the refused-paragraph reading of `=` (marked's `lheading` refuses a paragraph that
-  // holds a tag-only line, so the `=` after it is no underline, and the `</x>` after that opens no HTML block around the fence): CommonMark and markdown-it
+  // holds such a line (`ANGLE_LINE`, #10004), so the `=` after it is no underline, and the `</x>` after that opens no HTML block around the fence): CommonMark and markdown-it
   // read the fence line as the block's text and need nothing, so the plain closer, the fence character three times alone on its own line, is taken,
   // and none of the closers that answer a fence the two readers hold differently.
   if (!hiddenCm && hiddenMk && equalsGateUsed) {
