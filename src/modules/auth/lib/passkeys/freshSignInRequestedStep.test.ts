@@ -195,7 +195,7 @@ describe('the database holds the step', () => {
 describe('one source for the step\'s checks and guard', () => {
   it('the migration carries the invariants file\'s step checks and guard function verbatim', () => {
     const file = readFileSync('prisma/fresh-sign-in-invariants.sql', 'utf8');
-    const migration = readFileSync('prisma/migrations/20270102120000_fresh_sign_in_requested_for/migration.sql', 'utf8');
+    const migration = readFileSync('prisma/migrations/20270102130000_fresh_sign_in_requested_for/migration.sql', 'utf8');
     const parts = [
       /ALTER TABLE "pending_login_states" DROP CONSTRAINT IF EXISTS "chk_pending_login_ceremony_step";[\s\S]*?\n\);\n/,
       /ALTER TABLE "fresh_sign_ins" DROP CONSTRAINT IF EXISTS "chk_fresh_sign_in_requested_for";[\s\S]*?\n\);\n/,
