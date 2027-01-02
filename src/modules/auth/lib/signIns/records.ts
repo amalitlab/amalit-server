@@ -29,10 +29,12 @@ export async function recordSignIn(
   tx: Prisma.TransactionClient,
   input: { userId: string; provider: LinkProvider; via: SignInVia },
 ): Promise<void> {
-  await tx.$executeRaw`INSERT INTO provider_sign_in_records (user_id, provider, added_via)
-    VALUES (${input.userId}, ${input.provider}, ${input.via})
+  // `clock_timestamp()`, not the transaction's start: the write follows the account's lock, so a connect that waited on a support
+  // request's lock is dated after the request (#10153: a sign-in added after the request is not the one asked about).
+  await tx.$executeRaw`INSERT INTO provider_sign_in_records (user_id, provider, added_via, added_at)
+    VALUES (${input.userId}, ${input.provider}, ${input.via}, (clock_timestamp() AT TIME ZONE 'UTC'))
     ON CONFLICT (user_id, provider) DO UPDATE
-      SET added_via = EXCLUDED.added_via, added_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')`;
+      SET added_via = EXCLUDED.added_via, added_at = EXCLUDED.added_at`;
 }
 
 /**

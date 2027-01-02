@@ -303,6 +303,8 @@ describe('the notice', () => {
     expect(sent).toEqual([{ to: 'sue9907@example.test', provider: 'apple', day: expect.any(Date) }]);
     const row = await db.signInRemovalNotice.findUniqueOrThrow({ where: { requestId: out.id } });
     expect(row).toMatchObject({ status: 'SENT', recipientCiphertext: null, claimToken: null, leaseUntil: null });
+    expect(signInRemovalNoticeContent('apple', sent[0].day!, sent[0].to).subject).toContain(`on or after ${sent[0].day!.toISOString().slice(0, 10)}`);
+    expect(signInRemovalNoticeContent('apple', sent[0].day!, sent[0].to).html).toContain('contact');
     const text = JSON.stringify(signInRemovalNoticeContent('apple', sent[0].day!, sent[0].to));
     expect(text).toContain('Apple');
     expect(text).toContain('sue9907@example.test');

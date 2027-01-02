@@ -199,7 +199,7 @@ export function signInRemovalNoticeContent(provider: string, effectiveAt: Date, 
     subject: `Your ${label} sign-in is set to be removed from ${brandName()} on or after ${day}`,
     html: `<p>An ${brand} administrator asked to remove the ${label} sign-in from the ${brand} account for ${who}, because it may have been lost. ` +
       `It is set to be removed on or after ${day} (UTC) unless the removal is stopped before then. We remove it seven days after this email at the earliest. Your email address stays a way to sign in, and your account and its content are kept.</p>` +
-      `<p>If you still use this sign-in, contact ${brand} support before ${day} and ask them to stop the removal. If the removal has already been stopped, nothing changes.</p>`,
+      `<p>If you still use this sign-in, contact ${brand} support before it is removed and ask them to stop the removal. If the removal has already been stopped, nothing changes.</p>`,
   };
 }
 

@@ -262,6 +262,48 @@ describe('#9907 (5)(9) dropped, with an event, never removed', () => {
     expect(await userRow()).toMatchObject({ appleId: null, googleId: null });
   });
 
+  it('only the account\'s own record counts: another person connecting the same provider later changes nothing here', async () => {
+    const id = await requestDue();
+    // The account has no record of its own for the provider: only another person's, made after the request, exists.
+    await db.providerSignInRecord.deleteMany({ where: { userId: sue, provider: 'apple' } });
+    const other = await mkUser('zed9907b', { googleId: null, appleId: 'a-zed9907b' });
+    await db.$transaction((tx) => recordSignIn(tx, { userId: other, provider: 'apple', via: 'provider_fresh_sign_in' }));
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    expect(await terminalOf(id)).toEqual([{ kind: 'applied', actor_user_id: null, actor_kind: 'system', drop_code: null }]);
+    expect((await userRow()).appleId).toBeNull();
+    expect((await db.user.findUniqueOrThrow({ where: { id: other } })).appleId).toBe('a-zed9907b');
+  });
+
+  it('SIGN_IN_GONE: connected between the request and its effective time, the headline case (the comparison is with the request, not the effective time)', async () => {
+    const id = await requestDue();
+    await db.$executeRaw`UPDATE provider_sign_in_records p SET added_at = e.occurred_at + interval '3 days'
+      FROM sign_in_removal_events e WHERE p.user_id = ${sue} AND p.provider = 'apple' AND e.request_id = ${id}`;
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    expect(await terminalOf(id)).toEqual([{ kind: 'dropped', actor_user_id: null, actor_kind: 'system', drop_code: 'SIGN_IN_GONE' }]);
+    expect((await userRow()).appleId).toBe('a-sue9907b');
+  });
+
+  it('a connect is dated when it is written, not when its transaction began: one that waited on the account lock is after the request', async () => {
+    await db.providerSignInRecord.deleteMany({ where: { userId: sue, provider: 'apple' } });
+    const later = await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_sleep(0.05)`;
+      await recordSignIn(tx, { userId: sue, provider: 'apple', via: 'provider_fresh_sign_in' });
+      const [row] = await tx.$queryRaw<Array<{ later: boolean }>>`
+        SELECT added_at > (now() AT TIME ZONE 'UTC') AS later FROM provider_sign_in_records WHERE user_id = ${sue} AND provider = 'apple'`;
+      return row.later;
+    });
+    expect(later).toBe(true); // added_at follows the transaction's start (now()) by the sleep
+    // The same on the second write of the same provider (the ON CONFLICT path).
+    const again = await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_sleep(0.05)`;
+      await recordSignIn(tx, { userId: sue, provider: 'apple', via: 'provider_fresh_sign_in' });
+      const [row] = await tx.$queryRaw<Array<{ later: boolean }>>`
+        SELECT added_at > (now() AT TIME ZONE 'UTC') AS later FROM provider_sign_in_records WHERE user_id = ${sue} AND provider = 'apple'`;
+      return row.later;
+    });
+    expect(again).toBe(true);
+  });
+
   it('a sign-in connected in the very instant of the request is not later: removed as today (the strict comparison, on the stored values)', async () => {
     const id = await requestDue();
     await db.$executeRaw`UPDATE provider_sign_in_records p SET added_at = e.occurred_at
