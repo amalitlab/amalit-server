@@ -13,13 +13,16 @@ describe('#9896 the read-only holder check', () => {
     await db.user.create({ data: { id: 'u-held', handle: 'Amalit.Old', roles: ['READER'], email: 'held@example.test' } });
     await db.principal.create({ data: { name: 'amalit.gone', kind: 'org', status: 'released' } });
     await db.organization.create({ data: { id: 'o-held', name: 'Old', urn: 'amalit.old.com' } });
+    // A mixed-case root, as stored: the organization match is insensitive too (#10145).
+    await db.organization.create({ data: { id: 'o-mixed', name: 'Mixed', urn: 'Amalit.Mixed.com' } });
     await db.principal.create({ data: { name: 'amalitlab', kind: 'org', status: 'active' } });
     const lines: string[] = [];
-    expect(await listAmalitRoots(db, (l) => lines.push(l))).toBe(3);
+    expect(await listAmalitRoots(db, (l) => lines.push(l))).toBe(4);
     const text = lines.join('\n');
     expect(text).toContain('principal\tamalit.gone\torg\treleased');
     expect(text).toContain('user\tAmalit.Old\tu-held'); // matched in any letter case, printed as stored
     expect(text).toContain('organization\tamalit.old.com\to-held');
+    expect(text).toContain('organization\tAmalit.Mixed.com\to-mixed'); // an organization's root matched in any letter case, printed as stored
     expect(text).not.toContain('amalitlab');
     expect(text).not.toContain('held@example.test');
     expect(text).not.toContain('@');

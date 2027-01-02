@@ -46,10 +46,15 @@ const PLATFORM_RENAME_TARGET = 'amalit.ai';
 /**
  * The platform organization's own rename (amalit-server#9896, the gate's ruling): allowed iff the organization being renamed holds,
  * as STORED, exactly the current root of a former root (the platform's root, {@link READ_AS_ROOTS}) and the new name is
- * exactly {@link PLATFORM_RENAME_TARGET}. The stored row is read here, inside the caller's transaction, whose caller holds the
- * row's lock (`renameOrganizationRootInTx`'s callers take it, and it is the only caller that passes the id: a test pins that): no flag,
- * role, setting or caller property decides it, and an organization that is not that one (a platform admin
- * acting for another organization included) gets the ordinary refusal. It opens one name for one holder and relaxes nothing else.
+ * exactly {@link PLATFORM_RENAME_TARGET}. The stored row is read here, inside the caller's transaction: a plain `findUnique`, with no lock
+ * of its own, because every caller of `renameOrganizationRootInTx` (the only code that passes the id: a test pins that) has already
+ * locked this organization's row with `SELECT id FROM organizations WHERE id = … FOR UPDATE` before it calls: `updateOrganization`
+ * (`resolvers.mutation.org.ts`, with `urn` and `principal_id` read in the same statement), the open-claims job's two renames
+ * (`reportOpenClaim.ts`: the replacement of a refused root, and the revert to the old name), and `renameRefusedRoot`
+ * (`registryRename.ts`). So a concurrent rename of the same organization waits at that lock and the row read here is the one the rename
+ * acts on; a test pins that each of those callers takes the lock before the call. No flag, role, setting or caller property decides it,
+ * and an organization that is not that one (a platform admin acting for another organization included) gets the ordinary refusal. It
+ * opens one name for one holder and relaxes nothing else.
  */
 async function isPlatformOwnRename(db: PrincipalDb, kind: PrincipalKind, name: string, organizationId: string | undefined): Promise<boolean> {
   if (kind !== 'org' || name !== PLATFORM_RENAME_TARGET || organizationId === undefined) return false;
