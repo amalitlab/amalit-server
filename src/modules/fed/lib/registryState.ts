@@ -59,3 +59,22 @@ export async function setPrefixLength(db: Db, length: number): Promise<void> {
     INSERT INTO registry_state (id, prefix_length) VALUES (1, ${length})
     ON CONFLICT (id) DO UPDATE SET prefix_length = EXCLUDED.prefix_length`;
 }
+
+/** amalit-server#8938 — a reissue from `oldKid` starts: the key is kept, `done` is cleared and so is every receipt's status. */
+export async function startReissueState(db: PrismaClient, oldKid: string): Promise<void> {
+  await db.$transaction([
+    db.$executeRaw`
+      INSERT INTO registry_state (id, reissue_old_kid) VALUES (1, ${oldKid})
+      ON CONFLICT (id) DO UPDATE SET reissue_old_kid = EXCLUDED.reissue_old_kid, reissue_done_at = NULL`,
+    db.registryReceipt.updateMany({ where: { reissueStatus: { not: null } }, data: { reissueStatus: null } }),
+  ]);
+}
+
+/** This server has presented everything and said `done`. */
+export async function setReissueDone(db: Db): Promise<void> {
+  await db.$executeRaw`UPDATE registry_state SET reissue_done_at = clock_timestamp() AT TIME ZONE 'UTC' WHERE id = 1`;
+}
+
+export async function clearReissueState(db: Db): Promise<void> {
+  await db.$executeRaw`UPDATE registry_state SET reissue_old_kid = NULL, reissue_done_at = NULL WHERE id = 1`;
+}

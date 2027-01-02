@@ -12509,6 +12509,10 @@ model RegistryState {
   /// The last time a push or a feed answer arrived.
   lastRegistryWordAt DateTime? @map("last_registry_word_at")
   prefixLength       Int?      @map("prefix_length")
+  /// amalit-server#8938 — the `kid` of the registry key being reissued from; null outside a reissue.
+  reissueOldKid      String?   @map("reissue_old_kid")
+  /// When this server finished presenting (`done`); null while it still presents.
+  reissueDoneAt      DateTime? @map("reissue_done_at")
 
   @@map("registry_state")
 }
@@ -12522,6 +12526,8 @@ model RegistryReceipt {
   hops         Json
   holderServer String   @map("holder_server")
   storedAt     DateTime @default(now()) @map("stored_at")
+  /// amalit-server#8938 — `noted`, `refused`, `invalid` (the receipt failed the registry's check), `review`, `issued` or `lost`.
+  reissueStatus String? @map("reissue_status")
 
   principal Principal @relation(fields: [principalId], references: [id], onDelete: Cascade)
 

@@ -212,11 +212,17 @@ describe('the flag follows the feed (one writer)', () => {
 describe('#10020 (8), #10055 an outcome that cannot be recorded', () => {
   // This test swaps `globalThis.fetch` and deletes EVERY action row while the registry call is in flight: it is fine only while the file runs serially
   // (no other test of the file may be in the middle of a call or reading action rows), as it does today.
+  // The ids of the action rows the swap deleted: the line must name none of them (#10089).
+  let deletedRowIds: string[] = [];
   const lose = async (path: string, run: () => Promise<unknown>) => {
     const inner = globalThis.fetch;
+    deletedRowIds = [];
     // The action row disappears while the registry call is in flight, so recording its outcome finds no row.
     globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      if (String(input instanceof Request ? input.url : input).endsWith(path)) await db.registryAdminAction.deleteMany();
+      if (String(input instanceof Request ? input.url : input).endsWith(path)) {
+        deletedRowIds = (await db.registryAdminAction.findMany({ select: { id: true } })).map((r) => r.id);
+        await db.registryAdminAction.deleteMany();
+      }
       return inner(input, init);
     }) as typeof fetch;
     try { return await run(); } finally { globalThis.fetch = inner; }
@@ -233,9 +239,14 @@ describe('#10020 (8), #10055 an outcome that cannot be recorded', () => {
     const found = lines.filter((l) => l.includes('fed.suspend.outcome_not_recorded'));
     expect(found).toHaveLength(1);
     const parsed = JSON.parse(found[0]!) as Record<string, unknown>;
+    // A field written under a logger's own key is written twice (the logger's, then the call's) and `JSON.parse` keeps the last, so the
+    // parsed keys cannot show it: count each logger key in the raw line (#10089, the mutant `service: row.id`).
+    for (const key of LOGGER_KEYS) expect(found[0]!.split(`"${key}":`).length - 1, `"${key}" occurs once`).toBe(1);
+    expect(parsed).toMatchObject({ service: 'amalit-server' });
     // The exact key set of the event's own fields: a field added to the line (an actor, a target, an action row id) fails this, not only the ids checked below.
     expect(Object.keys(parsed).filter((k) => !LOGGER_KEYS.includes(k)).sort()).toEqual(['action', 'event', 'outcome']);
     expect(parsed).toMatchObject({ event: 'fed.suspend.outcome_not_recorded', action, outcome, level: 'warn' });
-    for (const id of [who.identityId, who.person, who.admin]) expect(found[0]).not.toContain(id);
+    expect(deletedRowIds.length).toBeGreaterThan(0); // the action's own row, and for an unsuspend the suspend's before it
+    for (const id of [who.identityId, who.person, who.admin, ...deletedRowIds]) expect(found[0]).not.toContain(id);
   });
 });

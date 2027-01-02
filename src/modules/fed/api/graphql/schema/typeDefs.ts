@@ -30,7 +30,10 @@ export const fedTypeDefs = `#graphql
 
   """
   What the signed-in person may do about taking their account to another server (amalit-server#8931). When 'available' is false,
-  'reason' says why: ISLAND, REGISTRY_CLAIM_OPEN, ACCOUNT_SUSPENDED or COPIES_STALE. The list of reasons grows (a client reads one it does not
+  'reason' says why: ISLAND, REGISTRY_CLAIM_OPEN, ACCOUNT_SUSPENDED, COPIES_STALE or RECEIPT_REPLACED (the registry has replaced the key
+  the account's receipt is signed with). For RECEIPT_REPLACED what to do depends on where the account's home is: where another server is
+  its home, link it again from there once that server has its new receipt; where this server is its home and the replacement is still
+  running, wait; where this server is its home and the receipt was lost, ask this server's admin. The list of reasons grows (a client reads one it does not
   know as 'not available'), and 'servers' and 'proofs' are empty then.
   """
   type AccountLinkOptions {

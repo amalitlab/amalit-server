@@ -110,15 +110,19 @@ export async function processUserAccessEndNotices(
   // End access's table holds only End access's notices; a suspension's or a lift's are in their own (#9738), with the
   // record's act read for the text.
   // Both passes run whatever the other does (amalit-server#9979): a throw in End access's pass (a database error on its table) must not skip the
-  // suspension notices until the loop retries, nor the reverse. What the passes settled is counted; a failure is then raised, so the caller logs
-  // it and the job line records the failed pass (never swallowed).
+  // suspension notices until the loop retries, nor the reverse. What a pass settled is saved in its table either way; the count is returned
+  // only when both passes succeed, and a failure is raised instead, so the caller logs it and the job line records the failed pass (never swallowed).
   const settled = await Promise.allSettled([
     processNoticeIntents(accessEndNoticeTable(db), { ...sender, send: (to) => sender.send(to, 'end-access') }, now),
     processNoticeIntents(suspensionNoticeTable(db), sender, now),
   ]);
   const failures = settled.flatMap((r) => (r.status === 'rejected' ? [r.reason as unknown] : []));
   if (failures.length === 1) throw failures[0];
-  if (failures.length > 1) throw new AggregateError(failures, 'both notice passes failed');
+  if (failures.length > 1) {
+    // #10044: the first failure's string code rides on the aggregate, so the job line logs it as that code (a Prisma `P2024`) and not as UNKNOWN.
+    const code = (failures[0] as { code?: unknown } | null)?.code;
+    throw Object.assign(new AggregateError(failures, 'both notice passes failed'), typeof code === 'string' ? { code } : {});
+  }
   return settled.reduce((sum, r) => sum + (r.status === 'fulfilled' ? r.value : 0), 0);
 }
 

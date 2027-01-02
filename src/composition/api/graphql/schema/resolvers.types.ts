@@ -120,6 +120,7 @@ import { hasBoundAppSession, strictSessionMemoryFilter } from '../../../../modul
 import { projectSessionEventsFor } from '../../../../modules/core/api/graphql/schema/resolvers.usageProjection.js';
 import { createdAtThen, pageArgs, pageEnvelope, pageOfField, sameValueThen } from '../../../../shared/api/graphql/pageBounds.js';
 import { secretFields } from '../../../../modules/platform/api/graphql/schema/resolvers.secret.js';
+import { familyNote, isKnownFamily } from '../../../../modules/platform/lib/family.js';
 
 // Request-local only: a session list computes the event memory set once.
 type SessionEventMemorySet = { ids: string[]; delegatedMemoryId: string | null };
@@ -1633,6 +1634,10 @@ export const typeResolvers = {
     },
   },
   Session: {
+    /** #10032: whether `family` is one the platform knows (the classifier's own table); false when the session has none. Advisory, never authorization. */
+    familyKnown: (s: { family?: string | null }) => isKnownFamily(s.family),
+    /** #10032: a note naming the known families, only for a session whose family is unknown; null otherwise. A constant text, no session's value. */
+    familyNote: (s: { family?: string | null }) => familyNote(s.family),
     /** #1880 (S1): the credential the bind that produced THIS answer issued, or null; never read from the database. */
     credential: (s: object) => issuedCredentialOf(s),
     // amalit-server#8996: whether the credential on this answer is accepted (the switch on); false where there is none.
