@@ -38,6 +38,8 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
     ['a heading before the item', '# h\n- i\n  ```\n```', '```'],
     ['a quote before the item', '> q\n- i\n  ```\n```', '```'],
     ['a thematic break before the item', '---\n- i\n  ```\n```', '```'],
+    ['a thematic break of spaced dashes before the item (#9683)', '- - -\n- i\n  ```\n```', '```'],
+    ['a heading with a closing hash run before the item (#9683)', '# h #\n- i\n  ```\n```', '```'],
     ['a line of two backticks ends the item fence', '- i\n  ```\n``\n```', '```'],
     ['a type 7 tag line reads on in the item: the run that closes the last fence replaces `~~~~`', '- a\n</x>\n  ~~~\n````', '````'],
     ['a one-space run ends the item and its fence; the last fence is a tilde fence: `~~~` replaces ```` ```` ````', '- i\n  ```\n ```\n````\n  ```\n ```\n~~~js', '~~~'],
@@ -65,6 +67,12 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
     ['a closing pre tag', '- a\n</pre>\n  ~~~\n~~~~', '~~~~'],
     ['an upper-case closing tag', '- a\n</X>\n  ~~~\n````', '````'],
     ['a closing tag with a space before the bracket', '- a\n</x >\n  ~~~\n````', '````'],
+    // #9683 (BLIND at df488815, F4): a break may end in blanks, as CommonMark and marked read it; main took `---` only without them.
+    ['a thematic break of dashes with blanks after it', '---  \n- i\n  ```\n```', '```'],
+    ['a thematic break of spaced dashes with a blank after it', '- - - \n- i\n  ```\n```', '```'],
+    ['a thematic break of spaced stars', '* * *\n* i\n  ```\n```', '```'],
+    ['a thematic break of spaced underscores', '_ _ _\n- i\n  ```\n```', '```'],
+    ['a quote, then a spaced break, then the item', '> q\n- - -\n- i\n  ```\n```', '```'],
   ])('%s', (_name, body, run) => {
     // Exact: every row loses the anchor in all three readers as written, but the indented-code row, which marked keeps.
     expect(losers(body)).toEqual(body.startsWith('- b\n      ````x') ? ['commonmark', 'markdownIt'] : all);
@@ -76,13 +84,46 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
   // KNOWN LIMITS: shapes the new reading does not model; each comes back as main returns it, with the readers that lose it listed.
   it.each<[string, string, string, string[]]>([
     ['a line of two backticks, with a fence marked closes at a run and a tilde (#9529, #9530): the walk names no run', '```\n `````~\n- i\n  ```\n``\n```', '```\n `````~\n- i\n  ```\n``\n```\n`````~\n`````', ['marked']],
-    ['a thematic break of spaced dashes', '- - -\n- i\n  ```\n```', '- - -\n- i\n  ```\n```', all],
-    ['a heading with a closing hash run', '# h #\n- i\n  ```\n```', '# h #\n- i\n  ```\n```', all],
     ['a tag with text after it under the item paragraph', '- a\n<x>y\n  ~~~\n````', '- a\n<x>y\n  ~~~\n````\n~~~~', ['commonmark', 'markdownIt']],
     ['a heading that ENDS the item (marked reads a hash line there as its own, #6204): left alone', '- a\n##\n  ~~~\n````', '- a\n##\n  ~~~\n````\n~~~~', []],
   ])('KNOWN LIMIT: %s', (_name, body, out, lost) => {
     expect(neutraliseBodyEnd(body, quiet)).toBe(out);
     expect(losers(out)).toEqual(lost);
+  });
+
+  // #9683 (BLIND at df488815, F2 and F5): the two lines are modelled outside every item only. Where one ends an item, stands inside an item's open fence, or is
+  // spelled beyond the heading text class, the body comes back as main returns it (the readers that lose it as written still lose it).
+  it.each<[string, string, string[]]>([
+    ['a spaced break that ends an item, then the fence under it', '- a\n- - -\n  ```\n```', []],
+    ['a closing-hash heading that ends an item, then the fence under it', '- a\n# h #\n  ```\n```', []],
+    ['a spaced break at column 0 ends the item and its fence (all three readers lose it as written, as on main)', '- i\n  ```\n- - -\n```', all],
+    ['a closing-hash heading at column 0 ends the item and its fence (all three readers lose it as written, as on main)', '- i\n  ```\n# h #\n```', all],
+    ['two marks `- -` are an item, not a break (pins the break regex at three marks) (all three readers lose it as written, as on main)', '- -\n- i\n  ```\n```', all],
+    ['a spaced break nested in an item (all three readers lose it as written, as on main)', '- a\n  - - -\n  ```\n```', all],
+    ['a closing-hash heading in a numbered item (all three readers lose it as written, as on main)', '1. a\n   # h #\n   ```\n```', all],
+    ['a closing-hash heading after a fence opened in an item and a blank line (all three readers lose it as written, as on main)', '- i\n  ```\n\n# h #\n  ```', all],
+    ['a heading text beyond the modelled characters (`!`) (all three readers lose it as written, as on main)', '# h! #\n- i\n  ```\n```', all],
+    ['a heading text beyond the modelled characters (`/`) (all three readers lose it as written, as on main)', '# a/b #\n- i\n  ```\n```', all],
+  ])('#9683 left as main returns it: %s', (_name, body, lost) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(body);
+    expect(losers(body)).toEqual(lost);
+  });
+
+  // #9683 (BLIND at db28dc9c, P2 2): the lines where a tilde fence stands in the item under them, a quote-list exit, and a closer of the other kind: main already writes the
+  // closer there (its own item walk), and the modelled lines change nothing. Each comes back exactly as main returns it, and the readers keep the anchor.
+  it.each<[string, string, string]>([
+    ['a closing-hash heading ends the item, the item fence is a tilde fence, the last run is backticks', '- a\n# h #\n  ~~~\n`````', '- a\n# h #\n  ~~~\n`````\n~~~~~'],
+    ['its spaced-break twin', '- a\n- - -\n  ~~~\n`````', '- a\n- - -\n  ~~~\n`````\n~~~~~'],
+    ['a closing-hash heading after a blank line, a tilde item fence, a backtick run', '- a\n\n# h #\n  ~~~\n`````', '- a\n\n# h #\n  ~~~\n`````\n~~~~~'],
+    ['a spaced break ends the item, a backtick fence, a last line of marked-only closer shape', '- a\n- - -\n  ```\n````~', '- a\n- - -\n  ```\n````~\n````~\n````'],
+    ['a spaced break indented inside the item fence is code there: the last run ends the fence, the closer follows', '- i\n  ```\n  - - -\n```', '- i\n  ```\n  - - -\n```\n```'],
+    ['a closing-hash heading indented inside the item fence', '- i\n  ```\n  # h #\n```', '- i\n  ```\n  # h #\n```\n```'],
+    ['a quote around the item, a spaced break exits the quote (the readers keep the anchor as written)', '> - a\n- - -\n  ```\n```', '> - a\n- - -\n  ```\n```'],
+    ['a quote around the item, a closing-hash heading exits the quote (the readers keep the anchor as written)', '> - a\n# h #\n  ```\n```', '> - a\n# h #\n  ```\n```'],
+  ])('#9683 main\'s output, kept: %s', (_name, body, out) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(out);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out, quiet)).toBe(out);
   });
 
   it('names the open run past the lines it now models', () => {

@@ -11,7 +11,9 @@
  * A minted key's raw value and an OWNER invitation's slug exist only in the completion's answer, shown once by the page.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import type { PrismaClient } from '../../../generated/prisma/index.js';
+import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import { authNeeds } from '../needs.js';
+import { ADMIN_SCOPE_SENTENCE, LINKED_SERVERS_ADVICE, LINKED_SERVERS_LABEL, NAME_KEPT_SENTENCE, SELF_SCOPE_SENTENCE } from '../lib/accountDeletionScope.js';
 import { createCeremony, decideCeremonyAssertion, newCeremonyId, verifyCeremonyAssertion, type VerifiedAssertion } from '../lib/passkeys/ceremony.js';
 import type { AssertionParts } from '../lib/signing/verify.js';
 import { passkeyRpId, signingCeremonyOrigins } from '../lib/signing/config.js';
@@ -76,7 +78,7 @@ const text = (v: unknown) => (typeof v === 'string' ? v : null);
 export const OWNER_NOTE = 'An OWNER can give the owner role, and demote or remove an owner, as long as one owner remains. Only owners and platform admins can do that; an organization admin cannot.';
 
 /** What the page shows after the proof: one plain line for the act, then its details. Read, never written. */
-async function summarize(db: Pick<PrismaClient, 'user' | 'organization'>, r: ActConfirmationRequestRow) {
+async function summarize(db: PrismaClient | Prisma.TransactionClient, r: ActConfirmationRequestRow) {
   const t = termsOf(r);
   const handle = async (id: unknown) => {
     const u = typeof id === 'string' ? await db.user.findUnique({ where: { id }, select: { handle: true, name: true } }) : null;
@@ -101,8 +103,21 @@ async function summarize(db: Pick<PrismaClient, 'user' | 'organization'>, r: Act
       // hrn:node:hadronmemory.com:specs:cor:aut:020:03: deletion cuts off every credential at once. Not that the data is
       // erased: most of it is kept, hidden (#6332).
       note = 'You will be signed out everywhere, and your API keys will stop working.';
+      // amalit-server#8936: on a server that has joined a registry, what the deletion reaches. On an island nothing changes.
+      if (authNeeds.use('registryMode')() === 'registry') {
+        const linked = await authNeeds.use('accountLinkedServers')(db, r.requester_id);
+        note += ` ${SELF_SCOPE_SENTENCE} ${NAME_KEPT_SENTENCE}`;
+        if (linked.length > 0) {
+          details.push([LINKED_SERVERS_LABEL, linked.map((s) => s.url ?? s.id).join(', ')]);
+          note += ` ${LINKED_SERVERS_ADVICE}`;
+        }
+      }
     }
-    else { change = `Delete the account of ${who}`; done = `The account of ${who} was deleted.`; details.push(['Reason', text(t.reason) ?? '']); }
+    else {
+      change = `Delete the account of ${who}`; done = `The account of ${who} was deleted.`; details.push(['Reason', text(t.reason) ?? '']);
+      // An administrator sees only the scope: the list of servers goes to the person by mail (D-2026-12-25-006, -011).
+      if (authNeeds.use('registryMode')() === 'registry') note = ADMIN_SCOPE_SENTENCE;
+    }
   } else if (t.door === 'createUserInvitation') {
     const o = await org(t.organizationId);
     note = OWNER_NOTE;

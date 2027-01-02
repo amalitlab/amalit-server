@@ -55,6 +55,8 @@ describe('#8029 (2) a `<` line above the break that no HTML block holds open the
     ['an inline tag in a paragraph', `T.\n<b>x</b>\n\n- - -\n\n  ${F}`],
     ['a closed block of type 6', `<div>x</div>\n\n- - -\n\n  ${F}`],
     ['stars', `<!-- c -->\n\n* * *\n\n  ${F}`],
+    // #9683: the walk models a spaced thematic break, so the `<` line in the closed fence above it is read as code: the closer is written (main left all three readers losing).
+    ['a `<` line inside a fence directly above the break', `- a\n\n${F}\n<div>\n${F}\n- - -\n\n  ${F}`],
   ])('%s: a closer is added in every reader', (_name, body) => {
     expect(losers(body)).not.toEqual([]);
     const once = neutraliseBodyEnd(body);
@@ -71,7 +73,6 @@ describe('#8029 the walk keeps the old answer where it cannot tell (each equal t
     ['a closer of the other character', `- a\n  ${F}\n  x\n  ~~~\n\n- - -\n\n  ${F}`],
     ['an opener that shares its line with the list marker', `- ${F}\n  x\n  ${F}\n\n- - -\n\n  ${F}`],
     ['a quote around the item', `> - a\n>   ${F}\n>   x\n>   ${F}\n\n- - -\n\n  ${F}`],
-    ['a `<` line inside a fence directly above the break', `- a\n\n${F}\n<div>\n${F}\n- - -\n\n  ${F}`],
     ['a `<` line in the break\'s own run', `T\n<a>\n- - -\n\n  ${F}`],
   ])('%s', (_name, body) => {
     expect(neutraliseBodyEnd(body)).toBe(body);

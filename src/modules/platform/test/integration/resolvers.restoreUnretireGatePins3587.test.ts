@@ -15,8 +15,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // in call order, every loc-key helper the resolver imports, so "nothing took a loc key before the union" is checkable.
 const lockSetCalls = vi.hoisted(() => [] as Array<Array<{ memoryId: string; loc: string }>>);
 const lockOrder = vi.hoisted(() => [] as string[]);
-vi.mock('../../../lib/nodeSubtreeLock.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../../lib/nodeSubtreeLock.js')>();
+vi.mock('../../../core/lib/nodeSubtreeLock.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../core/lib/nodeSubtreeLock.js')>();
   const watch = <F extends (...a: any[]) => any>(name: string, fn: F) =>
     ((...a: Parameters<F>) => { lockOrder.push(name); return fn(...a); }) as F;
   return {
@@ -33,12 +33,12 @@ vi.mock('../../../lib/nodeSubtreeLock.js', async (importOriginal) => {
   };
 });
 
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
-import { ancestorLocs } from '../../../lib/nodeSubtreeLock.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
+import { ancestorLocs } from '../../../core/lib/nodeSubtreeLock.js';
 
 const M = resolvers.Mutation as any;
 let ctx: Context;

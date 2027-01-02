@@ -30,7 +30,10 @@ export const fedTypeDefs = `#graphql
 
   """
   What the signed-in person may do about taking their account to another server (amalit-server#8931). When 'available' is false,
-  'reason' says why: ISLAND, REGISTRY_CLAIM_OPEN, ACCOUNT_SUSPENDED or COPIES_STALE. The list of reasons grows (a client reads one it does not
+  'reason' says why: ISLAND, REGISTRY_CLAIM_OPEN, ACCOUNT_SUSPENDED, COPIES_STALE or RECEIPT_REPLACED (the registry has replaced the key
+  the account's receipt is signed with). For RECEIPT_REPLACED what to do depends on where the account's home is: where another server is
+  its home, link it again from there once that server has its new receipt; where this server is its home and the replacement is still
+  running, wait; where this server is its home and the receipt was lost, ask this server's admin. The list of reasons grows (a client reads one it does not
   know as 'not available'), and 'servers' and 'proofs' are empty then.
   """
   type AccountLinkOptions {
@@ -51,6 +54,31 @@ export const fedTypeDefs = `#graphql
     expiresAt: DateTime!
   }
 
+  """
+  What deleting the signed-in person's account reaches (amalit-server#8936). Deleting is per server: it never reaches another server, and
+  tells the registry nothing (hrn:node:hadronmemory.com:specs:cor:aut:020:03). The server says only what it knows: 'linkedServers' are the
+  servers it issued links to, which may never have been used; it does not know of accounts made onward from them.
+  """
+  type AccountDeletionScope {
+    "True on a server that has joined a registry; false on an island, where the account exists nowhere else."
+    thisServerOnly: Boolean!
+    "The servers this account asked links to, by id with an address when the server is still in the directory copy. Empty on an island. ${PAGE_ARGS_TEXT}"
+    linkedServers(limit: Int, offset: Int): LinkedServersPage!
+  }
+
+  "One page of AccountDeletionScope.linkedServers. The address is null for a server no longer in the directory copy."
+  type LinkedServersPage {
+    items: [LinkedServerRef!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "A server this account asked a link to: its id, and its address when it is still in the directory copy."
+  type LinkedServerRef {
+    id: String!
+    url: String
+  }
+
   "The identity's state at the registry after a suspend or an unsuspend of it: 'suspended', or 'active' when no suspension of any server stands."
   type IdentitySuspension {
     userId: ID!
@@ -60,6 +88,8 @@ export const fedTypeDefs = `#graphql
   extend type Query {
     "For the signed-in person, about their own account: where it can be taken, and by which sign-in."
     accountLinkOptions: AccountLinkOptions!
+    "For the signed-in person, about their own account: what deleting it reaches, and the servers it asked links to."
+    accountDeletionScope: AccountDeletionScope!
   }
 
   extend type Mutation {

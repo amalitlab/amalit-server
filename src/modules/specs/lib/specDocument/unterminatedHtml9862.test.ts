@@ -7,7 +7,7 @@
  * Item 2 (F5): `> - i\n> > ```\n>   ```\n> <!--` lost nothing (the last line is code in the outer quote's fence) and was written as `&lt;!--`: the item reading, run on the
  * outer quote's content, placed the `  ```` line in the item, though the quote line `> ```` before it had ended the item.
  *
- * Item 3 (F6, many fenced examples) is not in this PR: it is a redesign of the probe (see the PR); its rows below pin what a body with 7, 8 and 40 quoted examples gets today.
+ * Item 3 (F6, many fenced examples) is built apart, as a one-pass scan of a column-0 fence (`heldInColumn0Fence`), not the forward walk this issue first named; its rows below are the former KNOWN DEFECT rows, inverted.
  */
 import * as commonmark from 'commonmark';
 import MarkdownIt from 'markdown-it';
@@ -168,7 +168,7 @@ describe('#9862 (2, F5) the outer quote\'s open fence across the item line', () 
   });
 });
 
-describe('#9862 (3, F6) NOT built here: many quoted examples in one code block, as they are today (KNOWN DEFECT rows: a fix of item 3 inverts them on purpose)', () => {
+describe('#9862 (3, F6) many quoted examples in one column-0 fence: the rows that were KNOWN DEFECT, inverted by F6 (the full table is in unterminatedHtml9862F6.test.ts)', () => {
   const examples = (n: number) => `\`\`\`\`\n${Array.from({ length: n }, () => '> - i\n>   ```\n> <!--').join('\n\n')}\n\`\`\`\`\n\nprose <br> here`;
 
   it('7 examples are left as they are', () => {
@@ -176,16 +176,16 @@ describe('#9862 (3, F6) NOT built here: many quoted examples in one code block, 
     expect(neutraliseBodyEnd(examples(7), quiet)).toBe(examples(7));
   });
 
-  it('KNOWN DEFECT: 8 examples are rewritten though nothing was lost (the probe cap fails closed on purpose)', () => {
+  it('8 examples are left as they are: a run the column-0 fence holds open is refused past the probe cap', () => {
     expect(losers(examples(8))).toEqual([]);
-    expect(neutraliseBodyEnd(examples(8), quiet)).not.toBe(examples(8));
-    expect(neutraliseBodyEnd(examples(8), quiet)).toContain('<br>');
-    expect(referencePass(examples(8), quiet)).toBe(neutraliseBodyEnd(examples(8), quiet));
+    expect(neutraliseBodyEnd(examples(8), quiet)).toBe(examples(8));
+    expect(referencePass(examples(8), quiet)).toBe(examples(8));
   });
 
-  it('KNOWN DEFECT: 40 examples reach MAX_RESTARTS and every `<` is escaped, prose HTML included', () => {
+  it('40 examples are left as they are, prose HTML included (they used to reach MAX_RESTARTS and escape every `<`)', () => {
     expect(losers(examples(40))).toEqual([]);
-    expect(neutraliseBodyEnd(examples(40), quiet)).toContain('prose &lt;br> here');
-    expect(referencePass(examples(40), quiet)).toBe(neutraliseBodyEnd(examples(40), quiet));
+    expect(neutraliseBodyEnd(examples(40), quiet)).toBe(examples(40));
+    expect(neutraliseBodyEnd(examples(40), quiet)).toContain('prose <br> here');
+    expect(referencePass(examples(40), quiet)).toBe(examples(40));
   });
 });

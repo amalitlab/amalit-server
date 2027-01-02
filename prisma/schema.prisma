@@ -11252,6 +11252,9 @@ model UserDeletionNotice {
   auditId             String                   @id @map("audit_id")
   status              UserDeletionNoticeStatus @default(PENDING)
   recipientCiphertext String?                  @map("recipient_ciphertext")
+  /// amalit-server#8936: the servers the account asked links to, as JSON `[{id, url}]` encrypted like `recipientCiphertext`; set only on a
+  /// registry server, cleared at every terminal state with the address. Not the person's data once the notice is sent.
+  linkedServersCiphertext String?              @map("linked_servers_ciphertext")
   attempts            Int                      @default(0)
   /// Exclusive send lease: while `leaseUntil` is in the future only the holder of `claimToken` is sending.
   leaseUntil          DateTime?                @map("lease_until")
@@ -12509,6 +12512,10 @@ model RegistryState {
   /// The last time a push or a feed answer arrived.
   lastRegistryWordAt DateTime? @map("last_registry_word_at")
   prefixLength       Int?      @map("prefix_length")
+  /// amalit-server#8938 — the `kid` of the registry key being reissued from; null outside a reissue.
+  reissueOldKid      String?   @map("reissue_old_kid")
+  /// When this server finished presenting (`done`); null while it still presents.
+  reissueDoneAt      DateTime? @map("reissue_done_at")
 
   @@map("registry_state")
 }
@@ -12522,6 +12529,8 @@ model RegistryReceipt {
   hops         Json
   holderServer String   @map("holder_server")
   storedAt     DateTime @default(now()) @map("stored_at")
+  /// amalit-server#8938 — `noted`, `refused`, `invalid` (the receipt failed the registry's check), `review`, `issued` or `lost`.
+  reissueStatus String? @map("reissue_status")
 
   principal Principal @relation(fields: [principalId], references: [id], onDelete: Cascade)
 

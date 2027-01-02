@@ -9,13 +9,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { ASSET_RETENTION_WINDOW_MS } from '../../lib/asset/retention.js';
+import { ASSET_RETENTION_WINDOW_MS } from '../../../core/lib/asset/retention.js';
 import { OWNER_LIMIT_KEYS } from '../../../auth/lib/ownerLimits/keys.js';
-import { runAssetJanitor } from '../../jobs/janitorAssets.js';
+import { runAssetJanitor } from '../../../core/jobs/janitorAssets.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 const deleteObjectMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-vi.mock('../../integrations/objectstore/index.js', () => ({ deleteObject: deleteObjectMock }));
+vi.mock('../../../core/integrations/objectstore/index.js', () => ({ deleteObject: deleteObjectMock }));
 
 const M = resolvers.Mutation as any;
 let org: { id: string; urn: string };

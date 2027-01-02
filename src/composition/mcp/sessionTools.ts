@@ -11,6 +11,7 @@
 import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
 import { MCP_WORKER_BINDING_UNSUPPORTED } from '../../shared/mcp/disabledTools.js';
 import { mcpContextSessionFields } from '../../modules/auth/mcp/requestSession.js';
+import { familyNote } from '../../modules/platform/lib/family.js';
 import { writeResumeClaim } from '../../modules/platform/lib/resumeClaims.js';
 import { appPrincipalSessionWriteAllowed } from '../../modules/platform/lib/sessionOwnership.js';
 import { generateId } from '../../shared/lib/id.js';
@@ -178,7 +179,9 @@ export function registerStartSessionTool(
         const handleLine = (session as { handle?: string | null }).handle
           ? `\nHandle: ${(session as { handle?: string | null }).handle} (the id or this handle names the session in \`session\`)`
           : '';
-        return textResult(`Session started: ${session.id}${handleLine}\n> ${collapseLineBreaks(description)}${receipt}`);
+        // #10032: a family the platform does not know is still accepted; this line says so (the known list is a constant).
+        const familyLine = familyNote((session as { family?: string | null }).family);
+        return textResult(`Session started: ${session.id}${handleLine}\n> ${collapseLineBreaks(description)}${receipt}${familyLine ? `\nNote: ${familyLine}` : ''}`);
       } catch (e) {
         // #7430: ONE answer for every Agent the caller may not bind to, whatever the reason or the form of the reference.
         // The hint is part of the constant, so it says nothing about the Agent named.
