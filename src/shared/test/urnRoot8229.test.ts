@@ -1,9 +1,8 @@
 /**
  * hadron-server#8229, amalit-server#9653 (cor:urn:030:01): a former organization root (`us.amalit.ai`, which released
  * command-line clients send) is read as the root it stands for (`hadronmemory.com`), by one rule, wherever a client hands
- * the server a URN; Each URN kind and the bare forms resolve the
- * former root to the root, near-misses are never mapped, and the server never writes the former root. The roots come
- * from the map, never spelled here.
+ * the server a URN. Each URN kind and the bare forms resolve the former root to the root, near-misses are never mapped,
+ * and the server never writes the former root. The roots come from the map, never spelled here.
  */
 import { describe, expect, it } from 'vitest';
 import {
