@@ -109,7 +109,7 @@ const BLOCKS: readonly Block[] = [
     'dashboardWidgetDataPage', 'deleteWorkerPreview', 'driveFile', 'driveFileExport', 'driveFiles', 'edges',
     'effectiveAccess', 'exchangeFolders', 'exchangeFoldersPage', 'exchangeMessages', 'globalSearch', 'mcpServerTools',
     'mcpServerToolsPage', 'memoryEdges', 'memoryNodes', 'memoryUsageSummary', 'memoryUsageSummaryPage', 'nodeBatch',
-    'nodeExport', 'orgBootPromptSigningPreview', 'previewAgentTaskMatch', 'pullRequestReadiness', 'recoveryEdges',
+    'nodeExport', 'orgBootPromptSigningPreview', 'organizationRenamePreview', 'previewAgentTaskMatch', 'pullRequestReadiness', 'recoveryEdges',
     'recoveryNodes', 'registerRoleCandidates', 'registerRolePick', 'renderRunNode', 'reviewQualityReport',
     'scopeExplain', 'selectedSkillFilePlan', 'sessionBootPrompt', 'skillPlan', 'specBacklinksPage', 'specDocument',
     'specUnresolvedReferencesPage', 'teamAvailability', 'teamChatSearch', 'teamComposition', 'teamHealth',

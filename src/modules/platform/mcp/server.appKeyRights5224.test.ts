@@ -811,6 +811,7 @@ const NOT_READ_DOORS: Record<string, string> = {
   mcpServerToolsPage: NOT_CONTENT('a registered MCP server (its tools)'),
   memoryConfigTemplate: NOT_CONTENT('a memory configuration template'),
   organization: NOT_CONTENT('an organization'),
+  organizationRenamePreview: NOT_CONTENT('an organization (the rename preview returns counts of its rows, never their content)'),
   principalGrant: NOT_CONTENT('a principal grant'),
   publicOrganization: NOT_CONTENT('an organization'),
   registerEntry: NOT_CONTENT(`a register entry, owned by an organization or App and read by its owner side by design (spec 049 §8.6); its nested \`channel\` is null unless the caller reads the host memory (getAccessibleMemoryIds in RegisterEntry.channel), ${cites('src/modules/team/lib/register.test.ts', 'an owner-side reader without host access sees the row with channel: null')}`),
