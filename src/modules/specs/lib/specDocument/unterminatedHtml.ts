@@ -3354,8 +3354,8 @@ const isType7TagLine = (line: string): boolean => HTML_ONE_TAG_LINE.test(line) &
 /** #9534: a fence run followed by backticks or tildes (and spaces): a closer for marked, code for CommonMark. */
 const MARKED_ONLY_CLOSER = /^(?:(`{3,})~[~`]*|(~{3,})`[~`]*)[ \t]*$/;
 
-/** #9534: a line {@link topFenceOpenPastItems} models outside every item: an ATX heading or a quote with plain text after the mark, or a thematic break of one character. */
-const TOP_LEVEL_BLOCK_LINE = /^(?:#{1,6}(?:[ \t][A-Za-z0-9 .,;:'"()-]*)?|>[ \t]?[A-Za-z][A-Za-z0-9 .,;:'"()-]*|-{3,}|\*{3,}|_{3,})$/;
+/** #9534: a line {@link topFenceOpenPastItems} models outside every item: an ATX heading (#9683: with a closing hash run, `# h #`) or a quote with plain text after the mark, or a thematic break of one character (#9683: its marks may be spaced, `- - -`, and blanks may follow). The heading text keeps the plain-text character class of the other lines: a heading with any other character in it (`# h! #`) is not modelled and the body is left as before. */
+const TOP_LEVEL_BLOCK_LINE = /^(?:#{1,6}(?:[ \t][A-Za-z0-9 .,;:'"()-]*)?(?:[ \t]#+[ \t]*)?|>[ \t]?[A-Za-z][A-Za-z0-9 .,;:'"()-]*|(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 
 /**
  * #7453 (cor:spc:030:02 (b)) — the run of the top-level fence that is certainly open at the end of `text`, or null. It reads past the two
@@ -3797,6 +3797,9 @@ function fenceEndsEmptyItem(lines: string[], e: number): boolean {
 /** #9524: the answer of {@link closeFenceAfterEndedItem} in `settledOnly` mode for a text that needs no closer. */
 const SETTLED = '\u0000settled';
 
+// TEST-ONLY EXPORTS (#9686): the five below (`itemLinesScannedForTests` over its counter `itemLinesScanned`, `itemContinuationFencesForTests`,
+// `closeFenceAfterEndedItemForTests` and `SETTLED_FOR_TESTS`) exist for the tests and nothing else: no caller of the pass reads them. Keep them as
+// they are; whether the counter should move into a wrapper module or be injected is a separate decision (#9686).
 /** #9634: how many lines {@link fenceStandsOutsideItem} has read in all (a counter for the linearity test, which counts lines instead of reading a clock). */
 let itemLinesScanned = 0;
 export const itemLinesScannedForTests = (): number => itemLinesScanned;
