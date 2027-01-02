@@ -636,7 +636,6 @@ export function snapshotRowsAsEntries(snap: RunRegisterSnapshot): EntryRow[] {
   );
 }
 
-/** The view as the GraphQL `RegisterViewRow` list: the raw entry row for the nested `RegisterEntry` field. */
 /**
  * The order a VIEWER is shown rows in: the loc's, for the rows whose loc is shown; a hidden loc must not order its row, or the order tells the viewer what
  * it hides. `''` sorts a hidden row before every readable one, and its id orders the hidden rows among themselves; do not "fix" it to the real loc.
@@ -650,6 +649,7 @@ export function compareRowsForViewer(
   return key(a).localeCompare(key(b)) || a.channel.id.localeCompare(b.channel.id);
 }
 
+/** The view as the GraphQL `RegisterViewRow` list: the raw entry row for the nested `RegisterEntry` field. */
 export function toGqlRegisterRows(view: RegisterView) {
   // A Channel whose host memory the VIEWER cannot read keeps its id, kind and deleted flag and the row its reason (cor:dmo:090:05), and loses
   // the name, loc and activity, as `RegisterEntry.channel` does for the same viewer (cor:acl:110:02). The id and the deleted flag are not gated.
