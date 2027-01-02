@@ -13,17 +13,20 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
  *  - the field absent: unchanged.
  */
 
-import { beforeEach, describe, expect, it } from 'vitest';
-import { GraphQLError, buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { OPEN_SESSION_SCAN_CAP } from '../../../lib/sessionActivity.js';
 
 const M = resolvers.Mutation as any;
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 const ctx = (userId?: string, appId?: string): Context => ({ db, userId, appId, roles: ['READER'] }) as Context;
 
 async function refusal(p: Promise<unknown>): Promise<GraphQLError> {
@@ -336,16 +339,8 @@ describe('#3901 BLIND fix head (Glen)', () => {
     await claim(holder, a.id);
     await beaClaimOnly();
     const run = (expected: string) =>
-      graphql({
-        schema: buildSchema(typeDefs),
-        source: `mutation($e: ID) { resumeSession(input: { expectedWorkerRef: $e }) { outcome session { id workerId } candidates { workerName } } }`,
-        variableValues: { e: expected },
-        contextValue: ctx(holder),
-        fieldResolver(parent, args, context, info) {
-          const fn = (resolvers as any)[info.parentType.name]?.[info.fieldName];
-          return typeof fn === 'function' ? fn(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-        },
-      });
+      served.run(`mutation($e: ID) { resumeSession(input: { expectedWorkerRef: $e }) { outcome session { id workerId } candidates { workerName } } }`,
+        ctx(holder), { e: expected });
     const ok = await run(ada);
     expect(ok.errors).toBeUndefined();
     expect(ok.data?.resumeSession).toMatchObject({ outcome: 'RESUMED', session: { id: a.id, workerId: ada }, candidates: [] });
