@@ -233,6 +233,17 @@ describe('later passkey: binding with a vouch', () => {
     expect(await bindLater(id, vouchBody(key, id))).not.toBeNull();
     expect(await bindLater(id, vouchBody(key, id, { counter: 2 }))).toBeNull();
   });
+
+  // #10071 F2 (the `activeUser` site of bindLaterRegistration): the voucher's owner, suspended on this server, is refused, and nothing else is
+  // wrong with the body: the same vouch binds once the person is no longer suspended.
+  it('amalit-server#9738: refuses a voucher whose owner is suspended on this server', async () => {
+    const id = await ceremony();
+    await db.user.update({ where: { id: ana }, data: { localSuspendedAt: new Date() } });
+    expect(await bindLater(id, vouchBody(key, id))).toBeNull();
+    expect((await ceremonyRow(id)).userId).toBeNull();
+    await db.user.update({ where: { id: ana }, data: { localSuspendedAt: null } });
+    expect(await bindLater(id, vouchBody(key, id))).toMatchObject({ userId: ana });
+  });
 });
 
 describe('finish', () => {
@@ -337,6 +348,17 @@ describe('finish', () => {
       await db.user.update({ where: { id: ana }, data: { deletedAt: new Date() } });
       expect(await finish(id, softPasskey())).toBeNull();
       await none();
+    });
+
+    // #10071 F2 (the `activeUser` site of finishRegistration): suspended after the options step, the finish is refused and leaves nothing;
+    // the same finish registers once the person is no longer suspended.
+    it('amalit-server#9738: refuses a person suspended on this server after the options step', async () => {
+      const key = softPasskey();
+      await db.user.update({ where: { id: ana }, data: { localSuspendedAt: new Date() } });
+      expect(await finish(id, key)).toBeNull();
+      await none();
+      await db.user.update({ where: { id: ana }, data: { localSuspendedAt: null } });
+      expect(await finish(id, key)).not.toBeNull();
     });
   });
 

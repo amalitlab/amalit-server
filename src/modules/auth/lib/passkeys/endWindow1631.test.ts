@@ -48,6 +48,17 @@ describe('end the window early', () => {
     expect(await end()).toEqual({ passkeyId: first });
   });
 
+  // #10071 F2 (the `activeUser` site of endWindowEarly): the request is otherwise good (a different provider), so the refusal is the suspension's.
+  it('amalit-server#9738: a person suspended on this server ends nothing, and the sign-in stays unspent', async () => {
+    await idp(ana, 'google');
+    await db.user.update({ where: { id: ana }, data: { localSuspendedAt: new Date() } });
+    expect(await end()).toBeNull();
+    expect((await cred()).windowOutcome).toBeNull();
+    expect((await db.freshSignIn.findFirstOrThrow({ where: { userId: ana } })).consumedAt).toBeNull();
+    await db.user.update({ where: { id: ana }, data: { localSuspendedAt: null } });
+    expect(await end()).toEqual({ passkeyId: first });
+  });
+
   it('the same method does not end it (S3), and the sign-in stays unspent', async () => {
     await idp(ana, 'github');
     expect(await end()).toBeNull();
