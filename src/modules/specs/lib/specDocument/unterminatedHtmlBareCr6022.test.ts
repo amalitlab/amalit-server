@@ -80,6 +80,12 @@ describe.each([
   // #9596: 28 -> 17. A `=` line is an underline only under a paragraph, so the eleven pairs that began with a lone `=` (the variant read it as a line of its own
   // and the walk took it for an underline) are no regression of the variant any more; none was added.
   // #10077: 17 -> 16. A PI that opens the body and that no `?>` closes is left as written, so `<?# \r<!x\r\n<title><!<script>` keeps the anchor in marked, its LF twin included: the pair is gone; none was added.
+  // The fixture's other counts moved with it (#10122 F9, both sides re-run at 3fc397b976^ and 3fc397b976), for the same reason: on each body that left a list, the PI at the
+  // head of the body is now left as written by the pass and by the variant alike, and `differential` skips a body both answer the same. fixedPairs 671 -> 664: seven pairs of four
+  // bodies (`<?<!x\r<script>\r<?<title>` in all three readers; `\r<?\r<?<!<style><script><!--<!<style>\r<!x-->` in commonmark.js and markdown-it;
+  // `<?<div/<template><!\r<!x<!x<!<style>` and `<?</\r<!x<style>]]></textarea><!` in marked) where main escaped the `<?` and lost the anchor and the variant kept it; now main
+  // keeps it. newOverEscapes 64 -> 62: `    \r<?# x<xmp>` and `    \r<?<pre>`, which every reader keeps and the variant escaped (it reads the CR as a line end, so the PI opened
+  // the body there): the variant now leaves them too. None was added to any list.
   ['bareCr6022.bareCrAsLf.json', 16],
   ['bareCr6022.narrow.json', 2],
   ['bareCr6022.union.json', 2],
