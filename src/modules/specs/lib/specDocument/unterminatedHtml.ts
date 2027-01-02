@@ -4808,7 +4808,8 @@ function closeCommonmarkOnlyFenceAtEnd(pre: string, fenceClosed: string, closed:
   };
   // The text before the closer, where the walk names the same `G` there: the closer the passes above wrote leaves `G` open and is dropped.
   // Only where the marked passes wrote nothing (`fenceClosed` is `closeFenceAtEnd`'s output, `closed` the text after the marked passes): their closers are not the pass's to drop.
-  const lead = pre !== fenceClosed && closed === fenceClosed && topFenceOpenPastItems(pre, false, true) === g && !/\r(?!\n)/.test(pre) ? pre : null;
+  // #10007: and only where marked holds no fence open at the end of `pre`: where it does (`~~~js`, a run whose closer carries a tab or a character), the closer is marked's own (it closes that fence), and the pair after it is what marked needs.
+  const lead = pre !== fenceClosed && closed === fenceClosed && topFenceOpenPastItems(pre, false, true) === g && !/\r(?!\n)/.test(pre) && markedTopFenceOpenAtEnd(pre) === null ? pre : null;
   // Where the body itself ends on `G`, the pair closes it.
   if (lead !== null && lead.replace(/\r?\n$/, '').split('\n').pop()!.replace(/\r$/, '') === g) return pairOn(lead);
   // Else the closer of the passes above stays: it may be marked's (it closes a fence marked holds open at the end: `~~~js`, a run with a character after it), and the pair goes after it.

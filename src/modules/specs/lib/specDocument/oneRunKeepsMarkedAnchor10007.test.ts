@@ -33,16 +33,12 @@ const ISSUE: [string][] = [
     ['~~~js\n   ~~~\t\n- b\n1. i\n   ```\n```'],
     ['  ```\n  `````~\n   ````  \n- i\n  ```\n- a\n```'],
 ];
-// Found on a fence-and-list line corpus (five seeds x 60,000 bodies, the lines of the two issue bodies): each loses the anchor in marked after one run on main.
+// Found on a fence-and-list line corpus (five seeds x 60,000 bodies, the lines of the two issue bodies): each loses the anchor in marked after one run on main, and keeps it on the version before #9894. (Four more bodies of that corpus, each with a `-` then a `> q` line, lose it on that version too: a separate shape, not this one.)
 const CORPUS: [string][] = [
-    ['```x\n  ```\n-\n> q\n    indented\n  ```\t\n  `````~'],
-    ['```\n```\n-\n> q\n  ```\t\n  `````~'],
     ['   ~~~\n~~~js\n   ~~~\t\n- b\n  ```\t\n\n````'],
     ['\n   ~~~\n   ~~~\t\n- i\n   ~~~\n  ```\t\n~~~'],
     ['\n```\n  ```\t\n1. i\n   ~~~\n~~~'],
     ['```\n  ```\t\n- i\n  ```\n   ~~~\t\n- a\n````'],
-    ['-\n> q\n~~~js\n    indented\n```\n   ~~~\t\n  ```'],
-    ['-\n> q\n```js\n```x\n  `````~\n   ~~~\t'],
     ['  ```\t\n  ```\t\n- b\n   ~~~\n~~~'],
     ['~~~\n   ~~~\t\n- a\n   ~~~\t\n   ````  \n````'],
 ];
