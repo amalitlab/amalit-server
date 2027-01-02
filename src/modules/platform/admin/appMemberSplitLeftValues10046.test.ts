@@ -64,6 +64,9 @@ beforeEach(async () => {
   ] } }];
 });
 
+// Ids are lowercase hex, so plain code-unit order is the order the manifest lists; spelled out here, not the implementation's comparator.
+const textOrder = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+
 const valuesOf = async () => Object.fromEntries((await db.chatbotValue.findMany()).map((v) => [v.id, v]));
 
 describe('#10046 F5: the manifest reports the values left with the source', () => {
@@ -86,13 +89,22 @@ describe('#10046 F5: the manifest reports the values left with the source', () =
   it('counts a row of a moved chat kept with ANOTHER source memory of the group as left, by scope, and moves only the chat\'s own source rows (BLIND P2, #10107)', async () => {
     const other = (await db.memory.create({ data: { name: 'legacy2', urn: `${(await db.organization.findUniqueOrThrow({ where: { id: orgId } })).urn}:legacy2`, class: 'personal', organizationId: orgId, userId: owner, createdBy: owner, appId: b, userMemoryOfAgentId: agentId } })).id;
     const stray = (await db.chatbotValue.create({ data: { appId: b, scope: 'CHANNEL', channelId: chats.one, memoryId: other, key: 'stray', value: 'z', writtenByKind: 'AGENT' } })).id;
+    // A second scope on the same source memory: one source memory, two scopes, so two entries (QA F1 / LOCAL F3).
+    await db.chatbotValue.create({ data: { appId: b, scope: 'APP', memoryId: other, userId: owner, shared: false, key: 'own', value: 'w', writtenByKind: 'AGENT' } });
     const twoSources = [...proofs, { sourceMemoryId: other, provenance: { creatingApp: { appId: b, evidenceRef: 'reviewed-source' }, chats: [] } }];
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs: twoSources });
     expect(p.manifest.blockers).toEqual([]);
-    expect(p.manifest.leftChatbotValues).toEqual([
+    // Entries are ordered by source memory id, then scope; `other` has two scopes, APP before CHANNEL.
+    const entries = [
       { sourceMemoryId: source, scope: 'APP', count: 2 },
       { sourceMemoryId: other, scope: 'CHANNEL', count: 1 },
-    ].sort((x, y) => x.sourceMemoryId.localeCompare(y.sourceMemoryId) || x.scope.localeCompare(y.scope)));
+      { sourceMemoryId: other, scope: 'APP', count: 1 },
+    ];
+    expect(p.manifest.leftChatbotValues).toEqual(entries.sort((x, y) => textOrder(x.sourceMemoryId, y.sourceMemoryId) || textOrder(x.scope, y.scope)));
+    expect(p.manifest.leftChatbotValues.filter((e) => e.sourceMemoryId === other)).toHaveLength(2);
+    // The stray row is kept with `other`, so it is not in what moves: no movedChatValues entry counts it.
+    expect(p.manifest.movedChatValues.find((m) => m.channelId === chats.one)?.count).toBe(2);
+    expect(p.manifest.movedChatValues.every((m) => m.sourceMemoryId === source)).toBe(true);
     await applyMemberSplitGroup(db, { ownerUserId: owner, proofs: twoSources, expectedProofHash: p.manifest.proofHash });
     expect((await db.chatbotValue.findUniqueOrThrow({ where: { id: stray } })).memoryId).toBe(other);
   });
@@ -129,7 +141,7 @@ describe('#10046 F8: the value move at more breadth than one chat', () => {
       { sourceMemoryId: source, channelId: chats.one, fromAppId: a, appId: b, count: 2, restamped: 2 },
       { sourceMemoryId: source, channelId: chats.nested, fromAppId: a, appId: b, count: 1, restamped: 1 },
       { sourceMemoryId: source, channelId: chats.two, fromAppId: a, appId: c, count: 2, restamped: 2 },
-    ].sort((x, y) => x.channelId.localeCompare(y.channelId)));
+    ].sort((x, y) => textOrder(x.channelId, y.channelId)));
     const r = await applyMemberSplitGroup(db, { ownerUserId: owner, proofs, expectedProofHash: p.manifest.proofHash });
     const toB = r.destinations.find((d) => d.appId === b)!.memoryId, toC = r.destinations.find((d) => d.appId === c)!.memoryId;
     const v = await valuesOf();
