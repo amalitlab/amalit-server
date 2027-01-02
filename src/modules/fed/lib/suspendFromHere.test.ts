@@ -56,7 +56,7 @@ describe('suspendIdentityFromHere', () => {
     expect((await actions()).map((a) => a.action)).toEqual(['suspend', 'unsuspend']);
   });
 
-  it("lifting while another server's suspension stands keeps the flag, and the answer says suspended", async () => {
+  it("lifting while another server's suspension stands keeps the flag, and the answer is SUSPENDED", async () => {
     await b.suspend(who.identityId);
     await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person });
     expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'SUSPENDED' });
@@ -94,7 +94,7 @@ describe('suspendIdentityFromHere', () => {
     await db.user.update({ where: { id: who.person }, data: { deletedAt: new Date() } });
     expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'ACTIVE' });
     const self = await provisionEmailUser(db, 'self@example.test');
-    await expect(unsuspendIdentityFromHere(db, { actorUserId: self.id, targetUserId: self.id })).resolves.toMatchObject({ state: expect.any(String) });
+    await expect(unsuspendIdentityFromHere(db, { actorUserId: self.id, targetUserId: self.id })).resolves.toEqual({ state: 'ACTIVE' });
     expect((await actions()).filter((a) => a.actorUserId === self.id)).toHaveLength(1);
   });
 

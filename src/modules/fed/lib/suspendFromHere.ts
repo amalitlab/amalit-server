@@ -15,7 +15,8 @@
  *
  * The request carries the identity id, in a POST body, and nothing else: no reason, no name, no user id. `suspend` and `unsuspend` are the only requests
  * that do. The id is in no log line and no row here: the action row names the actor and the local user, and is written before the call (outcome
- * `attempted`, then `applied`, `failed` for a refusal, or `unknown` when the registry could not be reached).
+ * `attempted`, then `applied`, `applied-unknown` when the registry applied the call but answered a word outside the three states, `failed` for a
+ * refusal, or `unknown` when the registry could not be reached).
  */
 import { RegistryClientError } from '@amalit/registry-client';
 import { GraphQLError } from 'graphql';
@@ -53,6 +54,8 @@ export interface SuspensionAnswer {
  */
 export const SUSPEND_PULL_WITHIN_MS = 5_000;
 
+/** The refusal of a change the registry applied but answered with a state word outside the three (amalit-server#10127). */
+export const CHANGE_APPLIED_STATE_UNKNOWN = 'REGISTRY_CHANGE_APPLIED_UNKNOWN_STATE';
 const refusal = (code: string, message: string) => new GraphQLError(message, { extensions: { code } });
 
 /** This server has no registry: nothing is sent. The same code as the link fields (S7). */
@@ -102,7 +105,8 @@ async function change(db: PrismaClient, input: { actorUserId: string; targetUser
   if (!state) {
     // Loud, and without the word, which is the registry's to explain.
     log.error({ event: 'fed.suspend.state_unknown', action });
-    throw new Error('The registry answered an identity state this server does not know.');
+    // amalit-server#10127 (Xenophon's ruling on #10134): a refusal with a code of its own, so the text reaches the administrator (a plain Error is concealed by formatGraphQLError).
+    throw refusal(CHANGE_APPLIED_STATE_UNKNOWN, 'The registry applied the change, but answered an identity state this server does not know. Read the identity\'s state before you repeat the request.');
   }
   return { state };
 }
