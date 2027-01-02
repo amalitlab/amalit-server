@@ -717,6 +717,45 @@ export const authTypeDefs = `#graphql
     state: SignInRemovalState!
   }
 
+  "Where a request's notice stands, as support reads it (amalit-server#10154)."
+  enum SignInRemovalNoticeState {
+    "Not sent yet. The request stays open until it is sent; the removal comes seven days after the sending."
+    WAITING
+    "Sent, at noticeSentAt. The removal takes effect seven days after that, and not before the request's date."
+    SENT
+    "Sent before the send time was recorded. Such a request is never due: stop it and ask again."
+    SENT_TIME_UNKNOWN
+    "Failed, unavailable or without a notice. The request is ended at its date, and not carried out."
+    NOT_DELIVERED
+  }
+
+  """
+  An open request in support's list (amalit-server#10154): what SignInRemoval shows, and where its notice stands. The
+  address the notice goes to is never part of it.
+  """
+  type OpenSignInRemoval {
+    id: ID!
+    userId: ID!
+    provider: SignInProvider!
+    reason: String!
+    requestedBy: ID!
+    requestedAt: DateTime!
+    effectiveAt: DateTime!
+    state: SignInRemovalState!
+    notice: SignInRemovalNoticeState!
+    "When the notice was sent; null unless notice is SENT."
+    noticeSentAt: DateTime
+    "Its date has passed while its notice still waits to be sent. A flag, not a threshold: there is no maximum age."
+    waitingPastDate: Boolean!
+  }
+
+  type OpenSignInRemovalsPage {
+    items: [OpenSignInRemoval!]!
+    total: Int!
+    hasMore: Boolean!
+    nextCursor: String
+  }
+
   "A request to remove one of the caller's own sign-ins, as its person sees it: no reason and no administrator."
   type MySignInRemoval {
     id: ID!
@@ -859,6 +898,11 @@ export const authTypeDefs = `#graphql
     person signed in as themselves: an App key, a user API key, a worker session, a run and an impersonation are refused.
     """
     mySignInRemovals: [MySignInRemoval!]!
+    """
+    Support's list of the open sign-in removal requests, oldest first (amalit-server#10154). Platform administrators only, as a
+    person as themselves: no key, App, session, worker, run or impersonation. Default 20, at most 100 a page. Not on MCP.
+    """
+    openSignInRemovalsPage(first: Int = 20, after: String, offset: Int): OpenSignInRemovalsPage!
     """
     #1631 PR3: the caller's own passkey records, revoked ones included, newest first. Only the
     owner sees them: an App key or an impersonation session is refused. Registering and revoking are interactive

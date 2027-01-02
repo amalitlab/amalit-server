@@ -147,7 +147,7 @@ describe('#9611 what the rows say', () => {
       FAN_OUT_READS: 86 + 1,
       SESSION_CREDENTIALS: 4,
       WRITES: 419 + 9 + 2 + 1,
-      OTHER_READS: 230 + 1 + 1,
+      OTHER_READS: 230 + 1 + 1 + 1,
     } satisfies Partial<Record<FieldClass, number>>;
     for (const [c, n] of Object.entries(pinned)) expect(byClass(c), c).toHaveLength(n);
     // No class charges a row unless it is pinned above, and the total is what the pins add up to.

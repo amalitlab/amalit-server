@@ -81,11 +81,11 @@ describe('the manifest', () => {
 });
 
 describe("auth's own schema", () => {
-  it('stands alone: 23 queries, 30 mutations, 61 types of its own', () => {
-    expect(Object.keys(own.getQueryType()!.getFields())).toHaveLength(23);
+  it('stands alone: 24 queries, 30 mutations, 64 types of its own', () => {
+    expect(Object.keys(own.getQueryType()!.getFields())).toHaveLength(24);
     expect(Object.keys(own.getMutationType()!.getFields())).toHaveLength(30);
     const builtIn = new Set(['String', 'Int', 'Float', 'Boolean', 'ID', 'Query', 'Mutation']);
-    expect(namedTypes(own).filter((type) => !builtIn.has(type.name))).toHaveLength(61); // #9907: SignInRemovalState, SignInRemoval, MySignInRemoval; #9342: OrganizationMembersPage; #8926: RenameServer; #9563: RenameServerState
+    expect(namedTypes(own).filter((type) => !builtIn.has(type.name))).toHaveLength(64); // #10154: SignInRemovalNoticeState, OpenSignInRemoval, OpenSignInRemovalsPage; #9907: SignInRemovalState, SignInRemoval, MySignInRemoval; #9342: OrganizationMembersPage; #8926: RenameServer; #9563: RenameServerState
   });
 
   it('is a part of the whole schema: every type it has, the whole schema has, and every field reads the same', () => {

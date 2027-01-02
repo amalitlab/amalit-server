@@ -18,6 +18,7 @@
  *   learns of it.
  */
 import { GraphQLError } from 'graphql';
+import { listPage, type ListPage, type ListWindow } from '../../../../shared/lib/listPage.js';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { notFoundError } from '../../../../shared/lib/refusals.js';
@@ -49,6 +50,21 @@ export interface SignInRemovalAdminView {
   id: string; userId: string; provider: LinkProvider; reason: string; requestedBy: string;
   requestedAt: Date; effectiveAt: Date; state: SignInRemovalState;
 }
+/**
+ * The state of a request's notice, as support reads it (#10154). `WAITING`: the notice is not sent yet. `SENT`: sent, with its time
+ * (the removal takes effect seven days after it). `SENT_TIME_UNKNOWN`: sent before `sent_at` existed; such a request is never due,
+ * and support stops it and asks again. `NOT_DELIVERED`: failed, unavailable or without a notice row: the request is dropped at its date.
+ */
+export type SignInRemovalNoticeState = 'WAITING' | 'SENT' | 'SENT_TIME_UNKNOWN' | 'NOT_DELIVERED';
+
+/** One open request in support's list: what an administrator sees of a request, and the state of its notice. Never the address. */
+export interface SignInRemovalListItem extends SignInRemovalAdminView {
+  notice: SignInRemovalNoticeState;
+  noticeSentAt: Date | null;
+  /** Its date has passed while its notice still waits to be sent: it stays open, and support should look. A flag, not a threshold. */
+  waitingPastDate: boolean;
+}
+
 /** What the account's person sees of a request: no reason, no administrator. */
 export interface SignInRemovalOwnView {
   id: string; provider: LinkProvider; requestedAt: Date; effectiveAt: Date; state: SignInRemovalState;
@@ -222,6 +238,45 @@ export async function readMySignInRemovals(db: PrismaClient, userId: string): Pr
       AND NOT EXISTS (SELECT 1 FROM sign_in_removal_events t WHERE t.request_id = r.request_id AND t.kind <> 'requested')
     ORDER BY r.occurred_at, r.id`;
   return rows.map((r) => toOwn(r, 'OPEN'));
+}
+
+/**
+ * Support's list of the open requests (#10154), oldest first by the time they were asked, the request id last so the order is
+ * total. A platform administrator's call, judged here under the transaction (`assertLivePlatformAdmin`, FOR SHARE) as the stop does.
+ * The notice's columns are named one by one: `recipient_ciphertext` (the address) is never selected. `window` comes from
+ * `listPageArgs(args, scope, 'createdAt-asc-id-asc')`: its size is capped there, and a cursor that was not minted for this list is refused.
+ */
+export async function readOpenSignInRemovals(
+  db: PrismaClient, args: { callerUserId: string; window: ListWindow },
+): Promise<ListPage<SignInRemovalListItem>> {
+  const { callerUserId, window } = args;
+  const cursor = window.after;
+  try { return await db.$transaction(async (tx) => {
+    await assertLivePlatformAdmin(tx, callerUserId);
+    const rows = await tx.$queryRaw<Array<EventRow & { notice_status: string | null; notice_sent_at: Date | null; past_date: boolean }>>`
+      SELECT r.request_id, r.account_user_id, r.provider, r.actor_user_id, r.reason, r.effective_at, r.occurred_at,
+             n.status::text AS notice_status, n.sent_at AS notice_sent_at,
+             (r.effective_at <= (clock_timestamp() AT TIME ZONE 'UTC')) AS past_date
+      FROM sign_in_removal_events r
+      LEFT JOIN sign_in_removal_notices n ON n.request_id = r.request_id
+      WHERE r.kind = 'requested'
+        AND NOT EXISTS (SELECT 1 FROM sign_in_removal_events t WHERE t.request_id = r.request_id AND t.kind <> 'requested')
+        AND (${cursor === null ? null : cursor.createdAt!}::timestamptz IS NULL
+          OR (r.occurred_at, r.request_id) > ((${cursor === null ? null : cursor.createdAt!}::timestamptz AT TIME ZONE 'UTC'), ${cursor === null ? null : cursor.id}::text))
+      ORDER BY r.occurred_at, r.request_id
+      LIMIT ${window.take + 1}
+      OFFSET ${cursor === null ? window.offset : 0}`;
+    const [{ n: total }] = await tx.$queryRaw<Array<{ n: bigint }>>`
+      SELECT count(*) AS n FROM sign_in_removal_events r
+      WHERE r.kind = 'requested'
+        AND NOT EXISTS (SELECT 1 FROM sign_in_removal_events t WHERE t.request_id = r.request_id AND t.kind <> 'requested')`;
+    const items = rows.map((r): SignInRemovalListItem => {
+      const notice: SignInRemovalNoticeState = r.notice_status === 'PENDING' ? 'WAITING'
+        : r.notice_status === 'SENT' ? (r.notice_sent_at ? 'SENT' : 'SENT_TIME_UNKNOWN') : 'NOT_DELIVERED';
+      return { ...toAdmin(r, 'OPEN'), notice, noticeSentAt: r.notice_status === 'SENT' ? r.notice_sent_at : null, waitingPastDate: notice === 'WAITING' && r.past_date };
+    });
+    return listPage(items, window, Number(total), (i) => ({ id: i.id, createdAt: i.requestedAt.toISOString() }));
+  }, { isolationLevel: 'RepeatableRead' }); } catch (e) { throw asRetryable(e); }
 }
 
 export type SignInRemovalDropCode =

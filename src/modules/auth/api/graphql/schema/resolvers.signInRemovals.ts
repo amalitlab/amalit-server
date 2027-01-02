@@ -9,8 +9,12 @@
  *   session, worker, run or impersonation, and no fresh sign-in (a stop only keeps access). The answer is the account's own
  *   view for both: no reason and no administrator.
  * - `mySignInRemovals`: the caller's own open requests, as a person as themselves.
+ * - `openSignInRemovalsPage` (#10154): support's list of the open requests, oldest first: a platform administrator as a person as
+ *   themselves, the callers `stopSignInRemoval` admits as an administrator (no key, App, session, worker, run or impersonation),
+ *   judged before anything is read; anyone else gets one FORBIDDEN. Not on MCP.
  */
 import { GraphQLError } from 'graphql';
+import { listPageArgs } from '../../../../../shared/lib/listPage.js';
 import { findUnstorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 import { requireFreshPortalPerson } from '../../../lib/auth/freshPortalSignIn.js';
@@ -18,7 +22,7 @@ import { refuseKeyOrApp, requirePersonAsThemselves } from '../../../lib/auth/per
 import { isPlatformAdmin } from '../../../lib/auth/platformRole.js';
 import { resolveUserRef } from '../../../lib/entityRef/userRef.js';
 import {
-  readMySignInRemovals, requestSignInRemoval, SIGN_IN_REMOVAL_REASON_MAX, stopSignInRemoval,
+  readMySignInRemovals, readOpenSignInRemovals, requestSignInRemoval, SIGN_IN_REMOVAL_REASON_MAX, stopSignInRemoval,
   type SignInRemovalAdminView, type SignInRemovalOwnView,
 } from '../../../lib/signIns/signInRemoval.js';
 import type { LinkProvider } from '../../../lib/signIns/records.js';
@@ -67,5 +71,17 @@ export const signInRemovalQueries = {
     refuseKeyOrApp(ctx, forbidden);
     const userId = await requirePersonAsThemselves(ctx, forbidden);
     return (await readMySignInRemovals(ctx.db, userId)).map(ownOut);
+  },
+
+  openSignInRemovalsPage: async (_: unknown, args: { first?: number | null; after?: string | null; offset?: number | null }, ctx: AuthRequest) => {
+    if (!ctx.userId) throw new GraphQLError('openSignInRemovalsPage requires an authenticated user', { extensions: { code: 'UNAUTHENTICATED' } });
+    refuseKeyOrApp(ctx, forbidden);
+    const callerUserId = await requirePersonAsThemselves(ctx, forbidden);
+    // The caller is judged before the page arguments, so a person who is no administrator gets FORBIDDEN whatever they send.
+    // The role is judged again, on the account's row, under the read's own transaction (`readOpenSignInRemovals`).
+    if (!isPlatformAdmin(ctx)) throw forbidden();
+    const window = listPageArgs(args, 'openSignInRemovals', 'createdAt-asc-id-asc');
+    const page = await readOpenSignInRemovals(ctx.db, { callerUserId, window });
+    return { ...page, items: page.items.map((i) => ({ ...adminOut(i), notice: i.notice, noticeSentAt: i.noticeSentAt, waitingPastDate: i.waitingPastDate })) };
   },
 };

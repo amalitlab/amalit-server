@@ -36,7 +36,7 @@ it('the shared constant is the resolver clamp', () => {
 
 describe('LIST_PAGE_ARGS_FIELDS cannot drift from the resolvers (#4390 blind P2-1)', () => {
   it('every key is a real list-or-page field with a page argument, and no key is also a pageArgs field', () => {
-    expect(LIST_PAGE_ARGS_FIELDS.size).toBe(4);
+    expect(LIST_PAGE_ARGS_FIELDS.size).toBe(5);
     for (const key of LIST_PAGE_ARGS_FIELDS) {
       const [type, name] = key.split('.');
       const parent = schema.getType(type) as GraphQLObjectType | undefined;
@@ -71,7 +71,9 @@ describe('LIST_PAGE_ARGS_FIELDS cannot drift from the resolvers (#4390 blind P2-
     //  resolvers.query.memory.ts 1 (#471): graphCursorWindow, for Query.memoryNodes and Query.memoryEdges. It passes its own
     //  cap of 2000 as `cap` and sets take itself (clampGraphTake, which keeps `limit: 0`), so it uses the cursor part only.
     //  Both stay charged by their own `limit` entries (OMITTED_PAGE_SIZE), not by LIST_PAGE_ARGS_FIELDS.
+    //  resolvers.signInRemovals.ts 1 (#10154): openSignInRemovalsPage, in LIST_PAGE_ARGS_FIELDS (default 20, cap 100, order createdAt-asc-id-asc).
     expect(sites).toEqual({
+      'src/modules/auth/api/graphql/schema/resolvers.signInRemovals.ts': 1,
       'src/modules/core/api/graphql/schema/branchNodeFields.ts': 1,
       'src/modules/core/api/graphql/schema/installConcealment.ts': 1,
       'src/modules/core/api/graphql/schema/resolvers.inheritedNode.ts': 1,

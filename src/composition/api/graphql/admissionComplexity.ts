@@ -191,6 +191,8 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
 export const LIST_PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'Query.webPollsPage',
   'Query.webPolls',
+  // #10154: support's list of the open sign-in removal requests (`listPageArgs`, default 20, cap 100).
+  'Query.openSignInRemovalsPage',
   'Node.signingRequestsPage',
   'Node.signingRequests',
 ]);
