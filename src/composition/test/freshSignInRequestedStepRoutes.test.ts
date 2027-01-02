@@ -9,18 +9,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-const sent = vi.hoisted(() => [] as Array<{ to: string; url: string; purpose: unknown }>);
-vi.mock('../auth/email.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../auth/email.js')>()),
-  sendCeremonySignInLink: async (to: string, url: string, purpose: unknown) => { sent.push({ to, url, purpose }); },
-  isEmailSenderConfigured: () => true,
+/** The mail provider's client is the one thing stubbed: the route and the mail text run for real. */
+const sent = vi.hoisted(() => [] as Array<{ to: string; subject: string; words: string }>);
+vi.mock('resend', () => ({
+  Resend: class {
+    emails = {
+      send: async (m: { to: string | string[]; subject: string; html: string }) => {
+        sent.push({ to: String(m.to), subject: m.subject, words: m.html.replace(/href="[^"]*"/g, '') });
+        return { data: { id: 'sent' }, error: null };
+      },
+    };
+  },
 }));
 
-const { createServer } = await import('../../../composition/server.js');
-const { db } = await import('../../../shared/integrations/db/client.js');
-const { cleanDb } = await import('../../../shared/test/helpers.js');
-const { claimPendingLoginState, createPendingLoginState } = await import('../auth/pendingLoginState.js');
-const { NEXT_PAGE_STEP, CEREMONY_NEXT_PAGES } = await import('./freshSignInRoutes.js');
+const { createServer } = await import('../server.js');
+const { db } = await import('../../shared/integrations/db/client.js');
+const { cleanDb } = await import('../../shared/test/helpers.js');
+const { claimPendingLoginState, createPendingLoginState } = await import('../../modules/auth/auth/pendingLoginState.js');
+const { NEXT_PAGE_STEP, CEREMONY_NEXT_PAGES } = await import('../../modules/auth/api/freshSignInRoutes.js');
 
 const ORIGIN = 'https://sign.example.test';
 const h = (v: string) => createHash('sha256').update(v).digest('hex');
@@ -46,6 +52,8 @@ beforeEach(async () => {
   vi.stubEnv('GITHUB_OAUTH_APP_CLIENT_SECRET', 'gh-secret');
   vi.stubEnv('GITHUB_ORG', '');
   vi.stubEnv('BASE_URL', 'https://api.example.test');
+  vi.stubEnv('RESEND_API_KEY', 're_test_302');
+  vi.stubEnv('EMAIL_FROM', 'noreply@example.test');
   vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     if (url === 'https://github.com/login/oauth/access_token') return Response.json({ access_token: 'gh-token' });
@@ -138,7 +146,9 @@ describe('no next is a leg for no step', () => {
 
   it.each([['absent', undefined], ['null', null]])('an email leg with next %s records a row with no step, worded as a plain confirmation', async (_n, next) => {
     expect((await startEmail(next)).status).toBe(200);
-    expect(sent).toEqual([expect.objectContaining({ purpose: 'confirm' })]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].subject).toBe('Confirm this is your email');
+    expect(sent[0].words).not.toMatch(/passkey|so that you can/);
     expect((await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } })).requestedFor).toBeNull();
   });
 });
