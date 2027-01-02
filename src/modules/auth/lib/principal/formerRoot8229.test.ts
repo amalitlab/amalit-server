@@ -39,10 +39,11 @@ describe('#8229 a former root is never minted again', () => {
     await expect(mintTemporaryPrincipal(untouchedPool, { kind: 'user', name })).rejects.toBeInstanceOf(RootNameTakenError);
   });
 
-  // amalit-server#9938: the move script is gone, and its mint mode with it. The option it passed, handed in by a caller
-  // the type no longer describes, mints nothing.
-  it('no option mints the root: the move mode is gone', async () => {
-    const opts = { kind: 'org' as const, name: ROOT, forRootMove: true };
+  // amalit-server#9938: the move script is gone, and its mint mode with it: a plain mint of the root is refused. (#10145, as the gate
+  // ruled: the option the move mode took, `forRootMove`, is not passed any more, as main no longer has it; the guard is that the
+  // ordinary mint of the root is refused.)
+  it('the move mode is gone: an organization mint of the root is refused', async () => {
+    const opts = { kind: 'org' as const, name: ROOT };
     await expect(mintPrincipal(untouchedPool, opts)).rejects.toBeInstanceOf(RootNameTakenError);
   });
 });

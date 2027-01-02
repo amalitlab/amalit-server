@@ -28,6 +28,7 @@ import {
   checkRootAvailable, ensureOrgPrincipal, ensureUserPrincipal, isAmalitRoot, mintPrincipal, RootNameTakenError,
 } from '../../modules/auth/lib/principal/mintPrincipal.js';
 import { generateUniqueHandle, isHandleTaken } from '../../modules/auth/lib/userHandle.js';
+import { confirmClaimInTx, reportClaim, reserveRootClaim } from '../../modules/auth/lib/registry/claimedRoot.js';
 import { mintServiceUser, BootstrapTokenError } from '../../modules/auth/admin/mint-bootstrap-token.js';
 import { setRegistryClientForTests } from '../../modules/fed/lib/registryClient.js';
 import { fillFedSlots } from '../../modules/fed/fill.js';
@@ -141,15 +142,29 @@ describe('#9896 the platform\'s own rename with a registry', () => {
       fillFedSlots();
       expect(authNeeds.use('registryMode')()).toBe('registry');
       const admin = await person('reg-admin');
-      // The platform organization as a server that moved the root holds it: claimed at the registry under a free name, then stored as the platform root.
-      const created = await resolvers.Mutation.createOrganization({}, { name: 'Platform', urn: 'platformreg' }, ctxFor(admin.id)) as { id: string };
+      // The platform organization as a server that joined a registry holds the root: claimed at the registry under its name, with the
+      // principal, the organization row and the open claim made in one transaction and the commit reported after it, as any claim of a
+      // root is (#10145: no raw write of the `urn`, which left the registry and the principal table on another name).
+      const claim = await reserveRootClaim(PLATFORM);
+      const platform = await db.$transaction(async (tx) => {
+        const principal = await tx.principal.create({ data: { name: PLATFORM, kind: 'org', status: 'active' } });
+        const org = await tx.organization.create({ data: { id: generateId(), name: 'Platform', urn: PLATFORM, principalId: principal.id } });
+        await tx.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
+        await confirmClaimInTx(tx, claim, { kind: 'org', principalId: principal.id });
+        return org;
+      });
+      await reportClaim(db, claim);
+      expect(fake.nameState(PLATFORM)).toBe('active');
       const other = await resolvers.Mutation.createOrganization({}, { name: 'Other', urn: 'otherreg' }, ctxFor(admin.id)) as { id: string };
+      expect(fake.nameState(AMALIT)).toBe('free'); // before: nothing holds or has reserved it
       const refused = await failureOf(() => resolvers.Mutation.updateOrganization({}, { ref: other.id, urn: AMALIT }, ctxFor(admin.id)));
       expect(refused?.extensions?.code).toBe('CONFLICT');
-      expect(fake.nameState(AMALIT)).not.toBe('active');
-      await db.organization.update({ where: { id: created.id }, data: { urn: PLATFORM } });
-      await resolvers.Mutation.updateOrganization({}, { ref: created.id, urn: AMALIT }, ctxFor(admin.id));
-      expect((await db.organization.findUniqueOrThrow({ where: { id: created.id } })).urn).toBe(AMALIT);
+      // The pool refuses after the rename reserved the name at the registry, and the reservation is given back: exactly free, not reserved.
+      expect(fake.nameState(AMALIT)).toBe('free');
+      expect(await principalCount(AMALIT)).toBe(0);
+      expect((await db.organization.findUniqueOrThrow({ where: { id: other.id } })).urn).toBe('otherreg');
+      await resolvers.Mutation.updateOrganization({}, { ref: platform.id, urn: AMALIT }, ctxFor(admin.id));
+      expect((await db.organization.findUniqueOrThrow({ where: { id: platform.id } })).urn).toBe(AMALIT);
       expect(fake.nameState(AMALIT)).toBe('active');
     } finally {
       globalThis.fetch = realFetch;
@@ -287,6 +302,14 @@ describe('#9896 the pool\'s own reading of renamingOrganizationId (it is not a p
     expect(await principalCount(AMALIT)).toBe(1);
   });
 
+  it.each(['AMALIT.AI', 'Amalit.Ai'])('accepts %s for the platform organization\'s id: the name is lower-cased before it is judged, so it is amalit.ai (#10145)', async (name) => {
+    const platform = await orgHolding(PLATFORM, await adminOf());
+    const ok = await mintPrincipal(db, { kind: 'org', name, renamingOrganizationId: platform.id });
+    expect(ok.id).toBeTruthy();
+    expect(await principalCount(AMALIT)).toBe(1);
+    expect((await db.principal.findUniqueOrThrow({ where: { id: ok.id } })).name).toBe(AMALIT); // stored lower case
+  });
+
   it('refuses every other pairing with the typed taken error and writes nothing', async () => {
     const platform = await orgHolding(PLATFORM, await adminOf());
     const ordinary = await orgHolding('ordinary.test', await person('pool-admin-2'));
@@ -297,7 +320,9 @@ describe('#9896 the pool\'s own reading of renamingOrganizationId (it is not a p
       ['an empty id', { kind: 'org', name: AMALIT, renamingOrganizationId: '' }],
       ['another amalit.* name with the platform id', { kind: 'org', name: 'amalit.com', renamingOrganizationId: platform.id }],
       ['the former root us.amalit.ai with the platform id', { kind: 'org', name: 'us.amalit.ai', renamingOrganizationId: platform.id }],
-      ['the upper-case name (the pool stores lower case; the rename target is exact)', { kind: 'org', name: 'AMALIT.AI', renamingOrganizationId: ordinary.id }],
+      // Refused for the id, not for the letter case: `mintUnder` lower-cases the name first, so this is `amalit.ai` with an ordinary organization's
+      // id. The upper-case name with the platform's id is pinned as accepted below.
+      ['the upper-case name with an ordinary organization\'s id (refused for the id, not the case)', { kind: 'org', name: 'AMALIT.AI', renamingOrganizationId: ordinary.id }],
     ];
     for (const [label, opts] of cases) {
       await expect(mintPrincipal(db, opts), label).rejects.toBeInstanceOf(RootNameTakenError);
@@ -336,6 +361,43 @@ describe('#9896 the pool\'s own reading of renamingOrganizationId (it is not a p
     };
     walk(join(root, 'src')); walk(join(root, 'scripts'));
     expect(hits.sort()).toEqual(['src/modules/auth/lib/org/renameOrganizationRoot.ts', 'src/modules/auth/lib/principal/mintPrincipal.ts']);
+  });
+
+  // #10145: `isPlatformOwnRename` reads the organization's row with a plain `findUnique`, which is sound only because the organization's row is
+  // already locked by whoever renames it. The doc on that function names the callers; this keeps the doc true. A textual pin: each call, in any
+  // spelling of its first argument, must sit in a transaction (after comments are stripped) that selects THIS call's `organizationId` FOR UPDATE.
+  it('every call of renameOrganizationRootInTx follows a FOR UPDATE of the organization it renames, in its own transaction, and these are all the calls', () => {
+    const root = fileURLToPath(new URL('../../..', import.meta.url));
+    const calls: string[] = [];
+    const unlocked: string[] = [];
+    const stripComments = (t: string) => t.replace(/\/\*[^]*?\*\//g, (c) => c.replace(/[^\n]/g, ' ')).replace(/\/\/[^\n]*/g, (c) => ' '.repeat(c.length));
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        if (name === 'generated' || name === 'node_modules') continue;
+        const full = join(dir, name);
+        if (statSync(full).isDirectory()) { walk(full); continue; }
+        if (!/\.(ts|mjs)$/.test(name) || name.endsWith('.test.ts')) continue;
+        const text = stripComments(readFileSync(full, 'utf8'));
+        const file = relative(root, full).split(sep).join('/');
+        // Every call, whatever the first argument is called; the definition (`function renameOrganizationRootInTx`) is not a call.
+        for (const m of text.matchAll(/(?<!function\s)\brenameOrganizationRootInTx\s*[(<]/g)) {
+          calls.push(file);
+          const before = text.slice(0, m.index);
+          const opener = Math.max(before.lastIndexOf('$transaction('), before.lastIndexOf('withClaimedRoot('));
+          const id = /organizationId:\s*([\w.]+)/.exec(text.slice(m.index, m.index + 600))?.[1];
+          const lock = id === undefined ? null : new RegExp(`FROM organizations WHERE id = \\$\\{${id.replace(/\./g, '\\.')}\\} FOR UPDATE`);
+          if (!lock || !lock.test(before.slice(opener))) unlocked.push(`${file}@${m.index}`);
+        }
+      }
+    };
+    walk(join(root, 'src')); walk(join(root, 'scripts'));
+    expect(calls.sort()).toEqual([
+      'src/modules/auth/api/graphql/schema/resolvers.mutation.org.ts',
+      'src/modules/fed/lib/registryRename.ts',
+      'src/modules/fed/lib/reportOpenClaim.ts',
+      'src/modules/fed/lib/reportOpenClaim.ts',
+    ]);
+    expect(unlocked).toEqual([]);
   });
 });
 
