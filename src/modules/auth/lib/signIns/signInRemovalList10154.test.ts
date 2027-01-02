@@ -8,8 +8,7 @@
  * L4  a page is capped, offset and cursor cannot be combined or forged, and nothing walks past the cap;
  * L5  everyone but a platform administrator is refused, each a row, judged before the page arguments are read;
  * L6  the address is never selected (not only hidden) and never in the answer; the read writes nothing;
- * L7  it is not on MCP;
- * L8  it runs as a GraphQL operation: the enum values, the DateTime output and the default page of 20.
+ * L7  it is not on MCP. (Run as a GraphQL operation: src/composition/test/signInRemovalListGraphql10154.test.ts.)
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -22,9 +21,6 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { signInRemovalQueries } from '../../api/graphql/schema/resolvers.signInRemovals.js';
 import { portalPersonCtx } from '../../test/portalPerson.js';
 import { LIST_PAGE_CAP, listPage, listPageArgs } from '../../../../shared/lib/listPage.js';
-import { ApolloServer } from '@apollo/server';
-import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { processDueSignInRemovals, readOpenSignInRemovals } from './signInRemoval.js';
 
 const Q = signInRemovalQueries as any;
@@ -351,27 +347,5 @@ describe('L7: not on MCP', () => {
   it('the tool surface names no sign-in removal tool', () => {
     const golden = readFileSync(join(__dirname, '../../../../composition/mcp/__golden__/toolSurface2260.json'), 'utf8');
     expect(golden).not.toMatch(/sign_?in_?removal|open_?sign_?in/i);
-  });
-});
-
-describe('L8: as a GraphQL operation', () => {
-  // Mutant: the enum, the field names or the default page size of the typeDef differ from the resolver's answer: the operation errors or the counts differ.
-  it('answers the typed fields, the notice enum and a default page of 20 through the schema', async () => {
-    await seed({ daysAgo: 30, notice: 'PENDING' });
-    await seed({ daysAgo: 3, notice: 'SENT', sentDaysAgo: null, user: tom });
-    for (let i = 0; i < 20; i++) await seed({ daysAgo: 1, notice: 'PENDING', user: tom, provider: i % 2 ? 'apple' : 'google' }).catch(() => undefined);
-    const server = new ApolloServer<Context>({ typeDefs, resolvers });
-    const ctx = { ...(await portalPersonCtx(db, admin)), db } as unknown as Context;
-    const res = await server.executeOperation(
-      { query: '{ openSignInRemovalsPage { total hasMore nextCursor items { id userId provider reason requestedBy requestedAt effectiveAt state notice noticeSentAt waitingPastDate } } }' },
-      { contextValue: ctx });
-    const body = res.body.kind === 'single' ? res.body.singleResult : null;
-    expect(body?.errors).toBeUndefined();
-    const page = (body!.data as any).openSignInRemovalsPage;
-    expect(page.items.length).toBeLessThanOrEqual(20);
-    expect(page.items[0]).toMatchObject({ state: 'OPEN', notice: 'WAITING', waitingPastDate: true, userId: sue });
-    expect(typeof page.items[0].requestedAt).toBe('string');
-    expect(new Set(page.items.map((i: any) => i.notice))).toContain('SENT_TIME_UNKNOWN');
-    expect(page.total).toBeGreaterThanOrEqual(2);
   });
 });
