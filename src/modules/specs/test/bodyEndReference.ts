@@ -2658,9 +2658,10 @@ function firstUnterminatedInQuotedItemReading(text: string, depth = 0): number[]
   const offsets: number[] = []; // where each line starts in the text
   for (let j = 0, at = 0; j < lines.length; at += lines[j]!.length + 1, j += 1) offsets.push(at);
   let refused = 0;
+  let tailRefused = 0;
   let held: boolean[] | undefined;
   /** One container's run: lines `from` on, each with `prefixes[j]` characters taken off. The positions of an accepted opener in the text, or `[]`. */
-  const readRun = (from: number, run: ContainerRun): number[] => {
+  const readRun = (from: number, run: ContainerRun, counts = true): number[] => {
     // #9862 F6: past the cap, a run that a column-0 fence above holds open in every reader is refused without being read or probed.
     if (offsets[from]! > 0 && refused >= MAX_QUOTE_PROBES - 1 && (held ??= heldInColumn0Fence(lines))[from]) return [];
     const inner: string[] = [];
@@ -2682,10 +2683,15 @@ function firstUnterminatedInQuotedItemReading(text: string, depth = 0): number[]
     if (offsets[from]! > 0) {
       const above = text.slice(0, offsets[from]! - 1);
       if (hidesAt(above, 'commonmark') || hidesAt(above, 'marked')) {
-        refused += 1;
+        // #9981: a tail read (counts false) has its own count, so an item-quote example is one probe of each kind, not two of one; both fail closed at the cap.
+        // NOT pinned by a test (BLIND P2, LOCAL P2): no body is known in which ONLY the tail read finds the opener, so no row separates this count from a shared one
+        // or from `!counts` returning []. Tried: a fence, an HTML block and a `<script>` inside the item's quote, and 90,000 generated bodies (the LOCAL review's; 30,000 built for this
+        // case): the whole run's read, which follows a tail that found nothing, reaches the same hit. It is kept as the same fail-closed rule the whole run has, and bounded
+        // (8 + 1 probes), so a body found later cannot lose the anchor or probe without limit; that is why it is not dropped.
+        const probes = counts ? (refused += 1) : (tailRefused += 1);
         // Fail closed, as {@link MAX_RESTARTS} does: past the cap the run is read as not refused, so a real opener below many fenced examples is escaped (an example that
         // is escaped too shows `&lt;` in its code, which is harmless) and never left to lose the anchor (LOCAL delta P2, BLIND F4).
-        if (refused < MAX_QUOTE_PROBES) return [];
+        if (probes < MAX_QUOTE_PROBES) return [];
       }
     }
     return hits.map((hit) => {
@@ -2708,7 +2714,8 @@ function firstUnterminatedInQuotedItemReading(text: string, depth = 0): number[]
     }
     if (k < itemEnd && k + run.length > itemEnd) {
       // The quote run started inside an item's run (`- > i` and `   > x`): the readers end the item where its indent ends, and the lines after it are a quote of their own.
-      const hits = readRun(itemEnd, run.slice(itemEnd - k));
+      // #9981: the tail is read as a run of its own, but it is part of the run read below it: only that read counts toward the probe cap, or an item-quote example costs two probes.
+      const hits = readRun(itemEnd, run.slice(itemEnd - k), false);
       if (hits.length > 0) return hits;
     }
     const hits = readRun(k, run);
