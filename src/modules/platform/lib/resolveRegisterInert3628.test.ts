@@ -115,6 +115,12 @@ describe('#3628 item 3: point 2, a worker of an uninstalled Agent reads and is w
     return { id, actor: { ...ctx(admin.id), sessionId: id } as Context };
   };
 
+  it('a soft-deleted Agent with an installation row is not installed: the wake read and the single read agree', async () => {
+    await db.agent.update({ where: { id: b.id }, data: { deletedAt: new Date() } });
+    expect(await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) })).toBeNull();
+    expect((await collectWorkersRegisterRows(db, [worker.id])).get(worker.id)).toEqual([]);
+  });
+
   it('the placed Agent is the one judged: placed Agent uninstalled gives nothing, even with worker.agentId installed', async () => {
     const s = await placedSession(a.id);
     await uninstall(app.id, a.id);
