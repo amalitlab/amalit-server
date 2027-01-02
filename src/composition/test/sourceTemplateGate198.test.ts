@@ -1,7 +1,9 @@
 /**
  * hadron-internal#198 (cor:acl:110:02): `NodeRoleRule.sourceTemplate` and `MemoryConfigDefaultSkip.sourceTemplate` answer as the
- * template's own read does (`managedTemplate`, the manage gate of the template's owner), not as the memory's config does. The raw
- * `sourceTemplateId` is not changed here. Every row reads the config as a caller who passes the memory's gate, so a null cannot come
+ * template's own read does (`managedTemplate`, the manage gate of the template's owner), not as the memory's config does; so do the
+ * raw `sourceTemplateId` and the id the RULE_LOCKED refusal carries (Xavier's ruling on the issue). One difference is deliberate: a
+ * DELETED template is shown, with `deleted: true`, to a manager of its owner, where `memoryConfigTemplate` withholds it (the portal
+ * and the CLI show 'template deleted'); a caller who does not manage the owner never sees it. Every row reads the config as a caller who passes the memory's gate, so a null cannot come
  * from a refused parent (the control rows).
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -9,6 +11,7 @@ import { ApolloServer } from '@apollo/server';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
+import { ruleLockedFor } from '../../modules/core/api/graphql/schema/resolvers.memoryConfig.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { formatGraphQLError } from '../../modules/core/api/graphql/formatError.js';
@@ -88,6 +91,8 @@ async function read(ctx: Partial<Context>, memoryId = orgMemory): Promise<Out> {
 const ownRead = async (ctx: Partial<Context>, ref: string) => (await gql(ctx, TEMPLATE, { r: ref })).data!.memoryConfigTemplate as { id: string; name: string } | null;
 const impersonating = (userId: string): Partial<Context> => as(userId, { impersonation: { sessionId: generateId(), actorUserId: platformAdmin, orgId: org, expiresAt: new Date(Date.now() + 3_600_000) } as never });
 const UPDATE = `mutation($r: ID!) { updateNodeRoleRule(ref: $r, input: { enabled: false }) { rule { id } } }`;
+const DELETE = `mutation($r: ID!) { deleteNodeRoleRule(ref: $r) }`;
+const UNLOCK = `mutation($r: ID!) { unlockNodeRoleRule(ref: $r) { rule { id } } }`;
 
 describe('#198: the two sourceTemplate fields, and the id, answer as the template\'s own read does', () => {
   it('control: the managers read the whole config, so a null below is not a refused parent', async () => {
@@ -146,6 +151,22 @@ describe('#198: the two sourceTemplate fields, and the id, answer as the templat
     expect((await read(asApplier)).skips.get('task')).toBeNull();
   });
 
+  it('two callers reading in the same tick each get their own answer (the batch is keyed per request)', async () => {
+    const [a, b] = await Promise.all([read(as(admin)), read(as(coManager))]);
+    expect(a.rules.get('spec')!.sourceTemplateId).toBe(orgTemplate);
+    expect(b.rules.get('spec')!.sourceTemplateId).toBe(orgTemplate);
+    expect(a.rules.get('task')!.sourceTemplateId).toBeNull();
+    const [applier, other] = await Promise.all([read(as(userTemplateOwner)), read(as(coManager))]);
+    expect(applier.rules.get('task')!.sourceTemplateId).toBe(userTemplate);
+    expect(other.rules.get('task')!.sourceTemplateId).toBeNull();
+  });
+
+  it('a deleted template is shown with deleted: true to a manager of its owner and is null to a caller who does not manage it', async () => {
+    expect((await read(as(admin))).rules.get('note')!.sourceTemplate).toEqual({ id: deletedOrgTemplate, name: 'deleted-org-template', deleted: true });
+    expect(await ownRead(as(admin), deletedOrgTemplate)).toBeNull(); // memoryConfigTemplate withholds it: the one deliberate difference
+    expect((await read(as(owner), ownMemory)).rules.get('spec')!.sourceTemplate).toBeNull();
+  });
+
   it('a list of rules reads the templates in one query per tick, not one per rule', async () => {
     const many = await memory({ organizationId: org, createdBy: admin });
     const config = await db.memoryConfig.create({ data: { memoryId: many } });
@@ -155,6 +176,15 @@ describe('#198: the two sourceTemplate fields, and the id, answer as the templat
       await read(as(admin), many);
       expect(spy, 'one read of the named templates for the twelve rules').toHaveBeenCalledTimes(1);
     } finally { spy.mockRestore(); }
+  });
+});
+
+describe('#198: a server template\'s manager is never an impersonator', () => {
+  it('an impersonated platform admin is shown no server template, as memoryConfigTemplate shows none', async () => {
+    const ctx = impersonating(platformAdmin);
+    expect(await ownRead(ctx, serverTemplate)).toBeNull();
+    const out = await read(as(platformAdmin, { roles: ['ADMIN'] as never, impersonation: (impersonating(platformAdmin) as any).impersonation }));
+    expect(out.rules.get('server')).toEqual({ sourceTemplateId: null, sourceTemplate: null });
   });
 });
 
@@ -176,5 +206,22 @@ describe('#198: RULE_LOCKED names the source template only to a caller who may s
     expect(codeOf(r)?.code).toBe('RULE_LOCKED');
     expect(codeOf(r)?.sourceTemplateId).toBe(orgTemplate);
     expect(r.errors?.[0]?.message).toContain('is locked by a required template');
+  });
+  it('the delete refusal names the template only to a caller who may see it', async () => {
+    const co = await gql(as(coManager), DELETE, { r: ruleIds.task });
+    expect(codeOf(co)?.code).toBe('RULE_LOCKED');
+    expect(codeOf(co)?.sourceTemplateId).toBeNull();
+    const applier = await gql(as(userTemplateOwner), DELETE, { r: ruleIds.task });
+    expect(codeOf(applier)?.sourceTemplateId).toBe(userTemplate);
+  });
+  // The unlock refusal (`assertLockAuthority`) is reached only by a caller who manages the config without being an org admin, which no
+  // fixture of a live org memory yields (chk_memory_owner_xor); it builds its refusal with the same helper, so the helper is pinned here.
+  it('the helper every refusal site uses (update, delete, unlock) names the template to a manager of its owner only', async () => {
+    const rule = { id: ruleIds.task, role: 'task', sourceTemplateId: userTemplate };
+    const asOwner = await ruleLockedFor({ ...(as(userTemplateOwner) as any), db } as any, rule, 'Only an org admin can unlock the rule for role "task".');
+    expect((asOwner.extensions as any).sourceTemplateId).toBe(userTemplate);
+    const asOther = await ruleLockedFor({ ...(as(coManager) as any), db } as any, rule, 'Only an org admin can unlock the rule for role "task".');
+    expect((asOther.extensions as any).sourceTemplateId).toBeNull();
+    expect(asOther.message).toBe('Only an org admin can unlock the rule for role "task".');
   });
 });
