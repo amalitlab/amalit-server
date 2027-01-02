@@ -24,10 +24,10 @@ Pass `nextCursor` back as `after` for the next page.
 |---|---|---|
 | `WAITING` | The notice is not sent yet. The request stays open and nothing is removed: **there is no maximum age**, and the request is not dropped. Seven full days follow the sending, and the conditions are checked again at the end. | Nothing is needed for the person's sake. If `waitingPastDate` is true, the date has passed and the notice still has not gone: look at the notice sender (`DISABLE_USER_DELETION_NOTICES`, the sender configuration, the server's log). Once it is sent, the request moves to `SENT`. |
 | `SENT` | Sent at `noticeSentAt`. The removal takes effect seven days after that, and not before `effectiveAt`. | Nothing, unless the person asks to stop it. |
-| `SENT_TIME_UNKNOWN` | The notice reached SENT before the send time was recorded (`sign_in_removal_notices.sent_at`). Such a request has no send time and **is never due**. | **Stop it with `stopSignInRemoval(requestId)` and ask again** (`requestSignInRemoval`); the new request has its own notice and time. |
-| `NOT_DELIVERED` | The notice failed, could not be sent or has no row. At its date the job ends the request as `NOTICE_NOT_DELIVERED` and removes nothing. | Fix the address or the sender, and ask again after it ends. |
+| `SENT_TIME_UNKNOWN` | The notice reached SENT before the send time was recorded (`sign_in_removal_notices.sent_at`). Such a request has no send time and **is never due**. | **Stop it with `stopSignInRemoval(requestId)` and ask again** (`requestSignInRemoval`); the new request has its own notice and time. Asking needs a portal sign-in at most ten minutes old, and the stopped request still counts toward the three a day: check the account has one left before you stop, or the person cannot be given a replacement today. |
+| `NOT_DELIVERED` | The notice failed, could not be sent or has no row. At its date the job ends the request as `NOTICE_NOT_DELIVERED` and removes nothing. | Wait: the job ends the request at its date (you need not stop it; stopping it early is also fine). Fix the address or the sender, then ask again after it ends, with the same fresh sign-in and three-a-day limit as above. |
 
 ## Stop a request
 
-`stopSignInRemoval(requestId)`, as yourself, stops any open request; the sign-in is never touched. The account's person can stop
-their own from `mySignInRemovals`. A stopped request counts toward the account's three requests a day.
+`stopSignInRemoval(requestId)`, as yourself, stops any open request; the sign-in is never touched. The account's person can find
+their own request in `mySignInRemovals` and stop it with `stopSignInRemoval`. A stopped request counts toward the account's three requests a day.

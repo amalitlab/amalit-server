@@ -251,7 +251,7 @@ export async function readOpenSignInRemovals(
 ): Promise<ListPage<SignInRemovalListItem>> {
   const { callerUserId, window } = args;
   const cursor = window.after;
-  return db.$transaction(async (tx) => {
+  try { return await db.$transaction(async (tx) => {
     await assertLivePlatformAdmin(tx, callerUserId);
     const rows = await tx.$queryRaw<Array<EventRow & { notice_status: string | null; notice_sent_at: Date | null; past_date: boolean }>>`
       SELECT r.request_id, r.account_user_id, r.provider, r.actor_user_id, r.reason, r.effective_at, r.occurred_at,
@@ -276,7 +276,7 @@ export async function readOpenSignInRemovals(
       return { ...toAdmin(r, 'OPEN'), notice, noticeSentAt: r.notice_status === 'SENT' ? r.notice_sent_at : null, waitingPastDate: notice === 'WAITING' && r.past_date };
     });
     return listPage(items, window, Number(total), (i) => ({ id: i.id, createdAt: i.requestedAt.toISOString() }));
-  }, { isolationLevel: 'RepeatableRead' });
+  }, { isolationLevel: 'RepeatableRead' }); } catch (e) { throw asRetryable(e); }
 }
 
 export type SignInRemovalDropCode =
