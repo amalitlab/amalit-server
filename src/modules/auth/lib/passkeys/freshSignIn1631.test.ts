@@ -38,7 +38,7 @@ async function age(id: string, seconds: number) {
 
 describe('IdP leg', () => {
   it('records an unconfirmed row that consumes nothing until the same browser confirms it with the leg id', async () => {
-    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A });
+    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A, requestedFor: 'register' });
     expect(legId).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const row = await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } });
     expect(row).toMatchObject({ method: 'github', browserNonceHash: BROWSER_A, legHash: h(legId), confirmedAt: null });
@@ -53,7 +53,7 @@ describe('IdP leg', () => {
   });
 
   it('a leg started in browser A and finished in browser B confirms in neither (Ruth red pin 1)', async () => {
-    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'google', browserNonceHash: BROWSER_A });
+    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'google', browserNonceHash: BROWSER_A, requestedFor: 'register' });
     // B finished the IdP proof, so B holds the leg id, but not A's cookie.
     expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_B, channel: 'idp' })).toBe(false);
     // A holds the cookie but never learns the leg id.
@@ -65,8 +65,8 @@ describe('IdP leg', () => {
   });
 
   it('a secret confirms only on its own channel (Rook 6316353964: no IdP leg id in a form, no token in the leg cookie)', async () => {
-    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A });
-    const { token } = await startEmailSignIn(db, { userId: bob, browserNonceHash: BROWSER_A });
+    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A, requestedFor: 'register' });
+    const { token } = await startEmailSignIn(db, { userId: bob, browserNonceHash: BROWSER_A, requestedFor: 'register' });
     expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_A, channel: 'email' })).toBe(false);
     expect(await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: BROWSER_A, channel: 'idp' })).toBe(false);
     expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_A, channel: 'idp' })).toBe(true);
@@ -74,20 +74,20 @@ describe('IdP leg', () => {
   });
 
   it('confirms once', async () => {
-    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'apple', browserNonceHash: BROWSER_A });
+    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'apple', browserNonceHash: BROWSER_A, requestedFor: 'register' });
     expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_A, channel: 'idp' })).toBe(true);
     expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_A, channel: 'idp' })).toBe(false);
   });
 
   it('refuses a fresh sign-in for user A on user B\'s ceremony (Ruth red pin 3)', async () => {
-    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A });
+    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A, requestedFor: 'register' });
     await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_A, channel: 'idp' });
     expect(await consume(BROWSER_A, bob)).toBeNull();
     expect(await consume(BROWSER_A, alice)).not.toBeNull();
   });
 
   it('is not fresh 10 minutes after the identity proof', async () => {
-    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A });
+    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A, requestedFor: 'register' });
     await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_A, channel: 'idp' });
     const { id } = await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } });
     await age(id, 10 * 60 + 1);
@@ -95,7 +95,7 @@ describe('IdP leg', () => {
   });
 
   it('is still fresh just inside 10 minutes', async () => {
-    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A });
+    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A, requestedFor: 'register' });
     await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_A, channel: 'idp' });
     const { id } = await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } });
     await age(id, 10 * 60 - 30);
@@ -103,7 +103,7 @@ describe('IdP leg', () => {
   });
 
   it('cannot be confirmed after the leg expired', async () => {
-    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A });
+    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A, requestedFor: 'register' });
     const { id } = await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } });
     await db.$transaction(async (tx) => {
       await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`);
@@ -117,13 +117,13 @@ describe('IdP leg', () => {
   });
 
   it('a deleted user can neither confirm nor consume', async () => {
-    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A });
+    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A, requestedFor: 'register' });
     await db.user.update({ where: { id: alice }, data: { deletedAt: new Date() } });
     expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_A, channel: 'idp' })).toBe(false);
   });
 
   it('revoke accepts an IdP sign-in', async () => {
-    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'google', browserNonceHash: BROWSER_A });
+    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'google', browserNonceHash: BROWSER_A, requestedFor: 'revoke' });
     await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_A, channel: 'idp' });
     expect(await consume(BROWSER_A, alice, 'revoke', ['google'])).toMatchObject({ method: 'google' }); // #9067: the caller names the strong ones
   });
@@ -131,7 +131,7 @@ describe('IdP leg', () => {
 
 describe('email leg', () => {
   it('has no identity proof until the confirming POST, which sets signed_in_at', async () => {
-    const { token } = await startEmailSignIn(db, { userId: alice, browserNonceHash: BROWSER_A });
+    const { token } = await startEmailSignIn(db, { userId: alice, browserNonceHash: BROWSER_A, requestedFor: 'register' });
     const before = await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } });
     expect(before).toMatchObject({ method: 'email', signedInAt: null, confirmedAt: null, legHash: h(token) });
     expect(await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: BROWSER_B, channel: 'email' })).toBe(false);
@@ -142,9 +142,12 @@ describe('email leg', () => {
   });
 
   it('never counts for revoke (a magic link is never fresh enough to revoke)', async () => {
-    const { token } = await startEmailSignIn(db, { userId: alice, browserNonceHash: BROWSER_A });
+    // hadron-internal#302: each link is requested for the step it is spent for, so only the method decides here.
+    const { token } = await startEmailSignIn(db, { userId: alice, browserNonceHash: BROWSER_A, requestedFor: 'revoke' });
     await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: BROWSER_A, channel: 'email' });
     expect(await consume(BROWSER_A, alice, 'revoke')).toBeNull();
+    const other = await startEmailSignIn(db, { userId: alice, browserNonceHash: BROWSER_A, requestedFor: 'end-window' });
+    await confirmFreshSignIn(db, { legSecret: other.token, browserNonceHash: BROWSER_A, channel: 'email' });
     expect(await consume(BROWSER_A, alice, 'end-window')).toMatchObject({ method: 'email' });
   });
 });
@@ -156,14 +159,14 @@ describe('email leg', () => {
  */
 describe('the strong set of consumeFreshSignIn (#9165)', () => {
   type Method = 'github' | 'google' | 'apple';
-  /** A confirmed provider sign-in of `user` in browser A; its row. */
-  async function idpRow(user: string, method: Method) {
-    const { legId } = await recordIdpSignIn(db, { userId: user, method, browserNonceHash: BROWSER_A });
+  /** A confirmed provider sign-in of `user` in browser A, requested for `step`; its row. */
+  async function idpRow(user: string, method: Method, step: FreshSignInPurpose) {
+    const { legId } = await recordIdpSignIn(db, { userId: user, method, browserNonceHash: BROWSER_A, requestedFor: step });
     expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_A, channel: 'idp' })).toBe(true);
     return db.freshSignIn.findFirstOrThrow({ where: { userId: user, method } });
   }
-  async function emailRow(user: string) {
-    const { token } = await startEmailSignIn(db, { userId: user, browserNonceHash: BROWSER_A });
+  async function emailRow(user: string, step: FreshSignInPurpose) {
+    const { token } = await startEmailSignIn(db, { userId: user, browserNonceHash: BROWSER_A, requestedFor: step });
     expect(await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: BROWSER_A, channel: 'email' })).toBe(true);
     return db.freshSignIn.findFirstOrThrow({ where: { userId: user, method: 'email' } });
   }
@@ -172,7 +175,7 @@ describe('the strong set of consumeFreshSignIn (#9165)', () => {
 
   describe('revoke', () => {
     it.each([['no strong set given', undefined], ['an empty strong set', [] as const]])('with %s it refuses a confirmed provider sign-in and spends nothing', async (_n, strong) => {
-      const row = await idpRow(alice, 'google');
+      const row = await idpRow(alice, 'google', 'revoke');
       expect(await consume(BROWSER_A, alice, 'revoke', strong)).toBeNull();
       expect(await spent(row.id), 'the confirmation row is still unconsumed').toBe(false);
       expect(await consumedFor(row.id)).toBeNull();
@@ -182,7 +185,7 @@ describe('the strong set of consumeFreshSignIn (#9165)', () => {
     });
 
     it('with a set it takes only a member: a provider outside it is refused and stays unspent', async () => {
-      const github = await idpRow(alice, 'github');
+      const github = await idpRow(alice, 'github', 'revoke');
       expect(await consume(BROWSER_A, alice, 'revoke', ['google'])).toBeNull();
       expect(await spent(github.id)).toBe(false);
       expect(await consume(BROWSER_A, alice, 'revoke', ['github'])).toMatchObject({ id: github.id });
@@ -191,12 +194,12 @@ describe('the strong set of consumeFreshSignIn (#9165)', () => {
 
   describe('end-window', () => {
     it.each([['no strong set given', undefined], ['an empty strong set', [] as const]])('with %s it refuses every provider and takes only an emailed link', async (_n, strong) => {
-      const github = await idpRow(alice, 'github');
-      const google = await idpRow(alice, 'google');
+      const github = await idpRow(alice, 'github', 'end-window');
+      const google = await idpRow(alice, 'google', 'end-window');
       expect(await consume(BROWSER_A, alice, 'end-window', strong)).toBeNull();
       expect(await spent(github.id)).toBe(false);
       expect(await spent(google.id)).toBe(false);
-      const mail = await emailRow(alice);
+      const mail = await emailRow(alice, 'end-window');
       expect(await consume(BROWSER_A, alice, 'end-window', strong)).toMatchObject({ id: mail.id, method: 'email' });
       expect(await consumedFor(mail.id)).toBe('end-window');
       expect(await consume(BROWSER_A, alice, 'end-window', strong), 'no provider is left to take').toBeNull();
@@ -205,10 +208,10 @@ describe('the strong set of consumeFreshSignIn (#9165)', () => {
     });
 
     it('with a set it takes only its members and an emailed link, never another provider', async () => {
-      const github = await idpRow(alice, 'github');
-      const google = await idpRow(alice, 'google');
-      const apple = await idpRow(alice, 'apple');
-      const mail = await emailRow(alice);
+      const github = await idpRow(alice, 'github', 'end-window');
+      const google = await idpRow(alice, 'google', 'end-window');
+      const apple = await idpRow(alice, 'apple', 'end-window');
+      const mail = await emailRow(alice, 'end-window');
       const taken = new Set<string>();
       for (let i = 0; i < 3; i++) {
         const got = await consume(BROWSER_A, alice, 'end-window', ['google']);
@@ -234,7 +237,7 @@ describe('guard', () => {
   });
 
   it('writes times from the database clock, whatever the statement said', async () => {
-    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A });
+    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A, requestedFor: 'register' });
     const { id } = await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } });
     await db.$executeRaw`UPDATE fresh_sign_ins SET confirmed_at = '2001-01-01' WHERE id = ${id}`;
     const row = await db.freshSignIn.findUniqueOrThrow({ where: { id } });
@@ -248,30 +251,30 @@ describe('guard', () => {
     ['browser_nonce_hash', (id: string) => db.$executeRaw`UPDATE fresh_sign_ins SET browser_nonce_hash = ${BROWSER_B} WHERE id = ${id}`],
     ['expires_at', (id: string) => db.$executeRaw`UPDATE fresh_sign_ins SET expires_at = expires_at + interval '1 hour' WHERE id = ${id}`],
   ])('keeps %s immutable', async (_c, mutate) => {
-    await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A });
+    await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A, requestedFor: 'register' });
     const { id } = await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } });
     await expect(mutate(id)).rejects.toThrow(/immutable/);
   });
 
   it('sets confirmed_at once', async () => {
-    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A });
+    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A, requestedFor: 'register' });
     await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_A, channel: 'idp' });
     const { id } = await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } });
     await expect(db.$executeRaw`UPDATE fresh_sign_ins SET confirmed_at = NULL WHERE id = ${id}`).rejects.toThrow(/set once/);
   });
 
   it('refuses to spend an unconfirmed row, or an email row for revoke, even by hand', async () => {
-    await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A });
+    await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A, requestedFor: 'register' });
     const { id } = await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } });
     await expect(db.$executeRaw`UPDATE fresh_sign_ins SET consumed_at = now(), consumed_for = 'register' WHERE id = ${id}`).rejects.toThrow(/chk_fresh_sign_in_shape/);
-    const { token } = await startEmailSignIn(db, { userId: bob, browserNonceHash: BROWSER_A });
+    const { token } = await startEmailSignIn(db, { userId: bob, browserNonceHash: BROWSER_A, requestedFor: 'revoke' });
     await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: BROWSER_A, channel: 'email' });
     const email = await db.freshSignIn.findFirstOrThrow({ where: { userId: bob } });
     await expect(db.$executeRaw`UPDATE fresh_sign_ins SET consumed_at = now(), consumed_for = 'revoke' WHERE id = ${email.id}`).rejects.toThrow(/chk_fresh_sign_in_shape/);
   });
 
   it('refuses a spent row with no purpose (Gene P2: NULL IN (...) is UNKNOWN, which a CHECK lets pass)', async () => {
-    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A });
+    const { legId } = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A, requestedFor: 'register' });
     await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER_A, channel: 'idp' });
     const { id } = await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } });
     await expect(db.$executeRaw`UPDATE fresh_sign_ins SET consumed_at = now() WHERE id = ${id}`).rejects.toThrow(/chk_fresh_sign_in_shape/);
@@ -287,8 +290,8 @@ describe('guard', () => {
 
 describe('retention', () => {
   it('sweeps rows older than 24 hours and keeps newer ones', async () => {
-    await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A });
-    await recordIdpSignIn(db, { userId: bob, method: 'github', browserNonceHash: BROWSER_B });
+    await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A, requestedFor: 'register' });
+    await recordIdpSignIn(db, { userId: bob, method: 'github', browserNonceHash: BROWSER_B, requestedFor: 'register' });
     const old = await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } });
     await age(old.id, 24 * 3600 + 1);
     await sweepFreshSignIns(db);

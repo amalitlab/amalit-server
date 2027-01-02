@@ -562,6 +562,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_fresh_sign_in_requested_for",
+      "kind": "check-constraint",
+      "file": "fresh-sign-in-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_fresh_sign_in_shape",
       "kind": "check-constraint",
       "file": "fresh-sign-in-invariants.sql",
@@ -953,6 +959,12 @@
     },
     {
       "name": "chk_pending_login_ceremony",
+      "kind": "check-constraint",
+      "file": "fresh-sign-in-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_pending_login_ceremony_step",
       "kind": "check-constraint",
       "file": "fresh-sign-in-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."

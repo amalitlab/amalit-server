@@ -26,7 +26,8 @@ vi.mock('../../../../core/integrations/objectstore/index.js', () => ({
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 vi.mock('../../../lib/webFetch.js', () => ({ fetchWebPage: vi.fn(async () => ({ html: '<p>x</p>', finalUrl: 'https://example.test/' })) }));
 
-import { buildSchema, defaultFieldResolver, getNamedType, graphql, isLeafType, isNonNullType, type GraphQLFieldResolver, type GraphQLObjectType } from 'graphql';
+import { buildSchema, getNamedType, isLeafType, isNonNullType, type GraphQLObjectType } from 'graphql';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { fetchWebPage } from '../../../lib/webFetch.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -415,13 +416,8 @@ describe('#5077 acceptance 5: cancelling a person\'s run', () => {
     const fields = (schema.getType('AppRun') as GraphQLObjectType).getFields();
     // Every field: a leaf by name, an object or list of objects by its __typename. No AppRun field takes a required argument.
     const selection = Object.values(fields).map(f => isLeafType(getNamedType(f.type)) ? f.name : `${f.name} { __typename }`).join(' ');
-    const result = await graphql({
-      schema, source: `mutation($ref: ID!) { cancelAppRun(ref: $ref) { ${selection} } }`, variableValues: { ref: run.id }, contextValue: admin,
-      fieldResolver: (parent, args, context, info) => {
-        const own = (resolvers as unknown as Record<string, Record<string, unknown>>)[info.parentType.name]?.[info.fieldName];
-        return typeof own === 'function' ? (own as GraphQLFieldResolver<unknown, unknown>)(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-      },
-    });
+    const served = await startServedSchema();
+    const result = await served.run(`mutation($ref: ID!) { cancelAppRun(ref: $ref) { ${selection} } }`, admin, { ref: run.id }).finally(() => served.stop());
     expect(result.errors).toBeUndefined();
     const out = (result.data as { cancelAppRun: Record<string, unknown> }).cancelAppRun;
     expect(out).toMatchObject({ id: run.id, status: 'CANCELLED', appId: a.app.id, ownerUserId: a.user.id, organizationId: null, entryNodeUrn: '' });

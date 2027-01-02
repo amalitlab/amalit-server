@@ -9,13 +9,13 @@
  *     and the viewer's own answers (`selfJoin`, `viewerAppUserMemoryClasses`).
  * Every caller who read the App before keeps their view.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { ApolloServer } from '@apollo/server';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember, createDbOrgMember } from '../../../../../shared/test/helpers.js';
 import { appFieldInventory, REQUIRED_ARG_FIXTURES } from '../../../test/appFieldInventory.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js'; // the field-shape checks read the SDL
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
@@ -79,12 +79,10 @@ beforeEach(async () => {
   keyId = (await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: `h-${generateId()}`, keyPreview: 'abcd' } })).id;
 });
 
-const apollo = new ApolloServer<Context>({ typeDefs, resolvers });
-async function run(query: string, ctx: Context, variables: Record<string, unknown> = {}) {
-  const res = await apollo.executeOperation({ query, variables }, { contextValue: ctx });
-  if (res.body.kind !== 'single') throw new Error('incremental');
-  return res.body.singleResult;
-}
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
+const run = (query: string, ctx: Context, variables: Record<string, unknown> = {}) => served.run(query, ctx, variables);
 const readApp = (sel: string, ctx: Context) => run(`query($r: ID!) { app(ref: $r) { ${sel} } }`, ctx, { r: app.id });
 
 /** The member projection (R1, R2, QAX A): identity, properties, the member's own answers and the owning organization's id. */

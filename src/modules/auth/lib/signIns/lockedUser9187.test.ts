@@ -28,7 +28,7 @@ const user = async (data: Record<string, unknown> = {}) =>
 
 /** A Google connection started and called back on an Apple account, so only its confirmation is left. */
 async function connectionAwaitingConfirm(userId: string) {
-  const { legId } = await recordIdpSignIn(db, { userId, method: 'apple', browserNonceHash: BROWSER });
+  const { legId } = await recordIdpSignIn(db, { userId, method: 'apple', browserNonceHash: BROWSER, requestedFor: 'connect:google' });
   expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER, channel: 'idp' })).toBe(true);
   const legBrowserNonceHash = h(`leg-${randomBytes(8).toString('hex')}`);
   expect(await beginConnect(db, { userId, provider: 'google', browserNonceHash: BROWSER, legBrowserNonceHash })).toEqual({ ok: true });

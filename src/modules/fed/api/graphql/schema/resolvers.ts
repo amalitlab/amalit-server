@@ -12,8 +12,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { requireFreshPortalPerson } from '../../../../auth/lib/auth/freshPortalSignIn.js';
 import { carriesNoPlatformRole, isPlatformAdmin } from '../../../../auth/lib/auth/platformRole.js';
 import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
-import { activeRegistryConfig } from '../../../../../shared/lib/registryConfig.js';
-import type { LinkedServer } from '../../../../auth/needs.js';
+import { authNeeds, type LinkedServer } from '../../../../auth/needs.js';
 import { accountLinkedServers } from '../../../lib/accountLinkedServers.js';
 import { issueLink } from '../../../lib/issueLink.js';
 import { linkOptions, type LinkOptions, type LinkProofMethod } from '../../../lib/linkOptions.js';
@@ -51,7 +50,7 @@ export const fedResolvers = {
     },
     accountDeletionScope: async (_: unknown, __: unknown, ctx: Ctx) => {
       const userId = await requirePersonAsThemselves(ctx, signInRequired);
-      if (!activeRegistryConfig()) return { thisServerOnly: false, servers: [] };
+      if (authNeeds.use('registryMode')() !== 'registry') return { thisServerOnly: false, servers: [] };
       return { thisServerOnly: true, servers: await accountLinkedServers(ctx.db as never, userId) };
     },
   },

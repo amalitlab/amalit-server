@@ -18,9 +18,11 @@ const HEX64 = /^[0-9a-f]{64}$/;
 /** True once the acting user's in-window first passkey has its window ended early; false is the one refusal. */
 export async function endWindowEarly(db: PrismaClient, input: { signInBrowserHash: string }): Promise<{ passkeyId: string } | NotStrong | null> {
   if (!HEX64.test(input.signInBrowserHash)) return null;
+  // Only a fresh sign-in requested for ending the window names the user (hadron-internal#302).
   const qualifying = (tx: Pick<PrismaClient, '$queryRaw'>) => tx.$queryRaw<Array<{ user_id: string; method: string }>>`
     SELECT user_id, method FROM fresh_sign_ins
-     WHERE browser_nonce_hash = ${input.signInBrowserHash} AND confirmed_at IS NOT NULL AND consumed_at IS NULL
+     WHERE browser_nonce_hash = ${input.signInBrowserHash} AND requested_for = 'end-window'
+       AND confirmed_at IS NOT NULL AND consumed_at IS NULL
        AND signed_in_at >= (clock_timestamp() AT TIME ZONE 'UTC') - make_interval(secs => ${FRESH_SIGN_IN_MAX_AGE_SECONDS})`;
   const peek = await qualifying(db);
   if (peek.length !== 1) return null;
@@ -29,7 +31,7 @@ export async function endWindowEarly(db: PrismaClient, input: { signInBrowserHas
   if (peek[0].method !== 'email' && !(await isStrongMethod(db, userId, peek[0].method))) return NOT_STRONG;
   return db.$transaction(async (tx) => {
     await lockAuthorityAnchors(tx, [{ kind: 'user', id: userId }], 'exclusive');
-    if (!(await activeUser(tx, userId))) return null; // #9738: not deleted, and not suspended
+    if (!(await activeUser(tx, userId))) return null;
     const recheck = await qualifying(tx);
     if (recheck.length !== 1 || recheck[0].user_id !== userId) return null;
     const strong = await strongProviders(tx, userId);
@@ -52,12 +54,16 @@ export async function endWindowEarly(db: PrismaClient, input: { signInBrowserHas
   });
 }
 
-/** What the end-window step would act on, for the page to show before the POST (Rook P3-2). Spends nothing. */
+/**
+ * What the end-window step would act on, for the page to show before the POST (Rook P3-2). Spends nothing. Reads only a fresh sign-in
+ * requested for ending the window (hadron-internal#302).
+ */
 export async function previewWindowEnd(db: PrismaClient, input: { signInBrowserHash: string }): Promise<{ label: string; registeredAt: Date; method: string } | NotStrong | null> {
   if (!HEX64.test(input.signInBrowserHash)) return null;
   const signIns = await db.$queryRaw<Array<{ user_id: string; method: string }>>`
     SELECT user_id, method FROM fresh_sign_ins
-     WHERE browser_nonce_hash = ${input.signInBrowserHash} AND confirmed_at IS NOT NULL AND consumed_at IS NULL
+     WHERE browser_nonce_hash = ${input.signInBrowserHash} AND requested_for = 'end-window'
+       AND confirmed_at IS NOT NULL AND consumed_at IS NULL
        AND signed_in_at >= (clock_timestamp() AT TIME ZONE 'UTC') - make_interval(secs => ${FRESH_SIGN_IN_MAX_AGE_SECONDS})`;
   if (signIns.length !== 1) return null;
   if (signIns[0].method !== 'email' && !(await isStrongMethod(db, signIns[0].user_id, signIns[0].method))) return NOT_STRONG;

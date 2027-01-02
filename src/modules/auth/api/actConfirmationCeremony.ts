@@ -13,7 +13,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { authNeeds } from '../needs.js';
-import { ADMIN_SCOPE_SENTENCE, LINKED_SERVERS_ADVICE, LINKED_SERVERS_LABEL, NAME_KEPT_SENTENCE, SELF_SCOPE_SENTENCE } from '../lib/accountDeletionScope.js';
+import { ADMIN_SCOPE_SENTENCE, cappedLinkedServers, LINKED_SERVERS_ADVICE, LINKED_SERVERS_LABEL, NAME_KEPT_SENTENCE, SELF_SCOPE_SENTENCE } from '../lib/accountDeletionScope.js';
 import { createCeremony, decideCeremonyAssertion, newCeremonyId, verifyCeremonyAssertion, type VerifiedAssertion } from '../lib/passkeys/ceremony.js';
 import type { AssertionParts } from '../lib/signing/verify.js';
 import { passkeyRpId, signingCeremonyOrigins } from '../lib/signing/config.js';
@@ -108,7 +108,8 @@ async function summarize(db: PrismaClient | Prisma.TransactionClient, r: ActConf
         const linked = await authNeeds.use('accountLinkedServers')(db, r.requester_id);
         note += ` ${SELF_SCOPE_SENTENCE} ${NAME_KEPT_SENTENCE}`;
         if (linked.length > 0) {
-          details.push([LINKED_SERVERS_LABEL, linked.map((s) => s.url ?? s.id).join(', ')]);
+          const { shown, more } = cappedLinkedServers(linked);
+          details.push([LINKED_SERVERS_LABEL, shown.map((s) => s.url ?? s.id).join(', ') + (more > 0 ? `, and ${more} more` : '')]);
           note += ` ${LINKED_SERVERS_ADVICE}`;
         }
       }

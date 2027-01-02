@@ -24,10 +24,10 @@ import { startServedSchema } from '../../../../../composition/test/servedSchema.
 import { OPEN_SESSION_SCAN_CAP } from '../../../lib/sessionActivity.js';
 
 const M = resolvers.Mutation as any;
+const ctx = (userId?: string, appId?: string): Context => ({ db, userId, appId, roles: ['READER'] }) as Context;
 let served: Awaited<ReturnType<typeof startServedSchema>>;
 beforeAll(async () => { served = await startServedSchema(); });
 afterAll(async () => { await served?.stop(); });
-const ctx = (userId?: string, appId?: string): Context => ({ db, userId, appId, roles: ['READER'] }) as Context;
 
 async function refusal(p: Promise<unknown>): Promise<GraphQLError> {
   try {

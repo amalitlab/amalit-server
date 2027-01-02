@@ -8,7 +8,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { brandName, brandNameHtml } from '../../../shared/lib/brandName.js';
 import type { LinkedServer } from '../needs.js';
 import { activeRegistryConfig } from '../../../shared/lib/registryConfig.js';
-import { LINKED_SERVERS_ADVICE, LINKED_SERVERS_LABEL } from '../lib/accountDeletionScope.js';
+import { cappedLinkedServers, LINKED_SERVERS_ADVICE, LINKED_SERVERS_LABEL } from '../lib/accountDeletionScope.js';
 
 /** Magic-link lifetime. Exported so the OAuth email-entry pages (#804)
  *  can surface the same number without hardcoding a drift-prone copy. */
@@ -93,8 +93,9 @@ export function accountDeletionNoticeContent(opts: { registry?: boolean; linkedS
   const base = process.env.BASE_URL?.trim();
   const here = esc(base && /^https?:\/\//.test(base) ? base : activeRegistryConfig()?.serverId ?? 'this server');
   const scope = opts.registry ? `<p>This deleted your account on ${here} only.</p>` : '';
+  const { shown, more } = cappedLinkedServers(servers);
   const linked = servers.length === 0 ? '' :
-    `<p>${LINKED_SERVERS_LABEL}:</p><ul>${servers.map((s) => `<li>${esc(s.url ?? s.id)}</li>`).join('')}</ul><p>${LINKED_SERVERS_ADVICE}</p>`;
+    `<p>${LINKED_SERVERS_LABEL}:</p><ul>${shown.map((s) => `<li>${esc(s.url ?? s.id)}</li>`).join('')}${more > 0 ? `<li>and ${more} more</li>` : ''}</ul><p>${LINKED_SERVERS_ADVICE}</p>`;
   return {
     subject: `Your ${brandName()} account was deleted`,
     html: `<p>An ${brand} administrator deleted your account, and your data was erased.</p>` + scope + linked +

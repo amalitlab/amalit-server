@@ -36,7 +36,7 @@ async function ceremony(cookie = CEREMONY_COOKIE, ttlSeconds = 300) {
 
 /** A confirmed IdP fresh sign-in for `userId` on the sign-in browser `cookie`. */
 async function freshSignIn(userId = ana, cookie = SIGN_IN_COOKIE, method: 'github' | 'google' = 'github') {
-  const { legId } = await recordIdpSignIn(db, { userId, method, browserNonceHash: h(cookie) });
+  const { legId } = await recordIdpSignIn(db, { userId, method, browserNonceHash: h(cookie), requestedFor: 'register' });
   expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: h(cookie), channel: 'idp' })).toBe(true);
 }
 
@@ -93,7 +93,7 @@ describe('first passkey: binding at the options step', () => {
   it('refuses with no fresh sign-in, an unconfirmed one, or one on another browser', async () => {
     const id = await ceremony();
     expect(await bindFirst(id)).toBeNull();
-    await recordIdpSignIn(db, { userId: ana, method: 'github', browserNonceHash: h(SIGN_IN_COOKIE) });
+    await recordIdpSignIn(db, { userId: ana, method: 'github', browserNonceHash: h(SIGN_IN_COOKIE), requestedFor: 'register' });
     expect(await bindFirst(id)).toBeNull();
     await freshSignIn(ana, 'another-browser');
     expect(await bindFirst(id)).toBeNull();
@@ -233,6 +233,17 @@ describe('later passkey: binding with a vouch', () => {
     expect(await bindLater(id, vouchBody(key, id))).not.toBeNull();
     expect(await bindLater(id, vouchBody(key, id, { counter: 2 }))).toBeNull();
   });
+
+  // #10071 F2 (the `activeUser` site of bindLaterRegistration): the voucher's owner, suspended on this server, is refused, and nothing else is
+  // wrong with the body: the same vouch binds once the person is no longer suspended.
+  it('amalit-server#9738: refuses a voucher whose owner is suspended on this server', async () => {
+    const id = await ceremony();
+    await db.user.update({ where: { id: ana }, data: { localSuspendedAt: new Date() } });
+    expect(await bindLater(id, vouchBody(key, id))).toBeNull();
+    expect((await ceremonyRow(id)).userId).toBeNull();
+    await db.user.update({ where: { id: ana }, data: { localSuspendedAt: null } });
+    expect(await bindLater(id, vouchBody(key, id))).toMatchObject({ userId: ana });
+  });
 });
 
 describe('finish', () => {
@@ -338,6 +349,17 @@ describe('finish', () => {
       expect(await finish(id, softPasskey())).toBeNull();
       await none();
     });
+
+    // #10071 F2 (the `activeUser` site of finishRegistration): suspended after the options step, the finish is refused and leaves nothing;
+    // the same finish registers once the person is no longer suspended.
+    it('amalit-server#9738: refuses a person suspended on this server after the options step', async () => {
+      const key = softPasskey();
+      await db.user.update({ where: { id: ana }, data: { localSuspendedAt: new Date() } });
+      expect(await finish(id, key)).toBeNull();
+      await none();
+      await db.user.update({ where: { id: ana }, data: { localSuspendedAt: null } });
+      expect(await finish(id, key)).not.toBeNull();
+    });
   });
 
   it('refuses a later passkey whose voucher was revoked after the options step', async () => {
@@ -425,7 +447,7 @@ describe('finish', () => {
 
 describe('an email-leg first passkey', () => {
   it('records email as its registration method', async () => {
-    const { token } = await startEmailSignIn(db, { userId: ana, browserNonceHash: h(SIGN_IN_COOKIE) });
+    const { token } = await startEmailSignIn(db, { userId: ana, browserNonceHash: h(SIGN_IN_COOKIE), requestedFor: 'register' });
     expect(await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: h(SIGN_IN_COOKIE), channel: 'email' })).toBe(true);
     const id = await ceremony();
     expect(await bindFirst(id)).not.toBeNull();

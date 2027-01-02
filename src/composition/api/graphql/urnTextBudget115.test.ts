@@ -161,6 +161,7 @@ describe('the operator setting and /mcp, with a small budget', () => {
     const user = await db.user.findFirstOrThrow({ where: { handle: 'u115-reader' } });
     const org = await db.organization.create({ data: { id: generateId(), name: 'Acme 9971', urn: `acme-${generateId().slice(-8).toLowerCase()}.example` } });
     const mine = await db.memory.create({ data: { id: generateId(), organizationId: org.id, name: 'Mine', urn: `${org.urn}:mine-9971`, class: 'personal', userId: user.id } });
+    let passed = false;
     try {
       const sid = await session();
       const run = async (memory: string): Promise<string> =>
@@ -178,9 +179,15 @@ describe('the operator setting and /mcp, with a small budget', () => {
       const none = await run(`hrn:mem:${org.urn}:nothing-like-it`);
       expect(none).not.toContain('too much URN text');
       expect(none).toContain('No memory matches');
+      passed = true;
     } finally {
-      await db.memory.delete({ where: { id: mine.id } });
-      await db.organization.delete({ where: { id: org.id } });
+      // #10131 (#10111 seat F2): each delete runs whatever the other does, and a failed cleanup never replaces the assertion that failed first
+      // (a throw in a `finally` wins over the error in flight); a cleanup that fails after a passing body is still the test's failure.
+      const failed: unknown[] = [];
+      for (const cleanup of [() => db.memory.delete({ where: { id: mine.id } }), () => db.organization.delete({ where: { id: org.id } })]) {
+        try { await cleanup(); } catch (e) { failed.push(e); }
+      }
+      if (passed && failed.length > 0) throw failed[0];
     }
   });
 
