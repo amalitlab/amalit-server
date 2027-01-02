@@ -20,6 +20,9 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
 import { lockPathForCreateUnder } from '../../modules/core/lib/nodeSubtreeLock.js';
+import { platformChannelsOfMemory } from '../../modules/platform/lib/channelsOfMemory.js';
+import { withChatRootLock } from '../../modules/platform/lib/chatRoot.js';
+import { getMemoryEncryptionInfo } from '../../modules/core/lib/nodeCrypto.js';
 import { backendPid, waitForLockWaitersBlockedBy } from '../../shared/test/lockWait.js';
 
 const M = resolvers.Mutation as Record<string, (...a: unknown[]) => Promise<any>>;
@@ -221,5 +224,158 @@ describe('#9980 a merge across Apps is refused while a moving chat holds saved v
     expect(out.code).toBe(CODE);
     expect((await db.channel.findUniqueOrThrow({ where: { id: chat } })).memoryId).toBe(src.id);
     expect((await db.chatbotValue.findUniqueOrThrow({ where: { id: saved! } })).memoryId).toBe(src.id);
+  });
+});
+
+/** Run `fn` once the node pages have committed (the preflight is over) and before the next transaction, a chat's move. */
+const afterPreflight = async (fn: (transaction: typeof db.$transaction) => Promise<unknown>) => {
+  await db.node.create({ data: { id: generateId(), memoryId: src.id, loc: 'plain', name: 'plain' } });
+  const transaction = db.$transaction.bind(db) as typeof db.$transaction;
+  let ran = false;
+  vi.spyOn(db, '$transaction').mockImplementation((async (...x: unknown[]) => {
+    if (!ran && (await db.node.count({ where: { memoryId: src.id, loc: 'plain' } })) === 0) {
+      ran = true;
+      await fn(transaction);
+    }
+    return (transaction as (...y: unknown[]) => unknown)(...x);
+  }) as never);
+};
+const appsOfMemories = async (from: 'A' | null, to: 'A' | 'B' | null) => {
+  const id = { A: appA, B: appB };
+  await db.memory.update({ where: { id: src.id }, data: { appId: from && id[from] } });
+  await db.memory.update({ where: { id: tgt.id }, data: { appId: to && id[to] } });
+};
+const memoryOfChat = async (id: string) => (await db.channel.findUniqueOrThrow({ where: { id } })).memoryId;
+
+describe('#10070 pins of the refusal inside a chat\'s own move', () => {
+  it.each([
+    ['one App into another', 'A', 'B'],
+    ['an App into no App', 'A', null],
+    ['no App into an App', null, 'B'],
+  ] as const)('a value saved after the first look, %s: the chat\'s move refuses', async (_label, from, to) => {
+    await appsOfMemories(from, to);
+    const chat = await channelIn(src.id, 'chats:c1');
+    await afterPreflight(() => value({ channelId: chat, key: 'allergy' }));
+    const out = await refusal(merge(true));
+    expect(out.code).toBe(CODE);
+    expect(out.extensions.partialMerge).toMatchObject({ applied: true, sourceIntact: true });
+    expect(await memoryOfChat(chat)).toBe(src.id);
+  });
+
+  it('a value saved after the first look, no App on either side: the chat moves and the value with it', async () => {
+    await appsOfMemories(null, null);
+    const chat = await channelIn(src.id, 'chats:c1');
+    let id = '';
+    await afterPreflight(async () => { id = await value({ channelId: chat, key: 'allergy' }); });
+    expect((await refusal(merge())).code).toBe('OK');
+    expect(await memoryOfChat(chat)).toBe(tgt.id);
+    expect((await db.chatbotValue.findUniqueOrThrow({ where: { id } })).memoryId).toBe(tgt.id);
+  });
+
+  it('a partial merge\'s refusal counts the chats still holding values when it was raised', async () => {
+    const moved = await channelIn(src.id, 'chats:c0');
+    const one = await channelIn(src.id, 'chats:c1');
+    const two = await channelIn(src.id, 'chats:c2');
+    await afterPreflight(async () => {
+      for (const key of ['a', 'b', 'c']) await value({ channelId: one, key });
+      await value({ channelId: two, key: 'd' });
+    });
+    const out = await refusal(merge());
+    expect(out.code).toBe(CODE);
+    expect(out.extensions.chats).toBe(2);
+    expect(await memoryOfChat(moved)).toBe(tgt.id);
+  });
+
+  it('the value rows are locked, in id order, before they are judged', async () => {
+    const chat = await channelIn(src.id, 'chats:c1');
+    // Stored high id first, under the key that sorts first: neither the heap nor a key index yields id order by itself.
+    const [low, high] = [generateId(), generateId()].sort();
+    let release!: () => void;
+    const released = new Promise<void>((r) => { release = r; });
+    let ready!: (pid: number) => void;
+    const pid = new Promise<number>((r) => { ready = r; });
+    let lockHigh!: () => void;
+    const probe = new Promise<void>((r) => { lockHigh = r; });
+    let holder: Promise<unknown> = Promise.resolve();
+    await afterPreflight(async (transaction) => {
+      for (const [id, key] of [[high, 'a'], [low, 'z']]) {
+        await db.chatbotValue.create({ data: { id, appId: appA, scope: 'CHANNEL', channelId: chat, memoryId: src.id, key, value: { v: 1 }, writtenByKind: 'AGENT' } });
+      }
+      holder = transaction(async (tx) => {
+        await tx.chatbotValue.delete({ where: { id: low } });
+        ready(await backendPid(tx));
+        await probe;
+        // The merge waits on the lowest id and holds no later row. Out of id order it would hold this one: 55P03.
+        await tx.$queryRaw`SELECT id FROM chatbot_values WHERE id = ${high} FOR UPDATE NOWAIT`;
+        await tx.chatbotValue.delete({ where: { id: high } });
+        await released;
+      }, { timeout: 30_000, maxWait: 10_000 });
+    });
+    const merged = refusal(merge());
+    const holderPid = await pid;
+    try {
+      await waitForLockWaitersBlockedBy(db, holderPid, 1, 10_000);
+    } finally {
+      lockHigh();
+      release();
+    }
+    await holder;
+    // Both rows were deleted under the merge's wait, so it finds none and the chat moves.
+    expect((await merged).code).toBe('OK');
+    expect(await memoryOfChat(chat)).toBe(tgt.id);
+  });
+
+  it('the move commits first: a turn that resolved the chat before it is refused and saves nothing', async () => {
+    const chat = await channelIn(src.id, 'chats:c1');
+    const { chatRootNodeId } = await db.channel.findUniqueOrThrow({ where: { id: chat }, select: { chatRootNodeId: true } });
+    const ref = await db.node.findUniqueOrThrow({ where: { id: chatRootNodeId }, select: { id: true, memoryId: true, loc: true } });
+    const encryption = await getMemoryEncryptionInfo(db, src.id);
+    expect((await refusal(merge())).code).toBe('OK');
+    const turn = withChatRootLock(db, ref, encryption, async ({ tx }) => {
+      await tx.chatbotValue.create({ data: { appId: appA, scope: 'CHANNEL', channelId: chat, memoryId: src.id, key: 'allergy', value: { v: 1 }, writtenByKind: 'AGENT' } });
+      return { value: undefined };
+    });
+    expect((await refusal(turn)).code).toBe('CHAT_AUTHORITY_SCOPE_CHANGED');
+    expect(await db.chatbotValue.count()).toBe(0);
+  });
+
+  it('a soft-deleted chat holding a value does not refuse the merge', async () => {
+    const chat = await channelIn(src.id, 'chats:gone');
+    const id = await value({ channelId: chat, key: 'allergy' });
+    await db.channel.update({ where: { id: chat }, data: { deletedAt: new Date() } });
+    await db.node.updateMany({ where: { memoryId: src.id, loc: { in: ['chats:gone', 'chats:gone:messages'] } }, data: { deletedAt: new Date() } });
+    expect((await refusal(merge())).code).toBe('OK');
+    expect((await db.chatbotValue.findUniqueOrThrow({ where: { id } })).memoryId).toBe(src.id);
+  });
+
+  it.each([
+    ['of an App', 'A'],
+    ['with no App', null],
+  ] as const)('a target memory row that is missing is a fault, not "no App" (source %s)', async (_label, from) => {
+    await appsOfMemories(from, null);
+    const chat = await channelIn(src.id, 'chats:c1');
+    await value({ channelId: chat, key: 'allergy' });
+    const before = await snapshot();
+    const missing = generateId();
+    await expect(db.$transaction((tx) => platformChannelsOfMemory.rehome(tx, { channelId: chat, toMemoryId: missing, actor: admin })))
+      .rejects.toThrow(`rehome: memory ${missing} is gone; nothing was moved`);
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('that fault inside a merge rolls the chat\'s whole move back and is answered as a stopped merge', async () => {
+    const chat = await channelIn(src.id, 'chats:c1');
+    const underChat = () => db.node.findMany({ where: { loc: { in: ['chats:c1', 'chats:c1:messages'] } }, select: { id: true, memoryId: true, loc: true }, orderBy: { id: 'asc' } });
+    const before = await underChat();
+    const transaction = db.$transaction.bind(db) as (...y: unknown[]) => Promise<unknown>;
+    // `rehome`'s read of the two memories' Apps, answered without the target's row.
+    const withoutTarget = (tx: any) => new Proxy(tx, { get: (t, p) => p !== 'memory' ? Reflect.get(t, p) : new Proxy(t.memory, {
+      get: (m, q) => q !== 'findMany' ? Reflect.get(m, q) : async (args: any) => (await m.findMany(args)).filter((row: { id: string }) => row.id !== tgt.id),
+    }) });
+    vi.spyOn(db, '$transaction').mockImplementation((async (fn: unknown, ...rest: unknown[]) =>
+      transaction(typeof fn === 'function' ? (tx: unknown) => fn(withoutTarget(tx)) : fn, ...rest)) as never);
+    const out = await refusal(merge());
+    expect(out.message).toContain(`rehome: memory ${tgt.id} is gone`);
+    expect(await memoryOfChat(chat)).toBe(src.id);
+    expect(await underChat()).toEqual(before);
   });
 });
