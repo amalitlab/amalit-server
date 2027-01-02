@@ -320,6 +320,25 @@ describe('#8938 S14 rehome', () => {
     expect(calls()).toBe(1);
   });
 
+  it('the poll sends nothing for a row this server holds, even where the directory shows it revoked', async () => {
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    await requestRehome(db, alice.userId);
+    await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: { holderServer: 'eu' } });
+    fake.setServerState('eu', 'revoked');
+    expect(await pollRehomes(db)).toEqual({ asked: 0, done: 0 });
+    expect((await row(alice.principalId)).rehomeStatus).toBeNull();
+    expect(calls()).toBe(1);
+  });
+
+  it('a receipt stored by a clock ahead of this one is still asked about', async () => {
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: { storedAt: new Date(Date.now() + 3_600_000) } });
+    await requestRehome(db, alice.userId);
+    expect(await pollRehomes(db)).toEqual({ asked: 1, done: 0 });
+  });
+
   it('a first request is judged on a directory copy no older than a minute', async () => {
     const alice = await cameFromUs('alice');
     await refreshDirectory(db);
