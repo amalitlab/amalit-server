@@ -78,6 +78,33 @@ describe('#9960 slice 1: where CommonMark and marked read an item\'s lazy line d
   });
 });
 
+/**
+ * #10174 (LOCAL F2 and BLIND F1 on #10098): a body the pass returns byte for byte as main did. The first of the four bodies of #10098's row-3
+ * block that the head costs marked (marked keeps the anchor as written, and loses it after main's closer as it does today; CommonMark and
+ * markdown-it lose it as written and keep it after). No row pinned one: each row above stays as written or keeps main's closer for a body all three
+ * readers lose. The pass must not write to it: a change that rewrites or drops main's closer turns this red. Slice 2's input, not a fix.
+ */
+describe('#10174: a body the pass returns as main did (slice 2\'s), each reader asserted', () => {
+  const body = '- b\n  1. d\n    x\n     ```\nx\n   ```\n~~~~\n   ```\n~~~~';
+  const mains = `${body}\n~~~~`;
+  const keptAsWritten: string[] = ['marked'];
+  const keptAfter: string[] = ['commonmark.js', 'markdown-it'];
+
+  it.each(READERS)('%s as written', (reader) => {
+    expect(lives(body, reader)).toBe(keptAsWritten.includes(reader));
+  });
+
+  it('the pass writes main\'s closer and nothing else, the mirror agrees, and a second pass writes nothing', () => {
+    expect(pass(body)).toBe(mains);
+    expect(mirror(body)).toBe(mains);
+    expect(pass(mains)).toBe(mains);
+  });
+
+  it.each(READERS)('%s after the pass', (reader) => {
+    expect(lives(pass(body), reader)).toBe(keptAfter.includes(reader));
+  });
+});
+
 // Andi's F1 on #9889 (LOCAL delta at aeb35e41): the item reading takes a bare marker for an empty nested item only at most three columns past the
 // content column of an open item (`lineCols - … <= 3`); four or more in, it is that item's code. Without the limit `       1.` below (five past the
 // inner item's column) is read as an item, the comment opener's line then leaves that item, and the pass leaves the opener as written: every reader
