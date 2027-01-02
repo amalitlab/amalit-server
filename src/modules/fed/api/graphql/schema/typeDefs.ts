@@ -79,10 +79,20 @@ export const fedTypeDefs = `#graphql
     url: String
   }
 
-  "The identity's state at the registry after a suspend or an unsuspend of it: 'suspended', or 'active' when no suspension of any server stands."
+  """
+  An identity's state at the registry (amalit-server#10020): SUSPENDED while any server's or
+  the operator's suspension of it stands, ACTIVE when none does, DELETED when Amalit's operator deleted the identity.
+  """
+  enum IdentitySuspensionState {
+    SUSPENDED
+    ACTIVE
+    DELETED
+  }
+
+  "The identity's state at the registry after a suspend or an unsuspend of it."
   type IdentitySuspension {
     userId: ID!
-    state: String!
+    state: IdentitySuspensionState!
   }
 
   type HomeServerState {
@@ -131,7 +141,7 @@ export const fedTypeDefs = `#graphql
     suspendIdentity(userRef: String!): IdentitySuspension!
     """
     Lifts THIS server's suspension of the user's identity. The identity stays suspended while another server's or the operator's stands
-    (the answer's state says which). The same gates and refusals as suspendIdentity.
+    (the answer's state is then SUSPENDED). The same gates and refusals as suspendIdentity.
     """
     unsuspendIdentity(userRef: String!): IdentitySuspension!
   }

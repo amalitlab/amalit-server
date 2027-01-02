@@ -120,7 +120,7 @@ The registry suspends an identity (S10 is the way a server asks for one). Every 
   and the cursor. Nothing is deleted and no session ends (what the flag refuses while it is set is below).
 - **`REGISTRY_SUSPENSION_POLICY`.** With `block` (the default), a suspension stops every sign-in and every credential of the
   person on this server (amalit-server#9623, decided by Holger as QAQS, answer a, 2026-12-30); the scheduled runs and
-  webhooks of an App they own are not stopped yet (see "Not stopped yet" below):
+  webhooks of an App they own are not stopped, by decision (see "Not stopped, by decision" below):
   - **A new sign-in** is refused. The person sees `ACCOUNT_SUSPENDED` only after proving the sign-in (a link, a provider's
     callback, a passkey), never when asking for a link.
   - **Every credential that already exists** is refused from the next request on, with HTTP 403 and the code
@@ -148,8 +148,9 @@ The registry suspends an identity (S10 is the way a server asks for one). Every 
   A suspended account is not merged (`MERGE_ACCOUNT_SUSPENDED`). With `ignore`, a suspension blocks nothing here.
   **`ignore` costs this:** a merge on a server set to `ignore` is not refused, and the merged-away account's suspension mark is
   lost with that account, so it stays missing even if the server later switches to `block`.
-  **Not stopped yet:** scheduled runs and webhooks of an App a suspended person owns keep running until Holger answers
-  QAQU. A suspended person cannot delete their own account (every credential is refused); support does it on request.
+  **Not stopped, by decision (QAQU, answer a, Holger, 2026-12-30):** scheduled runs and webhooks of an App a suspended person
+  owns keep running. A suspension stops what the person does, not what their App does on a schedule. A suspended person cannot
+  delete their own account (every credential is refused); support does it on request.
 - **When the server's only admin is suspended.** Every credential of theirs is refused, so no admin can act until the lift.
   To recover, set `REGISTRY_SUSPENSION_POLICY=ignore` and restart the server. The suspension then blocks nothing here, and
   the admin can work. Nothing was deleted, so nothing has to be restored. Set it back to `block` (or unset it) and restart
@@ -321,17 +322,19 @@ network and lift that suspension again (amalit-server#8935, S10): `suspendIdenti
 - **What is sent.** One `POST` with the identity id in its body, and nothing else: no reason, no name, no user id. These two are the only requests
   that carry a whole identity id (`test/noWholeId.test.ts`). The registry learns which server suspended which id, because it must let only that
   server lift it. The action table `registry_admin_actions` records the actor, the action and the local user (never an identity
-  id), one row per use, suspended twice included. The row is written before the call (`detail.outcome` `attempted`, then `applied`, `failed` (the registry refused) or `unknown` (it could not be reached)), so a change the
-  registry applied is never unrecorded.
+  id), one row per use, suspended twice included. The row is written before the call (`detail.outcome` `attempted`, then `applied`, `failed` (the registry refused), `unknown` (it could not be reached) or `applied-unknown` (it applied the call but
+  answered a state outside active, suspended and deleted: amalit-server#10020)), so a change the registry applied is never unrecorded.
 - **What it does.** It reaches every joined server, this one included. Each server decides what a suspension does there (the policy of S9: `block`
   refuses a new sign-in and ends no session; `ignore` does nothing). **An admin of a server set to `ignore` should know the person can still sign in
   there.** A suspension deletes nothing, here or anywhere, and is reversible.
 - **Lifting.** A server lifts only its own suspension. While another server's, or the operator's, still stands, `unsuspendIdentity` answers
-  `state: suspended` and the local flag stays. Only this server or Amalit can lift a suspension this server set.
+  `state: SUSPENDED` and the local flag stays. Only this server or Amalit can lift a suspension this server set.
 - **The local flag has one writer.** `suspendFromHere.ts` never writes `users.registry_suspended_at`. After the call it pulls the feed from the
   cursor and S9's `applyChanges` writes the flag in the feed's order; if the pull fails, the registry's push does it a moment later. (A write from the
   answer would go around the order: an unsuspend answered `active` followed by another server's suspension would be wiped for good.) The answer's
-  `state` is the registry's, the flag follows.
+  `state` is the registry's, the flag follows: the enum `IdentitySuspensionState` (`SUSPENDED`, `ACTIVE`, `DELETED` for an identity the
+  operator deleted; amalit-server#10020). Any other word from the registry is an internal error logged as `fed.suspend.state_unknown`
+  (no word, no id), after the outcome is recorded as `applied-unknown` and the feed is pulled.
 - **Failures.** The registry down: `REGISTRY_UNAVAILABLE` and nothing changed locally (the attempt is still recorded, as `unknown`: the registry may have applied it before the answer was lost). The registry's limit of 60 suspends an hour per
   server: `REGISTRY_RATE_LIMITED` ("try again later"; `callRegistry(fn, { keep: [...] })` lets `NOT_PERMITTED`, `IDENTITY_UNKNOWN` and `RATE_LIMITED` through
   instead of folding the last into `REGISTRY_UNAVAILABLE`). `IDENTITY_UNKNOWN` for a local user means this server's data and the registry's disagree: it is an internal error, logged
