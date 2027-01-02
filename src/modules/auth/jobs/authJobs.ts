@@ -8,6 +8,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanupRateBuckets } from '../lib/rateLimit/index.js';
 import { startRateBucketCleanupLoop } from '../lib/rateLimit/maintenance.js';
 import { signingSurfacePolicy } from '../lib/signing/surface.js';
+import { startSignInRemovalLoop } from './applySignInRemovals.js';
 import { startOauthClientGcLoop } from './gcOauthClients.js';
 import { startPasskeyRegistrationNoticeLoop } from './sendPasskeyRegistrationNotices.js';
 import { startUserDeletionNoticeLoop } from './sendUserDeletionNotices.js';
@@ -69,5 +70,12 @@ export const authJobs: readonly ModuleJob[] = [
     name: 'passkeyRegistrationNotices',
     disabledReason: () => offInTestsOr()() ?? (signingSurfacePolicy().registration ? null : 'passkey registration is off'),
     start: () => { startPasskeyRegistrationNoticeLoop(db); },
+  },
+  {
+    // amalit-server#9907 slice B: support's sign-in removals take effect once their notice period has passed, or are dropped
+    // when the account no longer allows it. Started last, after the notice sender it waits for.
+    name: 'signInRemovals',
+    disabledReason: offInTestsOr('DISABLE_SIGN_IN_REMOVALS'),
+    start: () => { startSignInRemovalLoop(db); },
   },
 ];

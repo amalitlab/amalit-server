@@ -3,25 +3,17 @@
  * that row's App scope admitted the far memory. `edge`, `edges` and `node` name no App and keep leaving such an edge out.
  * Real GraphQL execution, two Apps and two organizations.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 
-const schema = buildSchema(typeDefs);
-async function run(source: string, ctx: Context) {
-  return graphql({
-    schema, source, contextValue: ctx,
-    fieldResolver: (parent, args, context, info) => {
-      const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
-      const resolver = fields?.[info.fieldName];
-      return typeof resolver === 'function' ? resolver(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-    },
-  });
-}
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
+const run = (source: string, ctx: Context) => served.run(source, ctx);
 const asUser = (userId: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 
 let orgId: string, otherOrgId: string, participant: string, orgReader: string, appReader: string, removed: string;

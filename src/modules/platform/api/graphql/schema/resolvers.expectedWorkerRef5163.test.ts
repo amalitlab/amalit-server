@@ -10,23 +10,22 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApolloServer } from '@apollo/server';
 import { GraphQLError, buildSchema, type GraphQLInputObjectType } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
-import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js'; // the input-type checks read the SDL
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 
 const M = resolvers.Mutation as any;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 
-const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
-beforeAll(() => server.start());
-afterAll(() => server.stop());
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 afterEach(() => vi.restoreAllMocks());
 
 async function refusal(p: Promise<unknown>): Promise<GraphQLError> {
@@ -45,12 +44,8 @@ const envelope = async (p: Promise<unknown>) => {
 
 /** The wire answer, through the published schema and the shared error boundary. */
 async function wire(input: string, c: Context, variables?: Record<string, unknown>) {
-  const res = await server.executeOperation(
-    { query: `mutation($e: ID) { resumeSession(input: ${input}) { outcome session { id workerId } } }`, variables },
-    { contextValue: c },
-  );
-  const body = res.body.kind === 'single' ? res.body.singleResult : null;
-  return { data: body?.data, errors: body?.errors ?? [] };
+  const res = await served.run(`mutation($e: ID) { resumeSession(input: ${input}) { outcome session { id workerId } } }`, c, variables);
+  return { data: res.data, errors: res.errors ?? [] };
 }
 
 let n: number;

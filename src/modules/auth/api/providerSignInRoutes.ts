@@ -242,7 +242,7 @@ export function mountProviderSignInRoutes(app: Express): void {
           label: ghUser.login,
         })) return;
         await completeCeremonyLeg(req, res, {
-          provider: 'github', ceremonyNonceHash: pending.ceremonyNonceHash,
+          provider: 'github', ceremonyNonceHash: pending.ceremonyNonceHash, requestedFor: pending.ceremonyStep ?? null,
           lookup: () => db.user.findFirst({ where: { githubId: ghUser.id, deletedAt: null }, select: { id: true } }),
         });
         return;
@@ -445,7 +445,7 @@ export function mountProviderSignInRoutes(app: Express): void {
           provider: 'google', ceremonyNonceHash: pending.ceremonyNonceHash, subject: identity.sub, label: identity.email,
         })) return;
         await completeCeremonyLeg(req, res, {
-          provider: 'google', ceremonyNonceHash: pending.ceremonyNonceHash,
+          provider: 'google', ceremonyNonceHash: pending.ceremonyNonceHash, requestedFor: pending.ceremonyStep ?? null,
           lookup: () => db.user.findFirst({ where: { googleId: identity.sub, deletedAt: null }, select: { id: true } }),
           unlinked: 'google',
         });
@@ -625,7 +625,7 @@ export function mountProviderSignInRoutes(app: Express): void {
           provider: 'apple', ceremonyNonceHash: pending.ceremonyNonceHash, subject: identity.sub, label: identity.email,
         })) return;
         await completeCeremonyLeg(req, res, {
-          provider: 'apple', ceremonyNonceHash: pending.ceremonyNonceHash,
+          provider: 'apple', ceremonyNonceHash: pending.ceremonyNonceHash, requestedFor: pending.ceremonyStep ?? null,
           lookup: () => db.user.findFirst({ where: { appleId: identity.sub, deletedAt: null }, select: { id: true } }),
         });
         return;

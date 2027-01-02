@@ -40,7 +40,7 @@ describe('#10020 (3) the pull after a suspend is bounded', () => {
     hang = true;
     try {
       const started = Date.now();
-      expect(await suspendIdentityFromHere(db, { actorUserId: w.admin, targetUserId: w.person }, { pullWithinMs: 300 })).toEqual({ state: 'suspended' });
+      expect(await suspendIdentityFromHere(db, { actorUserId: w.admin, targetUserId: w.person }, { pullWithinMs: 300 })).toEqual({ state: 'SUSPENDED' });
       expect(Date.now() - started).toBeLessThan(3_000);
       expect(lines.join('\n')).toContain('fed.suspend.pull_failed');
       expect(await flag(w.person)).toBeNull();
@@ -61,7 +61,7 @@ describe('#10020 (3) the pull after a suspend is bounded', () => {
 
   it('a pull that answers in time still sets the flag before the mutation answers (the bound changes nothing then)', async () => {
     const w = await setUp();
-    expect(await suspendIdentityFromHere(db, { actorUserId: w.admin, targetUserId: w.person })).toEqual({ state: 'suspended' });
+    expect(await suspendIdentityFromHere(db, { actorUserId: w.admin, targetUserId: w.person })).toEqual({ state: 'SUSPENDED' });
     expect(await flag(w.person)).not.toBeNull();
     expect(lines.join('\n')).not.toContain('fed.suspend.pull_failed');
   });
@@ -85,7 +85,7 @@ describe('#10020 (3) the pull is not serialized against a push; applyChanges kee
         await w.b.suspend(w.identityId);
         expect((await app.post({ changes: w.ctx.fake.pendingPush('eu') })).status).toBe(204);
       };
-      expect(await unsuspendIdentityFromHere(db, { actorUserId: w.admin, targetUserId: w.person })).toEqual({ state: 'active' });
+      expect(await unsuspendIdentityFromHere(db, { actorUserId: w.admin, targetUserId: w.person })).toEqual({ state: 'ACTIVE' });
     } finally { await app.close(); }
     expect(interleave).toBeNull();
     // b's suspension stands at the registry, and here: the older lift the pull carried wrote nothing.

@@ -20,7 +20,7 @@ import type { AssertionParts } from '../signing/verify.js';
 import { lockAuthorityAnchors } from '../auth/authorityAnchors.js';
 import { verifyCeremonyAssertion, type VerifiedAssertion } from './ceremony.js';
 import { consumeFreshSignIn, FRESH_SIGN_IN_MAX_AGE_SECONDS } from './freshSignIn.js';
-import { clientDataType, activeUser, lockOpenCeremony, lockVoucher } from './registration.js';
+import { activeUser, clientDataType, lockOpenCeremony, lockVoucher } from './registration.js';
 import { endSignInsCompletedBy } from '../../auth/signIn.js';
 import { isStrongMethod, NOT_STRONG, strongProviders, type NotStrong } from '../signIns/strong.js';
 
@@ -81,10 +81,12 @@ export async function bindRevokeByIdp(
   input: { ceremonyId: string; ceremonyNonceHash: string; signInBrowserHash: string },
 ): Promise<RevokeBinding | NotStrong | null> {
   if (!HEX64.test(input.ceremonyNonceHash) || !HEX64.test(input.signInBrowserHash)) return null;
-  // The browser's ONE confirmed fresh sign-in names the user (as for registration); a magic link never revokes.
+  // The browser's ONE confirmed fresh sign-in requested for removing a passkey names the user (as for registration; another step's
+  // names no one, hadron-internal#302); a magic link never revokes.
   const qualifying = (tx: Pick<PrismaClient, '$queryRaw'>) => tx.$queryRaw<Array<{ user_id: string; method: string }>>`
     SELECT user_id, method FROM fresh_sign_ins
-     WHERE browser_nonce_hash = ${input.signInBrowserHash} AND confirmed_at IS NOT NULL AND consumed_at IS NULL
+     WHERE browser_nonce_hash = ${input.signInBrowserHash} AND requested_for = 'revoke'
+       AND confirmed_at IS NOT NULL AND consumed_at IS NULL
        AND signed_in_at >= (clock_timestamp() AT TIME ZONE 'UTC') - make_interval(secs => ${FRESH_SIGN_IN_MAX_AGE_SECONDS})`;
   const peek = await qualifying(db);
   if (peek.length !== 1 || peek[0].method === 'email') return null;

@@ -562,6 +562,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_fresh_sign_in_requested_for",
+      "kind": "check-constraint",
+      "file": "fresh-sign-in-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_fresh_sign_in_shape",
       "kind": "check-constraint",
       "file": "fresh-sign-in-invariants.sql",
@@ -964,6 +970,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_pending_login_ceremony_step",
+      "kind": "check-constraint",
+      "file": "fresh-sign-in-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_pending_login_link_proof",
       "kind": "check-constraint",
       "file": "link-proof-invariants.sql",
@@ -1174,7 +1186,25 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_sign_in_removal_event_actor",
+      "kind": "check-constraint",
+      "file": "sign-in-removal-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_sign_in_removal_event_notice_gap",
+      "kind": "check-constraint",
+      "file": "sign-in-removal-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_sign_in_removal_event_shape",
+      "kind": "check-constraint",
+      "file": "sign-in-removal-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_sign_in_removal_notice_sent_at",
       "kind": "check-constraint",
       "file": "sign-in-removal-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
@@ -2327,6 +2357,12 @@
     },
     {
       "name": "hadron_sign_in_removal_events_guard",
+      "kind": "function",
+      "file": "sign-in-removal-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "hadron_sign_in_removal_notice_sent_at",
       "kind": "function",
       "file": "sign-in-removal-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
@@ -4097,6 +4133,12 @@
     },
     {
       "name": "sign_in_removal_events.sign_in_removal_events_insert_guard",
+      "kind": "trigger",
+      "file": "sign-in-removal-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "sign_in_removal_notices.sign_in_removal_notices_sent_at",
       "kind": "trigger",
       "file": "sign-in-removal-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."

@@ -25,6 +25,7 @@
  */
 
 import { db } from '../../../shared/integrations/db/client.js';
+import { isFreshSignInPurpose, type FreshSignInPurpose } from '../lib/passkeys/freshSignIn.js';
 
 /**
  * How long a login may sit at the IdP between the start route and the
@@ -51,6 +52,11 @@ export interface PendingLoginState {
    * leg minted; its callback records a fresh sign-in and mints no session (never with returnTo/clientState, CHECK).
    */
   ceremonyNonceHash?: string;
+  /**
+   * hadron-internal#302: the step the ceremony's sign-in leg was started for, decided by the start route from the page that
+   * asked; the callback records the fresh sign-in for this step. Only with `ceremonyNonceHash` (CHECK); absent is no step.
+   */
+  ceremonyStep?: FreshSignInPurpose;
   /**
    * #2204: SHA-256 of the OIDC `nonce` sent to Google/Apple. Distinct from `clientState` and `ceremonyNonceHash`, which
    * bind the BROWSER; this binds the ID TOKEN. Absent only on a GitHub row, or a google/apple row minted before #2204.
@@ -94,6 +100,7 @@ export async function createPendingLoginState(state: string, login: NewPendingLo
       returnTo: data.returnTo ?? null,
       clientState: data.clientState ?? null,
       ceremonyNonceHash: data.ceremonyNonceHash ?? null,
+      ceremonyStep: data.ceremonyStep ?? null,
       providerNonceHash: data.providerNonceHash ?? null,
       linkProofHash: data.linkProofHash ?? null,
       expiresAt: new Date(Date.now() + LOGIN_STATE_TTL_MS),
@@ -126,11 +133,11 @@ export async function claimPendingLoginState(
   // from the returned row. Prisma's `delete` only takes unique filters,
   // so use the raw equivalent: DELETE .. RETURNING.
   const rows = await db.$queryRaw<
-    { redirect: string | null; return_to: string | null; client_state: string | null; ceremony_nonce_hash: string | null; provider_nonce_hash: string | null; link_proof_hash: string | null; created_at: Date; expires_at: Date }[]
+    { redirect: string | null; return_to: string | null; client_state: string | null; ceremony_nonce_hash: string | null; ceremony_step: string | null; provider_nonce_hash: string | null; link_proof_hash: string | null; created_at: Date; expires_at: Date }[]
   >`
     DELETE FROM pending_login_states
     WHERE state = ${state} AND provider = ${provider}
-    RETURNING redirect, return_to, client_state, ceremony_nonce_hash, provider_nonce_hash, link_proof_hash, created_at, expires_at
+    RETURNING redirect, return_to, client_state, ceremony_nonce_hash, ceremony_step, provider_nonce_hash, link_proof_hash, created_at, expires_at
   `;
   if (rows.length === 0) return { ok: false, reason: 'state_unknown' };
   const row = {
@@ -147,6 +154,8 @@ export async function claimPendingLoginState(
       returnTo: row.returnTo ?? undefined,
       clientState: row.clientState ?? undefined,
       ceremonyNonceHash: rows[0].ceremony_nonce_hash ?? undefined,
+      // The database holds the value set (chk_pending_login_ceremony_step); anything else is read as no step.
+      ceremonyStep: isFreshSignInPurpose(rows[0].ceremony_step) ? rows[0].ceremony_step : undefined,
       providerNonceHash: rows[0].provider_nonce_hash ?? undefined,
       linkProofHash: rows[0].link_proof_hash ?? undefined,
       startedAt: rows[0].created_at,

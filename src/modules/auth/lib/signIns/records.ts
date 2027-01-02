@@ -13,6 +13,17 @@ export type LinkProvider = SignInProvider;
 
 export type SignInVia = 'signup' | 'provider_fresh_sign_in' | 'emailed_link' | 'merge' | 'email_match' | 'helped' | 'unknown';
 
+/**
+ * The user columns that removing `provider` clears: its id, and for GitHub the login too. The ONE rule for the person's own
+ * disconnect (`disconnectSignIn`) and for support's removal taking effect (amalit-server#9907), so both remove the same thing.
+ * Nothing else on the row: not the email address, not `identityProvider`, not another provider.
+ */
+export function clearedProviderColumns(provider: LinkProvider): Prisma.UserUpdateInput {
+  return provider === 'apple' ? { appleId: null }
+    : provider === 'google' ? { googleId: null }
+      : { githubId: null, githubUsername: null };
+}
+
 /** Record that `provider` came to the account now, replacing what an earlier stay of the same provider left. */
 export async function recordSignIn(
   tx: Prisma.TransactionClient,

@@ -12,7 +12,9 @@
  * The rule, how to add a door and the review checklist line: `docs/engineering/client-urn-reads.md`.
  *
  * CLEAN: the result of a parser (`parseUrnInput`, `splitNodeUrn`, `splitWholeNodeUrn`) or of a wrapper of one (`PARSER_WRAPPERS`: its own
- * body is read, and a `return` of a client-derived value is a hit), a stored value (a row's own `urn`, the result of a database call),
+ * body is read, and a `return` of a client-derived value is a hit). A parser is the function its IMPORT names (#10042 F6): the name
+ * imported, by a named import (an alias included) or a namespace import, from the module `PARSERS` gives for it; a local of a parser's
+ * name, or the name imported from another module, is a helper. Also clean: a stored value (a row's own `urn`, the result of a database call),
  * a server-minted value, and a call that has no client value in its receiver or arguments. A call that HAS one is TAINTED unless its
  * callee is a parser, a wrapper, or a database call or a test that answers a fact (`CLEAN_RESULT`), so `anyHelper(args.urn)` is not
  * clean and removing a name from `PARSERS` turns the guard red (Riana's ruling on #9775, F2). There is no allowlist of resolvers or
@@ -37,20 +39,27 @@
  *   - a helper that is not a door helper and receives a client's URN as a plain parameter (e.g. `helper(args.urn)` with
  *     `where: { urn: param }` inside it): the guard follows a value inside one function and into the listed doors only;
  *   - the FAIL-CLOSED channels (an unreadable spread, an `AND`/`OR`/`NOT`, an unreadable `where`) fire only on the client's OWN object
- *     (`args.where`, `...args`, a name destructured from it), not on a local or a helper's result built from one: the tree has many
- *     filters built from fixed keys. A const alias or a destructured name of the client's own object (`const w = args.where`, `const { where } = args`) IS refused (#9971) where it is the
- *     filter of a Prisma delegate call (`PRISMA_WHERE_OPS`: `db.x.findMany({ where: w })`), because there it is a URN-keyed Prisma read; it stays clean
- *     anywhere else, where it is a NodeWhere predicate (`firstUndeclaredField(schema, t, { match, where, sort })`, `resolvers.object.ts`). These tainted
- *     shapes stay green, by design (Rico, SECURITY N1): `where: args` (the whole object), `args.where ?? {}`, `cond ? args.where : undefined`, and a
- *     relation filter fed by a client value (`{ memory: args.rel }`: a KNOWN hole, the value may be an object with a URN key). So `where: w` with `w` assigned from a call, a `let` reassigned later, and a relation or operator
- *     filter fed by a client object are not refused. A `let` is read by its initializer; a `w.urn = <client value>` is read;
+ *     (`args.where`, `...args`, a name destructured from it, or a const alias of one), not on a local or a helper's result built from
+ *     one: the tree has many filters built from fixed keys. The spread and `AND`/`OR`/`NOT` channels follow a const alias or a
+ *     destructured name for EVERY caller, not only a delegate call's `where` (#10042 N1: documented and pinned; it refuses more, the
+ *     safe side). A `where` that is the client's own object, whole (`where: args`), by a const alias or by a destructured name
+ *     (`const w = args.where`, `const { where } = args`; under a cast, `!`, `satisfies` or parens too, #10131), IS refused (#9971, #10042 N2) where it is the filter of a Prisma delegate call
+ *     (`PRISMA_WHERE_OPS`: `db.x.findMany({ where: w })`), because there it is a URN-keyed Prisma read; it stays clean anywhere else,
+ *     where it is a NodeWhere predicate (`firstUndeclaredField(schema, t, { match, where, sort })`, `resolvers.object.ts`). The delegate
+ *     call is found (#10042 N3) through an `as`/`satisfies`/`!` on its argument, a `const q = { where: w }` passed as its argument, and a
+ *     relation's `where` nested under `include`/`select`; NOT through an argument a helper builds, a `let` or a reassigned argument, or
+ *     a delegate called by a computed name (`db.memory[op](...)`). These tainted shapes stay green, by design (Rico, SECURITY N1):
+ *     `args.where ?? {}`, `cond ? args.where : undefined`, and a relation filter fed by a client value (`{ memory: args.rel }`: a KNOWN
+ *     hole, #10042: the value may be an object with a URN key, and the guard reads syntax only, so it cannot tell it from a scalar such
+ *     as `{ id: args.id }`; refusing it would refuse every plain key). So `where: w` with `w` assigned from a call, a `let` reassigned
+ *     later, and a relation or operator filter fed by a client object are not refused. A `let` is read by its initializer; a
+ *     `w.urn = <client value>` is read;
  *   - a resolver that is a named `function` or `const`, referenced from a resolver map, and a handler passed to `.tool(` by name, are not
  *     sources (an inline wrapped resolver, `withAuth(async (p, args) => ...)`, is: the second parameter is `args`, `input` or `params`
- *     and the callee is not an array method); a function imported under an alias and a local with a parser's name are matched by name
- *     only; the index of an element access is not checked; only `.ts` files are read;
- *   - a name is matched by its text, in the whole file: a local function that is merely NAMED like a parser, a `CLEAN_RESULT` name
- *     (`count`, `has`, ...) on any object, and a `COMPOSED` name anywhere in its file read as clean (a function imported under an alias,
- *     `parseUrnInput as p`, is the opposite: not a parser here, so `p(args.urn)` is refused; that fails closed, it is not a blind spot);
+ *     and the callee is not an array method); the index of an element access is not checked; only `.ts` files are read;
+ *   - a name other than a parser's is matched by its text, in the whole file: a `CLEAN_RESULT` name (`count`, `has`, ...) on any object,
+ *     a `PARSER_WRAPPERS` name and a `COMPOSED` name anywhere in its file read as clean. (A parser re-exported by a third module is not
+ *     followed: a call through it is refused, which fails closed, it is not a blind spot);
  *   - a collector that is not a bare local (`acc.urns.push(args.urn)`, `this.list.push(...)`, `splice`, `Object.assign`) and a filter
  *     built by a named callback (`args.urns.map(toFilter)`), `Array.from(args.urns, cb)` or `reduce`: only an inline `map`/`flatMap` is read;
  *   - a client value put into a local by an index (`us[0] = args.urn`) or by `Map.set`, a `RegExp` or `JSON` round trip, and a
@@ -69,8 +78,25 @@ import ts from 'typescript';
 
 /** The readers that take a STORED value only. */
 const READERS = new Set(['normalizeUrnForLookup', 'parseFor', 'legacyMemoryUrnToCanonical']);
-/** The parsers whose result is clean: they map a client's spelling in one place (`src/shared/lib/urn.ts`). */
-const PARSERS = new Set(['parseUrnInput', 'splitNodeUrn', 'splitWholeNodeUrn']);
+/**
+ * The parsers whose result is clean: they map a client's spelling in one place. Each name is trusted only as imported from the module
+ * that defines it (a path under `src/`, without its extension), never by its text alone (#10042 F6).
+ */
+const PARSERS: ReadonlyMap<string, string> = new Map([
+  ['parseUrnInput', 'shared/lib/urn'],
+  ['splitNodeUrn', 'shared/lib/urn'],
+  ['splitWholeNodeUrn', 'modules/core/lib/splitNodeUrnTolerant'],
+]);
+/** `file`'s import of `spec`, as a path under `src/` without its extension; undefined for a package import. */
+function importedModule(file: string, spec: string): string | undefined {
+  if (!spec.startsWith('.')) return undefined;
+  const parts = file.split('/').slice(0, -1);
+  for (const seg of spec.split('/')) {
+    if (seg === '..') parts.pop();
+    else if (seg !== '.') parts.push(seg);
+  }
+  return parts.join('/').replace(/\.(js|ts|mjs|cjs)$/, '');
+}
 /** The `where` keys that hold other filters: a value under one that the guard cannot read, fed by a client value, is refused. */
 const LOGICAL_KEYS = new Set(['AND', 'OR', 'NOT']);
 /** `args.where`, `args.filter.where`, `args.where as X`: a property of a client value, unwrapped of parens and casts. */
@@ -121,8 +147,17 @@ const URN_KEYS = new Set(['urn', 'legacyUrn']);
 const ARRAY_KEEPS = new Set(['filter', 'slice', 'concat', 'flat', 'reverse', 'sort', 'toSorted', 'toReversed', 'at', 'find', 'findLast']);
 /** The Prisma delegate calls whose first argument has a `where`. */
 const PRISMA_WHERE_OPS = new Set([
-  'findFirst', 'findFirstOrThrow', 'findUnique', 'findUniqueOrThrow', 'findMany', 'update', 'updateMany', 'upsert', 'delete', 'deleteMany', 'count', 'aggregate', 'groupBy',
+  'findFirst', 'findFirstOrThrow', 'findUnique', 'findUniqueOrThrow', 'findMany', 'update', 'updateMany', 'updateManyAndReturn', 'upsert', 'delete',
+  'deleteMany', 'count', 'aggregate', 'groupBy',
 ]);
+/** The argument keys under which a relation's own arguments (with its own `where`) nest. */
+const NESTED_ARGS = new Set(['include', 'select']);
+/** `e`'s outermost wrapper of parens, `as`, `satisfies` and `!`: the node that stands in its parent for it. */
+const wrappedUp = (e: ts.Node): ts.Node => {
+  let x = e;
+  while (x.parent && (ts.isParenthesizedExpression(x.parent) || ts.isAsExpression(x.parent) || ts.isSatisfiesExpression(x.parent) || ts.isNonNullExpression(x.parent))) x = x.parent;
+  return x;
+};
 /** Methods that put their arguments into the receiver: a local array or `Set` they are called on holds the client value from then on. */
 const COLLECTORS = new Set(['push', 'unshift', 'add']);
 /** Array methods that call back with the receiver's element (the callback's first parameter is the element). */
@@ -146,6 +181,43 @@ function calleeName(call: ts.CallExpression): string | undefined {
   if (ts.isIdentifier(e)) return e.text;
   if (ts.isPropertyAccessExpression(e)) return e.name.text;
   return undefined;
+}
+
+/**
+ * #10042 F6: which parser `callee` is, by following its import. A named import (`parseUrnInput`, `parseUrnInput as p`) or a namespace
+ * import (`U.parseUrnInput`) from the parser's own module is the parser; a local that declares the name (or shadows the import), and the
+ * name imported from any other module, are not.
+ */
+function parserOf(callee: ts.Expression, file: string): string | undefined {
+  const sf = callee.getSourceFile();
+  const imports = importsOf(sf, file);
+  if (ts.isIdentifier(callee)) {
+    if (declOf(callee) !== undefined) return undefined; // a local of that name, a parameter or a shadowing const
+    const imported = imports.named.get(callee.text);
+    return imported && PARSERS.get(imported.name) === imported.from ? imported.name : undefined;
+  }
+  if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) && declOf(callee.expression) === undefined) {
+    const from = imports.namespaces.get(callee.expression.text);
+    const name = callee.name.text;
+    return from !== undefined && PARSERS.get(name) === from ? name : undefined;
+  }
+  return undefined;
+}
+const importCache = new WeakMap<ts.SourceFile, { named: Map<string, { name: string; from: string }>; namespaces: Map<string, string> }>();
+function importsOf(sf: ts.SourceFile, file: string) {
+  let out = importCache.get(sf);
+  if (out) return out;
+  out = { named: new Map(), namespaces: new Map() };
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier) || !st.importClause || st.importClause.isTypeOnly) continue;
+    const from = importedModule(file, st.moduleSpecifier.text);
+    const bindings = st.importClause.namedBindings;
+    if (from === undefined || !bindings) continue;
+    if (ts.isNamespaceImport(bindings)) out.namespaces.set(bindings.name.text, from);
+    else for (const el of bindings.elements) if (!el.isTypeOnly) out.named.set(el.name.text, { name: (el.propertyName ?? el.name).text, from });
+  }
+  importCache.set(sf, out);
+  return out;
 }
 
 function bindingIds(name: ts.BindingName, out: Set<ts.Identifier>): void {
@@ -260,7 +332,12 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
         if (sources.has(d)) return true;
         const vd = d.parent;
         if (ts.isVariableDeclaration(vd) && vd.name === d && vd.initializer && !seenAlias.has(vd)) { seenAlias.add(vd); const r = isOwnTainted(vd.initializer); seenAlias.delete(vd); return r; }
-        if (ts.isBindingElement(vd)) { let p: ts.Node | undefined = vd; while (p && !ts.isVariableDeclaration(p)) p = p.parent; if (p && ts.isVariableDeclaration(p) && p.initializer) return isOwnTainted(p.initializer); }
+        // #10042 N5: the enclosing declaration of a destructured name goes through `seenAlias` too (`const { a } = b; const { b } = a;`).
+        if (ts.isBindingElement(vd)) {
+          let p: ts.Node | undefined = vd;
+          while (p && !ts.isVariableDeclaration(p)) p = p.parent;
+          if (p && ts.isVariableDeclaration(p) && p.initializer && !seenAlias.has(p)) { seenAlias.add(p); const r = isOwnTainted(p.initializer); seenAlias.delete(p); return r; }
+        }
         return false;
       }
       if (ts.isPropertyAccessExpression(x) || ts.isElementAccessExpression(x)) return isOwnTainted(x.expression);
@@ -301,7 +378,7 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
       if (ts.isNewExpression(e)) return (e.arguments ?? []).some(isTainted);
       if (ts.isCallExpression(e)) {
         const name = calleeName(e);
-        if (name && PARSERS.has(name)) return false;
+        if (parserOf(e.expression, file)) return false;
         // The receiver is judged once: a long method chain would otherwise be judged twice per link.
         const recv = ts.isPropertyAccessExpression(e.expression) ? e.expression.expression : undefined;
         const recvTainted = recv ? isTainted(recv) : false;
@@ -309,7 +386,7 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
           if (ARRAY_KEEPS.has(name) && recvTainted) return true;
           if ((name === 'map' || name === 'flatMap') && recvTainted) {
             const cb = e.arguments[0];
-            if (cb && ts.isIdentifier(cb) && PARSERS.has(cb.text)) return false;
+            if (cb && ts.isIdentifier(cb) && parserOf(cb, file)) return false;
             if (cb && (ts.isArrowFunction(cb) || ts.isFunctionExpression(cb))) {
               const el = cb.parameters[0];
               const ids = new Set<ts.Identifier>();
@@ -325,7 +402,7 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
         }
         // Any other call: tainted when a client value goes in (argument or receiver), unless the callee is a parser, a wrapper of one, or
         // answers with a stored value or a plain fact.
-        if (name && (PARSERS.has(name) || CLEAN_RESULT.has(name) || PARSER_WRAPPERS.some((w) => w.name === name))) return false;
+        if (name && (CLEAN_RESULT.has(name) || PARSER_WRAPPERS.some((w) => w.name === name))) return false;
         return e.arguments.some(isTainted) || recvTainted;
       }
       return false;
@@ -341,16 +418,7 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
       v(block);
       return out;
     };
-    const returnsTainted = (block: ts.Block): boolean => {
-      let r = false;
-      const v = (n: ts.Node): void => {
-        if (isFn(n) && n !== block.parent) return;
-        if (ts.isReturnStatement(n) && isTainted(n.expression)) r = true;
-        ts.forEachChild(n, v);
-      };
-      v(block);
-      return r;
-    };
+    const returnsTainted = (block: ts.Block): boolean => returnedOf(block).some(isTainted);
 
     // Propagate through declarations, assignments, destructuring and loops until nothing changes.
     const flow = (): boolean => {
@@ -500,21 +568,55 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
         if (name && READERS.has(name) && n.arguments.some(isTainted)) at(n, 'reader', `${name}(${n.arguments.map((a) => a.getText()).join(', ')}) reads a client value raw`);
       }
       const whereOf = (value: ts.Expression, at_: ts.Node, strict: boolean): void => {
-        if (ts.isIdentifier(value)) {
-          const d = declOf(value);
-          if (d && urnAssigned.has(d)) at(at_, 'where', `where ${value.text} gets a urn key from a client value after it is built`);
+        // #10131 (#10111 seat F3): a name under a cast, `!`, `satisfies` or parens (`where: w as any`) is the name.
+        let bare: ts.Expression = value;
+        while (ts.isParenthesizedExpression(bare) || ts.isAsExpression(bare) || ts.isSatisfiesExpression(bare) || ts.isNonNullExpression(bare)) bare = bare.expression;
+        if (ts.isIdentifier(bare)) {
+          const d = declOf(bare);
+          if (d && urnAssigned.has(d)) at(at_, 'where', `where ${bare.text} gets a urn key from a client value after it is built`);
         }
         const objs = objectsOf(value);
         if (objs) objs.forEach(checkWhere);
-        else if ((isPropertyOf(value) || (strict && ts.isIdentifier(value))) && isOwnTainted(value)) at(at_, 'fail-closed', `where is fed by a client value the guard cannot read: ${at_.getText()}; build it with plain urn/legacyUrn keys`);
+        else if ((isPropertyOf(value) || (strict && ts.isIdentifier(bare))) && isOwnTainted(value)) at(at_, 'fail-closed', `where is fed by a client value the guard cannot read: ${at_.getText()}; build it with plain urn/legacyUrn keys`);
       };
       // A `where` that is the client's own object by a const alias or a destructured name (`const w = args.where`, `const { where } = args`)
       // is refused where it is the filter of a Prisma delegate call (`db.x.findMany({ where })`): there it is a URN-keyed Prisma read. Elsewhere
       // (`firstUndeclaredField(schema, t, { match, where })`, a NodeWhere predicate) it is not, and stays clean.
+      // #10042 N3: the object is the delegate's argument through a cast or `satisfies`, as a `const` passed as the argument, or as a
+      // relation's arguments nested under `include`/`select` of one.
+      const isDelegateArg = (obj: ts.ObjectLiteralExpression, depth = 0): boolean => {
+        if (depth > 8) return false;
+        const top = wrappedUp(obj);
+        const p = top.parent;
+        if (!p) return false;
+        if (ts.isCallExpression(p)) return p.arguments[0] === top && PRISMA_WHERE_OPS.has(calleeName(p) ?? '');
+        if (ts.isVariableDeclaration(p) && p.initializer === top && ts.isIdentifier(p.name) && ts.isVariableDeclarationList(p.parent)
+          && (p.parent.flags & ts.NodeFlags.Const) !== 0) {
+          const decl = p.name;
+          let found = false;
+          const v = (x: ts.Node): void => {
+            if (found) return;
+            if (ts.isCallExpression(x) && PRISMA_WHERE_OPS.has(calleeName(x) ?? '') && x.arguments[0]) {
+              let a: ts.Expression = x.arguments[0];
+              while (ts.isParenthesizedExpression(a) || ts.isAsExpression(a) || ts.isSatisfiesExpression(a) || ts.isNonNullExpression(a)) a = a.expression;
+              if (ts.isIdentifier(a) && declOf(a) === decl) { found = true; return; }
+            }
+            ts.forEachChild(x, v);
+          };
+          v(body);
+          return found;
+        }
+        // `{ include: { rel: <obj> } }`: `obj` is a relation's arguments when its holder is the value of an include/select key.
+        if (ts.isPropertyAssignment(p) && p.initializer === top && ts.isObjectLiteralExpression(p.parent)) {
+          const holder = wrappedUp(p.parent).parent;
+          if (holder && ts.isPropertyAssignment(holder) && ts.isIdentifier(holder.name) && NESTED_ARGS.has(holder.name.text)
+            && ts.isObjectLiteralExpression(holder.parent)) return isDelegateArg(holder.parent, depth + 1);
+        }
+        return false;
+      };
       const prismaWhere = (): boolean => {
         const obj = n.parent;
-        const call = obj && ts.isObjectLiteralExpression(obj) ? obj.parent : undefined;
-        return !!call && ts.isCallExpression(call) && call.arguments[0] === obj && PRISMA_WHERE_OPS.has(calleeName(call) ?? '');
+        return !!obj && ts.isObjectLiteralExpression(obj) && isDelegateArg(obj);
       };
       if (ts.isPropertyAssignment(n) && ts.isIdentifier(n.name) && n.name.text === 'where') whereOf(n.initializer, n, prismaWhere());
       if (ts.isShorthandPropertyAssignment(n) && n.name.text === 'where') whereOf(n.name, n, prismaWhere());

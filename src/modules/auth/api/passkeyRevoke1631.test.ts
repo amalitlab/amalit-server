@@ -77,13 +77,13 @@ const proofBody = (key: SoftPasskey, ceremonyId: string) => {
 type Listed = { passkeys: Array<{ credentialId: string; label: string; prover: boolean }> };
 const rec = (id: string) => db.passkeyCredential.findUniqueOrThrow({ where: { id } });
 
-/** A confirmed GitHub fresh sign-in started from the revoke page; returns that browser's cookie. */
-async function githubLeg(): Promise<string> {
+/** A confirmed GitHub fresh sign-in started from the revoke page (or `next`); returns that browser's cookie. */
+async function githubLeg(next: 'revoke' | 'window' = 'revoke'): Promise<string> {
   const start = await realFetch(`${base}/passkeys/sign-in/github/start`, {
-    method: 'POST', redirect: 'manual', headers: { origin: ORIGIN, 'content-type': 'application/x-www-form-urlencoded' }, body: 'next=revoke',
+    method: 'POST', redirect: 'manual', headers: { origin: ORIGIN, 'content-type': 'application/x-www-form-urlencoded' }, body: `next=${next}`,
   });
   const browser = cookieNamed(start, 'amalit_ceremony_browser');
-  expect(cookieNamed(start, 'amalit_ceremony_next')).toBe('amalit_ceremony_next=revoke');
+  expect(cookieNamed(start, 'amalit_ceremony_next')).toBe(`amalit_ceremony_next=${next}`);
   const state = new URL(start.headers.get('location')!).searchParams.get('state')!;
   const cb = await realFetch(`${base}/auth/github/callback?code=c&state=${state}`, { redirect: 'manual' });
   const ok = await realFetch(`${base}/passkeys/sign-in/confirm`, {
@@ -134,7 +134,7 @@ describe('revoke with an identity provider (040:08 S2)', () => {
   });
 
   it('a magic-link fresh sign-in never proves a revocation (S10, Rook Q1.3)', async () => {
-    const { token } = await startEmailSignIn(db, { userId: ana, browserNonceHash: h('mailbrowser') });
+    const { token } = await startEmailSignIn(db, { userId: ana, browserNonceHash: h('mailbrowser'), requestedFor: 'revoke' });
     expect(await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: h('mailbrowser'), channel: 'email' })).toBe(true);
     const { ceremonyId, ceremony } = await challenge();
     expect((await post('/passkeys/revoke/start', { ceremonyId }, `${ceremony}; amalit_ceremony_browser=mailbrowser`)).status).toBe(403);
@@ -241,7 +241,7 @@ describe('a provider sign-in that is not strong (amalit-server#9067)', () => {
   it('ending a waiting period: /passkeys/window/end and /passkeys/window/preview answer the same refusal', async () => {
     await githubByEmailedLinkOnly();
     await insertSoftPasskey(db, ana, softPasskey(), { firstWindow: true, registrationMethod: 'google', label: 'New' });
-    const browser = await githubLeg();
+    const browser = await githubLeg('window');
     const end = await post('/passkeys/window/end', {}, browser);
     expect(end.status).toBe(403);
     expect(await end.json()).toEqual(refused);

@@ -3552,7 +3552,8 @@ async function agentTaskListQuery(c: ContextBase, app: TaskApp, args: ListArgs):
   if (args.projectRef != null) filters.push(await projectMemberWhere(c, app, args.projectRef));
   if (args.unresolvedFindings === true) filters.push({ status: 'finished', unresolvedFindingIds: { isEmpty: false } });
   if (args.text != null) {
-    // #2664: a case-insensitive substring over title and description. Trimmed, 1..TASK_TEXT_FILTER_MAX; the refusal
+    // #2664: a case-insensitive substring over title and description; #10066: and over the task's handle (`AT48.1`
+    // matches AT48.1 and AT48.10 to AT48.18). Trimmed, 1..TASK_TEXT_FILTER_MAX; the refusal
     // is fixed text (never the pattern) and comes after the App read gate, like the tag bounds above. Prisma's
     // `contains` does NOT escape LIKE wildcards, so %, _ and \ are escaped here and match literally.
     const text = args.text.trim();
@@ -3561,6 +3562,7 @@ async function agentTaskListQuery(c: ContextBase, app: TaskApp, args: ListArgs):
     filters.push({ OR: [
       { title: { contains: like, mode: 'insensitive' } },
       { description: { contains: like, mode: 'insensitive' } },
+      { handle: { contains: like, mode: 'insensitive' } },
     ] });
   }
   for (const [prefix, field] of [['created', 'createdAt'], ['started', 'startedAt'], ['finished', 'finishedAt']] as const) {

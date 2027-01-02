@@ -9,6 +9,7 @@ import { typeDefs } from './api/graphql/schema/typeDefs.js';
 import { createMcpServerInstance } from './mcp/server.js';
 import { MCP_SURFACE_PRINCIPALS } from '../shared/test/mcpSurfacePrincipals.js';
 import { RATE_CLASS_TABLE, rateKey } from './rateClassTable.js';
+import type { FieldClass } from '../modules/auth/lib/rateLimit/config.js';
 
 /** The root fields the composed schema declares, `extend type` included. */
 function schemaFields(): Set<string> {
@@ -136,17 +137,18 @@ describe('#9611 what the rows say', () => {
     for (const n of ['redeemLaunchGrant', 'redeemRelaunchGrant', 'reissueSessionCredential', 'resumeSession']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)).toEqual({ status: 'charged', fieldClass: 'SESSION_CREDENTIALS', countOnly: true });
     for (const n of ['emailCategorizeMessage', 'emailDeleteMessage', 'emailFlagMessage', 'emailMarkRead', 'emailSaveDraft', 'emailUpdateDraft', 'exchangeMoveMessage']) expect(RATE_CLASS_TABLE.get(`Mutation.${n}`)).toMatchObject({ status: 'charged', fieldClass: 'WRITES' });
   });
-  it('nine CREDENTIALS rows are charged by this issue; #9612 adds fifteen OUTBOUND rows, #9613 86 FAN_OUT_READS rows and #9898 one more, #9631 four SESSION_CREDENTIALS rows, #9614 419 WRITES rows and #9868 nine more, #9738 two more, #9907 one CREDENTIALS and one WRITES row, #9615 230 OTHER_READS rows, and no other class is charged', () => {
+  it('the charged rows are exactly the classes pinned here, each with its count, and no other class is charged', () => {
     const byClass = (c: string) => rows('charged').filter((k) => RATE_CLASS_TABLE.get(k)?.fieldClass === c);
-    // The counts of the classes this test names; the charged total below is their sum, so a new issue changes one line here and nothing else.
-    const pinned: Record<string, number> = {
+    // The counts of the classes this test names, by class: the issues that added each are in `git log`. A new issue that charges an existing class
+    // changes one line here; a new class adds one. `satisfies` makes a class name that is not a FieldClass fail `tsc`.
+    const pinned = {
       CREDENTIALS: 9 + 1,
       OUTBOUND: 15,
       FAN_OUT_READS: 86 + 1,
       SESSION_CREDENTIALS: 4,
       WRITES: 419 + 9 + 2 + 1,
-      OTHER_READS: 230 + 1,
-    };
+      OTHER_READS: 230 + 1 + 1,
+    } satisfies Partial<Record<FieldClass, number>>;
     for (const [c, n] of Object.entries(pinned)) expect(byClass(c), c).toHaveLength(n);
     // No class charges a row unless it is pinned above, and the total is what the pins add up to.
     const classesCharged = new Set(rows('charged').map((k) => RATE_CLASS_TABLE.get(k)?.fieldClass));

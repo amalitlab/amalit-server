@@ -63,9 +63,9 @@ import {
 } from './resolvers.memoryConfig.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
-import { allowed } from '../../../lib/auth/allowed.js';
 import { OWNER_COLUMNS, type OwnerColumn } from '../../../needs.js';
 import { OwnerKindMissingError, ownerKindByColumn, ownerKindFor, templateOwnerKinds, unknownOwnerType } from '../../../lib/ownerKinds.js';
+import { canManageOwner, kindOwnerOf, templateKindOf, type OwnerColumns } from './resolvers.memoryConfigTemplateOwner.js';
 import { refsOf } from './resolvers.memoryConfigRefs.js';
 import {
   assertOrgDefaultCapacity,
@@ -76,8 +76,6 @@ import {
 
 /** `HADRON_SERVER`, `ORGANIZATION`, `USER`, or the word of a registered kind (`MemoryConfigTemplateOwnerType` in the SDL). */
 export type TemplateOwnerType = string;
-
-type OwnerColumns = Pick<MemoryConfigTemplate, 'hadronServerId' | 'organizationId' | 'ownerUserId' | 'appId'>;
 
 /** A template rule as input: a node-role rule minus nothing — `role` is its identity within the template. */
 export type TemplateRuleInput = CreateNodeRoleRuleInput;
@@ -102,22 +100,6 @@ export class MemoryConfigTemplateNotFoundError extends EntityNotFoundError {
   }
 }
 
-/** The owner column a template row fills other than core's own, with its id; null for a core owner's template. */
-function kindOwnerOf(t: OwnerColumns): { column: OwnerColumn; id: string } | null {
-  const columns = t as Partial<Record<OwnerColumn, string | null>>;
-  for (const column of OWNER_COLUMNS) {
-    const id = columns[column];
-    if (id) return { column, id };
-  }
-  return null;
-}
-
-/** The template owner kind of a column, when one is registered with a template part. */
-function templateKindOf(column: OwnerColumn) {
-  const kind = ownerKindByColumn(column);
-  return kind?.template ? kind : undefined;
-}
-
 function ownerTypeOf(t: OwnerColumns): TemplateOwnerType {
   if (t.hadronServerId) return 'HADRON_SERVER';
   if (t.organizationId) return 'ORGANIZATION';
@@ -127,22 +109,6 @@ function ownerTypeOf(t: OwnerColumns): TemplateOwnerType {
   // The gates never hand on a row of an unregistered column; reaching this is a fault.
   if (!owner || !kind) throw new OwnerKindMissingError(owner?.column ?? OWNER_COLUMNS.join('|'));
   return kind.word;
-}
-
-/** The MANAGE gate for a template's owner (H4). Boolean, so callers can conceal. */
-async function canManageOwner(ctx: ContextBase, owner: OwnerColumns): Promise<boolean> {
-  if (owner.hadronServerId) {
-    if (ctx.impersonation || !isPlatformAdmin(ctx)) return false;
-    return !!(await ctx.db.hadronServer.findFirst({ where: { id: owner.hadronServerId, deletedAt: null }, select: { id: true } }));
-  }
-  if (owner.organizationId) {
-    const org = await ctx.db.organization.findFirst({ where: { id: owner.organizationId, deletedAt: null }, select: { id: true } });
-    return !!org && (await allowed(() => requireOrgRole(ctx, org.id, 'ADMIN')));
-  }
-  if (owner.ownerUserId) return !ctx.impersonation && !!ctx.userId && ctx.userId === owner.ownerUserId;
-  const kindOwner = kindOwnerOf(owner);
-  const kind = kindOwner ? templateKindOf(kindOwner.column) : undefined;
-  return !!kindOwner && !!kind && kind.template!.manages({ ctx, id: kindOwner.id });
 }
 
 /**

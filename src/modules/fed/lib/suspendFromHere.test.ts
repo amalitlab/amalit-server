@@ -41,7 +41,7 @@ afterEach(() => { restoreLog(); leaveFake(); });
 
 describe('suspendIdentityFromHere', () => {
   it('suspends: the registry shows the identity suspended, the flag is set, an action row names the actor, and the change is pushed to the other server', async () => {
-    expect(await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'suspended' });
+    expect(await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'SUSPENDED' });
     expect((await b.suspended('')).ids).toContain(who.identityId);
     expect(await flag(who.person)).not.toBeNull();
     expect(await actions()).toMatchObject([{ actorUserId: who.admin, action: 'suspend', targetUserId: who.person, detail: { outcome: 'applied' } }]);
@@ -50,7 +50,7 @@ describe('suspendIdentityFromHere', () => {
 
   it('lifts: the registry shows it active, the flag is cleared, a second action row is written', async () => {
     await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person });
-    expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'active' });
+    expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'ACTIVE' });
     expect((await b.suspended('')).ids).not.toContain(who.identityId);
     expect(await flag(who.person)).toBeNull();
     expect((await actions()).map((a) => a.action)).toEqual(['suspend', 'unsuspend']);
@@ -59,7 +59,7 @@ describe('suspendIdentityFromHere', () => {
   it("lifting while another server's suspension stands keeps the flag, and the answer says suspended", async () => {
     await b.suspend(who.identityId);
     await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person });
-    expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'suspended' });
+    expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'SUSPENDED' });
     expect(await flag(who.person)).not.toBeNull();
   });
 
@@ -92,7 +92,7 @@ describe('suspendIdentityFromHere', () => {
   it('a user deleted here since can still be lifted (the identity stays suspended at the registry until this server lifts it); unsuspending yourself is allowed', async () => {
     await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person });
     await db.user.update({ where: { id: who.person }, data: { deletedAt: new Date() } });
-    expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'active' });
+    expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'ACTIVE' });
     const self = await provisionEmailUser(db, 'self@example.test');
     await expect(unsuspendIdentityFromHere(db, { actorUserId: self.id, targetUserId: self.id })).resolves.toMatchObject({ state: expect.any(String) });
     expect((await actions()).filter((a) => a.actorUserId === self.id)).toHaveLength(1);
@@ -202,7 +202,7 @@ describe('the flag follows the feed (one writer)', () => {
     await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person });
     expect(await flag(who.person)).not.toBeNull();
     ctx.fake.failNext('/v1/identities/changes', 'internal');
-    expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'active' });
+    expect(await unsuspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person })).toEqual({ state: 'ACTIVE' });
     expect(await flag(who.person)).not.toBeNull();
     await pullFeed(db);
     expect(await flag(who.person)).toBeNull();
@@ -212,19 +212,25 @@ describe('the flag follows the feed (one writer)', () => {
 describe('#10020 (8), #10055 an outcome that cannot be recorded', () => {
   // This test swaps `globalThis.fetch` and deletes EVERY action row while the registry call is in flight: it is fine only while the file runs serially
   // (no other test of the file may be in the middle of a call or reading action rows), as it does today.
+  // The ids of the action rows the swap deleted: the line must name none of them (#10089).
+  let deletedRowIds: string[] = [];
   const lose = async (path: string, run: () => Promise<unknown>) => {
     const inner = globalThis.fetch;
+    deletedRowIds = [];
     // The action row disappears while the registry call is in flight, so recording its outcome finds no row.
     globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      if (String(input instanceof Request ? input.url : input).endsWith(path)) await db.registryAdminAction.deleteMany();
+      if (String(input instanceof Request ? input.url : input).endsWith(path)) {
+        deletedRowIds = (await db.registryAdminAction.findMany({ select: { id: true } })).map((r) => r.id);
+        await db.registryAdminAction.deleteMany();
+      }
       return inner(input, init);
     }) as typeof fetch;
     try { return await run(); } finally { globalThis.fetch = inner; }
   };
 
   it.each([
-    ['suspend', 'suspended', '/v1/identities/suspend', 'applied'],
-    ['unsuspend', 'active', '/v1/identities/unsuspend', 'applied'],
+    ['suspend', 'SUSPENDED', '/v1/identities/suspend', 'applied'],
+    ['unsuspend', 'ACTIVE', '/v1/identities/unsuspend', 'applied'],
   ] as const)('%s: logs fed.suspend.outcome_not_recorded as one warn line with exactly these keys, naming no id, and the mutation still answers', async (action, state, path, outcome) => {
     if (action === 'unsuspend') await suspendIdentityFromHere(db, { actorUserId: who.admin, targetUserId: who.person });
     const act = action === 'suspend' ? suspendIdentityFromHere : unsuspendIdentityFromHere;
@@ -233,9 +239,14 @@ describe('#10020 (8), #10055 an outcome that cannot be recorded', () => {
     const found = lines.filter((l) => l.includes('fed.suspend.outcome_not_recorded'));
     expect(found).toHaveLength(1);
     const parsed = JSON.parse(found[0]!) as Record<string, unknown>;
+    // A field written under a logger's own key is written twice (the logger's, then the call's) and `JSON.parse` keeps the last, so the
+    // parsed keys cannot show it: count each logger key in the raw line (#10089, the mutant `service: row.id`).
+    for (const key of LOGGER_KEYS) expect(found[0]!.split(`"${key}":`).length - 1, `"${key}" occurs once`).toBe(1);
+    expect(parsed).toMatchObject({ service: 'amalit-server' });
     // The exact key set of the event's own fields: a field added to the line (an actor, a target, an action row id) fails this, not only the ids checked below.
     expect(Object.keys(parsed).filter((k) => !LOGGER_KEYS.includes(k)).sort()).toEqual(['action', 'event', 'outcome']);
     expect(parsed).toMatchObject({ event: 'fed.suspend.outcome_not_recorded', action, outcome, level: 'warn' });
-    for (const id of [who.identityId, who.person, who.admin]) expect(found[0]).not.toContain(id);
+    expect(deletedRowIds.length).toBeGreaterThan(0); // the action's own row, and for an unsuspend the suspend's before it
+    for (const id of [who.identityId, who.person, who.admin, ...deletedRowIds]) expect(found[0]).not.toContain(id);
   });
 });

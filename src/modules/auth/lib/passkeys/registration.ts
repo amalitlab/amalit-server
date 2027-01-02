@@ -74,10 +74,12 @@ export async function bindFirstRegistration(
   input: { ceremonyId: string; ceremonyNonceHash: string; signInBrowserHash: string; rpId: string },
 ): Promise<RegistrationBinding | typeof HAS_PASSKEY | null> {
   if (!HEX64.test(input.ceremonyNonceHash) || !HEX64.test(input.signInBrowserHash)) return null;
-  // The identity source is the browser's fresh sign-in and nothing else. Exactly one row may qualify (Rook Q2.1).
+  // The identity source is the browser's fresh sign-in and nothing else. Exactly one row may qualify (Rook Q2.1), among the rows
+  // requested for registration: a sign-in made for another step names no one here (hadron-internal#302).
   const qualifying = (tx: Pick<PrismaClient, '$queryRaw'>) => tx.$queryRaw<Array<{ user_id: string }>>`
     SELECT user_id FROM fresh_sign_ins
-     WHERE browser_nonce_hash = ${input.signInBrowserHash} AND confirmed_at IS NOT NULL AND consumed_at IS NULL
+     WHERE browser_nonce_hash = ${input.signInBrowserHash} AND requested_for = 'register'
+       AND confirmed_at IS NOT NULL AND consumed_at IS NULL
        AND signed_in_at >= (clock_timestamp() AT TIME ZONE 'UTC') - make_interval(secs => ${FRESH_SIGN_IN_MAX_AGE_SECONDS})`;
   const peek = await qualifying(db);
   if (peek.length !== 1) return null;

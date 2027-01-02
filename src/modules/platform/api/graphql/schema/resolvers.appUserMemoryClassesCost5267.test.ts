@@ -5,7 +5,6 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { ApolloServer } from '@apollo/server';
 import { buildSchema, parse } from 'graphql';
 import { getComplexity, simpleEstimator } from 'graphql-query-complexity';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -13,11 +12,12 @@ import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../sha
 import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js'; // the complexity checks price the SDL
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { amalitListEstimator, APP_VIEWER_USER_MEMORY_CLASSES_COST } from '../../../../../composition/api/graphql/admissionComplexity.js';
 import { FIXED_FIELD_COST, FULL_ADMISSION_TABLES } from '../../../../../composition/api/graphql/fullAdmissionTables.js';
 
-const server = new ApolloServer({ typeDefs, resolvers });
+let served: Awaited<ReturnType<typeof startServedSchema>>;
 const PER_SHAPE = 10;
 let viewer: string;
 const apps: Record<'A' | 'B' | 'C' | 'D', string[]> = { A: [], B: [], C: [], D: [] };
@@ -71,17 +71,15 @@ async function counted(fn: () => Promise<unknown>): Promise<number> {
 /** One selection of an App, with or without the field (not counted: `select` counts it). */
 async function run(ref: string, withField: boolean): Promise<void> {
   const ctx = { db: logged, userId: viewer, roles: ['READER'] } as unknown as Context;
-  const res = await server.executeOperation(
-    { query: `query ($ref: ID!) { app(ref: $ref) { id ${withField ? 'viewerAppUserMemoryClasses' : ''} } }`, variables: { ref } },
-    { contextValue: ctx });
-  if (res.body.kind !== 'single') throw new Error('unexpected incremental response');
-  expect(res.body.singleResult.errors).toBeUndefined();
+  const res = await served.run(`query ($ref: ID!) { app(ref: $ref) { id ${withField ? 'viewerAppUserMemoryClasses' : ''} } }`, ctx, { ref });
+  expect(res.errors).toBeUndefined();
 }
 const select = (ref: string, withField: boolean): Promise<number> => counted(() => run(ref, withField));
 /** The statements the field itself adds for one App: the same selection with and without it. */
 const fieldStatements = async (ref: string) => (await select(ref, true)) - (await select(ref, false));
 
 beforeAll(async () => {
+  served = await startServedSchema();
   await cleanDb(db);
   viewer = (await db.user.create({ data: { id: generateId(), handle: 'vic5267', name: 'vic', roles: ['READER'] } })).id;
   const org = await db.organization.create({ data: { id: generateId(), name: 'Org', urn: 'org5267.test' } });
@@ -115,7 +113,7 @@ beforeAll(async () => {
   logged = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL, log: [{ emit: 'event', level: 'query' }] });
   (logged as any).$on('query', (e: { query: string }) => { events.push(e.query.trim()); });
 });
-afterAll(async () => { await logged?.$disconnect(); });
+afterAll(async () => { await logged?.$disconnect(); await served?.stop(); });
 
 describe('#5397 the statement counter counts the field\'s statements and only those', () => {
   const count = counted;

@@ -48,7 +48,7 @@ describe('account deletion erases a passkey record\'s identifying parts and keep
   });
 
   it('removes the user\'s fresh sign-ins and bound ceremonies, and settles an unsent notice without its cancel token', async () => {
-    await recordIdpSignIn(db, { userId: ana, method: 'github', browserNonceHash: h('b') });
+    await recordIdpSignIn(db, { userId: ana, method: 'github', browserNonceHash: h('b'), requestedFor: 'register' });
     const c = (await db.$transaction((tx) => createCeremony(tx, { purpose: 'REGISTER', browserNonceHash: h('c'), ttlSeconds: 300, challengeIsId: true }))).id;
     await db.$executeRaw`UPDATE passkey_ceremonies SET user_id = ${ana}, kind = 'later', vouch_passkey_id = ${kept}, user_handle = ${Buffer.alloc(32, 7)} WHERE id = ${c}`;
     const first = await insertSoftPasskey(db, ana, softPasskey(), { firstWindow: true });

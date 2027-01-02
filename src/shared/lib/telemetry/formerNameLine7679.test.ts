@@ -160,8 +160,16 @@ describe('#7679 the line', () => {
   it('the server stops the line at the end of the shutdown, after the drain window', () => {
     const serve = readFileSync('src/composition/lib/serve.ts', 'utf8');
     // After the requests drained (its reads are in the last line), before the spans are exported.
-    expect(serve.indexOf('stopFormerNameLine();')).toBeGreaterThan(serve.indexOf('requestsDrained'));
-    expect(serve.indexOf('stopFormerNameLine();')).toBeLessThan(serve.indexOf('await shutdownSpanSink()'));
+    // indexOf is -1 for an anchor that moved, which would make both comparisons below hold or fail by accident: each anchor must be found, and the stop exactly once (amalit-server#10082).
+    const stop = serve.indexOf('stopFormerNameLine();');
+    const drained = serve.lastIndexOf('requestsDrained');
+    const sink = serve.indexOf('await shutdownSpanSink()');
+    expect(stop, 'the stop call is in serve.ts').toBeGreaterThanOrEqual(0);
+    expect(drained, 'requestsDrained is in serve.ts').toBeGreaterThanOrEqual(0);
+    expect(sink, 'the span sink shutdown is in serve.ts').toBeGreaterThanOrEqual(0);
+    expect(serve.indexOf('stopFormerNameLine();', stop + 1), 'the stop call occurs once').toBe(-1);
+    expect(stop).toBeGreaterThan(drained);
+    expect(stop).toBeLessThan(sink);
   });
 
   it('a second start hands back the running line', () => {
