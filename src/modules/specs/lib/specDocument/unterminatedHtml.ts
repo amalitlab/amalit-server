@@ -2781,6 +2781,10 @@ function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter |
       const above = text.slice(0, offsets[from]! - 1);
       if (hidesAt(above, 'commonmark', meter) || hidesAt(above, 'marked', meter)) {
         // #9981: a tail read (counts false) has its own count, so an item-quote example is one probe of each kind, not two of one; both fail closed at the cap.
+        // NOT pinned by a test (BLIND P2, LOCAL P2): no body is known in which ONLY the tail read finds the opener, so no row separates this count from a shared one
+        // or from `!counts` returning []. Tried: a fence, an HTML block and a `<script>` inside the item's quote, and 90,000 generated bodies (the LOCAL review's; 30,000 built for this
+        // case): the whole run's read, which follows a tail that found nothing, reaches the same hit. It is kept as the same fail-closed rule the whole run has, and bounded
+        // (8 + 1 probes), so a body found later cannot lose the anchor or probe without limit; that is why it is not dropped.
         const probes = counts ? (refused += 1) : (tailRefused += 1);
         // Fail closed, as {@link MAX_RESTARTS} does: past the cap the run is read as not refused, so a real opener below many fenced examples is escaped (an example that
         // is escaped too shows `&lt;` in its code, which is harmless) and never left to lose the anchor (LOCAL delta P2, BLIND F4).
