@@ -5,25 +5,19 @@
  * old field's own order (loc, then id), and `total` is that list's length, for every reader and every shape of edge the old field
  * judges. The old field is the oracle: each case reads both and compares.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from './resolvers.js';
-import { typeDefs } from './typeDefs.js';
+import { startServedSchema } from '../../../test/servedSchema.js';
 import { BATCH_READ_MAX_EDGES } from '../../../../modules/core/lib/batchRead.js';
 
-const schema = buildSchema(typeDefs);
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 async function run(source: string, ctx: Context) {
-  return graphql({
-    schema, source, contextValue: ctx,
-    fieldResolver: (parent, args, context, info) => {
-      const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
-      const resolver = fields?.[info.fieldName];
-      return typeof resolver === 'function' ? resolver(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-    },
-  });
+  return served.run(source, ctx);
 }
 const context = (userId?: string, roles: Context['roles'] = []): Context => ({ db, userId, roles }) as Context;
 

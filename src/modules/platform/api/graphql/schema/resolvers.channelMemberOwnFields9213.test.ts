@@ -4,13 +4,12 @@
  * a cross-tenant caller see null on someone else's row, through the query and through every mutation that returns a
  * membership. A writer may still SET another member's notify; `canPost` and `active` stay visible.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
@@ -34,16 +33,11 @@ const members = async (who: Row) => {
   return (await ChannelF.members(ch, { first: 50 }, ctx(who.id))).items as Record<string, unknown>[];
 };
 const rowOf = async (userId: string) => (await db.channelMember.findFirstOrThrow({ where: { channelId: pc.id, userId } })) as Record<string, unknown>;
-const schema = buildSchema(typeDefs);
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 /** A real execution of the public schema: the nullability of the SDL and the field resolvers together (not the resolvers called by hand). */
-const execute = (source: string, c: Context) => graphql({
-  schema, source, contextValue: c,
-  fieldResolver: (parent, args, context, info) => {
-    const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
-    const resolver = fields?.[info.fieldName];
-    return typeof resolver === 'function' ? resolver(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-  },
-});
+const execute = (source: string, c: Context) => served.run(source, c);
 const NULLED = { notify: null, lastSeenSeq: null };
 
 beforeEach(async () => {

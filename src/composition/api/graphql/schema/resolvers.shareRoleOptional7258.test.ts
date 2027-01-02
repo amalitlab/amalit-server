@@ -4,9 +4,10 @@
  * role another write changed in between. A call with neither `role` nor `endsAt` is refused BAD_USER_INPUT and nothing is written
  * (`endsAt: null` counts as given: it clears). Authorization and the not-found answer do not depend on `role`.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql, validateSchema } from 'graphql';
-import { typeDefs } from './typeDefs.js';
+import { afterAll, beforeAll, describe, it, expect, beforeEach } from 'vitest';
+import { buildSchema, validateSchema } from 'graphql';
+import { typeDefs } from './typeDefs.js'; // the SDL check reads the SDL
+import { startServedSchema } from '../../../test/servedSchema.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -38,15 +39,10 @@ beforeEach(async () => {
 });
 
 describe('#7258 through the executable schema, as a client sends it', () => {
-  const schema = buildSchema(typeDefs);
-  const run = (source: string, variableValues: Record<string, unknown>, userId: string): Promise<any> => graphql({
-    schema, source, variableValues, contextValue: ctx(userId),
-    fieldResolver: (parent, args, context, info) => {
-      const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
-      const resolver = fields?.[info.fieldName];
-      return typeof resolver === 'function' ? resolver(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-    },
-  });
+  let served: Awaited<ReturnType<typeof startServedSchema>>;
+  beforeAll(async () => { served = await startServedSchema(); });
+  afterAll(async () => { await served?.stop(); });
+  const run = (source: string, variableValues: Record<string, unknown>, userId: string): Promise<any> => served.run(source, ctx(userId), variableValues);
   const END_ONLY = 'mutation($m: ID!, $g: ID!, $e: DateTime) { updateMemoryShareRole(memoryRef: $m, granteeRef: $g, endsAt: $e) { memoryShare { role endsAt } } }';
   const NEITHER = 'mutation($m: ID!, $g: ID!) { updateMemoryShareRole(memoryRef: $m, granteeRef: $g) { memoryShare { role } } }';
 

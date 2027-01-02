@@ -7,8 +7,8 @@
  * (in its order, a tie put in the order of the rest of the row's key) and `total` is their number; where it answers null the
  * page is null; where it answers an empty list the page is empty with total 0; where it refuses, the page refuses alike.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql, type GraphQLObjectType } from 'graphql';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildSchema, type GraphQLObjectType } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { requestActorStorage } from '../../../../shared/lib/requestActor.js';
 import { cleanDb, createDbAgentImport, createDbAppAgent, createDbAppMember } from '../../../../shared/test/helpers.js';
@@ -18,18 +18,15 @@ import { closeOrganization } from '../../../../modules/auth/lib/auth/closedOrgan
 import { ORG_INCLUDE, MEMORY_INCLUDE } from '../../../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { resolvers, type Context } from './resolvers.js';
 import { typeDefs } from './typeDefs.js';
+import { startServedSchema } from '../../../test/servedSchema.js';
 import { PAGE_ARGS_FIELDS } from '../admissionComplexity.js';
 
-const schema = buildSchema(typeDefs);
+const schema = buildSchema(typeDefs); // the SDL read at the field-nullability check below; execution goes through the served schema
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 async function run(source: string, ctx: Context) {
-  return graphql({
-    schema, source, contextValue: ctx,
-    fieldResolver: (parent, args, context, info) => {
-      const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
-      const resolver = fields?.[info.fieldName];
-      return typeof resolver === 'function' ? resolver(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-    },
-  });
+  return served.run(source, ctx);
 }
 
 type Resolver = (parent: unknown, args: unknown, ctx: Context, info: unknown) => unknown;

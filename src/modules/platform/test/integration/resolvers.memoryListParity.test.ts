@@ -1,14 +1,15 @@
 import { WORKER_SIGNATURE_DEFAULTS } from '../../lib/workerSignature.js';
 /** #1626: every listed record must pass cor:acl:010:01's point-read gate. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../composition/test/servedSchema.js';
 import { canReadMemoryRecord, filterReadableMemoryRecords } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 
-const schema = buildSchema(typeDefs);
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 let orgId: string;
 let appId: string;
 let rows: Record<string, Awaited<ReturnType<typeof db.memory.create>>>;
@@ -16,16 +17,7 @@ let users: Record<string, string>;
 
 /** Execute the real fields, including Organization.memories on eager-loaded parents. */
 async function query(source: string, ctx: Context) {
-  const result = await graphql({
-    schema, source, contextValue: ctx,
-    fieldResolver: (parent, args, context, info) => {
-      const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
-      const resolver = fields?.[info.fieldName];
-      return typeof resolver === 'function'
-        ? resolver(parent, args, context, info)
-        : defaultFieldResolver(parent, args, context, info);
-    },
-  });
+  const result = await served.run(source, ctx);
   expect(result.errors).toBeUndefined();
   return result.data as any;
 }

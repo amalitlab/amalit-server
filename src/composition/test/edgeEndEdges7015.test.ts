@@ -9,24 +9,18 @@
  *
  * Lives in `composition/test`: it runs the assembled resolver map, which a `core` test may not import (#6867).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
-import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { typeDefs } from '../api/graphql/schema/typeDefs.js';
+import { type Context } from '../api/graphql/schema/resolvers.js';
+import { startServedSchema } from './servedSchema.js';
 
-const schema = buildSchema(typeDefs);
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 async function run(source: string, ctx: Context) {
-  return graphql({
-    schema, source, contextValue: ctx,
-    fieldResolver: (parent, args, context, info) => {
-      const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
-      const resolver = fields?.[info.fieldName];
-      return typeof resolver === 'function' ? resolver(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-    },
-  });
+  return served.run(source, ctx);
 }
 async function ok(source: string, ctx: Context): Promise<any> {
   const r = await run(source, ctx);
