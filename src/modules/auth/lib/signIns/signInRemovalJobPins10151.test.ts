@@ -171,3 +171,72 @@ describe('#10151 (3) the drop code order: the account, then the requester, then 
     await only(id, 'ACCOUNT_SUSPENDED');
   });
 });
+
+describe('#10184 (4) the rest of the drop code order', () => {
+  const only = async (id: string, code: string) =>
+    expect(await terminalOf(id)).toEqual([{ kind: 'dropped', actor_kind: 'system', drop_code: code }]);
+  /** Sue has no sign-in record here, so the request counts as the sign-in being there before records were kept; a test that needs a later connect writes one. */
+  const connectedAfterRequest = (id: string) =>
+    db.$executeRaw`INSERT INTO provider_sign_in_records (user_id, provider, added_via, added_at)
+      SELECT ${sue}, 'apple', 'provider_fresh_sign_in', e.occurred_at + interval '3 days' FROM sign_in_removal_events e WHERE e.request_id = ${id}`;
+
+  it('a deleted and merged account: ACCOUNT_GONE, before ACCOUNT_MERGED', async () => {
+    const id = await requestDue();
+    const target = await mkUser('tgt10184a');
+    await db.userMerge.create({ data: { sourceUserId: sue, targetUserId: target } });
+    await db.user.update({ where: { id: sue }, data: { deletedAt: new Date() } });
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    await only(id, 'ACCOUNT_GONE');
+  });
+
+  it('a merged and suspended account: ACCOUNT_MERGED, before ACCOUNT_SUSPENDED (either suspension)', async () => {
+    const local = await requestDue();
+    await db.user.update({ where: { id: sue }, data: { localSuspendedAt: new Date() } });
+    const tom = await mkUser('tom10184b', { registrySuspendedAt: new Date() });
+    const registry = await requestDue({ user: tom });
+    for (const source of [sue, tom]) {
+      const target = await mkUser(`tgt10184b${source === sue ? 's' : 't'}`);
+      await db.userMerge.create({ data: { sourceUserId: source, targetUserId: target } });
+    }
+    expect(await processDueSignInRemovals(db as any)).toBe(2);
+    await only(local, 'ACCOUNT_MERGED');
+    await only(registry, 'ACCOUNT_MERGED');
+  });
+
+  it('a notice not delivered and a sign-in not connected: NOTICE_NOT_DELIVERED, before SIGN_IN_GONE', async () => {
+    const id = await requestDue({ notice: 'FAILED' });
+    await db.user.update({ where: { id: sue }, data: { appleId: null } });
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    await only(id, 'NOTICE_NOT_DELIVERED');
+  });
+
+  it('a notice not delivered and a sign-in connected after the request: NOTICE_NOT_DELIVERED, before SIGN_IN_GONE', async () => {
+    const id = await requestDue({ notice: 'FAILED' });
+    await connectedAfterRequest(id);
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    await only(id, 'NOTICE_NOT_DELIVERED');
+  });
+
+  it('a sign-in not connected and no other way in: SIGN_IN_GONE, before NO_OTHER_WAY_IN', async () => {
+    const id = await requestDue();
+    await db.user.update({ where: { id: sue }, data: { appleId: null, googleId: null, email: null } });
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    await only(id, 'SIGN_IN_GONE');
+  });
+
+  it('a sign-in connected after the request and no other way in: SIGN_IN_GONE, before NO_OTHER_WAY_IN', async () => {
+    const id = await requestDue();
+    await connectedAfterRequest(id);
+    await db.user.update({ where: { id: sue }, data: { googleId: null, email: null } });
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    await only(id, 'SIGN_IN_GONE');
+    expect((await userRow()).appleId).toBe('a-sue10151');
+  });
+
+  it('control: no other way in and nothing earlier applies: NO_OTHER_WAY_IN', async () => {
+    const id = await requestDue();
+    await db.user.update({ where: { id: sue }, data: { googleId: null, email: null } });
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    await only(id, 'NO_OTHER_WAY_IN');
+  });
+});
