@@ -117,7 +117,7 @@ describe("core's endpoint schema", () => {
     expect(queries).toEqual(Object.keys(map.Query ?? {}).sort());
     expect(mutations).toEqual(Object.keys(map.Mutation ?? {}).sort());
     const authRoots = [...Object.keys(authMap.Query!), ...Object.keys(authMap.Mutation!)];
-    expect(authRoots).toHaveLength(53);
+    expect(authRoots).toHaveLength(54);
     expect([...queries, ...mutations].filter((name) => authRoots.includes(name))).toEqual([]);
   });
 
