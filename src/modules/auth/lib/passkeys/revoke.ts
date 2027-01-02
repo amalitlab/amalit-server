@@ -186,28 +186,41 @@ function revokeAttempt(
         AND (vouch_passkey_id IS NOT NULL OR sign_in_browser_hash = ${input.signInBrowserHash})
       RETURNING id`;
     if (consumed.length !== 1) return null;
-    // #3746: revoked_at is the time the revocation takes effect: the wall clock read ONCE, here, after every lock above
-    // is held. From the owner's anchor on, nothing it is ordered against can happen (a signature completes under the
-    // same anchor), so a later commit does not make it earlier than any such event. A first passkey whose window is
-    // still open at that time closes as cancelled, at the same instant; the passkey CHECK forces exactly that.
-    const [done] = await tx.$queryRaw<Array<{ window_outcome: string | null }>>`WITH t AS (SELECT public.hadron_passkey_wall_now() AS at)
-      UPDATE passkey_credentials SET
-        revoked_at = t.at,
-        window_outcome = CASE WHEN window_ends_at > t.at AND window_outcome IS NULL THEN 'cancelled' ELSE window_outcome END,
-        window_ended_at = CASE WHEN window_ends_at > t.at AND window_outcome IS NULL THEN t.at ELSE window_ended_at END
-      FROM t WHERE id = ${target.id}
-      RETURNING window_outcome`;
-    const cancelled = done.window_outcome === 'cancelled';
-    // A second attempt starts after the first saw the window end, so it can cancel only if the clock stepped back:
-    // fail closed rather than cancel a passkey whose window is over (#3746).
-    if (retry && cancelled) throw new WindowCrossed();
-    // Holger, 2026-10-21 (#29507): revoking ends the sign-ins the passkey completed, with everything that descends
-    // from them, as the cancel link does (R66 A), in this same transaction under the owner's anchor.
-    await endSignInsCompletedBy(tx, target.id);
-    // Last statement before commit: a cancellation stands only if the window is still open now, after every wait.
-    if (cancelled && !(await windowStillOpen(tx, target.id))) throw new WindowCrossed();
-    return { passkeyId: target.id, windowCancelled: cancelled };
+    const { windowCancelled } = await revokeLockedPasskey(tx, target.id, { retry });
+    return { passkeyId: target.id, windowCancelled };
   });
+}
+
+/**
+ * The ONE row-level revocation of a passkey: the owner's ceremony (`revokeAttempt`) and support's removal of lost passkeys
+ * (`processDueSignInRemovals`, amalit-server#10120) both end here, and no other path revokes a passkey (S5 of
+ * cor:aut:040:08; pinned by `passkeyRemoval10120.test.ts`). The caller holds the owner's authority anchor (exclusive) and has
+ * locked the passkey row FOR UPDATE, unrevoked, and is in the transaction that commits the revocation.
+ */
+export async function revokeLockedPasskey(
+  tx: Prisma.TransactionClient, passkeyId: string, opts: { retry: boolean },
+): Promise<{ windowCancelled: boolean }> {
+  // #3746: revoked_at is the time the revocation takes effect: the wall clock read ONCE, here, after every lock above
+  // is held. From the owner's anchor on, nothing it is ordered against can happen (a signature completes under the
+  // same anchor), so a later commit does not make it earlier than any such event. A first passkey whose window is
+  // still open at that time closes as cancelled, at the same instant; the passkey CHECK forces exactly that.
+  const [done] = await tx.$queryRaw<Array<{ window_outcome: string | null }>>`WITH t AS (SELECT public.hadron_passkey_wall_now() AS at)
+    UPDATE passkey_credentials SET
+      revoked_at = t.at,
+      window_outcome = CASE WHEN window_ends_at > t.at AND window_outcome IS NULL THEN 'cancelled' ELSE window_outcome END,
+      window_ended_at = CASE WHEN window_ends_at > t.at AND window_outcome IS NULL THEN t.at ELSE window_ended_at END
+    FROM t WHERE id = ${passkeyId}
+    RETURNING window_outcome`;
+  const cancelled = done.window_outcome === 'cancelled';
+  // A second attempt starts after the first saw the window end, so it can cancel only if the clock stepped back:
+  // fail closed rather than cancel a passkey whose window is over (#3746).
+  if (opts.retry && cancelled) throw new WindowCrossed();
+  // Holger, 2026-10-21 (#29507): revoking ends the sign-ins the passkey completed, with everything that descends
+  // from them, as the cancel link does (R66 A), in this same transaction under the owner's anchor.
+  await endSignInsCompletedBy(tx, passkeyId);
+  // Last statement before commit: a cancellation stands only if the window is still open now, after every wait.
+  if (cancelled && !(await windowStillOpen(tx, passkeyId))) throw new WindowCrossed();
+  return { windowCancelled: cancelled };
 }
 
 /** Is the passkey's first window still open on the platform wall clock, now (after the caller's locks)? */
