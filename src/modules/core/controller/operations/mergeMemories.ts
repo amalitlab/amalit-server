@@ -445,8 +445,9 @@ async function runMerge(
   // memories was proved before this call (so it cannot probe another App's chats), and `channelsOfMemory.rehome` judges
   // each chat again inside its own move, under the locks a value write takes, so a value saved after this read still refuses.
   {
-    const [sourceApp, targetApp] = await Promise.all([sourceMemoryId, targetMemoryId].map(async (id) =>
-      (await db.memory.findUniqueOrThrow({ where: { id }, select: { appId: true } })).appId));
+    const appOf = async (id: string) => (await db.memory.findUniqueOrThrow({ where: { id }, select: { appId: true } })).appId;
+    const sourceApp = await appOf(sourceMemoryId);
+    const targetApp = await appOf(targetMemoryId);
     if (mergeCrossesApps(sourceApp, targetApp)) {
       const chats = await coreNeeds.use('channelsOfMemory')().chatsHoldingValues(db, sourceMemoryId);
       if (chats > 0) throw mergeChatValuesOfOtherAppError(chats);

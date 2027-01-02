@@ -174,6 +174,46 @@ describe('#9440 a client URN is read only through a urn.ts parser', () => {
         'const Query = { m: async (_p: unknown, args: { where: unknown }) => { const { where } = args; return db.memory.findMany({ where: { AND: where } }); } };', 'fail-closed'],
       ['a spread of a client object outside a delegate call (N1, fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
         resolver('const w = args.where; return validateFilter(schema, { where: { ...w } });'), 'fail-closed'],
+      // #10131 (#10111 seat findings AT0.20913.1.1 F1, F2): a parser is the function its import names, so a namespace import of the name from
+      // another module, and an import that is type-only (it is no value: the call is a helper), are refused.
+      ['a namespace import of a parser name from another module (F1)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        "import * as u from './other.js';\n" + resolver('return db.memory.findFirst({ where: { urn: u.parseUrnInput(args.urn).value } });'), 'where'],
+      ['a type-only import of the real parser (F2)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        "import type { parseUrnInput } from '../../../../../shared/lib/urn.js';\n" + resolver('return db.memory.findFirst({ where: { urn: parseUrnInput(args.urn).value } });'), 'where'],
+      ['a type-only specifier of the real parser (F2)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        "import { type parseUrnInput } from '../../../../../shared/lib/urn.js';\n" + resolver('return db.memory.findFirst({ where: { urn: parseUrnInput(args.urn).value } });'), 'where'],
+      ['a type-only namespace import of the real parser module (F2)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        "import type * as U from '../../../../../shared/lib/urn.js';\n" + resolver('return db.memory.findFirst({ where: { urn: U.parseUrnInput(args.urn).value } });'), 'where'],
+      ['a parser re-exported by a third module is not followed: the call is refused (fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        "import { parseUrnInput } from '../../../lib/reexportUrn.js';\n" + resolver('return db.memory.findFirst({ where: { urn: parseUrnInput(args.urn).value } });'), 'where'],
+      // #10131 F3: the client's `where` under a cast, `!`, `satisfies` or parens as the filter of a delegate call (N3 unwrapped the delegate's
+      // argument, not the `where` value).
+      ['a where value under a cast (F3, fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const w = args.where; return db.memory.findMany({ where: w as any });'), 'fail-closed'],
+      ['a where value under ! (F3, fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const w = args.where; return db.memory.findMany({ where: w! });'), 'fail-closed'],
+      ['a where value under satisfies (F3, fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const w = args.where; return db.memory.findMany({ where: w satisfies Prisma.MemoryWhereInput });'), 'fail-closed'],
+      ['a where value in parens (F3, fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const w = args.where; return db.memory.findMany({ where: (w) });'), 'fail-closed'],
+      ['a where value under a cast, a destructured name (F3, fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        'const Query = { m: async (_p: unknown, args: { where: unknown }) => { const { where } = args; return db.memory.findMany({ where: where as any }); } };', 'fail-closed'],
+      ['a where value under a cast gets a urn key from a client value after it is built (F3)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const w: Record<string, unknown> = {}; w.urn = args.urn; return db.memory.findMany({ where: w as any });'), 'where'],
+      // #10131 (AT0.20913.1.2 F3): the unwrap of the delegate's argument, one row for each wrapper and each place it is read: the object literal
+      // itself (`wrappedUp`) and a const argument (`findMany(q ...)`).
+      ['a delegate argument with ! (N3 unwrap, fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const w = args.where; return db.memory.findMany({ where: w }!);'), 'fail-closed'],
+      ['a delegate argument in parens (N3 unwrap, fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const w = args.where; return db.memory.findMany(({ where: w }));'), 'fail-closed'],
+      ['a const argument under a cast: findMany(q as X) (N3 unwrap, fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const w = args.where; const q = { where: w }; return db.memory.findMany(q as Prisma.MemoryFindManyArgs);'), 'fail-closed'],
+      ['a const argument under ! (N3 unwrap, fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const w = args.where; const q = { where: w }; return db.memory.findMany(q!);'), 'fail-closed'],
+      ['a const argument under satisfies (N3 unwrap, fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const w = args.where; const q = { where: w }; return db.memory.findMany(q satisfies Prisma.MemoryFindManyArgs);'), 'fail-closed'],
+      ['a const argument in parens (N3 unwrap, fails closed)', 'modules/core/api/graphql/schema/resolvers.x.ts',
+        resolver('const w = args.where; const q = { where: w }; return db.memory.findMany((q));'), 'fail-closed'],
     ] as const)('%s turns the guard red', (_name, file, source, kind) => {
       const hits = rawClientUrnReads(file, source);
       expect(hits.length).toBeGreaterThan(0);
@@ -244,6 +284,15 @@ describe('#9440 a client URN is read only through a urn.ts parser', () => {
       ['a relation filter fed by a client value is not refused (a KNOWN hole, #10042: the value may be an object with a URN key, and the guard cannot tell it from a scalar such as id: args.id)', resolver('return db.node.findFirst({ where: { memory: args.rel } });')],
       ['a const alias of args.where that is NOT the filter of a Prisma delegate call (a NodeWhere predicate) stays clean', resolver('const w = args.where; return validateFilter(schema, { match: 1, where: w });')],
       ['a name destructured from args, passed in a non-Prisma object, stays clean', 'const Query = { m: async (_p: unknown, args: { where: unknown }) => { const { where } = args; return firstUndeclaredField(schema, t, { match, where, sort }); } };'],
+      // #10131 (AT0.20913.1.2 F3): the shapes the header names as NOT found, pinned as they are (a tainted `where` reaches a delegate call that
+      // the guard does not see as one). A change to any is a choice made in a diff.
+      ['an argument a helper builds (N3 blind spot)', resolver('const w = args.where; return db.memory.findMany(buildArgs({ where: w }));')],
+      ['a let argument (N3 blind spot)', resolver('const w = args.where; let q = { where: w }; return db.memory.findMany(q);')],
+      ['a reassigned argument (N3 blind spot)', resolver('const w = args.where; let q: Record<string, unknown> = {}; q = { where: w }; return db.memory.findMany(q);')],
+      ['a delegate called by a computed name (N3 blind spot)', resolver("const w = args.where; const op = 'findMany'; return db.memory[op]({ where: w });")],
+      ['a delegate called by a computed name, a string literal key (N3 blind spot)', resolver("const w = args.where; return db.memory['findMany']({ where: w });")],
+      ['an argument built from a helper result, its where passed on (N3 blind spot)', resolver('const w = args.where; const q = scoped({ where: w }); return db.memory.findMany(q);')],
+      ['a where value under a cast that is not a delegate call\'s filter stays clean (F3)', resolver('const w = args.where; return validateFilter(schema, { match: 1, where: w as any });')],
     ])('#9971 named blind spot, unchanged: %s', (_name, source) => {
       expect(show(rawClientUrnReads('modules/core/api/graphql/schema/resolvers.x.ts', source))).toEqual([]);
     });

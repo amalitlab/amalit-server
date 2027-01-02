@@ -97,6 +97,43 @@ describe('proving with another passkey (040:08 S1)', () => {
   });
 });
 
+// #10071 F2: one row per `activeUser` site of revoke.ts (amalit-server#9738). A person suspended on this server gets null, the same refusal as any
+// other, and nothing else is wrong with the request: it succeeds once the person is no longer suspended.
+const suspend = () => db.user.update({ where: { id: ana }, data: { localSuspendedAt: new Date() } });
+const unsuspend = () => db.user.update({ where: { id: ana }, data: { localSuspendedAt: null } });
+
+describe('a person suspended on this server (amalit-server#9738)', () => {
+  it('bindRevokeByPasskey refuses, and binds once the person is no longer suspended', async () => {
+    const id = await ceremony();
+    await suspend();
+    expect(await byPasskey(id, phone)).toBeNull();
+    expect((await db.passkeyCeremony.findUniqueOrThrow({ where: { id } })).userId).toBeNull();
+    await unsuspend();
+    expect(await byPasskey(id, phone)).toMatchObject({ userId: ana });
+  });
+
+  it('bindRevokeByIdp refuses and leaves the sign-in unspent, then binds once the person is no longer suspended', async () => {
+    await idp();
+    const id = await ceremony();
+    await suspend();
+    expect(await bindRevokeByIdp(db, { ceremonyId: id, ceremonyNonceHash: h(C), signInBrowserHash: h(S) })).toBeNull();
+    expect((await db.freshSignIn.findFirstOrThrow({ where: { userId: ana } })).consumedAt).toBeNull();
+    await unsuspend();
+    expect(await bindRevokeByIdp(db, { ceremonyId: id, ceremonyNonceHash: h(C), signInBrowserHash: h(S) })).toMatchObject({ userId: ana });
+  });
+
+  it('finishRevoke refuses, revokes nothing and leaves the ceremony unconsumed, then revokes once the person is no longer suspended', async () => {
+    const id = await ceremony();
+    await byPasskey(id, phone);
+    await suspend();
+    expect(await finish(id, laptop)).toBeNull();
+    expect((await rec(laptopId)).revokedAt).toBeNull();
+    expect((await db.passkeyCeremony.findUniqueOrThrow({ where: { id } })).consumedAt).toBeNull();
+    await unsuspend();
+    expect(await finish(id, laptop)).toMatchObject({ passkeyId: laptopId });
+  });
+});
+
 describe('proving with an identity-provider sign-in (040:08 S2, S10)', () => {
   it('a fresh GitHub sign-in on this browser binds the owner and may revoke any of their passkeys', async () => {
     await idp();
