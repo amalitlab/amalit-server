@@ -147,12 +147,24 @@ so a value kept with the source carries the source's App and is restamped, or th
 destination App's turns would not read it. The manifest's `movedChatValues` lists, per
 moved chat, the App they leave (`fromAppId`, the source memory's), the destination App,
 how many values move and how many of them are restamped (counts only, never a key
-or a value), and the proof hashes the rows and
-those counts, so a value written after the preview makes the proof stale. If the apply
+or a value). The proof hashes the rows whole; the `movedChatValues` entries are hashed
+beside them as belt and braces (#10046 .93 F3): each is derived from rows and a mapping the
+proof already covers, so no test can tell a proof with them from one without, and none pins
+them. A value of a moved chat written after the preview makes the proof stale. If the apply
 would move a different number of values than the manifest counted, it refuses with
-`SPLIT_CHATBOT_VALUE_DRIFT` and nothing moves. The source memory's own
-values (`user.` values kept with it, not with a chat) do not move. The apply fences
+`SPLIT_CHATBOT_VALUE_DRIFT` and nothing moves. The apply fences
 `chatbot_values` with the other tables.
+
+What does NOT move stays with the retired source memory, and the manifest reports it (#10046 F5):
+`leftChatbotValues` lists, per source memory and scope (`APP`, `TASK`, `CHANNEL`), how many
+chatbot values remain kept with it: the memory's own values (`user.` values kept with it, not with a
+chat) and the values of any chat that does not move, and a row of a moved chat kept with another source memory than the chat's own (the apply moves only the rows kept with the chat's source). Counts only, never a key, place or value. The
+field is additive: a reader of the manifest that predates it ignores it (the readers are the
+operator script `scripts/db/split-app-member-holdings.ts`, which prints the manifest as JSON, the
+apply, which stores it whole in `app_member_split_runs.manifest`, and this runbook), and a run stored
+before it has none. It is not part of the proof: what the apply stores is what it counted under its
+own table lock. No GraphQL shape changes; the operator script's JSON output gains this additive field. A split that ran before A6 moved its chats without
+their values, so a chat moved then can still have values kept with the memory it left.
 
 Exclusively attributable asset rows keep their ids and underlying object key;
 only the row's memory and verified storage-key wrapping change. R203 shared files

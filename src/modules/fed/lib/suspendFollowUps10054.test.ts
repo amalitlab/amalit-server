@@ -61,7 +61,7 @@ describe('#10054 (2) the pull after a suspend is bounded by SUSPEND_PULL_WITHIN_
     hang = true;
     try {
       const started = Date.now();
-      expect(await suspendIdentityFromHere(db, { actorUserId: admin, targetUserId: person })).toEqual({ state: 'suspended' });
+      expect(await suspendIdentityFromHere(db, { actorUserId: admin, targetUserId: person })).toEqual({ state: 'SUSPENDED' });
       const took = Date.now() - started;
       expect(took).toBeGreaterThanOrEqual(SUSPEND_PULL_WITHIN_MS - 50);
       expect(took).toBeLessThan(SUSPEND_PULL_WITHIN_MS + 3_000);

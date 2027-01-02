@@ -11193,6 +11193,10 @@ model SignInRemovalNotice {
   attempts            Int                      @default(0)
   leaseUntil          DateTime?                @map("lease_until")
   claimToken          String?                  @map("claim_token")
+  /// When the notice moved to SENT, by the database clock; stamped by a trigger and never moved (prisma/sign-in-removal-invariants.sql).
+  /// The removal takes effect seven days after it, as well as after `effectiveAt` (#9907 slice B, BLIND F1). NULL on a SENT row
+  /// from before the column: such a request is not due.
+  sentAt              DateTime?                @map("sent_at")
   createdAt           DateTime                 @default(now()) @map("created_at")
   updatedAt           DateTime                 @updatedAt @map("updated_at")
 

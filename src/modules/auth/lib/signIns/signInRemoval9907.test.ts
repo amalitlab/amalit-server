@@ -1,7 +1,7 @@
 /**
  * amalit-server#9907, slice A: support asks to remove a lost provider sign-in. The doors through the resolver map with a real
- * portal sign-in context (as `/graphql` builds it); the record, its triggers and the notices on the real database. Slice A
- * removes nothing: a test pins that no sign-in is removed at or after the effective time.
+ * portal sign-in context (as `/graphql` builds it); the record, its triggers and the notices on the real database. The
+ * takes-effect job (slice B) is pinned in signInRemovalJob9907.test.ts.
  *
  * Mapped to the security design seat's findings (ama:node:hadronmemory.com:hadron-dev-team-shared:sprints:current:reviews:amalit-server-9907:ruth-design-slice-a):
  * F1 stop door refuses keys and Apps; F2 no notice, no request; F3 the person's view carries no reason and no administrator;
@@ -9,16 +9,16 @@
  * same answer. N3: the no-other-way-in refusal cannot fire in slice A (an address and a sender are required), so it has no test here.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { decryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { signInRemovalMutations, signInRemovalQueries } from '../../api/graphql/schema/resolvers.signInRemovals.js';
-import { authJobs } from '../../jobs/authJobs.js';
 import { processSignInRemovalNotices } from '../../jobs/sendUserDeletionNotices.js';
 import { signInRemovalNoticeContent } from '../../auth/email.js';
 import { portalPersonCtx } from '../../test/portalPerson.js';
-import { processDueSignInRemovals, SIGN_IN_REMOVAL_NOTICE_DAYS, MAX_REQUESTS_PER_ACCOUNT_WINDOW } from './signInRemoval.js';
+import { SIGN_IN_REMOVAL_NOTICE_DAYS, MAX_REQUESTS_PER_ACCOUNT_WINDOW } from './signInRemoval.js';
 
 const M = signInRemovalMutations as any;
 const Q = signInRemovalQueries as any;
@@ -277,7 +277,7 @@ describe('the record', () => {
     const ins = (kind: string, extra: { reason?: string | null; eff?: boolean; drop?: string | null; actorKind?: string; actor?: string | null }) => db.$executeRaw`
       INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, reason, effective_at, drop_code)
       VALUES (${generateId()}, ${out.id}, ${kind}, ${sue}, 'apple', ${extra.actor === undefined ? admin : extra.actor}, ${extra.actorKind ?? 'administrator'},
-        ${extra.reason ?? null}, ${extra.eff ? new Date() : null}, ${extra.drop ?? null})`;
+        ${extra.reason ?? null}, ${extra.eff ? Prisma.sql`now() + interval '7 days'` : null}, ${extra.drop ?? null})`;
     await expect(ins('requested', { reason: 'again', eff: true })).rejects.toThrow(/23505|already exists/);
     await expect(ins('stopped', { reason: 'no reason on a stop' })).rejects.toThrow(/chk_sign_in_removal_event_shape/);
     await expect(ins('dropped', {})).rejects.toThrow(/chk_sign_in_removal_event_shape/);
@@ -288,18 +288,7 @@ describe('the record', () => {
   });
 });
 
-describe('slice A removes nothing', () => {
-  it('starts no job for the takes-effect step, and the step does nothing at or after the effective time', async () => {
-    expect(authJobs.map((j) => j.name).join(' ')).not.toMatch(/signIn|removal/i);
-    const id = generateId();
-    await db.$executeRaw`INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, reason, effective_at)
-      VALUES (${generateId()}, ${id}, 'requested', ${sue}, 'apple', ${admin}, 'administrator', 'x', now() - interval '1 day')`;
-    expect(await processDueSignInRemovals(db as any)).toBe(0);
-    const u = await db.user.findUniqueOrThrow({ where: { id: sue } });
-    expect(u.appleId).toBe('a-sue9907');
-    expect(await eventsOf(id)).toHaveLength(1);
-  });
-});
+// Slice A's 'removes nothing' pin ended with slice B, which enables the takes-effect job: signInRemovalJob9907.test.ts.
 
 describe('the notice', () => {
   it('is sent to the address at request time, names the provider and the day, and never the reason; the address is then cleared', async () => {

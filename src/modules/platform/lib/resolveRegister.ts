@@ -89,6 +89,11 @@ export interface RegisterViewRow {
   /** Phase 7 — the attendee's cursor; null until read-state lands. */
   readState: { lastSeenSeq: number } | null;
   canRead: boolean;
+  /**
+   * Whether the VIEWER (not the attendee) may read the host memory: the gate the outward projection puts on the Channel's name, loc and activity,
+   * as it is on `hostMemoryUrn` and `hostMemoryId`. Internal callers act as their own viewer and read the channel whole.
+   */
+  viewerCanRead: boolean;
   /** `UNKNOWN` when no access subject was supplied. */
   canPost: boolean | 'UNKNOWN';
   /** S5 — why the access subject cannot act, when it cannot. */
@@ -563,6 +568,7 @@ export async function resolveRegister(db: DbClient, args: ResolveRegisterArgs): 
       },
       readState: cursors.has(c.id) ? { lastSeenSeq: cursors.get(c.id)! } : null,
       canRead,
+      viewerCanRead,
       canPost,
       disclosure,
       attendeeUrn: columns.attendeeUrn,
@@ -631,17 +637,36 @@ export function snapshotRowsAsEntries(snap: RunRegisterSnapshot): EntryRow[] {
 }
 
 /** The view as the GraphQL `RegisterViewRow` list: the raw entry row for the nested `RegisterEntry` field. */
+/**
+ * The order a VIEWER is shown rows in: the loc's, for the rows whose loc is shown; a hidden loc must not order its row, or the order tells the viewer what
+ * it hides. `''` sorts a hidden row before every readable one, and its id orders the hidden rows among themselves; do not "fix" it to the real loc.
+ * One comparator for the projection and the briefing block, so the two cannot disagree.
+ */
+export function compareRowsForViewer(
+  a: { viewerCanRead: boolean; channel: { loc: string; id: string } },
+  b: { viewerCanRead: boolean; channel: { loc: string; id: string } },
+): number {
+  const key = (r: { viewerCanRead: boolean; channel: { loc: string } }) => (r.viewerCanRead ? r.channel.loc : '');
+  return key(a).localeCompare(key(b)) || a.channel.id.localeCompare(b.channel.id);
+}
+
 export function toGqlRegisterRows(view: RegisterView) {
-  return view.rows.map((r) => ({
+  // A Channel whose host memory the VIEWER cannot read keeps its id, kind and deleted flag and the row its reason (cor:dmo:090:05), and loses
+  // the name, loc and activity, as `RegisterEntry.channel` does for the same viewer (cor:acl:110:02). The id and the deleted flag are not gated.
+  const rows = [...view.rows].sort(compareRowsForViewer).map((r) => ({
     entry: r.raw,
     namedBy: r.entry.namedBy,
-    channel: r.channel,
-    lastSeenSeq: r.readState?.lastSeenSeq ?? null,
+    channel: r.viewerCanRead
+      ? r.channel
+      : { ...r.channel, name: null, loc: null, lastSeq: null, lastMessageAt: null },
+    // The attendee's cursor on a Channel the viewer cannot read is its watermark for a caught-up attendee, so it is withheld with it.
+    lastSeenSeq: r.viewerCanRead ? r.readState?.lastSeenSeq ?? null : null,
     canRead: r.canRead,
     canPost: r.canPost === 'UNKNOWN' ? null : r.canPost,
     disclosure: r.disclosure,
     attendeeUrn: r.attendeeUrn,
   }));
+  return rows;
 }
 
 /** S5's reason as one human line. */
@@ -682,9 +707,13 @@ export function renderDerivedBlocks(view: RegisterView | null, opts?: { workingM
 
 function renderChannelsBlock(view: RegisterView | null): string {
   if (!view || view.rows.length === 0) return '';
-  const lines = view.rows.map((r) => {
+  const lines = [...view.rows].sort(compareRowsForViewer).map((r) => {
+    // A Channel whose host memory this VIEWER cannot read is named by its id alone: its name, loc and watermark are the fields the outward
+    // projection withholds (`toGqlRegisterRows`), and this text reaches the same reader by the Worker prompt, the recovery reads and `amalit_whoami`.
+    const open = r.viewerCanRead;
     const loc = collapseLineBreaks(r.channel.loc);
-    const where = r.channel.hostMemoryUrn ? `${collapseLineBreaks(r.channel.hostMemoryUrn)}:${loc}` : `${loc} (host memory hidden from this viewer)`;
+    const where = !open ? 'host memory hidden from this viewer'
+      : r.channel.hostMemoryUrn ? `${collapseLineBreaks(r.channel.hostMemoryUrn)}:${loc}` : `${loc} (host memory hidden from this viewer)`;
     let standing: string;
     if (r.disclosure === 'UNKNOWN_ACTOR' && r.canPost === false) {
       standing = 'no eligible driver (read + post unavailable)';
@@ -701,7 +730,9 @@ function renderChannelsBlock(view: RegisterView | null): string {
           ? `new since seq ${seen} (channel is at ${r.channel.lastSeq})`
           : `nothing new (at seq ${r.channel.lastSeq})`
         : 'no messages yet';
-    return `- ${collapseLineBreaks(r.channel.name)} — ${where}: ${flags}; ${standing}; ${water}${r.entry.description ? `\n  ${collapseLineBreaks(r.entry.description)}` : ''}`;
+    const description = r.entry.description ? `\n  ${collapseLineBreaks(r.entry.description)}` : '';
+    if (!open) return `- channel ${r.channel.id} \u2014 ${where}: ${flags}; ${standing}${description}`;
+    return `- ${collapseLineBreaks(r.channel.name)} \u2014 ${where}: ${flags}; ${standing}; ${water}${description}`;
   });
   return `## Channels (register)\n${lines.join('\n')}`;
 }
