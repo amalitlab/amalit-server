@@ -204,6 +204,27 @@ describe('#9975 what the models give no answer for: the pass writes what main wr
   });
 });
 
+describe('#9975 the models read a long line once (no split of it is tried again and again)', () => {
+  const marks = 131_072;
+  const msOf = (run: () => unknown): number => {
+    const start = Date.now();
+    run();
+    return Date.now() - start;
+  };
+  // A `<x>` line, 131,072 characters of text, then a `<`: the tag pattern must fail in one pass (a pattern that backtracks over its text takes minutes).
+  it.each([
+    ['a tag line with text and a later `<`', `- a\n<x>${'a'.repeat(marks)}<\n  ~~~`],
+    ['a marker line with a long content', `- ${'a'.repeat(marks)}\n  ~~~\n~~~~`],
+    ['a spaced break that never ends', `${'- '.repeat(marks / 2)}x\n  ~~~`],
+    ['a long run of hashes', `- a\n${'#'.repeat(marks)}\n  ~~~\n`],
+    ['a backtick run, a backtick, more backticks', `${'`'.repeat(marks)}x\`\n  ~~~`],
+  ])('%s: 131,072 characters take under two seconds', (_name, body) => {
+    expect(msOf(() => markedFenceOpenAtEnd(body))).toBeLessThan(2000);
+    expect(msOf(() => commonmarkFenceOpenAtEnd(body))).toBeLessThan(2000);
+    expect(msOf(() => neutraliseBodyEnd(body, quiet))).toBeLessThan(2000);
+  }, 60_000);
+});
+
 describe('#9975 the decision: both open, nothing open, only one open, and a second run', () => {
   it('both open, and the closer the passes before write closes both: that closer stays (main\'s output)', () => {
     const body = '- i\n  ```\n```';
