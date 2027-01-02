@@ -12,7 +12,11 @@
  * concealed, a variable-coercion failure is the constant `inputRefusal` answer), so `errors[0].extensions.code` is what a client gets.
  * Not applied here, because they belong to a request or an operator's limits: the frame's wrappers (`withRootFieldClassCharge`,
  * `withRootFieldOrdinals`), the plugins (admission, telemetry), the parse and selection limits (`maxTokens`, `maxRecursiveSelections`),
- * and the HTTP status of a variable-coercion error (`status400ForVariableCoercionErrors: false` in production; `executeOperation` has no HTTP). The context a test passes is what the resolvers read.
+ * and the HTTP status of a variable-coercion error (`status400ForVariableCoercionErrors: false` in production; `executeOperation`
+ * has no HTTP). The context a test passes is what the resolvers read.
+ *
+ * A document with several operations runs the one named by the optional fourth argument of `run` (`operationName`); without it Apollo
+ * refuses a document of more than one operation, as it does for a client (#9917, slice 8).
  *
  *   const served = await startServedSchema();
  *   afterAll(() => served.stop());
@@ -31,7 +35,7 @@ export interface ServedAnswer {
 }
 
 export interface ServedSchema {
-  run(source: string, contextValue: unknown, variables?: Record<string, unknown>): Promise<ServedAnswer>;
+  run(source: string, contextValue: unknown, variables?: Record<string, unknown>, operationName?: string): Promise<ServedAnswer>;
   stop(): Promise<void>;
 }
 
@@ -46,8 +50,11 @@ export async function startServedSchema(): Promise<ServedSchema> {
   });
   await apollo.start();
   return {
-    async run(source, contextValue, variables) {
-      const { body } = await apollo.executeOperation({ query: source, ...(variables ? { variables } : {}) }, { contextValue: contextValue as Context });
+    async run(source, contextValue, variables, operationName) {
+      const { body } = await apollo.executeOperation(
+        { query: source, ...(variables ? { variables } : {}), ...(operationName ? { operationName } : {}) },
+        { contextValue: contextValue as Context },
+      );
       if (body.kind !== 'single') throw new Error('the served schema answered with an incremental body');
       return { data: body.singleResult.data, errors: body.singleResult.errors };
     },
