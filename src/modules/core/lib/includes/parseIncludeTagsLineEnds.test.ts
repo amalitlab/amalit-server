@@ -18,7 +18,8 @@ const SHAPES: Array<[string, string[], string[]]> = [
   ['a tab-indented block after a blank line', ['text', '', '\t{{> docs:inside }}', '{{> docs:after }}'], ['docs:after']],
   ['an inline span that wraps a line', ['`one', '{{> docs:inside }}', 'two` {{> docs:after }}'], ['docs:after']],
   ['an inline span that does not cross a blank line', ['a ` b', '', '{{> docs:real }} c ` d'], ['docs:real']],
-  ['a tag before a fence line that a CR used to hide: the span then no longer wraps it (text in the old reading, a tag here, as in LF)', ['`{{> docs:a }}', '```', '`'], ['docs:a']],
+  ['a backtick span does not reach into a fence that opens on a later line, so the tag before the fence is a tag', ['`{{> docs:a }}', '```', '`'], ['docs:a']],
+  ['a tag whose body crosses a line end (the next line indented, but not a code block)', ['{{>', '    docs:a }}'], ['docs:a']],
   ['an include tag in plain text', ['{{> docs:plain }}', '', '{{> docs:next }}'], ['docs:plain', 'docs:next']],
 ];
 
