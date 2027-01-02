@@ -14,7 +14,10 @@ function stop(code) {
     ? Promise.resolve() : new Promise(resolve => child.once('exit', resolve))))
     .then(() => process.exit(code));
 }
-for (const args of [['scripts/e2e/proxy.mjs'], ['--import', 'tsx', 'src/composition/index.ts']]) {
+// #10168: a registry-mode stack also runs the forwarder to its registry; a default stack runs exactly the two processes below.
+const processes = [['scripts/e2e/proxy.mjs'], ['--import', 'tsx', 'src/composition/index.ts']];
+if (process.env.E2E_REGISTRY_FORWARD) processes.push(['scripts/e2e/registry-forward.mjs']);
+for (const args of processes) {
   const child = spawn(process.execPath, args, { stdio: 'inherit' });
   children.push(child);
   child.on('error', error => { console.error(error); stop(1); });

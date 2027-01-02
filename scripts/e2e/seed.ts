@@ -31,7 +31,8 @@ async function node(memoryId: string, loc: string, extra: Record<string, unknown
 async function seed() {
   assert.equal(process.env.E2E_SEED, 'true', 'Seed is restricted to the E2E compose environment');
   const url = new URL(process.env.DATABASE_URL!);
-  assert.equal(url.hostname, 'db');
+  // #10168: 'db-b' is server B's database in a registry-mode stack (compose.registry.yaml); the guard still pins the stack's own database hosts.
+  assert.ok(['db', 'db-b'].includes(url.hostname), `unexpected database host ${url.hostname}`);
   assert.equal(url.pathname, '/e2e');
   assert.equal(await db.user.count(), 0, 'Fresh DB required; use scoped down, then up');
   for (const [handle, fixture] of Object.entries(users)) {

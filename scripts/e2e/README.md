@@ -334,6 +334,25 @@ are verified before credentials are printed and again by `check`. `check` tests 
 initialize/tools discovery for a user and an App key; independent QA must also exercise the
 rendered portal and concurrent stacks before calling the issue done.
 
+## Registry mode (#10168)
+
+`E2E_REGISTRY=1 E2E_REGISTRY_SRC=<absolute path of an amalit-registry checkout> scripts/e2e/stack.sh up NAME` adds, to the default stack
+(`compose.registry.yaml`): a private registry with its own database and a software signer, a second server **B** (`app-b`, its own database) beside
+**A** (`app`), each with its own server id (`stack-a`, `stack-b`) and keyring, and a stand-in for the Google, GitHub and Apple **sign-in** endpoints
+(`identity-stub.mjs`, reached through the server's test-only seam, `src/modules/auth/auth/providerEndpoints.ts`). Without `E2E_REGISTRY=1` nothing here runs.
+
+- **Throwaway and loopback only.** Every key (the registry's signer, A's and B's keyrings, a P-256 key for the stand-in's Apple client secret) is made
+  inside the stack by `registry-init.sh` at `up`; none comes from the host. The servers reach the registry at `http://localhost:4300` (their own forwarder,
+  `registry-forward.mjs`) and the stand-in by its service name; `stack.sh` refuses any other `E2E_REGISTRY_URL`. Nothing in the mode is published to the host.
+- **Reproducible.** The registry's checkout must be clean: `up` refuses a dirty one. `up` prints and records the **registry commit** and the **stack commit**
+  (`-dirty` when this checkout has uncommitted changes: a run on a `-dirty` stack commit is not recorded QA evidence). The commits are in
+  `$XDG_STATE_HOME/hadron-e2e/<project>/registry-mode`.
+- **Production refuses it.** A server with `NODE_ENV=production` and either `E2E_IDENTITY_PROVIDER_STUB*` variable set does not boot
+  (`assertNoIdentityProviderStub`, pinned in `identityStubBoot10168.test.ts`).
+- **Driving it.** A, B, the registry and the stand-in have no host port; run the legs inside the stack, for example
+  `docker compose ... exec app node scripts/e2e/link-run.mjs` (the Incus backend: the same through `incus exec`). The stand-in's `POST /__stub/identity`
+  chooses who the person is at a provider; `GET /__stub/log` names every call it answered.
+
 ## Adding fixtures
 
 The shared `catalog.ts` drives seed users, memberships and exact API access

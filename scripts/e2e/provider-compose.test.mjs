@@ -66,9 +66,15 @@ for (const { key, override, fallback } of PROVIDER_DEFAULTS) {
 // split over a line continuation, after another command) is refused, as is a file passed through the wrapper. It
 // reads the script's text, so it fails closed on forms it does not know; it does not model what a shell could build at
 // run time (a command in a variable, eval).
+const FILES_LINES = [
+  'local files=(--file "$ROOT/scripts/e2e/compose.yaml")',
+  '(( registry_mode )) && files+=(--file "$ROOT/scripts/e2e/compose.registry.yaml")',
+  'local relay=() files=(--file /opt/hadron/scripts/e2e/compose.yaml)',
+  'files+=(--file /opt/hadron/scripts/e2e/compose.registry.yaml)',
+];
 const PINNED_CALLS = [
-  'docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"',
-  'docker compose ${env_args[@]+"${env_args[@]}"} --project-name "$project" --file /opt/hadron/scripts/e2e/compose.yaml "$@" </dev/null',
+  'docker compose --project-name "$project" "${files[@]}" "$@"',
+  'docker compose ${env_args[@]+"${env_args[@]}"} --project-name "$project" "${files[@]}" "$@" </dev/null',
 ];
 
 /**
@@ -147,7 +153,7 @@ function scriptProblems(source) {
     for (const m of rest.matchAll(/compose/g)) {
       const before = rest.slice(0, m.index);
       const after = rest.slice(m.index + 'compose'.length);
-      if (/^\.yaml\b/.test(after)) continue; // the compose.yaml path
+      if (/^(?:\.registry)?\.yaml\b/.test(after)) continue; // the compose.yaml or compose.registry.yaml path
       if (/\bdocker\.$/.test(before) && /^\.project=/.test(after)) continue; // the com.docker.compose.project label
       if (/^\s*\(\)/.test(after)) continue; // the wrapper's definition, counted above
       // A wrapper call starts its line, or follows a case arm's pattern (`logs) compose logs`); nowhere else.
@@ -158,11 +164,22 @@ function scriptProblems(source) {
       problems.push(`line ${n}: "compose" outside the pinned calls, the wrapper and compose.yaml: ${text.trim()}`);
     }
   }
+  // #10168: the files the pinned calls name are built by these lines only (the default file, and the registry-mode overlay added only in registry mode).
+  for (const { n, text } of lines) {
+    if (/^\s*(?:local\s+)?files\s*\+?=/.test(plain(text)) && !FILES_LINES.includes(text.trim())) problems.push(`line ${n}: an unpinned compose file list: ${text.trim()}`);
+  }
   PINNED_CALLS.forEach((call, i) => {
     if (seen[i] !== 1) problems.push(`the pinned call appears ${seen[i]} times, not once (inside compose()): ${call}`);
   });
   return problems;
 }
+
+test('stack.sh builds the compose file list from the pinned lines, each once: the default file, and the registry overlay only in registry mode', () => {
+  const lines = logicalLines(readFileSync(new URL('./stack.sh', import.meta.url), 'utf8')).map((l) => l.text.trim());
+  for (const pinned of FILES_LINES) assert.equal(lines.filter((l) => l === pinned).length, 1, `not exactly once: ${pinned}`);
+  assert.deepEqual(scriptProblems(['compose() {', '  local files=(--file other.yaml)', '}', ''].join('\n')).filter((p) => /unpinned/.test(p)).length, 1);
+  assert.equal(scriptProblems(['compose() {', '  files+=(--file "$ROOT/scripts/e2e/compose.override.yaml")', '}', ''].join('\n')).filter((p) => /unpinned/.test(p)).length, 1);
+});
 
 test('stack.sh runs Compose only through the pinned wrapper calls, which name compose.yaml as their only file', () => {
   assert.deepEqual(scriptProblems(readFileSync(new URL('./stack.sh', import.meta.url), 'utf8')), []);
@@ -171,11 +188,11 @@ test('stack.sh runs Compose only through the pinned wrapper calls, which name co
 const WRAPPER = [
   'compose() {',
   '  if [[ "$backend" == docker ]]; then',
-  '    E2E_BIND=127.0.0.1 docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"',
+  '    E2E_BIND=127.0.0.1 docker compose --project-name "$project" "${files[@]}" "$@"',
   '  else',
   '    # a comment naming docker compose up is not a call',
   '    incus exec "$project" -- env A=1 \\',
-  '      docker compose ${env_args[@]+"${env_args[@]}"} --project-name "$project" --file /opt/hadron/scripts/e2e/compose.yaml "$@" </dev/null',
+  '      docker compose ${env_args[@]+"${env_args[@]}"} --project-name "$project" "${files[@]}" "$@" </dev/null',
   '  fi',
   '}',
 ];
@@ -204,22 +221,22 @@ test('the stack.sh check refuses every other form, each beside the accepted wrap
     ['a keyword as an option value before compose', ['docker --config then compose up']],
     ['a wrapper call after a keyword mid-line', ['if true; then compose --project-name x up; fi']],
     ['compose as an argument of another command', ['echo x; env compose up']],
-    ['a pinned call repeated', ['E2E_BIND=127.0.0.1 docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"']],
+    ['a pinned call repeated', ['E2E_BIND=127.0.0.1 docker compose --project-name "$project" "${files[@]}" "$@"']],
     ['a docker command and a wrapper call with a file on one line', ['docker ps; compose --file other.yaml up']],
     ['a file passed through the wrapper', ['compose --file other.yaml up']],
     ['-f passed through the wrapper', ['compose -f other.yaml up']],
     ['a second wrapper definition', ['compose() { docker compose up; }']],
     ['a wrapper call with a file before a pinned call on the same line', [
-      'compose --file other.yaml up; E2E_BIND=127.0.0.1 docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"',
+      'compose --file other.yaml up; E2E_BIND=127.0.0.1 docker compose --project-name "$project" "${files[@]}" "$@"',
     ]],
     ['a command, not an environment, before a pinned call', [
-      'echo docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"',
+      'echo docker compose --project-name "$project" "${files[@]}" "$@"',
     ]],
     ['a command after env before a pinned call', [
-      'incus exec "$project" -- env A=1 echo docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"',
+      'incus exec "$project" -- env A=1 echo docker compose --project-name "$project" "${files[@]}" "$@"',
     ]],
     ['a wrapper call before a pinned call on the same line', [
-      'compose up && E2E_BIND=127.0.0.1 docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"',
+      'compose up && E2E_BIND=127.0.0.1 docker compose --project-name "$project" "${files[@]}" "$@"',
     ]],
   ]) {
     assert.notDeepEqual(scriptProblems([...WRAPPER, ...extra, ''].join('\n')), [], `accepted: ${what}`);
