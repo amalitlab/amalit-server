@@ -29,6 +29,7 @@ import { assertProductionSigningSecret } from '../modules/auth/auth/signingSecre
 import { assertProductionAddresses } from '../shared/lib/ownAddresses.js';
 import { warnProviderCallbackOrigins } from '../modules/auth/lib/providerCallbackOrigins.js';
 import { assertProductionRegistryConfig } from '../shared/lib/registryConfig.js';
+import { assertNoIdentityProviderStub } from '../modules/auth/auth/providerEndpoints.js';
 import { assertRegistrySlotsFilled } from './lib/assertRegistrySlotsFilled.js';
 import { assertNoRegistryRowsWithoutSettings } from '../modules/fed/lib/registryBootCheck.js';
 import { assertRequiredNeedsFilled } from '../shared/lib/needs.js';
@@ -128,6 +129,9 @@ const GITHUB_WEBHOOK_PATH = '/github/webhook';
  * `starting`.
  */
 export async function createServer({ readiness }: { readiness?: ReadinessSource } = {}): Promise<Express> {
+  // amalit-server#10168: first of all: a stand-in for the sign-in providers is for a disposable test stack, and a production boot with one set stops
+  // here, before any other check can answer for it.
+  assertNoIdentityProviderStub();
   // #421: before anything else, so a weak signing secret never serves.
   assertProductionSigningSecret();
   // #7110: nor does a production server that was not told its own addresses.

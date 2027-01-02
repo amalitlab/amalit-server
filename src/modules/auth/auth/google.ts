@@ -22,6 +22,7 @@ import { isHandleTaken } from '../lib/userHandle.js';
 import { reserveGeneratedHandle, withClaimedRoot } from '../lib/registry/claimedRoot.js';
 import { ensureUserPrincipal, RootNameTakenError } from '../lib/principal/mintPrincipal.js';
 import { flagProviderEmailMismatch } from './providerEmailMismatch.js';
+import { providerUrl } from './providerEndpoints.js';
 import { recordSignIn } from '../lib/signIns/records.js';
 
 /** Identity claims extracted from a verified Google ID token. */
@@ -69,7 +70,7 @@ export function buildGoogleAuthUrl(
     nonce,
   });
   if (opts.selectAccount) params.set('prompt', 'select_account');
-  return `${GOOGLE_AUTH_URL}?${params}`;
+  return `${providerUrl('google', GOOGLE_AUTH_URL)}?${params}`;
 }
 
 /**
@@ -78,7 +79,7 @@ export function buildGoogleAuthUrl(
  * token's verified claims, and login makes no further Google API calls.
  */
 export async function exchangeGoogleCode(code: string): Promise<string> {
-  const res = await fetch(GOOGLE_TOKEN_URL, {
+  const res = await fetch(providerUrl('google', GOOGLE_TOKEN_URL), {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -112,7 +113,7 @@ export async function verifyGoogleIdToken(
   expected: NonceExpectation,
   getKey?: JWTVerifyGetKey,
 ): Promise<GoogleIdentity> {
-  const key = getKey ?? (remoteJwks ??= createRemoteJWKSet(new URL(GOOGLE_JWKS_URL)));
+  const key = getKey ?? (remoteJwks ??= createRemoteJWKSet(new URL(providerUrl('google', GOOGLE_JWKS_URL))));
   const { payload } = await jwtVerify(idToken, key, {
     // Google emits both forms depending on the flow — the OIDC discovery doc
     // says to accept either.
