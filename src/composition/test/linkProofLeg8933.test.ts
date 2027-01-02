@@ -9,10 +9,10 @@ import { exportJWK, exportPKCS8, generateKeyPair, SignJWT, type CryptoKey, type 
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-const { createServer } = await import('../../../composition/server.js');
-const { db } = await import('../../../shared/integrations/db/client.js');
-const { cleanDb } = await import('../../../shared/test/helpers.js');
-const { claimLinkProof, startLinkProofLeg, LINK_PROOF_RESULT_TTL_MS, LINK_PROOF_RESUME_PATH } = await import('../lib/registry/linkProof.js');
+const { createServer } = await import('../server.js');
+const { db } = await import('../../shared/integrations/db/client.js');
+const { cleanDb } = await import('../../shared/test/helpers.js');
+const { claimLinkProof, startLinkProofLeg, LINK_PROOF_RESULT_TTL_MS, LINK_PROOF_RESUME_PATH } = await import('../../modules/auth/lib/registry/linkProof.js');
 
 const h = (v: string) => createHash('sha256').update(v).digest('hex');
 const realFetch = globalThis.fetch;

@@ -24,13 +24,12 @@
  */
 import { timingSafeEqual } from 'node:crypto';
 import { bindClaimSchema, linkClaimsSchema, matchesBind, receiptClaimsSchema, type BindMethod } from '@amalit/registry-client';
-import type { IdentityProvider, Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { log } from '../../../shared/lib/log/index.js';
 import { activeRegistryConfig } from '../../../shared/lib/registryConfig.js';
-import { isUniqueViolationOn, HANDLE_TARGETS } from '../../auth/auth/userProvision.js';
 import { claimLinkProof, type LinkProofProvider } from '../../auth/lib/registry/linkProof.js';
-import { mintPrincipal, RootNameTakenError } from '../../auth/lib/principal/mintPrincipal.js';
-import { recordSignIn } from '../../auth/lib/signIns/records.js';
+import { RootNameTakenError } from '../../auth/lib/principal/mintPrincipal.js';
+import { createLinkedUserInTx, LinkedHandleTaken, signInHolderWhere, type LinkedSignIn } from '../../auth/lib/user/createLinkedUser.js';
 import { renameUserHandleInTx } from '../../auth/lib/user/renameUserHandle.js';
 import { MAX_LINK_TOKEN_LENGTH, sha256Hex } from './acceptLinkStart.js';
 import { appleTeam } from './linkOptions.js';
@@ -67,16 +66,11 @@ export const REFUSED_LINK_KEEP_DAYS = 30;
 
 const COMPACT = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
-/** The provider column each proof attaches, and how it is compared. GitHub's id is an `Int` (`users.github_id`). */
-const SIGN_IN_COLUMN: Record<LinkProofProvider, { identityProvider: IdentityProvider; where: (value: string) => Prisma.UserWhereInput | null; data: (value: string) => Prisma.UserCreateInput | Record<string, unknown> }> = {
-  google: { identityProvider: 'GOOGLE', where: (v) => ({ googleId: v }), data: (v) => ({ googleId: v }) },
-  apple: { identityProvider: 'APPLE', where: (v) => ({ appleId: v }), data: (v) => ({ appleId: v }) },
-  github: {
-    identityProvider: 'GITHUB',
-    where: (v) => (/^[1-9][0-9]{0,9}$/.test(v) && Number(v) <= 2_147_483_647 ? { githubId: Number(v) } : null),
-    data: (v) => ({ githubId: Number(v) }),
-  },
-};
+/** The proven sign-in as `auth` attaches it; null for a GitHub id that is not one (`users.github_id` is an `Int`). */
+function linkedSignIn(provider: LinkProofProvider, accountId: string): LinkedSignIn | null {
+  if (provider !== 'github') return { provider, accountId };
+  return /^[1-9][0-9]{0,9}$/.test(accountId) && Number(accountId) <= 2_147_483_647 ? { provider, githubId: Number(accountId) } : null;
+}
 
 interface LinkParts {
   jti: string;
@@ -186,9 +180,8 @@ export async function completeLink(
       await tx.registryPendingLink.delete({ where: { jti: parts.jti } });
       return { refused: 'LINK_PROOF_FAILED' };
     }
-    const column = SIGN_IN_COLUMN[provider];
-    const signInWhere = column.where(proof.accountId);
-    if (!signInWhere) {
+    const signIn = linkedSignIn(provider, proof.accountId);
+    if (!signIn) {
       await tx.registryPendingLink.delete({ where: { jti: parts.jti } });
       return { refused: 'LINK_PROOF_FAILED' };
     }
@@ -247,29 +240,18 @@ export async function completeLink(
 
     // 4. No account has the id: create it. A proven sign-in that another account here holds refuses (no merging). Any row counts,
     // a deleted one too: its column is unique, and its sign-in is not this person's to take.
-    if (await tx.user.findFirst({ where: signInWhere, select: { id: true } })) return end('LINK_SIGN_IN_IN_USE');
+    if (await tx.user.findFirst({ where: signInHolderWhere(signIn), select: { id: true } })) return end('LINK_SIGN_IN_IN_USE');
 
-    const principalId = await takeOrMintPrincipal(tx, parts.name);
-    if (!principalId) return end('LINK_HANDLE_TAKEN_HERE');
-    let userId: string;
+    let created: { userId: string; principalId: string };
     try {
-      ({ id: userId } = await tx.user.create({
-        data: {
-          ...(column.data(proof.accountId) as Record<string, unknown>),
-          handle: parts.name,
-          identityId: parts.sub,
-          identityProvider: column.identityProvider,
-          roles: ['READER'],
-          principalId,
-        } as Prisma.UserUncheckedCreateInput,
-        select: { id: true },
-      }));
+      created = await createLinkedUserInTx(tx, { handle: parts.name, identityId: parts.sub, signIn });
     } catch (error) {
-      // A unique violation here means S8a's step 8 was bypassed by a race (the issue's backstop note).
-      if (isUniqueViolationOn(error, HANDLE_TARGETS)) throw new CompleteLinkRefused('LINK_HANDLE_TAKEN_HERE');
+      // The name is held, or released for a reason that never gives it back. Thrown, so the whole transaction rolls back, the
+      // principal taken over with it; the link stays pending until it expires (its row cannot be deleted in a rolled-back transaction).
+      if (error instanceof LinkedHandleTaken) throw new CompleteLinkRefused('LINK_HANDLE_TAKEN_HERE');
       throw error;
     }
-    await recordSignIn(tx, { userId, provider, via: 'signup' });
+    const { userId, principalId } = created;
     await storeReceipt(tx, { principalId, receipt: parts.receipt, hops: parts.hops, holderServer: parts.holderServer });
     await tx.registryPendingLink.delete({ where: { jti: parts.jti } });
     return { done: { result: 'created', userId, provider } };
@@ -295,27 +277,3 @@ export async function completeLink(
   }
   throw new CompleteLinkRefused(decision.refused);
 }
-
-/**
- * The principal for the receipt's name: a `released` one whose reason is `deletion` is taken over (made `active`, its reason and
- * release time cleared in the same statement, Xan's condition 2 of 8125171850); otherwise a new one is minted with no registry claim.
- * Null when the name is held or released for any other reason (a rename, a displacement, none).
- */
-async function takeOrMintPrincipal(tx: Prisma.TransactionClient, name: string): Promise<string | null> {
-  const held = await tx.principal.findUnique({ where: { name }, select: { id: true, status: true, releaseReason: true } });
-  if (held) {
-    if (held.status !== 'released' || held.releaseReason !== 'deletion') return null;
-    const { count } = await tx.principal.updateMany({
-      where: { id: held.id, status: 'released', releaseReason: 'deletion' },
-      data: { status: 'active', releasedAt: null, releaseReason: null },
-    });
-    return count === 1 ? held.id : null;
-  }
-  try {
-    return (await mintPrincipal(tx, { kind: 'user', name })).id;
-  } catch (error) {
-    if (error instanceof RootNameTakenError) return null;
-    throw error;
-  }
-}
-
