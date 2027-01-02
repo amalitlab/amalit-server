@@ -3750,6 +3750,8 @@ export const itemContinuationFencesForTests = {
   set: (value: boolean): void => { itemContinuationFences = value; },
 };
 export const closeFenceAfterEndedItemForTests = (text: string, settledOnly: boolean): string => closeFenceAfterEndedItem(text, fenceHides, settledOnly);
+/** #10109: the reference's `tryCloseFenceAtEnd`, so a test can reach its no-answer mapping (the whole pass never shows it: the sentinel is filtered again downstream). */
+export const tryCloseFenceAtEndForTests = (text: string, legacy = false): string | null => tryCloseFenceAtEnd(text, legacy);
 
 /** The run of backticks or tildes of three or more that starts at `at` in `line`, read by a loop (a regex over a long run backtracks, #205). */
 function fenceRunAt(line: string, at: number): { ch: string; len: number; rest: string } | null {
