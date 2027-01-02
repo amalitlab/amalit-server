@@ -2165,7 +2165,7 @@ export const coreTypeDefs = `#graphql
     locked: Boolean!
     "The template this rule was copied from, if any (provenance only; no live link). Null unless the caller may manage the template's owner, as memoryConfigTemplate would show it."
     sourceTemplateId: ID
-    "The template, answered as memoryConfigTemplate answers it: null unless the caller may manage the template's owner, or when it is not there. A deleted template is shown, with deleted: true, to such a caller. An impersonated session gets null."
+    "The template, answered as memoryConfigTemplate answers it: null unless the caller may manage the template's owner, or when it is not there. A deleted template is shown, with deleted: true, to such a caller."
     sourceTemplate: NodeRoleRuleSourceTemplate
     "Optimistic-concurrency token: pass it as expectedRevision to update or delete."
     revision: Int!
@@ -2192,7 +2192,7 @@ export const coreTypeDefs = `#graphql
     field: String!
     "REFERENCE_UNAVAILABLE: deleted, unreadable to the organization, or not a task."
     reason: String!
-    "The template, answered as memoryConfigTemplate answers it: null unless the caller may manage the template's owner, or when it is not there. A deleted template is shown, with deleted: true, to such a caller. An impersonated session gets null."
+    "The template, answered as memoryConfigTemplate answers it: null unless the caller may manage the template's owner, or when it is not there. A deleted template is shown, with deleted: true, to such a caller."
     sourceTemplate: NodeRoleRuleSourceTemplate
     ref: String
     refState: NodeRoleRuleRefState!

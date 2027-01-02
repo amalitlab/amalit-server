@@ -138,16 +138,18 @@ describe('#198: the two sourceTemplate fields, and the id, answer as the templat
     expect(pa.rules.get('server')).toEqual({ sourceTemplateId: serverTemplate, sourceTemplate: { id: serverTemplate, name: 'server-template', deleted: false } });
   });
 
-  it('an impersonating caller gets null on both fields, the id and the skip, for an org template and a USER template', async () => {
-    for (const who of [admin, userTemplateOwner]) {
-      const ctx = impersonating(who);
-      const out = await read(ctx);
-      for (const role of ['spec', 'task', 'note', 'server']) expect(out.rules.get(role), role).toEqual({ sourceTemplateId: null, sourceTemplate: null });
-      expect(out.skips.get('spec')).toBeNull();
-      expect(out.skips.get('task')).toBeNull();
-    }
-    // the same org admin, not impersonated, is shown the template (the control: null is not a refused parent)
-    expect((await read(as(admin))).rules.get('spec')!.sourceTemplateId).toBe(orgTemplate);
+  it('an impersonating caller is judged as the template\'s own read judges it: an org template stays visible to an impersonated org admin, a USER template is null', async () => {
+    const asAdmin = impersonating(admin);
+    expect((await ownRead(asAdmin, orgTemplate))?.id).toBe(orgTemplate);
+    const out = await read(asAdmin);
+    expect(out.rules.get('spec')).toEqual({ sourceTemplateId: orgTemplate, sourceTemplate: { id: orgTemplate, name: 'org-default-secret-name', deleted: false } });
+    expect(out.skips.get('spec')).toEqual({ id: orgTemplate, name: 'org-default-secret-name', deleted: false });
+    expect(out.rules.get('task')).toEqual({ sourceTemplateId: null, sourceTemplate: null });
+    expect(out.skips.get('task')).toBeNull();
+    const asApplier = impersonating(userTemplateOwner);
+    expect(await ownRead(asApplier, userTemplate)).toBeNull();
+    expect((await read(asApplier)).rules.get('task')).toEqual({ sourceTemplateId: null, sourceTemplate: null });
+    expect((await read(asApplier)).skips.get('task')).toBeNull();
   });
 
   it('two callers reading in the same tick each get their own answer (the batch is keyed per request)', async () => {

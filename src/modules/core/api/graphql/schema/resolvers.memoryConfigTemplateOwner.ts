@@ -54,9 +54,8 @@ export type SourceTemplateView = { id: string; name: string; deleted: boolean };
  * manage gate asked once per distinct owner; nothing is kept past the tick (`tickBatch`).
  */
 export const sourceTemplateOf = tickBatch<string, SourceTemplateView | null, ContextBase>(async (ctx, ids) => {
-  // An impersonating caller manages no template (cor:api:290:01, the ruling on hadron-internal#198): both fields, the id and the
-  // refusal's id are null for them, whatever the template's owner. (`memoryConfigTemplate` itself is judged separately.)
-  if (ctx.impersonation) return new Map(ids.map((id) => [id, null]));
+  // An impersonated session is judged by `canManageOwner` as the template's own read judges it (cor:acl:100:03, the #876 support view):
+  // it reads what its target may manage inside the one shared org, and a USER or server template stays null.
   const rows = await ctx.db.memoryConfigTemplate.findMany({ where: { id: { in: ids } } });
   const byOwner = new Map<string, Promise<boolean>>();
   const found = new Map<string, SourceTemplateView | null>();
