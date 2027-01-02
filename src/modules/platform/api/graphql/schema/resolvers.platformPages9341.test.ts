@@ -20,9 +20,10 @@ import { memoryQueries } from '../../../../core/api/graphql/schema/resolvers.que
 
 /**
  * #10166: the budget of a row that walks 25 or more rows, or runs a handful of gated resolver calls, on a loaded runner. The default 5,000 ms is
- * what CI's `agentProcessListPage: 25 processes` (5,726 ms) and its sibling (4,142 ms) overran once on a slow shard; under a database pinned to one
- * CPU with fifteen busy loops both take 6.7 to 6.8 s here, and the next rows 2.4 to 3.5 s. A row measured at 2.5 s or more there (half the default)
- * has this; the others keep the default (they measured under 2.1 s). Not an assertion loosened: a stall still fails at 60 s.
+ * what CI's `agentProcessListPage: 25 processes` (5,726 ms) and its sibling (4,142 ms) overran once on a slow shard. Measured with the database
+ * pinned to one CPU under fifteen busy loops, over 50 runs: that row takes 14.3 s on average (22.0 s at most) and its sibling 6.7 s (7.5 s), the
+ * next six 2.7 to 3.7 s (9.4 s at most), and every other row under 2.3 s. A row that reached 2.5 s there (half the default) has this budget; the
+ * others keep the default. It is not an assertion loosened: a stall still fails, at 60 s.
  */
 const PAGE_WALK_MS = 60_000;
 
