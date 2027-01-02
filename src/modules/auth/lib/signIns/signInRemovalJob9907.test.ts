@@ -7,7 +7,8 @@
  * (7) nothing changes before the effective time, and the sign-in still signs in the day before;
  * (8) idempotent, claimed with FOR UPDATE SKIP LOCKED, two runs at once remove once and record once, no impersonation;
  * (9) a suspended account, a merged one, a deleted one and a sign-in the person removed meanwhile are each dropped.
- * The security design seat's F2 (slice A design, revision 2): the job applies only once the notice was SENT.
+ * The security design seat's F2 (slice A design, revision 2): the job applies only once the notice was SENT; Peter's ruling on
+ * BLIND F1 and F2 at 45790982 (PR comment 8297389225): seven days from the notice's send time too, and the requester judged again.
  *
  * Events are append-only, so a due request is written as its `requested` row with an effective time in the past, with its
  * notice, as slice A's own pin does: nothing here updates the record.
@@ -19,6 +20,8 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { signInRemovalMutations } from '../../api/graphql/schema/resolvers.signInRemovals.js';
 import { resolveAppleUser } from '../../auth/apple.js';
 import { authJobs } from '../../jobs/authJobs.js';
+import { processSignInRemovalNotices } from '../../jobs/sendUserDeletionNotices.js';
+import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { portalPersonCtx } from '../../test/portalPerson.js';
 import { processDueSignInRemovals } from './signInRemoval.js';
 
@@ -35,20 +38,30 @@ const mkUser = async (handle: string, over: Record<string, unknown> = {}) =>
 type NoticeStatus = 'PENDING' | 'SENT' | 'FAILED' | 'UNAVAILABLE';
 /**
  * A request whose effective time is `hoursFromNow` away (negative: past), with its notice in `notice`. Its `occurred_at` is
- * exactly seven days before, as the door writes it (and as #10087's CHECK requires of a hand-written row).
+ * exactly seven days before, as the door writes it (and as #10087's CHECK requires of a hand-written row). A SENT notice was
+ * sent `sentHoursAgo` hours ago, by default when the request was made (seven days before its effective time); `null` is a
+ * SENT row with no send time (one sent before `sent_at` existed).
  */
-async function requestDue(opts: { user?: string; provider?: 'apple' | 'google' | 'github'; hoursFromNow?: number; notice?: NoticeStatus } = {}) {
+async function requestDue(opts: {
+  user?: string; provider?: 'apple' | 'google' | 'github'; hoursFromNow?: number; notice?: NoticeStatus; sentHoursAgo?: number | null;
+  requester?: string;
+} = {}) {
   const requestId = generateId();
   const user = opts.user ?? sue;
   const provider = opts.provider ?? 'apple';
   const hours = opts.hoursFromNow ?? -1;
+  const status = opts.notice ?? 'SENT';
+  const sentHoursAgo = opts.sentHoursAgo === undefined ? 7 * 24 - hours : opts.sentHoursAgo;
   await db.$executeRaw`INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, reason, effective_at, occurred_at)
-    VALUES (${generateId()}, ${requestId}, 'requested', ${user}, ${provider}, ${admin}, 'administrator', 'verified by video call',
+    VALUES (${generateId()}, ${requestId}, 'requested', ${user}, ${provider}, ${opts.requester ?? admin}, 'administrator', 'verified by video call',
       (clock_timestamp() AT TIME ZONE 'UTC') + make_interval(hours => ${hours}::int),
       (clock_timestamp() AT TIME ZONE 'UTC') + make_interval(hours => ${hours}::int) - interval '7 days')`;
-  await db.signInRemovalNotice.create({
-    data: { requestId, provider, effectiveAt: new Date(Date.now() + hours * 3600_000), status: opts.notice ?? 'SENT' },
-  });
+  await db.$executeRaw`INSERT INTO sign_in_removal_notices (request_id, provider, effective_at, status, sent_at, updated_at)
+    VALUES (${requestId}, ${provider}, (clock_timestamp() AT TIME ZONE 'UTC') + make_interval(hours => ${hours}::int),
+      ${status}::"UserDeletionNoticeStatus",
+      CASE WHEN ${status} = 'SENT' AND ${sentHoursAgo}::int IS NOT NULL
+        THEN (clock_timestamp() AT TIME ZONE 'UTC') - make_interval(hours => ${sentHoursAgo}::int) END,
+      (clock_timestamp() AT TIME ZONE 'UTC'))`;
   return requestId;
 }
 const eventsOf = (requestId: string) =>
@@ -82,12 +95,8 @@ describe('#9907 (7) before the effective time', () => {
 describe('#9907 (6) at the effective time, with the notice sent', () => {
   it('removes only the named sign-in and records it once, by the system', async () => {
     const id = await requestDue();
-    const before = await userRow();
     expect(await processDueSignInRemovals(db as any)).toBe(1);
-    const after = await userRow();
-    expect(after.appleId).toBeNull();
-    // Only the removed provider's column changes: email, identityProvider and the other sign-ins are untouched.
-    expect({ ...after, appleId: before.appleId, updatedAt: before.updatedAt }).toEqual(before);
+    expect((await userRow()).appleId).toBeNull();
     expect((await signInRecords()).map((r) => r.provider)).toEqual(['google']);
     expect(await terminalOf(id)).toEqual([{ kind: 'applied', actor_user_id: null, actor_kind: 'system', drop_code: null }]);
     // The removed sign-in no longer reaches the account.
@@ -95,12 +104,19 @@ describe('#9907 (6) at the effective time, with the notice sent', () => {
     expect(other.id).not.toBe(sue);
   });
 
-  it('removes a GitHub sign-in as the person\'s own disconnect does: the id and the login', async () => {
-    await db.user.update({ where: { id: sue }, data: { githubId: 4242, githubUsername: 'sue-gh' } });
-    await requestDue({ provider: 'github' });
-    expect(await processDueSignInRemovals(db as any)).toBe(1);
-    expect(await userRow()).toMatchObject({ githubId: null, githubUsername: null, appleId: 'a-sue9907b', googleId: 'g-sue9907b' });
-  });
+  // Riana's P3 and the LOCAL seat's survivor: the whole account row, for each provider, so a column added to any one branch
+  // of `clearedProviderColumns` (the email address, say) is red.
+  const cleared = { apple: { appleId: null }, google: { googleId: null }, github: { githubId: null, githubUsername: null } } as const;
+  for (const provider of ['apple', 'google', 'github'] as const) {
+    it(`removing ${provider} changes only ${provider}'s own columns: the email address and the other sign-ins are untouched`, async () => {
+      await db.user.update({ where: { id: sue }, data: { githubId: 4242, githubUsername: 'sue-gh' } });
+      await requestDue({ provider });
+      const before = await userRow();
+      expect(await processDueSignInRemovals(db as any)).toBe(1);
+      const after = await userRow();
+      expect(after).toEqual({ ...before, ...cleared[provider], updatedAt: after.updatedAt });
+    });
+  }
 });
 
 describe('#9907 (8) exactly once', () => {
@@ -111,11 +127,12 @@ describe('#9907 (8) exactly once', () => {
     expect(await terminalOf(id)).toHaveLength(1);
   });
 
-  it('two runs at once (two replicas) remove once and record once', async () => {
-    const ids = [await requestDue(), await requestDue({ provider: 'google', user: await mkUser('tom9907b') })];
-    const [a, b] = await Promise.all([processDueSignInRemovals(db as any), processDueSignInRemovals(db as any)]);
-    expect(a + b).toBe(2);
-    for (const id of ids) expect(await terminalOf(id)).toHaveLength(1);
+  it('two runs at once (two replicas) over one request: one ends it, the other finds nothing', async () => {
+    const id = await requestDue();
+    const counts = await Promise.all([processDueSignInRemovals(db as any), processDueSignInRemovals(db as any)]);
+    expect(counts.sort()).toEqual([0, 1]);
+    expect(await terminalOf(id)).toHaveLength(1);
+    expect((await userRow()).appleId).toBeNull();
   });
 
   it('a stop after it took effect is refused, and the record keeps one terminal row', async () => {
@@ -266,6 +283,92 @@ describe('#9907 a notice still being sent', () => {
     expect(await terminalOf(pending)).toEqual([]);
     expect((await terminalOf(sent)).map((e) => e.kind)).toEqual(['applied']);
     expect((await userRow()).appleId).toBe('a-sue9907b');
+  });
+});
+
+describe('#9907 BLIND F1 (Peter\'s ruling): seven days from the notice actually sent, not only from the request', () => {
+  it('a notice sent late: not applied at the effective time, still open, and applied once seven days have passed since it was sent', async () => {
+    // The notice loop was off for the seven days and sent the notice a minute ago (rounded to an hour here).
+    const late = await requestDue({ hoursFromNow: -1, sentHoursAgo: 0 });
+    expect(await processDueSignInRemovals(db as any)).toBe(0);
+    expect(await terminalOf(late)).toEqual([]);
+    expect((await userRow()).appleId).toBe('a-sue9907b');
+    // Sent six days ago, due a day ago: still waits.
+    const sixDays = await requestDue({ provider: 'google', hoursFromNow: -24, sentHoursAgo: 6 * 24 });
+    expect(await processDueSignInRemovals(db as any)).toBe(0);
+    expect(await terminalOf(sixDays)).toEqual([]);
+  });
+
+  it('applies at the send time plus the seven days, when that is after the effective time', async () => {
+    const id = await requestDue({ hoursFromNow: -48, sentHoursAgo: 7 * 24 + 1 });
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    expect((await terminalOf(id)).map((e) => e.kind)).toEqual(['applied']);
+  });
+
+  it('a SENT notice with no send time is not due: the request stays open, and does not hold back one behind it', async () => {
+    const unknown = await requestDue({ hoursFromNow: -48, sentHoursAgo: null });
+    const due = await requestDue({ provider: 'google' });
+    expect(await processDueSignInRemovals(db as any, { batchSize: 1 })).toBe(1);
+    expect(await terminalOf(unknown)).toEqual([]);
+    expect((await terminalOf(due)).map((e) => e.kind)).toEqual(['applied']);
+    expect((await userRow()).appleId).toBe('a-sue9907b');
+  });
+
+  it('the notice loop stamps the send time by the database clock at the move to SENT, and it never moves after', async () => {
+    const id = await requestDue({ hoursFromNow: 24 * 7, notice: 'PENDING' });
+    await db.signInRemovalNotice.update({ where: { requestId: id }, data: { recipientCiphertext: encryptToken('sue9907b@example.test') } });
+    const sent: string[] = [];
+    expect(await processSignInRemovalNotices(db as any, { configured: () => true, send: async (to) => { sent.push(to); } })).toBe(1);
+    expect(sent).toEqual(['sue9907b@example.test']);
+    const [{ sent_at: first, fresh }] = await db.$queryRaw<Array<{ sent_at: Date | null; fresh: boolean }>>`
+      SELECT sent_at, sent_at > (clock_timestamp() AT TIME ZONE 'UTC') - interval '1 minute' AS fresh
+      FROM sign_in_removal_notices WHERE request_id = ${id}`;
+    expect(first).not.toBeNull();
+    expect(fresh).toBe(true);
+    // A later touch of the row (a late ack writes SENT again) keeps the first send time; so does a hand-set one.
+    await db.$executeRaw`UPDATE sign_in_removal_notices SET status = 'SENT', sent_at = now() - interval '30 days', attempts = attempts + 1 WHERE request_id = ${id}`;
+    const [{ sent_at: again }] = await db.$queryRaw<Array<{ sent_at: Date }>>`SELECT sent_at FROM sign_in_removal_notices WHERE request_id = ${id}`;
+    expect(again).toEqual(first);
+  });
+
+  it('a send time only on a SENT notice', async () => {
+    const id = await requestDue({ hoursFromNow: 24, notice: 'PENDING' });
+    await expect(db.$executeRaw`UPDATE sign_in_removal_notices SET sent_at = now() WHERE request_id = ${id}`).rejects.toThrow();
+    const [{ sent_at }] = await db.$queryRaw<Array<{ sent_at: Date | null }>>`SELECT sent_at FROM sign_in_removal_notices WHERE request_id = ${id}`;
+    expect(sent_at).toBeNull();
+  });
+});
+
+describe('#9907 BLIND F2 (Peter\'s ruling, option a): the requester is judged again at the effective time', () => {
+  const dropped = async (id: string) => {
+    expect(await terminalOf(id)).toEqual([{ kind: 'dropped', actor_user_id: null, actor_kind: 'system', drop_code: 'REQUESTER_NOT_ADMIN' }]);
+  };
+
+  it('REQUESTER_NOT_ADMIN: the administrator lost the role meanwhile; the sign-in is kept', async () => {
+    const id = await requestDue();
+    await db.user.update({ where: { id: admin }, data: { roles: ['READER'] } });
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    await dropped(id);
+    expect((await userRow()).appleId).toBe('a-sue9907b');
+  });
+
+  it('REQUESTER_NOT_ADMIN: the administrator was suspended or deleted meanwhile', async () => {
+    const other = await mkUser('bob9907b', { roles: ['ADMIN'] });
+    const suspended = await requestDue();
+    const deleted = await requestDue({ provider: 'google', requester: other });
+    await db.user.update({ where: { id: admin }, data: { localSuspendedAt: new Date() } });
+    await db.user.update({ where: { id: other }, data: { deletedAt: new Date() } });
+    expect(await processDueSignInRemovals(db as any)).toBe(2);
+    await dropped(suspended);
+    await dropped(deleted);
+    expect(await userRow()).toMatchObject({ appleId: 'a-sue9907b', googleId: 'g-sue9907b' });
+  });
+
+  it('a requester still an administrator lets it take effect', async () => {
+    await db.user.update({ where: { id: admin }, data: { roles: ['OWNER'] } });
+    const id = await requestDue();
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    expect((await terminalOf(id)).map((e) => e.kind)).toEqual(['applied']);
   });
 });
 
