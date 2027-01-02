@@ -41,6 +41,7 @@ import { urnPrefix } from '../../../shared/lib/urnScheme.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
+import { isKnownFamily } from '../../platform/lib/family.js';
 
 type TaskRow = Record<string, any> & { id: string; status: string };
 type EventRow = Record<string, any> & { id: string; type: string; createdAt: Date };
@@ -212,7 +213,7 @@ export function renderRosterEntry(r: RosterRow, asOf: Date): string {
   const facts = [
     r.role ? `role ${r.role}` : null,
     r.bound
-      ? `bound${r.family ? ` as ${r.family}` : ', no model family reported'}${r.liveSession ? '' : ' (session quiet)'}`
+      ? `bound${r.family ? ` as ${isKnownFamily(r.family) ? r.family : `custom (${r.family})`}` : ', no model family reported'}${r.liveSession ? '' : ' (session quiet)'}`
       : 'unbound',
     r.launchableFamilies.length ? `launchable as ${r.launchableFamilies.join('/')}` : null,
     r.free ? `free for work as ${r.freeFamilies.join('/')}` : null,

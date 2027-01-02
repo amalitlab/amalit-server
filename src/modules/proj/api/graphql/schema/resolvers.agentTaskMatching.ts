@@ -10,6 +10,7 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 // exactly like an absent one (APP_NOT_FOUND). Each worker is rendered through
 // the same sanitized party projection as tasks, never the Worker object.
 
+import { familyRosterLabel, isKnownFamily } from '../../../../platform/lib/family.js';
 import { GraphQLError } from 'graphql';
 import { matchingModelGroupNames } from '../../../lib/agentTasks/modelGroups.js';
 import { type Context, passesAgentManageGate, withoutRequestCaches, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -290,6 +291,8 @@ export const agentTaskMatchingFieldResolvers = {
     modelGroups: (r: RosterRow, _: unknown, ctx: Context, info?: { operation?: { operation?: string } }) =>
       rosterModelGroups(r, ctx, info?.operation?.operation === 'query'),
     worker: (r: RosterRow) => ({ kind: 'WORKER', id: r.workerId, name: r.name, urn: composeWorkerUrn(r.appUrn, r.slug) }),
+    familyKnown: (r: RosterRow) => isKnownFamily(r.family),
+    familyLabel: (r: RosterRow) => familyRosterLabel(r.family),
     freeForWork: (r: RosterRow) => r.free,
     unavailableReason: (r: RosterRow) => (r.unavailable?.reason ? toGqlWord(r.unavailable.reason) : null),
     unavailableUntil: (r: RosterRow) => r.unavailable?.until ?? null,
