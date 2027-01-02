@@ -289,16 +289,16 @@ describe('#9907 (5)(9) dropped, with an event, never removed', () => {
       await tx.$executeRaw`SELECT pg_sleep(0.05)`;
       await recordSignIn(tx, { userId: sue, provider: 'apple', via: 'provider_fresh_sign_in' });
       const [row] = await tx.$queryRaw<Array<{ later: boolean }>>`
-        SELECT added_at > (now() AT TIME ZONE 'UTC') AS later FROM provider_sign_in_records WHERE user_id = ${sue} AND provider = 'apple'`;
+        SELECT added_at > (now() AT TIME ZONE 'UTC') + interval '40 milliseconds' AS later FROM provider_sign_in_records WHERE user_id = ${sue} AND provider = 'apple'`;
       return row.later;
     });
-    expect(later).toBe(true); // added_at follows the transaction's start (now()) by the sleep
+    expect(later).toBe(true); // added_at follows the transaction's start (now()) by the sleep, less the 40 ms margin: the ms rounding of timestamp(3) cannot close the gap; both values come from the database
     // The same on the second write of the same provider (the ON CONFLICT path).
     const again = await db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_sleep(0.05)`;
       await recordSignIn(tx, { userId: sue, provider: 'apple', via: 'provider_fresh_sign_in' });
       const [row] = await tx.$queryRaw<Array<{ later: boolean }>>`
-        SELECT added_at > (now() AT TIME ZONE 'UTC') AS later FROM provider_sign_in_records WHERE user_id = ${sue} AND provider = 'apple'`;
+        SELECT added_at > (now() AT TIME ZONE 'UTC') + interval '40 milliseconds' AS later FROM provider_sign_in_records WHERE user_id = ${sue} AND provider = 'apple'`;
       return row.later;
     });
     expect(again).toBe(true);
