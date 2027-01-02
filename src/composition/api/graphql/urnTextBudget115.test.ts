@@ -174,7 +174,7 @@ describe('the operator setting and /mcp, with a small budget', () => {
       const inside = await run(`hrn:mem:${mine.urn}`);
       expect(inside).not.toContain('too much URN text');
       expect(inside).not.toContain('No memory matches');
-      expect(inside).toContain(mine.urn);
+      expect(inside).toContain('No runnable tasks in Mine.'); // the hint named this memory, which holds no task
       const none = await run(`hrn:mem:${org.urn}:nothing-like-it`);
       expect(none).not.toContain('too much URN text');
       expect(none).toContain('No memory matches');

@@ -14,7 +14,7 @@ const files = readdirSync(SRC, { recursive: true, encoding: 'utf8' })
 
 const show = (hits: RawRead[]) => hits.map((h) => `${h.file}:${h.line} [${h.kind}] ${h.text}`);
 /** #10042 F6: the parsers, imported from the modules that define them (paths from `modules/core/api/graphql/schema/`). */
-const URN_IMPORT = "import { parseUrnInput, splitNodeUrn } from '../../../../shared/lib/urn.js';\n"
+const URN_IMPORT = "import { parseUrnInput, splitNodeUrn } from '../../../../../shared/lib/urn.js';\n"
   + "import { splitWholeNodeUrn } from '../../../lib/splitNodeUrnTolerant.js';\n";
 
 describe('#9440 a client URN is read only through a urn.ts parser', () => {
@@ -222,9 +222,9 @@ describe('#9440 a client URN is read only through a urn.ts parser', () => {
 
     it.each([
       // F6: an alias of the real parser is the parser (it was refused, matched by name).
-      ['the real parser imported under an alias', "import { parseUrnInput as p } from '../../../../shared/lib/urn.js';\n"
+      ['the real parser imported under an alias', "import { parseUrnInput as p } from '../../../../../shared/lib/urn.js';\n"
         + resolver('return db.memory.findFirst({ where: { urn: p(args.urn).value } });')],
-      ['the real parser through a namespace import', "import * as U from '../../../../shared/lib/urn.js';\n"
+      ['the real parser through a namespace import', "import * as U from '../../../../../shared/lib/urn.js';\n"
         + resolver('return db.memory.findFirst({ where: { urn: U.parseUrnInput(args.urn).value } });')],
       ['splitWholeNodeUrn from its own module', "import { splitWholeNodeUrn } from '../../../lib/splitNodeUrnTolerant.js';\n"
         + resolver('const { memoryUrn } = splitWholeNodeUrn(args.urn); return db.memory.findFirst({ where: { urn: memoryUrn } });')],
