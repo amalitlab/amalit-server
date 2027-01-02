@@ -1,7 +1,9 @@
 /**
  * amalit-server#9898: `organizationRenamePreview`, a read-only preview of an organization rename (gate items (1)-(7)).
  * The preview and the rename choose their rows with one plan builder; these tests run the preview, then the rename, and
- * compare. The counts of item 6 (stored fields and pins) wait for #9897's slice C: until then they answer "not counted".
+ * compare. Item 6 (what still holds the old address) is counted from the list of stored fields the #9897 slice C check script reads
+ * (`STORED_ADDRESS_FIELDS`): a count per field and the v3 pins that name the old root. That the counts equal what the script reads is pinned in
+ * scripts/db/check-stored-addresses-9897.test.ts (a test under src cannot import a script).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
@@ -11,7 +13,12 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { RATE_CLASS_TABLE, rateKey } from '../../../../../composition/rateClassTable.js';
-import { OLD_ADDRESS_NOT_COUNTED, previewOrganizationRename, RENAME_PREVIEW_NOTICE, RENAME_PREVIEW_STATEMENT_TIMEOUT_MS, type OrganizationRenamePreview } from '../../../lib/org/organizationRenamePreview.js';
+import { STORED_ADDRESS_FIELDS, addressUnderRoot } from '../../../lib/org/storedAddressFields.js';
+import { Prisma } from '../../../../../generated/prisma/index.js';
+import { captureAutomationPin, storedAutomationPin } from '../../../lib/automation/pins.js';
+import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
+import { previewOrganizationRename, RENAME_PREVIEW_NOTICE, RENAME_PREVIEW_STATEMENT_TIMEOUT_MS, type OrganizationRenamePreview } from '../../../lib/org/organizationRenamePreview.js';
 
 const ORG = 'rp9898.example';
 const NEW = 'rp9898-new.example';
@@ -110,17 +117,121 @@ describe('#9898 (2) the preview counts what the rename then changes', () => {
   });
 });
 
-describe('#9898 (6) what still holds the old address: not counted until #9897 slice C, never 0', () => {
-  it('with stored addresses planted under the old root, the preview answers not counted (null and a reason), not 0', async () => {
-    // The fixture's two runs hold an address under the old root: there is something to count.
-    expect(await db.appRun.count({ where: { OR: [{ entryNodeUrn: { startsWith: `ama:node:${ORG}:` } }, { entryNodeUrn: { startsWith: `${ORG}:` } }] } })).toBe(2);
-    for (const urn of [NEW, ORG, 'bad:name']) {
+describe('#9898 (6) what still holds the old address: counted from the check script\'s field list, pinned to what it reads', () => {
+  const OLD_PLANT = (loc: string) => `hrn:node:${ORG}:m1:${loc}`;
+  const counts = (seen: OrganizationRenamePreview) => Object.fromEntries((seen.storedAddresses ?? []).map((c) => [`${c.table}.${c.field}`, c.count]));
+
+  /** One live row of every stored field holding an address under the old root, and the rows that must not be counted. */
+  async function plant() {
+    const app = (await db.app.findFirstOrThrow({ where: { organizationId: orgId } }));
+    const agent = (await db.agent.findFirstOrThrow({ where: { organizationId: orgId } }));
+    const run = (await db.appRun.findFirstOrThrow({ where: { organizationId: orgId, status: 'RUNNING' } }));
+    const node = await db.node.create({ data: { memoryId: (await db.memory.findFirstOrThrow({ where: { organizationId: orgId } })).id, loc: 'boot', name: 'Boot', content: 'x' } });
+    await db.appRun.update({ where: { id: run.id }, data: { curNodeUrn: OLD_PLANT('cur') } });
+    const common = { organizationId: orgId, appId: app.id } as const;
+    const schedule = await db.agentSchedule.create({ data: { id: generateId(), ...common, name: 'rp-s', cron: '0 0 1 1 *', entryNodeUrn: OLD_PLANT('s') } });
+    const webhook = await db.agentWebhook.create({ data: { id: generateId(), ...common, name: 'rp-w', secret: 'x'.repeat(16), entryNodeUrn: OLD_PLANT('w') } });
+    const poll = await db.webFetchPollBinding.create({ data: { jobId: generateId(), sourceRunId: run.id, ...common, entryNodeUrn: OLD_PLANT('p'), url: 'https://example.invalid/x' } });
+    await db.triggerDetachment.create({ data: { id: generateId(), kind: 'schedule', triggerId: schedule.id, ...common, memoryId: node.memoryId, entryNodeUrn: OLD_PLANT('d'), priorState: {}, transferredAt: new Date(), detachedAt: new Date(), detachedBy: admin.id } });
+    await db.agent.update({ where: { id: agent.id }, data: { bootPromptUrn: OLD_PLANT('boot'), bootPromptNodeId: node.id } });
+    await db.appAgent.create({ data: { appId: app.id, agentId: agent.id, bootPromptUrn: OLD_PLANT('boot'), bootPromptNodeId: node.id } });
+    await db.appAgentCustomization.create({ data: { appId: app.id, agentId: agent.id, bootPromptUrn: OLD_PLANT('boot'), bootPromptNodeId: node.id } });
+    await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'W', slug: 'w', bootPromptUrn: OLD_PLANT('boot'), bootPromptNodeId: node.id } });
+    // Not counted: a finished run, a cancelled poll binding, a deleted schedule, and a live schedule of another organization that names the old root.
+    await db.appRun.create({ data: { id: generateId(), organizationId: orgId, appId: app.id, agentId: agent.id, triggerKind: 'MANUAL', entryNodeUrn: OLD_PLANT('done'), status: 'COMPLETED' } as never });
+    await db.webFetchPollBinding.create({ data: { jobId: generateId(), sourceRunId: run.id, ...common, entryNodeUrn: OLD_PLANT('cancelled'), url: 'https://example.invalid/y', cancelledAt: new Date() } });
+    await db.agentSchedule.create({ data: { id: generateId(), ...common, name: 'rp-del', cron: '0 0 1 1 *', entryNodeUrn: OLD_PLANT('deleted'), deletedAt: new Date() } });
+    const other = await db.organization.create({ data: { name: 'Other', urn: 'rp9898-other.example' } });
+    const otherApp = await db.app.create({ data: { name: 'OApp', urn: 'rp9898-other.example::app', organizationId: other.id } });
+    await db.agentSchedule.create({ data: { id: generateId(), organizationId: other.id, appId: otherApp.id, name: 'rp-foreign', cron: '0 0 1 1 *', entryNodeUrn: OLD_PLANT('foreign') } });
+    return { app, agent, schedule, webhook, poll, node };
+  }
+
+  // Mutant: the preview goes back to "not counted" (null): every row of this group is red. Mutant: a field left out of the preview's list: its row is red.
+  it('counts every stored field, once per live row of the organization, and names each field of the script\'s list', async () => {
+    await plant();
+    const seen = await preview(NEW);
+    expect(seen.oldAddressNotCountedReason).toBeNull();
+    expect(seen.storedAddresses!.map((c) => `${c.table}.${c.field}`)).toEqual(STORED_ADDRESS_FIELDS.map((f) => `${f.table}.${f.field}`));
+    expect(counts(seen)).toEqual({
+      'app_runs.entry_node_urn': 2, 'app_runs.cur_node_urn': 1, 'agent_schedules.entry_node_urn': 1, 'agent_webhooks.entry_node_urn': 1,
+      'webfetch_poll_bindings.entry_node_urn': 1, 'trigger_detachments.entry_node_urn': 1, 'agents.boot_prompt_urn': 1,
+      'app_agents.boot_prompt_urn': 1, 'app_agent_customizations.boot_prompt_urn': 1, 'workers.boot_prompt_urn': 1,
+    });
+  });
+
+  // Mutant: the v4 branch counted too (the format test removed): the v4 pin makes it 2. Mutant: nodes not read (only the entry): the second v3 row is red.
+  it('pinsChanged counts the v3 pins that name the old root (its entry or any node of its graph) and not a v4 pin, a pin elsewhere or a deleted trigger', async () => {
+    const { app, agent } = await plant();
+    const principal = runAuthContext({ id: 'rp', appId: app.id, userId: admin.id, organizationId: orgId });
+    const memory = await db.memory.findFirstOrThrow({ where: { organizationId: orgId, urn: `${ORG}::m1` } });
+    const entry = await db.node.create({ data: { memoryId: memory.id, loc: 'flow', name: 'Flow', isRunnable: true, content: 'approved' } });
+    const address = `hrn:node:${ORG}::m1:flow`;
+    void agent;
+    const capture = async (format: 'hadron-automation-pin-v3' | 'hadron-automation-pin-v4') =>
+      storedAutomationPin(await captureAutomationPin(db, app.id, admin.id, entry.id, { organizationId: orgId }, principal, {}, { format }));
+    const v3 = await capture('hadron-automation-pin-v3');
+    const v4 = await capture('hadron-automation-pin-v4');
+    const mk = (name: string, pin: unknown, extra: Record<string, unknown> = {}) => db.agentSchedule.create({ data: { id: generateId(), organizationId: orgId, appId: app.id, name, cron: '0 0 1 1 *', entryNodeUrn: address, automationPin: pin as never, ...extra } });
+    expect((await preview(NEW)).pinsChanged).toBe(0);
+    await mk('rp-v3', v3);
+    await mk('rp-v4', v4);
+    await mk('rp-v3-deleted', v3, { deletedAt: new Date() });
+    // A v4-format pin whose entry text names the old root anyway: a rename does not change a v4 pin, so it is not counted.
+    await mk('rp-v4-planted', { ...(v4 as unknown as Record<string, unknown>), entry: address });
+    // A v3 pin whose entry is elsewhere but one node of whose graph is under the old root, and one wholly elsewhere.
+    const nodes = v3 && (v3 as unknown as { nodes: Record<string, { urn: string; hash: string }> }).nodes;
+    const pin = v3 as unknown as Record<string, unknown>;
+    await mk('rp-v3-node', { ...pin, entry: 'hrn:node:elsewhere.example:m:x' });
+    await mk('rp-v3-elsewhere', { ...pin, entry: 'hrn:node:elsewhere.example:m:x', nodes: Object.fromEntries(Object.entries(nodes).map(([id, n]) => [id, { ...n, urn: 'hrn:node:elsewhere.example:m:y' }])) });
+    const seen = await preview(NEW);
+    expect(seen.pinsChanged).toBe(2);
+    // The same answer for an invalid name and the counts are not 0 there either: they do not depend on the new name.
+    expect((await preview('bad:name')).pinsChanged).toBe(2);
+  });
+
+  it('the matcher: the bare and any-scheme forms, case-folded; not another root that starts the same, and not an address that merely contains :node: later', async () => {
+    const app = await db.app.findFirstOrThrow({ where: { organizationId: orgId } });
+    const run = await db.appRun.findFirstOrThrow({ where: { organizationId: orgId, status: 'RUNNING' } });
+    const agent = await db.agent.findFirstOrThrow({ where: { organizationId: orgId } });
+    const mk = (entryNodeUrn: string) => db.appRun.create({ data: { id: generateId(), organizationId: orgId, appId: app.id, agentId: agent.id, triggerKind: 'MANUAL', entryNodeUrn, status: 'PENDING' } as never });
+    for (const a of [`HRN:NODE:${ORG.toUpperCase()}:m:x`, `zz+1.x-y:node:${ORG}:m:x`, `${ORG.toUpperCase()}:m:x`]) await mk(a);
+    for (const a of [`${ORG}2:m:x`, `hrn:node:${ORG}2:m:x`, `hrn:node:elsewhere.example:node:${ORG}:m:x`, `1bad:node:${ORG}:m:x`, `${ORG.replace('.', '_')}:m:x`]) await mk(a);
+    void run;
+    // The fixture's two RUNNING runs hold the old root too: 2 + the three written here as matching.
+    expect(counts(await preview(NEW))['app_runs.entry_node_urn']).toBe(5);
+  });
+
+  // Mutant: the matcher is a LIKE on the root (`_` and `%` become wildcards): `a_b.example` then also matches `axb.example:...`.
+  it('the matcher treats the root as text: an underscore or a percent sign in it matches only itself', async () => {
+    const [row] = await db.$queryRaw<{ hit: boolean; wild: boolean; pct: boolean; scheme: boolean }[]>(Prisma.sql`
+      SELECT ${addressUnderRoot(Prisma.sql`'hrn:node:a_b.example:m:x'`, 'A_B.example')} AS hit,
+             ${addressUnderRoot(Prisma.sql`'axb.example:m:x'`, 'a_b.example')} AS wild,
+             ${addressUnderRoot(Prisma.sql`'anything.example:m:x'`, '%')} AS pct,
+             ${addressUnderRoot(Prisma.sql`'hrn:node:a_b.example:m:x'`, 'a_b.example')} AS scheme`);
+    expect(row).toEqual({ hit: true, wild: false, pct: false, scheme: true });
+  });
+
+  it('the same name changes no address: every field 0 and no pin (the rename does nothing); an invalid or a taken name still counts what the organization has', async () => {
+    await plant();
+    const same = await preview(ORG);
+    expect(same.oldAddressNotCountedReason).toBeNull();
+    expect(Object.values(counts(same)).every((n) => n === 0)).toBe(true);
+    expect(same.pinsChanged).toBe(0);
+    for (const urn of ['bad:name', 'platform']) {
       const seen = await preview(urn);
-      expect(seen).toMatchObject({ storedAddresses: null, pinsChanged: null, oldAddressNotCountedReason: OLD_ADDRESS_NOT_COUNTED });
-      expect(seen.storedAddresses).not.toEqual([]);
-      expect(seen.pinsChanged).not.toBe(0);
+      expect(counts(seen)['app_runs.entry_node_urn']).toBe(2);
+      expect(seen.oldAddressNotCountedReason).toBeNull();
     }
-    expect(OLD_ADDRESS_NOT_COUNTED).toBe('NOT_YET_COUNTED');
+  });
+
+  it('what the preview counted is what is left holding the old address after the rename (the stored fields are not rewritten)', async () => {
+    await plant();
+    const seen = await preview(NEW);
+    await rename(NEW);
+    const still = await db.appRun.count({ where: { organizationId: orgId, status: { in: ['PENDING', 'RUNNING'] }, OR: [{ entryNodeUrn: { startsWith: `hrn:node:${ORG}:` } }, { entryNodeUrn: { startsWith: `ama:node:${ORG}:` } }, { entryNodeUrn: { startsWith: `${ORG}:` } }] } });
+    expect(counts(seen)['app_runs.entry_node_urn']).toBe(still);
+    expect(still).toBe(2);
   });
 });
 
@@ -148,8 +259,10 @@ describe('#9898 (1) every statement of the preview runs under its time limit', (
     const record = (tx: object) => new Proxy(tx, { get: (t, p) => {
       const v = (t as Record<string | symbol, unknown>)[p];
       if ((p === '$queryRaw' || p === '$executeRaw') && typeof v === 'function') {
-        return (strings: TemplateStringsArray, ...values: unknown[]) => {
-          statements.push(strings.join('?').replace(/\s+/g, ' ').trim());
+        return (strings: TemplateStringsArray | { strings: readonly string[] }, ...values: unknown[]) => {
+          // The tagged form gives the strings; the counts of item 6 pass a composed `Prisma.sql`, which carries them.
+          const parts = Array.isArray(strings) ? (strings as unknown as string[]) : (strings as { strings: readonly string[] }).strings;
+          statements.push(parts.join('?').replace(/\s+/g, ' ').trim());
           return (v as (...a: unknown[]) => unknown).call(t, strings, ...values);
         };
       }
