@@ -4764,7 +4764,8 @@ const withCloserForBoth = (text: string, f: string, g: string): string => {
 
 /**
  * #9975 — the closers for a body whose fence marked holds open (`F`) and whose fence CommonMark holds open (`G`) are both open, where the passes before
- * left one of them open. `pre` is the body before the closers, `today` the output of the passes before.
+ * left one of them open. `pre` is the body before the closers, with both escape passes applied ({@link neutraliseBodyEnd}: `escapeUnterminatedHtml`, then
+ * `escapeHashInterruptedListFence`); `today` is the output of the passes before.
  *  - No answer from either model: `today`, as before.
  *  - Nothing open in either: `pre`, the body as written (a closer the passes before wrote there closes nothing; only a bare `<textarea` is still closed).
  *  - Both open: `today` if the models then find nothing open in it; else `pre` with the closers of {@link closersForBoth}. The pass only appends to the

@@ -115,7 +115,7 @@ describe('#9721 item 3: a closeOnce that finds no closer', { timeout: 120_000 },
     // CommonMark and markdown-it hold open gets `Gx`, `G` (unterminatedHtml9534.test.ts pins them). The body is #9683's (both open): #9975's models read it, and the
     // closers for both families are written (`G`, `Fx`, `F`); the warning is closeOnce's own, it still finds no closer of its kind.
     ['a tag-free item fence, then two backtick fences at the top: both readers hold one open (#9683, #9975)', '- i\n```~\n```~\n   ~~~'],
-  ])('%s: closed for both families, one warning from the closeOnce', (_name, body) => {
+  ])('%s: closed for both families, one warning from the closeOnce (its callback means closeOnce found no closer of its own kind; it does not say the output is open)', (_name, body) => {
     let warned = 0;
     const out = neutraliseBodyEnd(body, () => { warned += 1; });
     expect(out).toBe(`${body}\n\`\`\`\n~~~x\n~~~`);
