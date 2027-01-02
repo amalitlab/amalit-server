@@ -41,7 +41,9 @@ function readStamp(ctx: Ctx, userId: string): Promise<Date | null> {
               for (const [id, answers] of fresh.waiting) for (const answer of answers) answer(stampOf.get(id) ?? null);
             },
             failAll,
-          );
+          // #10083 (BLIND F3 on #10065): a throw in the success handler above is not reached by `failAll` (the rejection handler of the same
+          // `.then`); without this every ask of the batch would stay pending. An ask already answered ignores the later rejection.
+          ).catch(failAll);
         } catch (error) {
           failAll(error);
         }

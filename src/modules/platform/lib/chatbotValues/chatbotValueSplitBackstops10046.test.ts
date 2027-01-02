@@ -2,7 +2,8 @@
  * amalit-server#10046 slice 2 (TEST ONLY): one pin per backstop of the store's `moveChatbotValuesOfSplitChat` (#6332 A6), direct calls in one
  * transaction. The offline App-member split's preview refuses each of these cases first; the store refuses again so that a gap in the preview
  * never writes. Each test names the mutant under which it is red:
- *  - F3/F6 `SPLIT_DESTINATION_KEY_REQUIRED`: drop the check (an encrypted destination without a key would be sealed with `key!`, or written plain).
+ *  - F3/F6 `SPLIT_DESTINATION_KEY_REQUIRED`: drop the check (an encrypted destination without a key would be sealed with `key!`, or written plain);
+ *    move it after the row query (#10102: the query-spy test is red).
  *  - F3/F6 same-memory early return: drop the `fromMemoryId === toMemoryId` line (the rows would be re-sealed and re-stamped in place).
  *  - F6 `SPLIT_CHATBOT_VALUE_UNREADABLE`: drop the source-key or envelope check (a row that does not open would be moved or re-sealed as garbage).
  *  - F4/F2 `SPLIT_DESTINATION_DOWNGRADE`: drop the guard (a sealed row would be opened and written plaintext) or move it after the loop's first write.
@@ -55,8 +56,18 @@ describe('#10046 slice 2: the store refuses what the split\'s preview already re
     expect(await snapshot()).toEqual(before);
   });
 
-  it('SPLIT_DESTINATION_KEY_REQUIRED is judged before the rows are read: it is the answer even with no row to move', async () => {
+  it('SPLIT_DESTINATION_KEY_REQUIRED needs no row: it is the answer even with no row of the chat to move', async () => {
     await expect(store({ destination: { isEncrypted: true } })).rejects.toThrow('SPLIT_DESTINATION_KEY_REQUIRED');
+  });
+
+  it('SPLIT_DESTINATION_KEY_REQUIRED is judged before the rows are read: the transaction is never queried (#10102, #10084 F2)', async () => {
+    // A transaction that fails the test when touched: the throw moved after the `SELECT … FOR UPDATE` (or after any write) would call it.
+    const touched: string[] = [];
+    const tx = new Proxy({}, { get: (_t, name) => (..._args: unknown[]) => { touched.push(String(name)); return Promise.reject(new Error(`the transaction was used: ${String(name)}`)); } });
+    await seed('row-1', '"plain"'); // a row is there to be read, so a refusal that came after the query would have had one to find
+    await expect(moveChatbotValuesOfSplitChat(tx as never, { channelId, fromMemoryId: from, toMemoryId: to, destination: { isEncrypted: true }, app: { from: a, to: b } }))
+      .rejects.toThrow('SPLIT_DESTINATION_KEY_REQUIRED');
+    expect(touched).toEqual([]);
   });
 
   it('the same-memory early return: nothing is read, re-sealed or re-stamped, even given a destination that would refuse', async () => {

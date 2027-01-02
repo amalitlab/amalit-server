@@ -11261,6 +11261,9 @@ model UserDeletionNotice {
   auditId             String                   @id @map("audit_id")
   status              UserDeletionNoticeStatus @default(PENDING)
   recipientCiphertext String?                  @map("recipient_ciphertext")
+  /// amalit-server#8936: the servers the account asked links to, as JSON `[{id, url}]` encrypted like `recipientCiphertext`; set only on a
+  /// registry server, cleared at every terminal state with the address. Not the person's data once the notice is sent.
+  linkedServersCiphertext String?              @map("linked_servers_ciphertext")
   attempts            Int                      @default(0)
   /// Exclusive send lease: while `leaseUntil` is in the future only the holder of `claimToken` is sending.
   leaseUntil          DateTime?                @map("lease_until")

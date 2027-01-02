@@ -64,6 +64,11 @@ it('the match is on the whole set before paging: total counts every match and th
   const past = await page({ parentTaskRef: parent.id, text: `${parent.handle}.1`, limit: 4, offset: 40 });
   expect(past.items).toEqual([]);
   expect(past.total).toBe(10);
+  expect(past.hasMore).toBe(false);
+  // The last partial page (offset 8 of 10, limit 4) holds the two remaining rows and says there is no more.
+  const last = await page({ parentTaskRef: parent.id, text: `${parent.handle}.1`, limit: 4, offset: 8 });
+  expect(last.items).toHaveLength(2);
+  expect(last.hasMore).toBe(false);
 });
 
 it('matches case-insensitively and by a fragment of the handle', async () => {
@@ -88,6 +93,14 @@ it('is ANDed with the other filters: a handle text and a status that the row doe
   expect(p.items.map((i) => i.id)).toEqual([started.id]);
   expect(p.total).toBe(1);
   expect((await page({ parentTaskRef: parent.id, text: `${parent.handle}.1`, status: ['CANCELLED'] })).total).toBe(0);
+  // A started task under another parent, whose handle does not contain the text: the row fails if `text` is dropped (two STARTED rows then).
+  const elsewhere = await task('Elsewhere');
+  const foreign = await task('also going', { parentTaskId: elsewhere.id, status: 'started', assigneeUserId: userId, assignedAt: new Date(), startedAt: new Date() });
+  expect((foreign.handle ?? '').includes(`${parent.handle}.`)).toBe(false);
+  const both = await page({ text: `${parent.handle}.`, status: ['STARTED'] });
+  expect(both.items.map((i) => i.id)).toEqual([started.id]);
+  expect(both.total).toBe(1);
+  expect((await page({ status: ['STARTED'] })).total).toBe(2);
 });
 
 it('LIKE wildcards in the input stay literal: % and _ match no handle', async () => {
@@ -123,9 +136,10 @@ it('another App\'s task with the same handle text is neither listed nor counted'
   expect(other.handle).toBe(parent.handle); // the same handle in another App
   const p = await page({ text: `${parent.handle}.1` });
   expect(p.total).toBe(10);
-  expect(p.items.every((i) => !!i.id)).toBe(true);
   const ids = new Set((await db.agentTask.findMany({ where: { appId: otherAppId }, select: { id: true } })).map((r) => r.id));
   expect(p.items.some((i) => ids.has(i.id))).toBe(false);
+  const own = new Set((await db.agentTask.findMany({ where: { appId }, select: { id: true } })).map((r) => r.id));
+  expect(p.items.every((i) => own.has(i.id))).toBe(true); // every listed id belongs to the App
 });
 
 it('the list and the page agree on the handle text, through GraphQL as well', async () => {
