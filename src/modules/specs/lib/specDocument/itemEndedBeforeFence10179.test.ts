@@ -60,14 +60,15 @@ describe('#10179 the guard gives the answers of the scan it replaced', () => {
       for (let at = body.indexOf('\n'); at !== -1; at = body.indexOf('\n', at + 1)) hits.push(at + 1);
       for (const hit of hits) {
         const want = oldItemEndedBeforeFence(body, hit);
-        expect(itemEndedBeforeFence(body, hit), JSON.stringify({ body, hit })).toBe(want);
+        const got = itemEndedBeforeFence(body, hit);
+        if (got !== want) expect(got, JSON.stringify({ body, hit })).toBe(want); // the message is built only on a mismatch: 100,000 comparisons
         if (want) judgedTrue += 1; else judgedFalse += 1;
       }
     }
     // The generator reaches both answers often, so the row is not an agreement on a constant.
     expect(judgedTrue).toBeGreaterThan(500);
     expect(judgedFalse).toBeGreaterThan(500);
-  });
+  }, 120_000);
 
   it('on the shapes of #9862 F5: a quote line before the fence ends the item; one after it does not', () => {
     expect(itemEndedBeforeFence('- i\n> q\n  ```\n<!--', 19)).toBe(true);
