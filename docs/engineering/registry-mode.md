@@ -196,7 +196,7 @@ Until the operator has judged, each run sends every held receipt again (100 per 
 While the stored receipt's key is neither `current` nor `verify_only`, a link answers `RECEIPT_REPLACED`. What to do depends on the
 account's home. An account here whose home is another server: the person links it again from that server, once it has its new
 receipt. An account whose home is this server: while the replacement runs, nothing (wait); where the receipt is `lost`, the person
-asks this server's admin. A client tells the two apart by `homeServerState`.
+asks this server's admin. A client tells the two apart by `homeServerState.holderIsThisServer`.
 
 **A rehome** is a person's own request, when their home server has been revoked. They ask here, signed in within the last ten minutes
 (`requestRehome`, at most 5 an hour), and this server sends the registry the receipt and chain it stored. The registry's operator

@@ -67,7 +67,7 @@ describe('#8938 S14 rehome', () => {
     revokeAndOpen();
     expect(await requestRehome(db, alice.userId)).toEqual({ status: 'requested' });
     expect(await row(alice.principalId)).toMatchObject({ rehomeStatus: 'requested', receipt: alice.receipt, holderServer: 'us' });
-    expect(await rehomeState(db, alice.userId)).toEqual({ holderServer: 'us', holderRevoked: true, status: 'requested' });
+    expect(await rehomeState(db, alice.userId)).toEqual({ holderServer: 'us', holderIsThisServer: false, holderRevoked: true, status: 'requested' });
     expect(fake.rehomeNotes()).toEqual([{ name: 'alice', server: 'eu', verdict: 'noted' }]);
   });
 
@@ -215,6 +215,45 @@ describe('#8938 S14 rehome', () => {
     for (let i = 0; i < 5; i += 1) expect(await M.requestRehome!(null, {}, ctx(0))).toBe('requested');
     await expect(M.requestRehome!(null, {}, ctx(0))).rejects.toMatchObject(refusedWith('RATE_LIMITED'));
     expect(calls()).toBe(5);
+  });
+
+  const asGraphql = () => resolvers as unknown as Record<'Query' | 'Mutation', Record<string, (...a: unknown[]) => Promise<unknown>>>;
+  const signedIn = (userId: string): Context =>
+    ({ workerCredential: null, db, userId, roles: ['READER'], portalHumanUserId: userId, login: { method: 'email', at: Date.now() } }) as unknown as Context;
+
+  it.each([
+    ['the chain was refused', 'REHOME_REFUSED', true],
+    ['no run was open', 'REHOME_NOT_OPEN', false],
+  ])('a request that reached the registry counts toward the five an hour: %s', async (_what, code, open) => {
+    const alice = await cameFromUs('alice');
+    fake.setServerState('us', 'revoked');
+    if (open) {
+      fake.openRehome('us');
+      await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: { hops: ['not.a.hop'] } });
+    }
+    const ask = () => asGraphql().Mutation.requestRehome!(null, {}, signedIn(alice.userId));
+    for (let i = 0; i < 5; i += 1) await expect(ask()).rejects.toMatchObject(refusedWith(code));
+    await expect(ask()).rejects.toMatchObject(refusedWith('RATE_LIMITED'));
+    expect(calls()).toBe(5);
+  });
+
+  it('a request that sent nothing costs no slot', async () => {
+    const alice = await cameFromUs('alice');
+    const ask = () => asGraphql().Mutation.requestRehome!(null, {}, signedIn(alice.userId));
+    for (let i = 0; i < 6; i += 1) await expect(ask()).rejects.toMatchObject(refusedWith('REHOME_NOT_NEEDED'));
+    revokeAndOpen();
+    await refreshDirectory(db);
+    expect(await ask()).toBe('requested');
+  });
+
+  it('says whether this server is the home', async () => {
+    const alice = await cameFromUs('alice');
+    const state = () => asGraphql().Query.homeServerState!(null, {}, signedIn(alice.userId));
+    expect(await state()).toEqual({ holderServer: 'us', holderIsThisServer: false, holderRevoked: false, rehome: 'none' });
+    await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: { holderServer: 'eu' } });
+    expect(await state()).toMatchObject({ holderServer: 'eu', holderIsThisServer: true });
+    await db.registryReceipt.delete({ where: { principalId: alice.principalId } });
+    expect(await state()).toMatchObject({ holderServer: null, holderIsThisServer: false });
   });
 
   it('an island answers not revoked and refuses the request', async () => {

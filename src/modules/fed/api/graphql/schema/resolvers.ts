@@ -49,8 +49,8 @@ export const fedResolvers = {
     },
     homeServerState: async (_: unknown, __: unknown, ctx: Ctx) => {
       const userId = await requirePersonAsThemselves(ctx, signInRequired);
-      const { holderServer, holderRevoked, status } = await rehomeState(ctx.db as never, userId);
-      return { holderServer, holderRevoked, rehome: status };
+      const { status, ...holder } = await rehomeState(ctx.db as never, userId);
+      return { ...holder, rehome: status };
     },
   },
   Mutation: {
@@ -69,10 +69,12 @@ export const fedResolvers = {
     requestRehome: async (_: unknown, __: unknown, ctx: Ctx) => {
       const userId = await requireFreshPortalPerson(ctx);
       const release = takeRehomeSlot(userId);
+      // A request that reached the registry counts, whatever it answered.
+      let sent = false;
       try {
-        return (await requestRehome(ctx.db as never, userId)).status;
+        return (await requestRehome(ctx.db as never, userId, () => { sent = true; })).status;
       } catch (error) {
-        release();
+        if (!sent) release();
         throw error;
       }
     },

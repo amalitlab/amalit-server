@@ -63,6 +63,8 @@ export const fedTypeDefs = `#graphql
   type HomeServerState {
     "The server that holds this account's name at the registry, as this server last stored it; null where it stored none."
     holderServer: String
+    "Whether that server is this one; false where none is stored."
+    holderIsThisServer: Boolean!
     "Whether the registry has revoked that server."
     holderRevoked: Boolean!
     "Where the person's request to move stands: none, requested, review, refused or closed."

@@ -24,6 +24,7 @@ export type RehomeOutcome = 'requested' | 'review' | 'refused' | 'done';
 
 export interface HomeServerState {
   holderServer: string | null;
+  holderIsThisServer: boolean;
   holderRevoked: boolean;
   status: RehomeStatus;
 }
@@ -43,8 +44,14 @@ const receiptOf = async (db: PrismaClient, userId: string): Promise<RegistryRece
 /** What the person may know about their home server. An island, and a server with no copy to judge on, say "not revoked". */
 export async function rehomeState(db: PrismaClient, userId: string): Promise<HomeServerState> {
   const row = await receiptOf(db, userId);
-  const state: HomeServerState = { holderServer: row?.holderServer ?? null, holderRevoked: false, status: (row?.rehomeStatus as RehomeStatus | null) ?? 'none' };
-  if (!row || !activeRegistryConfig()) return state;
+  const config = activeRegistryConfig();
+  const state: HomeServerState = {
+    holderServer: row?.holderServer ?? null,
+    holderIsThisServer: row !== null && row.holderServer === config?.serverId,
+    holderRevoked: false,
+    status: (row?.rehomeStatus as RehomeStatus | null) ?? 'none',
+  };
+  if (!row || !config) return state;
   try {
     state.holderRevoked = isRevoked(await directoryCopy(db, STATE_COPY_MAX_AGE_SECONDS), row.holderServer);
   } catch (error) {
@@ -110,8 +117,8 @@ async function present(db: PrismaClient, directory: Directory, serverId: string,
   return status;
 }
 
-/** The person's own request. The resolver holds it to a fresh sign-in and the hourly limit. */
-export async function requestRehome(db: PrismaClient, userId: string): Promise<{ status: RehomeOutcome }> {
+/** The person's own request. The resolver holds it to a fresh sign-in and the hourly limit; `onSend` says the registry is about to be called. */
+export async function requestRehome(db: PrismaClient, userId: string, onSend?: () => void): Promise<{ status: RehomeOutcome }> {
   const serverId = activeRegistryConfig()?.serverId;
   if (!serverId) throw refusal('ISLAND', 'This server has not joined a registry.');
   const row = await receiptOf(db, userId);
@@ -122,6 +129,7 @@ export async function requestRehome(db: PrismaClient, userId: string): Promise<{
     return refreshDirectory(db);
   });
   if (!isRevoked(directory, row.holderServer)) throw notNeeded();
+  onSend?.();
   try {
     const status = await present(db, directory, serverId, row);
     log.info({ event: 'fed.rehome.requested' });
