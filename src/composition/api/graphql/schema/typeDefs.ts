@@ -453,7 +453,7 @@ const restTypeDefs = `#graphql
     mentionOnly: Boolean!
     "The row install materialised for the App's default Channel (D2)."
     installDefault: Boolean!
-    "The human's intent, free text."
+    "The human's intent, free text. Null in an attendee view (RegisterViewRow.entry) when the viewer may not read the host memory."
     description: String
     createdAt: DateTime!
     updatedAt: DateTime
