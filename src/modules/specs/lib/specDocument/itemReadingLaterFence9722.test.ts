@@ -26,10 +26,6 @@ const SAVED: Array<[string, string, string]> = [
 /** Body 2 (seed 88): lost in all three as written; #9975 closes it. Only ```` ``` ````, `~~~x`, `~~~` saves all three (Victor's FIT): #9683's writer. */
 const BODY_2 = '   ~~~\n~~~~`\n---\n1. a\n  ~~~\n  ~~~\n   ~~~\n ```';
 
-/** The failure message of every KNOWN LIMIT row below (#10130): the same words in each. */
-const KNOWN_LIMIT =
-  "KNOWN LIMIT (#9683, #9975): body 2 is lost today. When the writer of #9683/#9975 saves body 2, this row goes red: flip it to 'kept' in the same PR, name that PR, and move the row out of the KNOWN LIMIT group.";
-
 describe('#9722 the item reading under a later open fence', () => {
   describe.each(SAVED)('%s', (_name, body, append) => {
     it.each(READERS)('%s loses the anchor as written', (reader) => {
@@ -50,7 +46,7 @@ describe('#9722 the item reading under a later open fence', () => {
   // #9975 (the writer this body waited for): CommonMark holds three backticks open and marked a tilde fence; the closers for both families are written (`G`, `Fx`, `F`).
   describe('#9975: body 2, both families hold a fence open, and the closers for both are written', () => {
     it.each(READERS)('%s loses the anchor as written', (reader) => {
-      expect(lives(BODY_2, reader), KNOWN_LIMIT).toBe(false);
+      expect(lives(BODY_2, reader)).toBe(false);
     });
 
     it('the pass appends the closers the FIT names, and the mirror agrees', () => {
