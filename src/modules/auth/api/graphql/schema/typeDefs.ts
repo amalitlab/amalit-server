@@ -712,7 +712,7 @@ export const authTypeDefs = `#graphql
     reason: String!
     requestedBy: ID!
     requestedAt: DateTime!
-    "When the sign-in would be removed, by the server's clock, unless the request is stopped first."
+    "The earliest date the sign-in is removed. It is later if the notice was sent late: never less than seven days after it was sent."
     effectiveAt: DateTime!
     state: SignInRemovalState!
   }
@@ -722,6 +722,7 @@ export const authTypeDefs = `#graphql
     id: ID!
     provider: SignInProvider!
     requestedAt: DateTime!
+    "The earliest date the sign-in is removed. It is later if the notice was sent late: never less than seven days after it was sent."
     effectiveAt: DateTime!
     state: SignInRemovalState!
   }
@@ -884,8 +885,11 @@ export const authTypeDefs = `#graphql
   extend type Mutation {
     """
     A platform administrator asks to remove a sign-in (apple, google or github) that an account's person lost
-    (amalit-server#9907, slice A). It takes effect after seven days unless stopped; slice A records the request and mails the
-    account's address, and removes nothing. Only a platform administrator on a fresh portal sign-in (no key, App, session,
+    (amalit-server#9907). It is recorded and the account's address is mailed now; seven days later, and at least seven days
+    after the notice was sent, unless stopped, the sign-in is removed, or the request is dropped if the account no longer
+    allows it (suspended, merged, deleted, the administrator who asked no longer one, the sign-in already gone, the notice not
+    delivered, or no other way to sign in left). Nothing else on the account changes. The request is for the sign-in connected now:
+    one of the same provider connected later is not removed, and the request is dropped. Only a platform administrator on a fresh portal sign-in (no key, App, session,
     worker, run or impersonation), judged before the account is read: FORBIDDEN otherwise. Refused: the caller's own account,
     an account with no email address or a server that cannot send the notice (SIGN_IN_REMOVAL_NOT_AVAILABLE_YET), a merged or
     suspended account, a sign-in the account does not have, a second open request for it, and more than three requests for one

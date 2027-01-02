@@ -67,10 +67,12 @@ const post = (path: string, body: unknown, cookie?: string, extra: Record<string
     body: JSON.stringify(body ?? {}),
   });
 
-/** A confirmed GitHub fresh sign-in in one browser; returns that browser's sign-in cookie. */
-async function signInLeg(githubId = 4242): Promise<string> {
+/** A confirmed GitHub fresh sign-in in one browser, started from the `next` page; returns that browser's sign-in cookie. */
+async function signInLeg(githubId = 4242, next: 'register' | 'window' = 'register'): Promise<string> {
   ghId = githubId;
-  const start = await realFetch(`${base}/passkeys/sign-in/github/start`, { method: 'POST', redirect: 'manual', headers: { origin: ORIGIN } });
+  const start = await realFetch(`${base}/passkeys/sign-in/github/start`, {
+    method: 'POST', redirect: 'manual', headers: { origin: ORIGIN, 'content-type': 'application/x-www-form-urlencoded' }, body: `next=${next}`,
+  });
   const browser = cookieNamed(start, 'amalit_ceremony_browser');
   const state = new URL(start.headers.get('location')!).searchParams.get('state')!;
   const cb = await realFetch(`${base}/auth/github/callback?code=c&state=${state}`, { redirect: 'manual' });
@@ -246,7 +248,7 @@ describe('end the window early (040:07 S2, S7)', () => {
       await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
       await tx.$executeRaw`UPDATE passkey_credentials SET registration_method = 'google' WHERE id = ${id}`;
     });
-    const browser = await signInLeg();
+    const browser = await signInLeg(4242, 'window');
     const r = await post('/passkeys/window/end', {}, browser);
     expect(r.status).toBe(200);
     expect(r.headers.getSetCookie().some((c) => c.startsWith('amalit_ceremony_browser=;'))).toBe(true);
@@ -255,7 +257,7 @@ describe('end the window early (040:07 S2, S7)', () => {
 
   it('previews which passkey the step would act on, spending nothing (Rook P3-2)', async () => {
     await insertSoftPasskey(db, ana, softPasskey(), { firstWindow: true, label: 'My laptop' });
-    const browser = await signInLeg();
+    const browser = await signInLeg(4242, 'window');
     // registered via github in the fixture; a github sign-in can't end it, so nothing to preview
     expect((await post('/passkeys/window/preview', {}, browser)).status).toBe(403);
     await db.$transaction(async (tx) => {
@@ -271,7 +273,7 @@ describe('end the window early (040:07 S2, S7)', () => {
 
   it('the same method, a bearer alone, or a cross-origin POST ends nothing', async () => {
     const id = await insertSoftPasskey(db, ana, softPasskey(), { firstWindow: true });
-    const browser = await signInLeg();
+    const browser = await signInLeg(4242, 'window');
     expect((await post('/passkeys/window/end', {}, browser)).status).toBe(403);
     const anaJwt = await signJwt({ sub: ana, roles: [] });
     expect((await post('/passkeys/window/end', {}, undefined, { authorization: `Bearer ${anaJwt}` })).status).toBe(403);

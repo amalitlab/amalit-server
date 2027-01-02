@@ -71,6 +71,20 @@ it('the match is on the whole set before paging: total counts every match and th
   expect(last.hasMore).toBe(false);
 });
 
+it('an exactly full last page says there is no more (the comparison is `>` the page size, not `>=`, #10143)', async () => {
+  const all = childHandles([1, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+  // Ten matches: a page of 5 at offset 5 is the last page and it is exactly full.
+  const last = await page({ parentTaskRef: parent.id, text: `${parent.handle}.1`, limit: 5, offset: 5 });
+  expect(last.items).toHaveLength(5);
+  expect(last.total).toBe(10);
+  expect(last.hasMore).toBe(false);
+  // The first of the two full pages still says there is more, and one page of exactly ten is both first and last.
+  expect((await page({ parentTaskRef: parent.id, text: `${parent.handle}.1`, limit: 5, offset: 0 })).hasMore).toBe(true);
+  const whole = await page({ parentTaskRef: parent.id, text: `${parent.handle}.1`, limit: 10 });
+  expect(handles(whole.items)).toEqual(all);
+  expect(whole.hasMore).toBe(false);
+});
+
 it('matches case-insensitively and by a fragment of the handle', async () => {
   const lower = await page({ parentTaskRef: parent.id, text: `${parent.handle}.18`.toLowerCase() });
   expect(handles(lower.items)).toEqual(childHandles([18]));
@@ -92,14 +106,21 @@ it('is ANDed with the other filters: a handle text and a status that the row doe
   const p = await page({ parentTaskRef: parent.id, text: `${parent.handle}.`, status: ['STARTED'] });
   expect(p.items.map((i) => i.id)).toEqual([started.id]);
   expect(p.total).toBe(1);
-  expect((await page({ parentTaskRef: parent.id, text: `${parent.handle}.1`, status: ['CANCELLED'] })).total).toBe(0);
-  // A started task under another parent, whose handle does not contain the text: the row fails if `text` is dropped (two STARTED rows then).
+  // A task under another parent, whose handle does not contain the text, in each status the row asks for: the row fails if `text` is dropped
+  // (two STARTED rows then; a CANCELLED row where none existed before, #10143).
   const elsewhere = await task('Elsewhere');
   const foreign = await task('also going', { parentTaskId: elsewhere.id, status: 'started', assigneeUserId: userId, assignedAt: new Date(), startedAt: new Date() });
-  expect((foreign.handle ?? '').includes(`${parent.handle}.`)).toBe(false);
-  const both = await page({ text: `${parent.handle}.`, status: ['STARTED'] });
-  expect(both.items.map((i) => i.id)).toEqual([started.id]);
-  expect(both.total).toBe(1);
+  const dropped = await task('dropped', { parentTaskId: elsewhere.id, status: 'cancelled', cancelledAt: new Date() });
+  for (const t of [foreign, dropped]) {
+    expect(t.handle).toBeTruthy(); // present: the precondition below is not vacuous on a null handle
+    expect(t.handle!.includes(`${parent.handle}.`)).toBe(false);
+  }
+  // Nothing under the parent is cancelled, so 0 here is the text at work: a cancelled task exists in the App, and without the text it is found.
+  expect((await page({ text: `${parent.handle}.1`, status: ['CANCELLED'] })).total).toBe(0);
+  expect((await page({ status: ['CANCELLED'] })).items.map((i) => i.id)).toEqual([dropped.id]);
+  const startedMatchingText = await page({ text: `${parent.handle}.`, status: ['STARTED'] });
+  expect(startedMatchingText.items.map((i) => i.id)).toEqual([started.id]);
+  expect(startedMatchingText.total).toBe(1);
   expect((await page({ status: ['STARTED'] })).total).toBe(2);
 });
 
@@ -136,6 +157,7 @@ it('another App\'s task with the same handle text is neither listed nor counted'
   expect(other.handle).toBe(parent.handle); // the same handle in another App
   const p = await page({ text: `${parent.handle}.1` });
   expect(p.total).toBe(10);
+  expect(p.items).toHaveLength(10); // `every` and `some` below pass on an empty array (#10143)
   const ids = new Set((await db.agentTask.findMany({ where: { appId: otherAppId }, select: { id: true } })).map((r) => r.id));
   expect(p.items.some((i) => ids.has(i.id))).toBe(false);
   const own = new Set((await db.agentTask.findMany({ where: { appId }, select: { id: true } })).map((r) => r.id));

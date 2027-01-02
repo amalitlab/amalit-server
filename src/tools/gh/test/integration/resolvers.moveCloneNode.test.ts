@@ -10,14 +10,13 @@
  * node and copies only the outgoing edges that naturally resolve at the
  * destination.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { ApolloServer } from '@apollo/server';
+import { afterAll, beforeAll, describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { PrismaClient } from '../../../../generated/prisma/index.js';
 import { cleanDb, createDbOrgAndGraph, createDbNode } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../composition/test/servedSchema.js';
 import { mirrorNodeMoveToGit } from '../../integrations/github/mirrorNodeMove.js';
 import { moveNodeSubtree } from '../../../../modules/core/lib/nodeSubtreeMove.js';
 import { resolveNodeRef } from '../../../../modules/core/lib/entityRef/nodeRef.js';
@@ -36,7 +35,9 @@ vi.mock('../../integrations/github/mirrorNodeMove.js', () => ({
 }));
 
 const M = resolvers.Mutation as any;
-const server = new ApolloServer<Context>({ typeDefs, resolvers });
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 const ctx = (o: Partial<Context> = {}): Context => ({ db, workerCredential: null, ...o });
 
 let org: { id: string };
@@ -250,21 +251,17 @@ describe('moveNode (#564)', () => {
   it('selects cross-memory link warnings through the GraphQL moveNode field (#1392)', async () => {
     const source = await createDbNode(db, { loc: 'source', memoryId: memA.id, content: '[[stay]]' });
     await createDbNode(db, { loc: 'stay', memoryId: memA.id });
-    const response = await server.executeOperation(
-      {
-        query: `mutation ($source: ID!, $target: String) {
+    const response = await served.run(
+      `mutation ($source: ID!, $target: String) {
           moveNode(sourceRef: $source, targetUrn: $target) {
             id moveLinkWarnings { nodeId nodeLoc raw target status }
           }
         }`,
-        variables: { source: source.id, target: urnB('moved') },
-      },
-      { contextValue: asUser() },
+      asUser(),
+      { source: source.id, target: urnB('moved') },
     );
-    expect(response.body.kind).toBe('single');
-    if (response.body.kind !== 'single') throw new Error('Expected a single GraphQL result');
-    expect(response.body.singleResult.errors).toBeUndefined();
-    expect(response.body.singleResult.data?.moveNode).toEqual({
+    expect(response.errors).toBeUndefined();
+    expect((response.data as Record<string, any> | undefined)?.moveNode).toEqual({
       id: source.id,
       moveLinkWarnings: [
         { nodeId: source.id, nodeLoc: 'moved', raw: '[[stay]]', target: 'stay', status: 'MISSING' },

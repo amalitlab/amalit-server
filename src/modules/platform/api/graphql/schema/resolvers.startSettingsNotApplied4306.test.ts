@@ -27,12 +27,12 @@ import { joinHostForKey } from '../../../../team/test/agentTeamHost.js';
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
-let served: Awaited<ReturnType<typeof startServedSchema>>;
-beforeAll(async () => { served = await startServedSchema(); });
-afterAll(async () => { await served?.stop(); });
 const T = (resolvers as any).AgentTask;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 
 async function refusal(p: Promise<unknown>): Promise<{ code?: string; reason?: string; message?: string }> {
   try {

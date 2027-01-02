@@ -9,7 +9,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../../test/softPasskey.js';
 import { createCeremony } from './ceremony.js';
-import { confirmFreshSignIn, recordIdpSignIn, startEmailSignIn } from './freshSignIn.js';
+import { confirmFreshSignIn, recordIdpSignIn, startEmailSignIn, type FreshSignInPurpose } from './freshSignIn.js';
 import { bindRevokeByIdp } from './revoke.js';
 import { endWindowEarly, previewWindowEnd } from './endWindow.js';
 import { bindFirstRegistration } from './registration.js';
@@ -39,12 +39,12 @@ async function account(opts: { identityProvider: string | null; signIns: Array<[
   return id;
 }
 
-async function idp(userId: string, method: Prov, cookie = S) {
-  const { legId } = await recordIdpSignIn(db, { userId, method, browserNonceHash: h(cookie) });
+async function idp(userId: string, method: Prov, step: FreshSignInPurpose, cookie = S) {
+  const { legId } = await recordIdpSignIn(db, { userId, method, browserNonceHash: h(cookie), requestedFor: step });
   expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: h(cookie), channel: 'idp' })).toBe(true);
 }
-async function email(userId: string, cookie = S) {
-  const { token } = await startEmailSignIn(db, { userId, browserNonceHash: h(cookie) });
+async function email(userId: string, step: FreshSignInPurpose, cookie = S) {
+  const { token } = await startEmailSignIn(db, { userId, browserNonceHash: h(cookie), requestedFor: step });
   expect(await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: h(cookie), channel: 'email' })).toBe(true);
 }
 const ceremony = async () =>
@@ -76,7 +76,7 @@ describe('removing a passkey: a provider sign-in must be strong', () => {
     it(`refuses ${name}, spends nothing`, async () => {
       ana = await account({ identityProvider: idpv, signIns });
       await insertSoftPasskey(db, ana, softPasskey(), { label: 'Laptop' });
-      await idp(ana, method);
+      await idp(ana, method, 'revoke');
       const b = await revokeBind();
       expect(isNotStrong(b)).toBe(true);
       expect(await unspent(ana)).toBe(true);
@@ -87,7 +87,7 @@ describe('removing a passkey: a provider sign-in must be strong', () => {
     it(`accepts ${name}`, async () => {
       ana = await account({ identityProvider: idpv, signIns });
       await insertSoftPasskey(db, ana, softPasskey(), { label: 'Laptop' });
-      await idp(ana, method);
+      await idp(ana, method, 'revoke');
       const b = await revokeBind();
       expect(isNotStrong(b)).toBe(false);
       expect(b).toMatchObject({ userId: ana });
@@ -97,7 +97,7 @@ describe('removing a passkey: a provider sign-in must be strong', () => {
   it('an email-made account adds Google by an emailed link, then Apple with that Google: Apple is not strong', async () => {
     ana = await account({ identityProvider: 'EMAIL', signIns: [['google', 'emailed_link'], ['apple', 'helped']] });
     await insertSoftPasskey(db, ana, softPasskey(), { label: 'Laptop' });
-    await idp(ana, 'apple');
+    await idp(ana, 'apple', 'revoke');
     expect(isNotStrong(await revokeBind())).toBe(true);
   });
 
@@ -105,7 +105,7 @@ describe('removing a passkey: a provider sign-in must be strong', () => {
     // The merge recorded the older sign-in as `merge` (S1); the filled value says nothing about this account.
     ana = await account({ identityProvider: 'GOOGLE', signIns: [['google', 'merge']] });
     await insertSoftPasskey(db, ana, softPasskey(), { label: 'Laptop' });
-    await idp(ana, 'google');
+    await idp(ana, 'google', 'revoke');
     expect(isNotStrong(await revokeBind())).toBe(true);
   });
 
@@ -123,7 +123,7 @@ describe('removing a passkey: a provider sign-in must be strong', () => {
         ana = await account({ identityProvider: 'GOOGLE', signIns: [['google', null]] });
         await insertSoftPasskey(db, ana, softPasskey(), { label: 'Laptop' });
         await mergedInto(ana, sourceIdp);
-        await idp(ana, 'google');
+        await idp(ana, 'google', 'revoke');
         expect(isNotStrong(await revokeBind())).toBe(!strong);
       });
     }
@@ -132,7 +132,7 @@ describe('removing a passkey: a provider sign-in must be strong', () => {
       ana = await account({ identityProvider: 'GOOGLE', signIns: [['google', null]] });
       const id = await insertSoftPasskey(db, ana, softPasskey(), { firstWindow: true, registrationMethod: 'github' });
       await mergedInto(ana, 'GOOGLE');
-      await idp(ana, 'google');
+      await idp(ana, 'google', 'end-window');
       expect(isNotStrong(await previewWindowEnd(db, { signInBrowserHash: h(S) }))).toBe(true);
       expect(isNotStrong(await endWindowEarly(db, { signInBrowserHash: h(S) }))).toBe(true);
       expect((await db.passkeyCredential.findUniqueOrThrow({ where: { id } })).windowOutcome).toBeNull();
@@ -142,7 +142,7 @@ describe('removing a passkey: a provider sign-in must be strong', () => {
       ana = await account({ identityProvider: 'GOOGLE', signIns: [['google', null]] });
       await mergedInto(ana, null);
       const cer = (await db.$transaction((tx) => createCeremony(tx, { purpose: 'REGISTER', browserNonceHash: h(C), ttlSeconds: 300, challengeIsId: true }))).id;
-      await idp(ana, 'google');
+      await idp(ana, 'google', 'register');
       await bindFirstRegistration(db, { ceremonyId: cer, ceremonyNonceHash: h(C), signInBrowserHash: h(S), rpId: passkeyRpId() });
       expect((await db.passkeyCeremony.findUniqueOrThrow({ where: { id: cer } })).registrationMethod).toBe('email');
     });
@@ -156,7 +156,7 @@ describe('removing a passkey: a provider sign-in must be strong', () => {
         ana = await account({ identityProvider: 'GOOGLE', signIns: [['google', 'unknown']] });
         await insertSoftPasskey(db, ana, softPasskey(), { label: 'Laptop' });
         await mergedInto(ana, sourceIdp);
-        await idp(ana, 'google');
+        await idp(ana, 'google', 'revoke');
         expect(isNotStrong(await revokeBind())).toBe(!strong);
       });
     }
@@ -170,12 +170,12 @@ describe('removing a passkey: a provider sign-in must be strong', () => {
       };
       it('the one strong only through identityProvider goes', async () => {
         await mixed();
-        await idp(ana, 'github');
+        await idp(ana, 'github', 'revoke');
         expect(isNotStrong(await revokeBind())).toBe(true);
       });
       it('the one with a recorded strong sign-in stays', async () => {
         await mixed();
-        await idp(ana, 'google');
+        await idp(ana, 'google', 'revoke');
         expect(isNotStrong(await revokeBind())).toBe(false);
       });
     });
@@ -184,7 +184,7 @@ describe('removing a passkey: a provider sign-in must be strong', () => {
       ana = await account({ identityProvider: 'GOOGLE', signIns: [['google', 'signup']] });
       await insertSoftPasskey(db, ana, softPasskey(), { label: 'Laptop' });
       await mergedInto(ana, 'GOOGLE');
-      await idp(ana, 'google');
+      await idp(ana, 'google', 'revoke');
       expect(isNotStrong(await revokeBind())).toBe(false);
     });
   });
@@ -192,7 +192,7 @@ describe('removing a passkey: a provider sign-in must be strong', () => {
   it('an emailed link still never removes a passkey', async () => {
     ana = await account({ identityProvider: 'GOOGLE', signIns: [['google', 'signup']] });
     await insertSoftPasskey(db, ana, softPasskey(), { label: 'Laptop' });
-    await email(ana);
+    await email(ana, 'revoke');
     expect(await revokeBind()).toBeNull();
   });
 
@@ -211,7 +211,7 @@ describe('ending a first passkey\'s waiting period: a provider sign-in must be s
 
   it('a provider that is not strong does not end it: refused, the window stays, the sign-in is unspent', async () => {
     const id = await withWindow('EMAIL', [['google', 'emailed_link']]);
-    await idp(ana, 'google');
+    await idp(ana, 'google', 'end-window');
     expect(isNotStrong(await previewWindowEnd(db, { signInBrowserHash: h(S) }))).toBe(true);
     expect(isNotStrong(await endWindowEarly(db, { signInBrowserHash: h(S) }))).toBe(true);
     expect(await outcome(id)).toBeNull();
@@ -220,20 +220,20 @@ describe('ending a first passkey\'s waiting period: a provider sign-in must be s
 
   it('a strong provider different from the registration ends it', async () => {
     const id = await withWindow('GITHUB', [['github', 'signup'], ['google', 'provider_fresh_sign_in']]);
-    await idp(ana, 'google');
+    await idp(ana, 'google', 'end-window');
     expect(await endWindowEarly(db, { signInBrowserHash: h(S) })).toEqual({ passkeyId: id });
     expect(await outcome(id)).toBe('ended-early');
   });
 
   it('an emailed link still ends a window that a strong provider registered (unchanged)', async () => {
     const id = await withWindow('GITHUB', [['github', 'signup']]);
-    await email(ana);
+    await email(ana, 'end-window');
     expect(await endWindowEarly(db, { signInBrowserHash: h(S) })).toEqual({ passkeyId: id });
   });
 
   it('an email-only account (no provider) is unchanged: an emailed link does not end an email registration', async () => {
     const id = await withWindow('EMAIL', [], 'email');
-    await email(ana);
+    await email(ana, 'end-window');
     expect(await endWindowEarly(db, { signInBrowserHash: h(S) })).toBeNull();
     expect(await outcome(id)).toBeNull();
   });
@@ -241,7 +241,7 @@ describe('ending a first passkey\'s waiting period: a provider sign-in must be s
   it('an emailed link cannot end the window of a first passkey registered with a provider that was not strong', async () => {
     ana = await account({ identityProvider: 'EMAIL', signIns: [['google', 'emailed_link']] });
     const cer = (await db.$transaction((tx) => createCeremony(tx, { purpose: 'REGISTER', browserNonceHash: h(C), ttlSeconds: 300, challengeIsId: true }))).id;
-    await idp(ana, 'google');
+    await idp(ana, 'google', 'register');
     expect(await bindFirstRegistration(db, { ceremonyId: cer, ceremonyNonceHash: h(C), signInBrowserHash: h(S), rpId: passkeyRpId() })).toMatchObject({ userId: ana });
     // Registered by a sign-in that is not strong, so it is recorded as an emailed link's.
     expect((await db.passkeyCeremony.findUniqueOrThrow({ where: { id: cer } })).registrationMethod).toBe('email');
@@ -250,7 +250,7 @@ describe('ending a first passkey\'s waiting period: a provider sign-in must be s
   it('a strong provider keeps its own method as the registration\'s', async () => {
     ana = await account({ identityProvider: 'GOOGLE', signIns: [['google', 'signup']] });
     const cer = (await db.$transaction((tx) => createCeremony(tx, { purpose: 'REGISTER', browserNonceHash: h(C), ttlSeconds: 300, challengeIsId: true }))).id;
-    await idp(ana, 'google');
+    await idp(ana, 'google', 'register');
     await bindFirstRegistration(db, { ceremonyId: cer, ceremonyNonceHash: h(C), signInBrowserHash: h(S), rpId: passkeyRpId() });
     expect((await db.passkeyCeremony.findUniqueOrThrow({ where: { id: cer } })).registrationMethod).toBe('google');
   });

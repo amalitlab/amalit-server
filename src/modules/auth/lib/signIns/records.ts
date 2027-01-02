@@ -13,15 +13,28 @@ export type LinkProvider = SignInProvider;
 
 export type SignInVia = 'signup' | 'provider_fresh_sign_in' | 'emailed_link' | 'merge' | 'email_match' | 'helped' | 'unknown';
 
+/**
+ * The user columns that removing `provider` clears: its id, and for GitHub the login too. The ONE rule for the person's own
+ * disconnect (`disconnectSignIn`) and for support's removal taking effect (amalit-server#9907), so both remove the same thing.
+ * Nothing else on the row: not the email address, not `identityProvider`, not another provider.
+ */
+export function clearedProviderColumns(provider: LinkProvider): Prisma.UserUpdateInput {
+  return provider === 'apple' ? { appleId: null }
+    : provider === 'google' ? { googleId: null }
+      : { githubId: null, githubUsername: null };
+}
+
 /** Record that `provider` came to the account now, replacing what an earlier stay of the same provider left. */
 export async function recordSignIn(
   tx: Prisma.TransactionClient,
   input: { userId: string; provider: LinkProvider; via: SignInVia },
 ): Promise<void> {
-  await tx.$executeRaw`INSERT INTO provider_sign_in_records (user_id, provider, added_via)
-    VALUES (${input.userId}, ${input.provider}, ${input.via})
+  // `clock_timestamp()`, not the transaction's start: the write follows the account's lock, so a connect that waited on a support
+  // request's lock is dated after the request (#10153: a sign-in added after the request is not the one asked about).
+  await tx.$executeRaw`INSERT INTO provider_sign_in_records (user_id, provider, added_via, added_at)
+    VALUES (${input.userId}, ${input.provider}, ${input.via}, (clock_timestamp() AT TIME ZONE 'UTC'))
     ON CONFLICT (user_id, provider) DO UPDATE
-      SET added_via = EXCLUDED.added_via, added_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')`;
+      SET added_via = EXCLUDED.added_via, added_at = EXCLUDED.added_at`;
 }
 
 /**

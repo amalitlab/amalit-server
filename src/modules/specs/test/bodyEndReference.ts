@@ -1092,8 +1092,36 @@ const BLANK_REST = /[ \t]*\r?(?=\n|$)/y;
  * item's continuation line in the item, as the readers do. Everywhere else the walk keeps its older reading, which other pins rely on.
  */
 let itemContinuationFences = false;
-/** #9919 (tags), #9954 (declarations and instructions, below): a line that is a tag and nothing else, with nothing after its `>` (`</x> ` and `<?x?> y` are no refused line: marked's rule ends at the `>`). Marked's `lheading` refuses a heading whose text holds one. A declaration and a processing instruction are {@link DECLARATION_OR_PI_LINE}; a comment (already right), a CDATA section, a tag that does not start the line and the raw-text tags (`script`, `style`, `pre`, `textarea`: their own rules read them) are not. */
-const TAG_ONLY_LINE = /^ {0,3}<\/?(?!(?:script|style|pre|textarea)[\s/>])[A-Za-z][A-Za-z0-9-]*(?:[ \t][^\n>]*)?\/?>$/;
+/**
+ * #9919, #10004: a line marked's `lheading` refuses as a heading's text that the walk reads as paragraph text here: one that starts with `<` (at
+ * most three spaces in) and ends in `>` with no `>` between, marked's own pattern `<[^\n>]+>$`. That is a tag (`</x>`, `<x a>`) and also
+ * a line that is no tag (`<1 x>`, `<<!x>`, `<1 <!x>`, `<1 <?x?>`); `</x> ` with a blank after the `>` is no refused line, for marked's rule ends at the `>`.
+ * Left to their own rules: a line that starts a raw-text block (`<script`, `<style`, `<pre`, `<textarea`, and their end tags) and a line that starts
+ * a comment, a declaration, a processing instruction or CDATA (`<!`, `<?`), which the walk reads as raw regions, not as paragraph text; a declaration or instruction line below a paragraph line is `DECLARATION_OR_PI_LINE` (#9954).
+ */
+const ANGLE_LINE = /^ {0,3}<(?!\/?(?:script|style|pre|textarea)[\s/>]|[!?])[^\n>]+>$/;
+/**
+ * #9994: whether `header` is a line markdown-it's table rule takes as the header row of a ONE-column table: indented by at most three columns,
+ * holding a `|`, and (split at the pipes that no backslash escapes, with an empty first and last cell dropped) exactly one cell. markdown-it's
+ * `escapedSplit`, as its table rule reads the header.
+ */
+function oneColumnPipeHeader(header: string): boolean {
+  if (!/^ {0,3}\S/.test(header)) return false;
+  const line = header.trim();
+  if (!line.includes('|')) return false;
+  const cells: string[] = [];
+  let from = 0;
+  let escaped = false;
+  for (let k = 0; k < line.length; k += 1) {
+    if (line[k] === '|' && !escaped) { cells.push(line.slice(from, k)); from = k + 1; }
+    escaped = line[k] === '\\';
+  }
+  cells.push(line.slice(from));
+  if (cells[0] === '') cells.shift();
+  if (cells.length > 0 && cells[cells.length - 1] === '') cells.pop();
+  return cells.length === 1;
+}
+
 /** #9954: a declaration or a processing-instruction line (`<?x?>`: a `<?x>` line is no instruction in CommonMark and stays with its own reading), nothing after its `>` (spaces and tabs after it are not taken: marked's rule ends at the `>`), counted only below a paragraph line (as the first line of a block it is raw HTML of its own). */
 const DECLARATION_OR_PI_LINE = /^ {0,3}(?:<![A-Za-z][^\n>]*>|<\?[^\n>]*\?>)$/;
 /** #9919: the refused-paragraph reading of a `=` line is on; the closing pass turns it off for one read, to see whether a body is hidden only through it. */
@@ -1102,6 +1130,10 @@ let equalsGateOn = true;
 let declarationsOn = true;
 /** #9919: set when the refused-paragraph reading made a `=` line paragraph text, so the closing pass asks the second question only for such a body. */
 let equalsGateUsed = false;
+/** #9994: set where the table-delimiter reading (a dash line under a one-column pipe header is markdown-it's delimiter row) decided a line in the walk that read it. */
+let tableDelimiterUsed = false;
+/** #9994: whether that reading is on: only while the closer's `hidden` asks whether the fence is held under it; every other walk reads as before. */
+let tableDelimiterOn = false;
 /** #9534 — set only while {@link liveInItemReading} is asked to (`endOnCut`), for {@link closePastItemFence}: an item's continuation-line fence that a less indented line cuts then ends its item in the walk. */
 let itemEndsOnCut = false;
 /** #7593 — set while the closer found with {@link itemContinuationFences} is checked to be a fixed point of a second pass. */
@@ -1193,13 +1225,17 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   let paraIndented = false;
   // #9916: the paragraph line just read is indented four or more. A `--` under a line that is not is an underline to marked too (its heading starts after the indented line).
   let paraLastIndented = false;
-  // #9919: the paragraph the walk is in holds a line marked's `lheading` refuses (a line that is only a tag, `LHEADING_REFUSES`), so marked reads no setext heading in it and a `=` line
+  // #9919: the paragraph the walk is in holds a line marked's `lheading` refuses (`ANGLE_LINE`: a line from `<` to `>` with no `>` between, a tag or not; #10004), so marked reads no setext heading in it and a `=` line
   // after it is paragraph text, not an underline (CommonMark and markdown-it read the underline). Only this paragraph counts, read per line.
   let paraRefused = false;
   // #9919: the quote depth the flag was set at, and a list item's line starts another paragraph: the flag does not carry into either.
   let paraRefusedDepth = 0;
   // The kind of the line before the one being read (`prev` is already the current line's kind once its head is handled).
   let prevBefore: LineKind = 'blank';
+  // #9994: whether the walk is inside a table a delimiter row opened, in the paragraph that is open (a row takes every line until the paragraph ends).
+  let tableOpen = false;
+  // #9994: whether that table is one a dash delimiter row opened: a line indented four columns or more ends it (markdown-it's table rule) and is code, so a tag line after it opens an HTML block.
+  let dashTable = false;
   // A link reference definition may spread over lines: its destination (and then its title) can sit on the next line. 1: the line before was a
   // label alone (`[a]:`), so this line is the destination; 2: the line before was a definition with a destination, so a title may follow; 3: inside a title that opened on an earlier line.
   let lrd: 0 | 1 | 2 | 3 = 0;
@@ -1551,7 +1587,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       }
       fence = step.open;
       // #7260 — a fence line is a line at its quote depth too: the line after a closed fence in a quote is judged against that depth.
-      if (step.fenceLine || wasOpen) { prev = 'nonpara'; lrd = 0; inDefinition = false; prevDepth = here.list.filter((c) => c.quote).length; i = end + 1; continue; }
+      if (step.fenceLine || wasOpen) { prev = 'nonpara'; lrd = 0; tableOpen = dashTable = false; inDefinition = false; prevDepth = here.list.filter((c) => c.quote).length; i = end + 1; continue; }
       // An indented code block: a line of four spaces or a tab, after a blank line, the start of the text or another such line.
       const quotes = line.slice(0, line.length - inner.length);
       const from = columnAfter(quotes);
@@ -1603,7 +1639,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const quoteLineToMarkdownIt = model === 'commonmark' && prevDepth > 0 && depth === 0 && /^[ \t]*>/.test(inner);
       prevDepth = depth;
       const codeIndent = listCol > 0 && !listedHere && depth === listDepth && lineCols >= listCol ? lineCols - listCol : indent;
-      if (codeIndent >= 4 && inner.trim() !== '' && ((prev !== 'other' && prev !== 'marker') || opensQuote) && !afterDefinition && !(fenceCut && model === 'marked') && !quoteLineToMarkdownIt) { prev = 'code'; lrd = 0; i = end + 1; continue; }
+      if (codeIndent >= 4 && inner.trim() !== '' && ((prev !== 'other' && prev !== 'marker') || opensQuote || dashTable) && !afterDefinition && !(fenceCut && model === 'marked') && !quoteLineToMarkdownIt) { prev = 'code'; lrd = 0; tableOpen = dashTable = false; i = end + 1; continue; }
       if (lrd === 3) {
         // Inside a title that opened on an earlier line: still the definition, until the line that closes it (or a blank line, which ends the attempt).
         if (inner.trim() === '') { prev = prev === 'code' ? 'code' : 'blank'; lrd = 0; } else { prev = 'nonpara'; inDefinition = true; lrd = hasCloser(inner, titleCloser) ? 0 : 3; }
@@ -1638,14 +1674,27 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
           return depth === listDepth && lineCols >= listCol;
         };
         const prevKindBefore: LineKind = prev;
-        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove() && !(model === 'marked' && equalsGateOn && paraRefused && (equalsGateUsed = true))) || (/^ {0,3}(?:--+ *|-)$/.test(innerNoCr) && plainForUnderline() && ((firstLtAt ??= text.indexOf('<')) === -1 || firstLtAt >= i) && ((!paraIndented && innerNoCr.trim() !== '-') || ((noFormFeed ??= !text.includes('\f')) && markedBlockAfter(innerNoCr, end))) && (!paraIndented || !paraLastIndented || innerNoCr.trim() === '-') && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/.test(inner)
+        // #9994: in the `commonmark` model (commonmark.js and markdown-it), a line of two dashes or more under a paragraph line that is the header of a one-column
+        // table is markdown-it's delimiter row, not an underline: the rows of the table take the lines after it, so a tag line there opens no HTML block and a fence
+        // line after it opens a fence that holds the anchor. (commonmark.js reads the same two lines as a setext heading and keeps the anchor; the closer the walk then
+        // asks for is one it does not need, and no more than the plain one.) A lone `-` is no delimiter row there, nor is a line in a container or with other cells.
+        const tableDelimiterAbove = (): boolean => {
+          if (model !== 'commonmark' || !tableDelimiterOn || tableOpen || !/^ {0,3}--+ *$/.test(innerNoCr) || prevKindBefore !== 'other' || paraSeq !== '' || lineSeq !== '') return false;
+          const before = i === 0 ? '' : text.slice(text.lastIndexOf('\n', i - 2) + 1, i - 1).replace(/\r$/, '');
+          return containersOf(before).list.length === 0 && !/^ {0,3}>/.test(before) && oneColumnPipeHeader(before) && (tableDelimiterUsed = true);
+        };
+        const tableHere = tableDelimiterAbove();
+        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || (/^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) && !tableHere) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove() && !(model === 'marked' && equalsGateOn && paraRefused && (equalsGateUsed = true))) || (/^ {0,3}(?:--+ *|-)$/.test(innerNoCr) && !tableHere && plainForUnderline() && ((firstLtAt ??= text.indexOf('<')) === -1 || firstLtAt >= i) && ((!paraIndented && innerNoCr.trim() !== '-') || ((noFormFeed ??= !text.includes('\f')) && markedBlockAfter(innerNoCr, end))) && (!paraIndented || !paraLastIndented || innerNoCr.trim() === '-') && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/.test(inner)
 
           ? (prev === 'other' ? 'other' : 'marker')
           : prev === 'marker' && indent >= markerWidth + 4 ? 'marker' : 'other';
         if (prev === 'marker' && indent < 4) markerWidth = inner.trim().length + 1;
+        // #9994: a table is open from its delimiter row to the end of the paragraph (its rows take every line); another dash line in it is a row, not a delimiter row.
+        dashTable = prev === 'other' && (dashTable || tableHere);
+        tableOpen = prev === 'other' && (tableOpen || tableHere || (prevKindBefore === 'other' && /^ {0,3}(?=[^|]*\|)[ \t|:-]+\r?$/.test(innerNoCr)));
         paraIndented = prev === 'other' && inner.trim() !== '' && (indent >= 4 || (prevKindBefore === 'other' && paraIndented));
         paraLastIndented = paraIndented && indent >= 4; // a line indented four or more that leaves paraIndented set is one of the paragraph's (no second trim: #153's budget)
-        paraRefused = prev === 'other' && (((innerNoCr.charCodeAt(0) === 60 || /^ {1,3}</.test(innerNoCr.slice(0, 4))) && (TAG_ONLY_LINE.test(innerNoCr) || (prevKindBefore === 'other' && declarationsOn && DECLARATION_OR_PI_LINE.test(innerNoCr)))) || (paraRefused && paraRefusedDepth === depth && !LIST_MARKER_LINE.test(innerNoCr)));
+        paraRefused = prev === 'other' && (((innerNoCr.charCodeAt(0) === 60 || /^ {1,3}</.test(innerNoCr.slice(0, 4))) && (ANGLE_LINE.test(innerNoCr) || (prevKindBefore === 'other' && declarationsOn && DECLARATION_OR_PI_LINE.test(innerNoCr)))) || (paraRefused && paraRefusedDepth === depth && !LIST_MARKER_LINE.test(innerNoCr)));
         paraRefusedDepth = depth;
       }
     }
@@ -3231,6 +3280,92 @@ const MARKED_ONLY_CLOSER = /^(?:(`{3,})~[~`]*|(~{3,})`[~`]*)[ \t]*$/;
 const TOP_LEVEL_BLOCK_LINE = /^(?:#{1,6}(?:[ \t][A-Za-z0-9 .,;:'"()-]*)?(?:[ \t]#+[ \t]*)?|>[ \t]?[A-Za-z][A-Za-z0-9 .,;:'"()-]*|(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 
 /**
+ * #9960 slice 1 (cor:spc:030:02 (b)) — the lines of `text` left of an item's content column that CommonMark and marked take differently, as
+ * {@link topFenceOpenPastItems} finds them: `'ends'` where CommonMark reads the line on lazily in the item's paragraph and marked ends the item
+ * there (the line above it is four or more columns into the item, or opens a fence, a heading or a break: {@link markedLazyInItem}), `'lazy'` where
+ * CommonMark ends the item (no paragraph is open in it) and marked takes the line into the item. `f` is the outermost item's content column, the
+ * one marked's list loop measures against. Null while no caller asks; the walk only records, and its answer does not change.
+ */
+let lazyDisputes: Array<{ at: number; kind: 'ends' | 'lazy'; f: number }> | null = null;
+
+/**
+ * #9960 slice 1 (Victor's ruling on the trade, #10098 issuecomment-8299087663) — whether a plain line stood at or right of the outermost item's
+ * content column and left of a nested item's, which ends the nested item and stays in the outer one. Main's closer saves every reader in such a body
+ * where the two item readings cannot tell it (row 3 of the trade), so {@link keepAsWrittenWhereItemReadingsDiffer} leaves that closer. Null while no
+ * caller asks; the walk only records, and its answer does not change.
+ */
+let lineBetweenItemColumns: boolean | null = null;
+
+/**
+ * #9960 — `text` as marked reads its items, written so that CommonMark reads them that way too: a blank line before each line marked ends the item at,
+ * and each line marked takes in lazily indented to the item's content column. Null where the two readings take no line differently (or the walk
+ * stops before one: it answers for modelled lines only). Used only to judge a closer against marked's item reading, never written.
+ */
+function markedItemReading(text: string): { reading: string; betweenItemColumns: boolean } | null {
+  const previous = lazyDisputes;
+  const previousBetween = lineBetweenItemColumns;
+  const disputes: NonNullable<typeof lazyDisputes> = [];
+  lazyDisputes = disputes;
+  lineBetweenItemColumns = false;
+  let between: boolean;
+  try {
+    topFenceOpenPastItems(text, true, true);
+  } finally {
+    between = (lineBetweenItemColumns as boolean | null) === true; // the walk sets it; tsc narrows it to the false assigned above
+    lazyDisputes = previous;
+    lineBetweenItemColumns = previousBetween;
+  }
+  if (disputes.length === 0) return null;
+  let out = '';
+  let from = 0;
+  for (const d of disputes) {
+    out += text.slice(from, d.at) + (d.kind === 'ends' ? '\n' : ' '.repeat(d.f));
+    from = d.at;
+  }
+  return { reading: out + text.slice(from), betweenItemColumns: between };
+}
+
+/** #9960 — whether CommonMark's walk, with an item's continuation-line fences placed in the item (#7593), finds the next anchor live after `text` in either of #9534's two item readings. */
+function commonmarkLiveInItems(text: string): boolean {
+  const previous = itemContinuationFences;
+  const previousCut = itemEndsOnCut;
+  itemContinuationFences = true;
+  try {
+    itemEndsOnCut = false;
+    if (!fenceHides(text, 'commonmark')) return true;
+    itemEndsOnCut = true;
+    return !fenceHides(text, 'commonmark');
+  } finally {
+    itemContinuationFences = previous;
+    itemEndsOnCut = previousCut;
+  }
+}
+
+/**
+ * #9960 slice 1 (cor:spc:030:02 (b), Victor's spec note and Xenophon's gate on #9960) — `out`, what the passes appended to `pre` (`text` after its escapes), unless the body
+ * holds a line that CommonMark and marked take differently ({@link markedItemReading}) and the closer costs the anchor in a reading that keeps it
+ * as written: marked's (CommonMark's walk on marked's item reading) or CommonMark's own. The fences after such a line pair differently in the two,
+ * so a closer chosen for one can open a fence in the other: where the pass cannot be sure, the body stays as written, as #9889 does for the nested
+ * form. A body lost as written in that reading keeps its closer (it costs nothing there). Cost: one line walk, and at most eight scans, only where
+ * a closer was appended and a disputed line stands in the body.
+ */
+function keepAsWrittenWhereItemReadingsDiffer(text: string, pre: string, out: string): string {
+  if (out === pre || !out.startsWith(pre)) return out;
+  // Judged on the author's text, not on `pre`: the rule is about a reader that keeps the anchor as written, and an escape of the first pass can
+  // itself save a reader (a `<!--` line), so a closer that costs that reader after the escape costs it nothing the author's text had.
+  const readings = markedItemReading(text);
+  if (readings === null) return out;
+  // Victor's ruling on the trade (#10098): a plain line between the outer and a nested item's content columns keeps main's closer, which saves
+  // every reader in the bodies of row 3; the few it does not save come out as on main (slice 2's).
+  if (readings.betweenItemColumns) return out;
+  const marked = readings.reading;
+  const added = out.slice(pre.length);
+  const costsMarked = commonmarkLiveInItems(marked) && !commonmarkLiveInItems(marked + added);
+  const costsCommonmark = commonmarkLiveInItems(text) && !commonmarkLiveInItems(text + added);
+  return costsMarked || costsCommonmark ? pre : out;
+}
+
+/**
  * #7453 (cor:spc:030:02 (b)) — the run of the top-level fence that is certainly open at the end of `text`, or null. It reads past the two
  * things {@link outerFenceOpenAtEnd} answers 'cannot-tell' for: a backtick run with a backtick in its info string, which is a paragraph's
  * line, and a list item with a fence of its own, which ends with the item at the first non-blank line outside it (CommonMark 4.5, 5.2). A
@@ -3257,7 +3392,10 @@ export function topFenceOpenPastItems(text: string, onlyCertain = false, openOnl
   let afterBlank = false;
   let sawModelledLine = false; // #9534: a line only the new reading models has stood in the text (a heading, a quote, a thematic break, a one or two backtick line, a type 7 tag line)
   let sawMarkedOnlyCloser = false; // #9534: a fence was closed for marked only (its run, then backticks or tildes), which CommonMark reads as code
+  let offset = 0; // #9960: where the line starts in `text`
   for (const raw of text.split('\n')) {
+    const at = offset;
+    offset += raw.length + 1;
     const line = raw.replace(/\r$/, '');
     const lead = /^[ \t]*/.exec(line)![0];
     const rest = line.slice(lead.length);
@@ -3281,6 +3419,8 @@ export function topFenceOpenPastItems(text: string, onlyCertain = false, openOnl
     const run = /^(?:`{3,}|~{3,})/.exec(rest)?.[0];
     let endedItem = false; // #9534: this line ends the item the walk was in
     if (col < item) {
+      // #9960 ({@link lineBetweenItemColumns}): a plain line that ends a nested item and stays in the outer one.
+      if (lineBetweenItemColumns === false && plain && items.length > 1 && col >= items[0]!) lineBetweenItemColumns = true;
       if (plain && run !== undefined) return null; // marked ends the item at any fence run, CommonMark reads on in its paragraph
       // #9514: a fence run right under the item's paragraph interrupts it for CommonMark and opens a top-level fence there, while marked
       // can read on in the item (#9523 sorts those bodies). Not certain, so `onlyCertain` names no run.
@@ -3288,6 +3428,11 @@ export function topFenceOpenPastItems(text: string, onlyCertain = false, openOnl
       // #9534: a tag line alone (`</x>`, `<x>`) is an HTML block of type 7, which no paragraph line yields to: it reads on in the item's paragraph.
       const tagLine = paragraph && !plain && isType7TagLine(rest.trimEnd());
       if (tagLine) sawModelledLine = true;
+      // #9960: a plain line that CommonMark reads on lazily in the item's paragraph where marked ends the item, or the other way round ({@link lazyDisputes}).
+      if (lazyDisputes !== null && plain && items.length > 0) {
+        const markedLazy = markedLazyInItem(text, at, line, items[0]!);
+        if (paragraph !== markedLazy) lazyDisputes.push({ at, kind: paragraph ? 'ends' : 'lazy', f: items[0]! });
+      }
       if (paragraph && (plain || tagLine)) continue;
       // #9721: marked may keep any item the line ended open (it reads a plain line on in an item CommonMark ends), so `held` is the outermost of them.
       held = item;
@@ -3946,11 +4091,31 @@ function closeFenceAfterBareMarker(text: string): string | null {
 function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
   closeScans = 0;
   if (!/`{3}|~{3}/.test(text)) return text;
+  // #9994: the `commonmark` model is two readers'. Where the walk read a dash line under a one-column pipe header as markdown-it's table delimiter row, commonmark.js reads
+  // a setext heading there and the two disagree. Only a body that is hidden through that reading and not without it is read with both (`tableMode`: hidden if either reading
+  // hides it, so a closer must save both); every other body is read as before, so nothing that was answered without this reading changes.
+  const readBoth = (t: string): { withTable: boolean; without: boolean; used: boolean } => {
+    tableDelimiterUsed = false;
+    tableDelimiterOn = true;
+    let withTable: boolean;
+    try {
+      withTable = fenceHides(t, 'commonmark');
+    } finally {
+      tableDelimiterOn = false;
+    }
+    if (!tableDelimiterUsed) return { withTable, without: withTable, used: false };
+    return { withTable, without: fenceHides(t, 'commonmark'), used: true };
+  };
+  const first = readBoth(text);
+  const tableMode = first.used && first.withTable && !first.without;
   const hidden = (t: string, model: ReaderModel): boolean => {
     closeScans += 1;
-    return fenceHides(t, model);
+    if (model !== 'commonmark' || !tableMode) return fenceHides(t, model);
+    const both = readBoth(t);
+    return both.withTable || both.without;
   };
-  const hiddenCm = hidden(text, 'commonmark');
+  const hiddenCm = tableMode || first.without;
+  const tableUsed = tableMode;
   equalsGateUsed = false;
   const hiddenMk = hidden(text, 'marked');
   if (!hiddenCm && !hiddenMk) return text;
@@ -3968,7 +4133,7 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
   const blankFirst = !legacy && DANGLING_LINK_LABEL.test(trimmed.slice(trimmed.lastIndexOf('\n') + 1)) && !lastBlockMayHoldHtml(trimmed);
   const sep = (closer: string): string => (text.endsWith('\n') ? '' : '\n') + (blankFirst && closer.includes('\n') ? '\n' : '');
   // #9919 (Victor's FIT): a body only marked hides, and only through the refused-paragraph reading of `=` (marked's `lheading` refuses a paragraph that
-  // holds a tag-only line, so the `=` after it is no underline, and the `</x>` after that opens no HTML block around the fence): CommonMark and markdown-it
+  // holds such a line (`ANGLE_LINE`, #10004), so the `=` after it is no underline, and the `</x>` after that opens no HTML block around the fence): CommonMark and markdown-it
   // read the fence line as the block's text and need nothing, so the plain closer, the fence character three times alone on its own line, is taken,
   // and none of the closers that answer a fence the two readers hold differently.
   if (!hiddenCm && hiddenMk && equalsGateUsed) {
@@ -3988,6 +4153,18 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
       }
       return null;
     }
+  }
+  // #9994: a body only CommonMark's walk hides, and only through the table-delimiter reading (markdown-it's: the rows of a one-column table take the tag line, so the
+  // fence line after it opens a fence; commonmark.js reads a heading and an HTML block there and marked no table): the reader that does not hold the fence needs nothing,
+  // so the plain closer is taken, as for #9919, and none of the closers that answer a fence the readers hold differently.
+  if (hiddenCm && !hiddenMk && tableUsed && container === false) {
+    let longest = 3;
+    for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > longest) longest = m[0].length;
+    for (const ch of ['`', '~']) {
+      const t = `${text}${sep(ch.repeat(longest))}${ch.repeat(longest)}`;
+      if (!hidden(t, 'commonmark') && !hidden(t, 'marked')) return t;
+    }
+    return null;
   }
   if (container === true) {
     // #7453: asked only here, where the body would be left as it is, so no body that gets a closer today gets another one.
@@ -4636,5 +4813,6 @@ export function neutraliseBodyEnd(text: string, onNoCloser?: () => void): string
   // #9529: the body as the passes above left it, whose last fence marked holds open and the other readers do not. Read on their output, so that a
   // second pass finds the closer there and writes nothing (a body an earlier stage changed is read by the same rule).
   // #9682: the fence only CommonMark and markdown-it hold open, left open by the closers above: `Gx`, then `G`.
-  return closeBareTextareaAtEnd(closeCommonmarkOnlyFenceAtEnd(pre, closed, closeMarkedOnlyFenceAtEnd(closeMarkedHeldFenceAtEnd(closed))));
+  // #9960: and none of them where CommonMark and marked read an item's lines differently and the closer costs a reading that keeps the anchor.
+  return keepAsWrittenWhereItemReadingsDiffer(text, pre, closeBareTextareaAtEnd(closeCommonmarkOnlyFenceAtEnd(pre, closed, closeMarkedOnlyFenceAtEnd(closeMarkedHeldFenceAtEnd(closed)))));
 }

@@ -13,26 +13,26 @@
  * co-member, a member of an unrelated org who reaches the target through a
  * readable relation (`app.members`), and an outsider with no org at all.
  */
-import { ApolloServer } from '@apollo/server';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../../../../modules/platform/test/appWithKey.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { resolveRevisionEditor } from '../../../../../modules/core/api/graphql/schema/resolvers.typeFields.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 
-const server = new ApolloServer<Context>({ typeDefs, resolvers });
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 
 const GITHUB_ID = 25740001;
 const USERNAME = 'gh-target-2574';
 const AVATAR = 'https://avatars.example.com/u/25740001';
 
 async function run(query: string, variables: Record<string, unknown>, userId: string, roles: Context['roles'] = ['READER']) {
-  const response = await server.executeOperation({ query, variables }, { contextValue: { db, userId, roles } as Context });
-  if (response.body.kind !== 'single') throw new Error('Expected a single GraphQL result');
-  expect(response.body.singleResult.errors).toBeUndefined();
-  return response.body.singleResult.data as Record<string, any>;
+  const response = await served.run(query, { db, userId, roles } as Context, variables);
+  expect(response.errors).toBeUndefined();
+  return response.data as Record<string, any>;
 }
 
 async function fixture() {

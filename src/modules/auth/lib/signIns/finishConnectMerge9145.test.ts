@@ -12,15 +12,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { lockAuthorityAnchors } from '../auth/authorityAnchors.js';
-import { confirmFreshSignIn, recordIdpSignIn } from '../passkeys/freshSignIn.js';
+import { confirmFreshSignIn, recordIdpSignIn, type FreshSignInPurpose } from '../passkeys/freshSignIn.js';
 import { mergeUsers } from '../../test/mergeConsent.js';
 import { beginConnect, disconnectSignIn, finishConnect, recordConnectCallback, type ConnectProvider } from './signInLinks.js';
 
 const h = (v: string) => createHash('sha256').update(v).digest('hex');
 const BROWSER = h('browser');
 
-async function freshApple(userId: string) {
-  const { legId } = await recordIdpSignIn(db, { userId, method: 'apple', browserNonceHash: BROWSER });
+async function freshApple(userId: string, step: FreshSignInPurpose) {
+  const { legId } = await recordIdpSignIn(db, { userId, method: 'apple', browserNonceHash: BROWSER, requestedFor: step });
   expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: BROWSER, channel: 'idp' })).toBe(true);
 }
 
@@ -30,7 +30,7 @@ const row = (id: string) => db.user.findUniqueOrThrow({ where: { id } });
 
 /** A connection started and called back, so only its confirmation is left to race. */
 async function connectionAwaitingConfirm(userId: string, provider: ConnectProvider, subject: string) {
-  await freshApple(userId);
+  await freshApple(userId, `connect:${provider}`);
   const legBrowserNonceHash = h(`leg-${randomBytes(8).toString('hex')}`);
   expect(await beginConnect(db, { userId, provider, browserNonceHash: BROWSER, legBrowserNonceHash })).toEqual({ ok: true });
   const back = await recordConnectCallback(db, { legBrowserNonceHash, provider, subject });
@@ -100,7 +100,7 @@ describe('#9145 finishConnect and a write to the same row', () => {
 
   it('control: disconnectSignIn behind a held write that adds a way in still disconnects, and keeps that way in', async () => {
     const id = await user({ appleId: 'a-1', googleId: 'g-1' });
-    await freshApple(id);
+    await freshApple(id, 'disconnect:google');
     const merge = hold(async (tx) => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${id} FOR UPDATE`;
       await tx.user.update({ where: { id }, data: { githubId: 7, githubUsername: 'octo' } });

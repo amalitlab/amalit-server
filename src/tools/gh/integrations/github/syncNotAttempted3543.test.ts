@@ -1,13 +1,13 @@
 /** #3543 / cor:int:010:01: no attempt is a refusal, never a stale success. */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApolloServer } from '@apollo/server';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSchema } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
 import * as syncModule from './syncGraphFromGithub.js';
 import { syncGraphFromGithub, type MemoryWithOrg } from './syncGraphFromGithub.js';
-import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js'; // the description check reads the SDL
+import { startServedSchema } from '../../../../composition/test/servedSchema.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { startup } from '../../controller/startup.js';
 import { getInstallationToken } from './githubApp.js';
@@ -17,7 +17,9 @@ import { INTERNAL_SYNC_FAILURE } from './syncErrorText.js';
 const reasons = ['NO_SOURCE', 'NO_INSTALLATION'] as const;
 
 vi.mock('./githubApp.js', () => ({ getInstallationToken: vi.fn(async () => { throw new Error('must not contact GitHub'); }), toHttpsUrl: vi.fn((s: string) => s) }));
-const server = new ApolloServer<Context>({ typeDefs, resolvers });
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 let memory: MemoryWithOrg;
 let ownerId: string;
 let readerId: string;
@@ -25,9 +27,7 @@ let before: unknown;
 const ctx = (userId = ownerId): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const snapshot = async () => ({ memory: await db.memory.findUniqueOrThrow({ where: { id: memory.id } }), nodes: await db.node.findMany({ where: { memoryId: memory.id } }) });
 const graphQL = async (userId = ownerId) => {
-  const res = await server.executeOperation({ query: 'mutation($id:ID!){syncMemory(ref:$id){id syncStatus lastSyncReport}}', variables: { id: memory.id } }, { contextValue: ctx(userId) });
-  if (res.body.kind !== 'single') throw new Error('unexpected incremental response');
-  return res.body.singleResult;
+  return served.run('mutation($id:ID!){syncMemory(ref:$id){id syncStatus lastSyncReport}}', ctx(userId), { id: memory.id });
 };
 const mcp = (userId = ownerId) => createTestableMcpServer({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
 beforeEach(async () => {

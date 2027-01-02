@@ -36,6 +36,8 @@ export async function organizationRootProblem(
   db: Pick<PrismaClient, 'principal' | 'organization'>,
   currentUrn: string,
   newUrn: string,
+  /** The organization being previewed (#10026): handed to the probe, which lets the platform organization's own rename to `amalit.ai` read free, as the mint does. */
+  organizationId?: string,
 ): Promise<'invalid' | 'taken' | null> {
   try {
     validateOrgRoot(newUrn);
@@ -43,7 +45,7 @@ export async function organizationRootProblem(
     return 'invalid';
   }
   if (newUrn === currentUrn) return null;
-  const availability = await checkRootAvailable(db, newUrn);
+  const availability = await checkRootAvailable(db, newUrn, { renamingOrganizationId: organizationId });
   if (availability !== 'free') return availability;
   // A valid root is lowercase (validateOrgRoot), as every stored organization urn is, so the exact unique lookup finds it.
   const holder = await db.organization.findUnique({ where: { urn: newUrn }, select: { id: true } });

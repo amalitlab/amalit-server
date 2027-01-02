@@ -4,9 +4,8 @@
  * back as written, never validated or rewritten.
  */
 import { readFileSync } from 'node:fs';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildSchema, type GraphQLObjectType } from 'graphql';
-import { ApolloServer } from '@apollo/server';
 import { canonicalJson } from '../../../../../shared/lib/canonicalJson.js';
 import { APP_PROPERTIES_MAX_BYTES, checkAppPropertiesShape } from '../../../lib/appProperties.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -16,6 +15,7 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 
 const M = resolvers.Mutation as any;
 const A = (resolvers as any).App ?? {};
@@ -287,15 +287,11 @@ describe('#3125 S1 size cap (#4085: measured on the object as sent, since nothin
 });
 
 describe('#3125 S1 read gate (PR #3131 security P2-1): App.properties reads like app(ref:)', () => {
-  const apollo = new ApolloServer<Context>({ typeDefs, resolvers });
-  const viaTickers = async (c: Context) => {
-    const res = await apollo.executeOperation({
-      query: 'query($a: String!) { tickers(appRef: $a) { app { id properties propertiesRevision } } }',
-      variables: { a: appId },
-    }, { contextValue: c });
-    if (res.body.kind !== 'single') throw new Error('unexpected incremental response');
-    return res.body.singleResult;
-  };
+  let served: Awaited<ReturnType<typeof startServedSchema>>;
+  beforeAll(async () => { served = await startServedSchema(); });
+  afterAll(async () => { await served?.stop(); });
+  const viaTickers = (c: Context) =>
+    served.run('query($a: String!) { tickers(appRef: $a) { app { id properties propertiesRevision } } }', c, { a: appId });
   beforeEach(async () => {
     await set({ taskIntegrations: [integration()], notes: 'team-only' });
     await db.ticker.create({ data: { tickCode: 'tick.props', appId, name: 'props', slug: 'props', cadenceSeconds: 600, ownerUserId: manager.id } });
@@ -335,12 +331,9 @@ describe('#3125 S1 read gate (PR #3131 security P2-1): App.properties reads like
   });
 
   it('setAppProperties returns an App its writer can read back, even an App owner-member who is no org admin', async () => {
-    const res = await apollo.executeOperation({
-      query: 'mutation($a: String!, $p: JSON) { setAppProperties(appRef: $a, properties: $p) { properties propertiesRevision } }',
-      variables: { a: appId, p: { notes: 'owner-wrote' } },
-    }, { contextValue: ctx(owner.id) });
-    if (res.body.kind !== 'single') throw new Error('unexpected incremental response');
-    expect(res.body.singleResult.errors).toBeUndefined();
-    expect((res.body.singleResult.data as any).setAppProperties).toEqual({ properties: { notes: 'owner-wrote' }, propertiesRevision: 2 });
+    const res = await served.run('mutation($a: String!, $p: JSON) { setAppProperties(appRef: $a, properties: $p) { properties propertiesRevision } }',
+      ctx(owner.id), { a: appId, p: { notes: 'owner-wrote' } });
+    expect(res.errors).toBeUndefined();
+    expect((res.data as any).setAppProperties).toEqual({ properties: { notes: 'owner-wrote' }, propertiesRevision: 2 });
   });
 });

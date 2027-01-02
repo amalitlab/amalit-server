@@ -1,8 +1,8 @@
 /**
  * amalit-server#9907, slice A (hrn:node:hadronmemory.com:specs:cor:aut:030:01, QATD/QATL): a platform administrator asks to
  * remove a provider sign-in a person lost, and it takes effect after a notice period unless the person, or an
- * administrator, stops it. Slice A is the request, the notice, the stop and the never-changed record. It removes nothing:
- * the job that takes effect is slice B (`processDueSignInRemovals` is inert and no job starts it).
+ * administrator, stops it. Slice A is the request, the notice, the stop and the never-changed record; slice B is the job
+ * that takes effect (`processDueSignInRemovals`, started by `authJobs`' `signInRemovals`).
  *
  * Design: ama:node:hadronmemory.com:hadron-dev-team-lionel:designs:amalit-server-9907-slice-a, with the security design seat's
  * changes (ama:node:hadronmemory.com:hadron-dev-team-shared:sprints:current:reviews:amalit-server-9907:ruth-design-slice-a).
@@ -24,7 +24,8 @@ import { notFoundError } from '../../../../shared/lib/refusals.js';
 import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { isEmailSenderConfigured } from '../../auth/email.js';
 import { assertLivePlatformAdmin } from './endAccess.js';
-import { type LinkProvider } from './records.js';
+import { lockAuthorityAnchors } from '../auth/authorityAnchors.js';
+import { clearedProviderColumns, forgetSignIns, type LinkProvider } from './records.js';
 import { connectedSignIns } from './strongSignIns.js';
 import { anotherWayIn } from './waysIn.js';
 
@@ -223,12 +224,130 @@ export async function readMySignInRemovals(db: PrismaClient, userId: string): Pr
   return rows.map((r) => toOwn(r, 'OPEN'));
 }
 
-/**
- * The takes-effect step of slice B. In slice A it is inert: it reads nothing, writes nothing and removes no sign-in, and NO job
- * starts it (`authJobs` does not list it: a permanently off entry would break the list's own pin, authJobs6899), so no code that
- * removes a sign-in ships before slice B, which adds the job, the claim and the removal. A test pins both.
- */
-export async function processDueSignInRemovals(_db: PrismaClient): Promise<number> {
-  return 0;
+export type SignInRemovalDropCode =
+  'SIGN_IN_GONE' | 'NO_OTHER_WAY_IN' | 'ACCOUNT_SUSPENDED' | 'ACCOUNT_GONE' | 'ACCOUNT_MERGED' | 'NOTICE_NOT_DELIVERED'
+  | 'REQUESTER_NOT_ADMIN';
+
+/** Requests ended per pass at most; the next pass takes the rest. */
+export const SIGN_IN_REMOVAL_BATCH = 50;
+
+interface DueRow {
+  request_id: string; account_user_id: string; provider: LinkProvider; actor_user_id: string; notice_status: string | null;
 }
 
+/**
+ * Judges one open request again at its effective time: why it is dropped, or null when the removal may take effect.
+ * Xabat's gate, ruling (5): everything is judged again; (9): the other states of the account; the security design seat's F2:
+ * only a notice that was SENT lets it take effect; Peter's ruling on BLIND F2: the administrator who asked is still one
+ * (`requesterLive`, judged by `assertLivePlatformAdmin`). `anotherWayIn` is the predicate behind `mySignIns.canDisconnect`.
+ */
+function dropReason(
+  user: (Parameters<typeof anotherWayIn>[0] & { deletedAt: Date | null; localSuspendedAt: Date | null; registrySuspendedAt: Date | null }) | null,
+  merged: boolean, requesterLive: boolean, due: DueRow, connectedAfterRequest: boolean,
+): SignInRemovalDropCode | null {
+  if (!user || user.deletedAt) return 'ACCOUNT_GONE';
+  if (merged) return 'ACCOUNT_MERGED';
+  // Either suspension, whether or not the registry's blocks sign-in here: support does not act on a suspended account.
+  if (user.localSuspendedAt || user.registrySuspendedAt) return 'ACCOUNT_SUSPENDED';
+  if (!requesterLive) return 'REQUESTER_NOT_ADMIN';
+  if (due.notice_status !== 'SENT') return 'NOTICE_NOT_DELIVERED';
+  if (!connectedSignIns(user).includes(due.provider)) return 'SIGN_IN_GONE';
+  // A request is for the sign-in connected when support made it (cor:aut:030:01, Victor's ruling on #10153): one of the same provider
+  // connected later, another account or the same one again, is not the lost one, and is not removed.
+  if (connectedAfterRequest) return 'SIGN_IN_GONE';
+  if (!anotherWayIn(user, due.provider)) return 'NO_OTHER_WAY_IN';
+  return null;
+}
+
+/**
+ * The takes-effect step (slice B, Xabat's gate rulings 5-8): ends each open request whose effective time has passed by the
+ * database clock, one request per transaction. It removes the named sign-in, or drops the request, and records which, as the
+ * system: it runs as no one, so it cannot run as an impersonation.
+ *
+ * - Due: its effective time has passed, and, when its notice was SENT, seven days (the one constant) have passed since the
+ *   notice was sent too (Peter's ruling on BLIND F1): a notice sent late moves the removal later, never earlier. A SENT notice
+ *   with no send time (sent before `sent_at` existed) is not due. A notice that failed or could not be sent is due at the
+ *   effective time, and dropped.
+ * - Claim: the `requested` row, FOR UPDATE SKIP LOCKED, so two replicas never take the same request. A request whose notice
+ *   is still being sent (PENDING), or is not yet due, is not claimed: it does not hold back the requests behind it.
+ * - Then the administrator who asked, judged by `assertLivePlatformAdmin` on their row FOR SHARE, before the account: the order
+ *   the request and the stop take them, so none of the three can deadlock on the two rows.
+ * - Then the account, in the order the person's own sign-in changes take it (`lockedUser`: authority anchor, then the row
+ *   FOR UPDATE). A stop takes the account row before it writes, so the state read after the lock is final: a request stopped
+ *   meanwhile is left as it is.
+ * - The terminal row's unique index (one per request) is the floor: whatever runs twice, the request ends once.
+ *
+ * Returns how many requests it ended (applied or dropped). A request that fails is logged by code and left for the next pass.
+ */
+export async function processDueSignInRemovals(
+  db: PrismaClient, opts: { batchSize?: number } = {},
+): Promise<number> {
+  const batchSize = opts.batchSize ?? SIGN_IN_REMOVAL_BATCH;
+  const failed: string[] = [];
+  let ended = 0;
+  for (let i = 0; i < batchSize; i++) {
+    const claim: { id: string | null } = { id: null };
+    try {
+      const result = await db.$transaction(async (tx) => {
+        const [due] = await tx.$queryRaw<DueRow[]>`
+          SELECT r.request_id, r.account_user_id, r.provider, r.actor_user_id, n.status::text AS notice_status
+          FROM sign_in_removal_events r
+          LEFT JOIN sign_in_removal_notices n ON n.request_id = r.request_id
+          WHERE r.kind = 'requested'
+            AND r.effective_at <= (clock_timestamp() AT TIME ZONE 'UTC')
+            AND (n.status IS NULL OR n.status <> 'PENDING')
+            AND (n.status IS DISTINCT FROM 'SENT' OR n.sent_at
+              <= (clock_timestamp() AT TIME ZONE 'UTC') - make_interval(days => ${SIGN_IN_REMOVAL_NOTICE_DAYS}::int))
+            AND NOT (r.request_id = ANY(${failed}::text[]))
+            AND NOT EXISTS (SELECT 1 FROM sign_in_removal_events t WHERE t.request_id = r.request_id AND t.kind <> 'requested')
+          ORDER BY r.effective_at, r.id
+          LIMIT 1
+          FOR UPDATE OF r SKIP LOCKED`;
+        if (!due) return 'none' as const;
+        claim.id = due.request_id;
+        const requesterLive = await assertLivePlatformAdmin(tx, due.actor_user_id).then(() => true, (e: unknown) => {
+          // Only the refusal means "no longer an administrator"; a database error fails the request for this pass.
+          if (e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN') return false;
+          throw e;
+        });
+        await lockAuthorityAnchors(tx, [{ kind: 'user', id: due.account_user_id }], 'exclusive');
+        await tx.$queryRaw`SELECT id FROM users WHERE id = ${due.account_user_id} FOR UPDATE`;
+        if (await stateOf(tx, due.request_id) !== 'OPEN') return 'skipped' as const;
+        const user = await tx.user.findUnique({ where: { id: due.account_user_id } });
+        const merged = !!await tx.userMerge.findUnique({ where: { sourceUserId: due.account_user_id }, select: { sourceUserId: true } });
+        // Judged in SQL on the stored values, after the account lock (a connect takes it, so the record read here is final): the record's
+        // `added_at` later than the request's `occurred_at`. No record, or no `added_at`: there before records were kept, unchanged.
+        const [{ later }] = await tx.$queryRaw<Array<{ later: boolean }>>`
+          SELECT COALESCE(p.added_at > e.occurred_at, false) AS later
+          FROM sign_in_removal_events e
+          LEFT JOIN provider_sign_in_records p ON p.user_id = e.account_user_id AND p.provider = e.provider
+          WHERE e.request_id = ${due.request_id} AND e.kind = 'requested'`;
+        const drop = dropReason(user, merged, requesterLive, due, later);
+        if (drop) {
+          await tx.$executeRaw`
+            INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, drop_code, occurred_at)
+            VALUES (${generateId()}, ${due.request_id}, 'dropped', ${due.account_user_id}, ${due.provider}, NULL, 'system', ${drop},
+              (clock_timestamp() AT TIME ZONE 'UTC'))`;
+          return 'ended' as const;
+        }
+        // Only the named sign-in: the same columns the person's own disconnect clears, and its sign-in record.
+        await tx.user.update({ where: { id: due.account_user_id }, data: clearedProviderColumns(due.provider) });
+        await forgetSignIns(tx, due.account_user_id, [due.provider]);
+        await tx.$executeRaw`
+          INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, occurred_at)
+          VALUES (${generateId()}, ${due.request_id}, 'applied', ${due.account_user_id}, ${due.provider}, NULL, 'system',
+            (clock_timestamp() AT TIME ZONE 'UTC'))`;
+        return 'ended' as const;
+      });
+      if (result === 'none') break;
+      if (result === 'ended') ended++;
+    } catch (e) {
+      // Left for the next pass; this pass goes on without it. A request never claimed is a failure of the claim itself.
+      const code = (e as { code?: unknown } | null)?.code;
+      console.error('[sign-in-removal] request failed', { requestId: claim.id, code: typeof code === 'string' ? code : 'UNKNOWN' });
+      if (claim.id === null) break;
+      failed.push(claim.id);
+    }
+  }
+  return ended;
+}

@@ -8,7 +8,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { brandName, brandNameHtml } from '../../../shared/lib/brandName.js';
 import type { LinkedServer } from '../needs.js';
 import { activeRegistryConfig } from '../../../shared/lib/registryConfig.js';
-import { LINKED_SERVERS_ADVICE, LINKED_SERVERS_LABEL } from '../lib/accountDeletionScope.js';
+import { cappedLinkedServers, LINKED_SERVERS_ADVICE, LINKED_SERVERS_LABEL } from '../lib/accountDeletionScope.js';
 
 /** Magic-link lifetime. Exported so the OAuth email-entry pages (#804)
  *  can surface the same number without hardcoding a drift-prone copy. */
@@ -93,8 +93,9 @@ export function accountDeletionNoticeContent(opts: { registry?: boolean; linkedS
   const base = process.env.BASE_URL?.trim();
   const here = esc(base && /^https?:\/\//.test(base) ? base : activeRegistryConfig()?.serverId ?? 'this server');
   const scope = opts.registry ? `<p>This deleted your account on ${here} only.</p>` : '';
+  const { shown, more } = cappedLinkedServers(servers);
   const linked = servers.length === 0 ? '' :
-    `<p>${LINKED_SERVERS_LABEL}:</p><ul>${servers.map((s) => `<li>${esc(s.url ?? s.id)}</li>`).join('')}</ul><p>${LINKED_SERVERS_ADVICE}</p>`;
+    `<p>${LINKED_SERVERS_LABEL}:</p><ul>${shown.map((s) => `<li>${esc(s.url ?? s.id)}</li>`).join('')}${more > 0 ? `<li>and ${more} more</li>` : ''}</ul><p>${LINKED_SERVERS_ADVICE}</p>`;
   return {
     subject: `Your ${brandName()} account was deleted`,
     html: `<p>An ${brand} administrator deleted your account, and your data was erased.</p>` + scope + linked +
@@ -196,10 +197,10 @@ export function signInRemovalNoticeContent(provider: string, effectiveAt: Date, 
   const day = effectiveAt.toISOString().slice(0, 10);
   const who = account.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   return {
-    subject: `Your ${label} sign-in is set to be removed from ${brandName()} on ${day}`,
+    subject: `Your ${label} sign-in is set to be removed from ${brandName()} on or after ${day}`,
     html: `<p>An ${brand} administrator asked to remove the ${label} sign-in from the ${brand} account for ${who}, because it may have been lost. ` +
-      `It is set to be removed on ${day} (UTC) unless the removal is stopped before then. Your email address stays a way to sign in, and your account and its content are kept.</p>` +
-      `<p>If you still use this sign-in, contact ${brand} support before ${day} and ask them to stop the removal. If the removal has already been stopped, nothing changes.</p>`,
+      `It is set to be removed on or after ${day} (UTC) unless the removal is stopped before then. We remove it seven days after this email at the earliest. Your email address stays a way to sign in, and your account and its content are kept.</p>` +
+      `<p>If you still use this sign-in, contact ${brand} support before it is removed and ask them to stop the removal. If the removal has already been stopped, nothing changes.</p>`,
   };
 }
 

@@ -11,7 +11,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
-import { confirmFreshSignIn, recordIdpSignIn, startEmailSignIn } from '../lib/passkeys/freshSignIn.js';
+import { confirmFreshSignIn, recordIdpSignIn, startEmailSignIn, type FreshSignInPurpose } from '../lib/passkeys/freshSignIn.js';
 import { mountProviderSignInRoutes } from './providerSignInRoutes.js';
 import { mountSignInLinkRoutes, signInPages } from './signInLinkRoutes.js';
 import { connectableProviders } from '../lib/signIns/waysIn.js';
@@ -86,10 +86,10 @@ class Browser {
     }
     return { status: res.status, location: res.headers.get('location'), text: await res.text() };
   }
-  /** Hold a confirmed fresh sign-in of `userId` made with Apple. */
-  async confirm(userId: string) {
+  /** Hold a confirmed fresh sign-in of `userId` made with Apple, requested for `step`. */
+  async confirm(userId: string, step: FreshSignInPurpose) {
     const nonce = randomBytes(32).toString('base64url');
-    const { legId } = await recordIdpSignIn(db, { userId, method: 'apple', browserNonceHash: h(nonce) });
+    const { legId } = await recordIdpSignIn(db, { userId, method: 'apple', browserNonceHash: h(nonce), requestedFor: step });
     expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: h(nonce), channel: 'idp' })).toBe(true);
     this.jar.set('amalit_ceremony_browser', nonce);
     return this;
@@ -111,7 +111,7 @@ async function callback(browser: Browser, start: { location: string | null }) {
 describe('connect', () => {
   it('names the account, leaves for the provider, shows what came back, and attaches only on the confirmation', async () => {
     const id = await user('ana', { appleId: 'a-1' });
-    const me = await new Browser().confirm(id);
+    const me = await new Browser().confirm(id, 'connect:google');
     const page = await me.send('GET', `${CONNECT}?return=account&account=${id}`);
     expect(page.text).toContain('@ana');
     const start = await me.send('POST', CONNECT);
@@ -133,7 +133,7 @@ describe('connect', () => {
   it('a connect callback with Google leaves no fresh sign-in behind, also for a Google id another account holds', async () => {
     const id = await user('ana', { appleId: 'a-1' });
     await user('bob', { googleId: 'g-new' });
-    const me = await new Browser().confirm(id);
+    const me = await new Browser().confirm(id, 'connect:google');
     await me.send('GET', `${CONNECT}?return=account&account=${id}`);
     const start = await me.send('POST', CONNECT);
     await callback(me, start);
@@ -143,7 +143,7 @@ describe('connect', () => {
 
   it('attaches nothing when another browser finishes the round trip', async () => {
     const id = await user('ana', { appleId: 'a-1' });
-    const attacker = await new Browser().confirm(id);
+    const attacker = await new Browser().confirm(id, 'connect:google');
     await attacker.send('GET', `${CONNECT}?account=${id}`);
     const start = await attacker.send('POST', CONNECT);
     const victim = new Browser();
@@ -156,10 +156,10 @@ describe('connect', () => {
   it('changes nothing when the fresh sign-in is of another account than the portal showed, or none was shown', async () => {
     const ana = await user('ana', { appleId: 'a-1' });
     const bea = await user('bea', { appleId: 'a-2' });
-    const me = await new Browser().confirm(bea);
+    const me = await new Browser().confirm(bea, 'connect:google');
     expect((await me.send('GET', `${CONNECT}?account=${ana}`)).text).toContain('signIn=account_mismatch');
     expect((await me.send('POST', CONNECT)).text).toContain('signIn=account_mismatch');
-    const unnamed = await new Browser().confirm(bea);
+    const unnamed = await new Browser().confirm(bea, 'connect:google');
     expect((await unnamed.send('GET', CONNECT)).text).toContain('signIn=account_mismatch');
     expect((await unnamed.send('POST', CONNECT)).text).toContain('signIn=account_mismatch');
     expect(await db.freshSignIn.count({ where: { consumedAt: { not: null } } })).toBe(0);
@@ -170,7 +170,7 @@ describe('connect', () => {
     const none = new Browser();
     expect((await none.send('GET', `${CONNECT}?account=${id}`)).text).toContain("Confirm it's you first");
     expect((await none.send('POST', CONNECT, { authorization: 'Bearer hdr_app_x' })).status).toBe(403);
-    const me = await new Browser().confirm(id);
+    const me = await new Browser().confirm(id, 'connect:google');
     await me.send('GET', `${CONNECT}?account=${id}`);
     expect((await me.send('POST', CONNECT, { origin: 'https://evil.example' })).status).toBe(403);
     expect(await db.providerLinkLeg.count()).toBe(0);
@@ -182,7 +182,7 @@ describe('connect', () => {
 
   it('refuses the confirming request from another origin', async () => {
     const id = await user('ana', { appleId: 'a-1' });
-    const me = await new Browser().confirm(id);
+    const me = await new Browser().confirm(id, 'connect:google');
     await me.send('GET', `${CONNECT}?account=${id}`);
     await callback(me, await me.send('POST', CONNECT));
     expect((await me.send('POST', `${CONNECT}/confirm`, { origin: 'https://evil.example' })).text).toContain('signIn=fresh_sign_in_required');
@@ -196,7 +196,7 @@ describe('connect', () => {
 
   it('connects GitHub through its own round trip, and attaches only on the confirmation', async () => {
     const id = await user('ana', { appleId: 'a-1' });
-    const me = await new Browser().confirm(id);
+    const me = await new Browser().confirm(id, 'connect:github');
     const page = '/passkeys/sign-ins/connect/github';
     expect((await me.send('GET', `${page}?account=${id}`)).text).toContain('@ana');
     const start = await me.send('POST', page);
@@ -218,7 +218,7 @@ describe('connect', () => {
     const page = '/passkeys/sign-ins/connect/github';
     const me = new Browser();
     expect((await me.send('GET', `${page}?account=${id}`)).text).toContain('value="connect-github"');
-    await me.confirm(id);
+    await me.confirm(id, 'connect:github');
     const start = await me.send('POST', page);
     await me.send('GET', `/auth/github/callback?code=c&state=${new URL(start.location!).searchParams.get('state')}`);
     expect((await me.send('POST', `${page}/confirm`)).text).toContain('signIn=connected&amp;provider=github');
@@ -241,7 +241,7 @@ describe('disconnect', () => {
     const id = await user('ana', { githubId: 9, githubUsername: 'ana-gh', email: 'a@example.test' });
     vi.stubEnv('RESEND_API_KEY', 'r');
     vi.stubEnv('EMAIL_FROM', 'no-reply@example.test');
-    const me = await new Browser().confirm(id);
+    const me = await new Browser().confirm(id, 'disconnect:github');
     await me.send('GET', `/passkeys/sign-ins/disconnect/github?account=${id}`);
     expect((await me.send('POST', '/passkeys/sign-ins/disconnect/github')).text).toContain('signIn=disconnected');
     expect((await db.user.findUniqueOrThrow({ where: { id } })).githubId).toBeNull();
@@ -250,7 +250,7 @@ describe('disconnect', () => {
   it('after an emailed link, offers only the account\'s own providers and support', async () => {
     const id = await user('ana', { googleId: 'g-1', email: 'a@example.test', identityProvider: 'GOOGLE' });
     const nonce = randomBytes(32).toString('base64url');
-    const { token } = await startEmailSignIn(db, { userId: id, browserNonceHash: h(nonce) });
+    const { token } = await startEmailSignIn(db, { userId: id, browserNonceHash: h(nonce), requestedFor: 'connect:google' });
     expect(await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: h(nonce), channel: 'email' })).toBe(true);
     const me = new Browser();
     me.jar.set('amalit_ceremony_browser', nonce);
@@ -267,7 +267,7 @@ describe('disconnect', () => {
     const id = await user('ana', { googleId: 'g-1', email: 'a@example.test', identityProvider: 'EMAIL' });
     await db.providerSignInRecord.create({ data: { userId: id, provider: 'google', addedVia: 'emailed_link' } });
     const nonce = randomBytes(32).toString('base64url');
-    const { token } = await startEmailSignIn(db, { userId: id, browserNonceHash: h(nonce) });
+    const { token } = await startEmailSignIn(db, { userId: id, browserNonceHash: h(nonce), requestedFor: 'disconnect:google' });
     expect(await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: h(nonce), channel: 'email' })).toBe(true);
     const me = new Browser();
     me.jar.set('amalit_ceremony_browser', nonce);
@@ -281,7 +281,7 @@ describe('disconnect', () => {
     vi.stubEnv('APPLE_KEY_ID', 'a');
     vi.stubEnv('APPLE_PRIVATE_KEY', 'a');
     const id = await user('ana', { appleId: 'a-1', googleId: 'g-1' });
-    const me = await new Browser().confirm(id);
+    const me = await new Browser().confirm(id, 'disconnect:apple');
     expect((await me.send('GET', `${DISCONNECT}?account=${id}`)).text).toContain('Remove the Apple sign-in');
     expect((await db.user.findUniqueOrThrow({ where: { id } })).appleId).toBe('a-1');
     expect((await me.send('POST', DISCONNECT)).text).toContain('signIn=disconnected');
@@ -294,7 +294,7 @@ describe('disconnect', () => {
     vi.stubEnv('APPLE_KEY_ID', 'a');
     vi.stubEnv('APPLE_PRIVATE_KEY', 'a');
     const id = await user('ana', { appleId: 'a-1' });
-    const me = await new Browser().confirm(id);
+    const me = await new Browser().confirm(id, 'disconnect:apple');
     expect((await me.send('GET', `${DISCONNECT}?account=${id}`)).text).toContain('only way to sign in');
     expect((await me.send('POST', DISCONNECT)).text).toContain('signIn=last_way_in');
     expect((await db.user.findUniqueOrThrow({ where: { id } })).appleId).toBe('a-1');

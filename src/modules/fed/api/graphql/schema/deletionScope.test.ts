@@ -65,6 +65,13 @@ describe('#8936 accountDeletionScope', () => {
     await expect(Q.accountDeletionScope!(null, {}, ctx(null))).rejects.toMatchObject({ extensions: { code: 'UNAUTHENTICATED' } });
   });
 
+  it('one definition of registry mode: the resolver follows the registryMode slot, as the deletion, the page and the job do (#10119)', async () => {
+    const { authNeeds } = await import('../../../../auth/needs.js');
+    authNeeds.provide('registryMode', 'fed', () => 'island');
+    const scope = await Q.accountDeletionScope!(null, {}, ctx(userId));
+    expect(scope).toEqual({ thisServerOnly: false, servers: [] });
+  });
+
   it('on an island it is thisServerOnly false with an empty list', async () => {
     for (const name of ['REGISTRY_URL', 'REGISTRY_SERVER_ID', 'REGISTRY_SERVER_KEYRING']) vi.stubEnv(name, '');
     const scope = await Q.accountDeletionScope!(null, {}, ctx(userId));
