@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
+import { resolvers, type Context } from '../../../../../composition/memoryOnly/resolvers.js';
+import { createTestableMcpServer } from '../../../../../composition/memoryOnly/testable.js';
 import { moveNodeSubtree } from '../../../lib/nodeSubtreeMove.js';
 import { isMemoryReadableCached } from './resolvers.helpers.js';
 import { countRateInMemory } from '../../../../auth/test/rateMemoryCounting.js';

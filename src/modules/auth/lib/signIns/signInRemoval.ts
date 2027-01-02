@@ -154,10 +154,12 @@ export async function requestSignInRemoval(
         throw refuse('SIGN_IN_REMOVAL_TOO_MANY_REQUESTS', 'This account has had too many removal requests today. Try again later.');
       }
       const [row] = await tx.$queryRaw<EventRow[]>`
+        -- One timestamp for both dates (#9970, chk_sign_in_removal_event_notice_gap): the notice runs exactly the days from the moment written.
+        WITH t AS (SELECT (clock_timestamp() AT TIME ZONE 'UTC') AS at)
         INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, reason, effective_at, occurred_at)
-        VALUES (${generateId()}, ${requestId}, 'requested', ${targetUserId}, ${provider}, ${actorUserId}, 'administrator', ${reason},
-          (clock_timestamp() AT TIME ZONE 'UTC') + make_interval(days => ${SIGN_IN_REMOVAL_NOTICE_DAYS}::int),
-          (clock_timestamp() AT TIME ZONE 'UTC'))
+        SELECT ${generateId()}, ${requestId}, 'requested', ${targetUserId}, ${provider}, ${actorUserId}, 'administrator', ${reason},
+          t.at + make_interval(days => ${SIGN_IN_REMOVAL_NOTICE_DAYS}::int), t.at
+        FROM t
         RETURNING *`;
       // The notice is written in the same transaction: both commit, or neither.
       await tx.signInRemovalNotice.create({

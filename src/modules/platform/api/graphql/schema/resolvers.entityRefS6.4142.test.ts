@@ -32,8 +32,7 @@
  * Chunk A (the memory reads) is pinned in resolvers.entityRefS6A.4142.test.ts.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApolloServer } from '@apollo/server';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSchema, parse, validate, GraphQLObjectType, type GraphQLSchema } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -43,9 +42,9 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
-import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js'; // the SDL-walking checks read the schema text
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { encryptWithSecret } from '../../../test/encryptMemoryWithSecret.js';
 
 // Kept after #6893 (#7120): the test calls the `syncMemory` mutation and expects this stand-in's answer.
@@ -56,15 +55,15 @@ vi.mock('../../../../../tools/gh/integrations/github/pushMemoryToGit.js', () => 
   pushMemoryToGit: vi.fn().mockResolvedValue({ error: null, errorCode: null }),
 }));
 
-const graphql = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 
 /** What a client receives: the data field, and the error's message and extensions. */
 type Answer = { data: unknown; error: { message: string; extensions: Record<string, unknown> } | null };
 
 async function ask(c: Context, query: string, variables: Record<string, unknown> = {}): Promise<Answer> {
-  const res = await graphql.executeOperation({ query, variables }, { contextValue: c });
-  if (res.body.kind !== 'single') throw new Error('unexpected incremental response');
-  const { data, errors } = res.body.singleResult;
+  const { data, errors } = await served.run(query, c, variables);
   const e = errors?.[0];
   const { stacktrace: _drop, ...extensions } = (e?.extensions ?? {}) as Record<string, unknown>;
   return { data: data ? Object.values(data)[0] ?? null : null, error: e ? { message: e.message, extensions } : null };

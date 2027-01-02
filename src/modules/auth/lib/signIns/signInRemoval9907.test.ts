@@ -9,6 +9,7 @@
  * same answer. N3: the no-other-way-in refusal cannot fire in slice A (an address and a sender are required), so it has no test here.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -276,7 +277,7 @@ describe('the record', () => {
     const ins = (kind: string, extra: { reason?: string | null; eff?: boolean; drop?: string | null; actorKind?: string; actor?: string | null }) => db.$executeRaw`
       INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, reason, effective_at, drop_code)
       VALUES (${generateId()}, ${out.id}, ${kind}, ${sue}, 'apple', ${extra.actor === undefined ? admin : extra.actor}, ${extra.actorKind ?? 'administrator'},
-        ${extra.reason ?? null}, ${extra.eff ? new Date() : null}, ${extra.drop ?? null})`;
+        ${extra.reason ?? null}, ${extra.eff ? Prisma.sql`now() + interval '7 days'` : null}, ${extra.drop ?? null})`;
     await expect(ins('requested', { reason: 'again', eff: true })).rejects.toThrow(/23505|already exists/);
     await expect(ins('stopped', { reason: 'no reason on a stop' })).rejects.toThrow(/chk_sign_in_removal_event_shape/);
     await expect(ins('dropped', {})).rejects.toThrow(/chk_sign_in_removal_event_shape/);

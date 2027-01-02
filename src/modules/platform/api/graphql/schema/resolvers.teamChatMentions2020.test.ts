@@ -11,6 +11,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -669,9 +670,8 @@ describe('S3 filter audience and transport boundaries', () => {
   it('carries nullable structured pairs through actual GraphQL and applies the untagged filter without fallback', async () => {
     vi.stubEnv('TEAM_TAGS_ENABLED', 'true');
     await humanSays(manager.id, 'known empty');
-    const { graphql, buildSchema, defaultFieldResolver } = await import('graphql');
-    const { typeDefs } = await import('../../../../../composition/api/graphql/schema/typeDefs.js');
-    const result = await graphql({schema: buildSchema(typeDefs), fieldResolver: (parent, args, context, info) => { const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined; const fn = fields?.[info.fieldName]; return typeof fn === 'function' ? fn(parent,args,context,info) : defaultFieldResolver(parent,args,context,info); }, source: 'query($app:ID!){teamChatMessages(appRef:$app,untagged:true){total items{teamTags{headId label}}}}', variableValues: {app: app.id}, contextValue: ctx(manager.id)});
+    const served = await startServedSchema();
+    const result = await served.run('query($app:ID!){teamChatMessages(appRef:$app,untagged:true){total items{teamTags{headId label}}}}', ctx(manager.id), {app: app.id}).finally(() => served.stop());
     expect(result.errors).toBeUndefined();
     expect(JSON.parse(JSON.stringify(result.data))).toEqual({teamChatMessages:{total:1,items:[{teamTags:[]}]}});
     // #3082: amalit_team_chat_read is off over MCP; its untagged filter is the resolver's, called directly.

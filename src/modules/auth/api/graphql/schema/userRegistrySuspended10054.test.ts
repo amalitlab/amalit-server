@@ -56,6 +56,18 @@ describe('#10054 (3) a synchronous throw starting the batch read fails every ask
   });
 });
 
+describe('#10083 a throw in the read\'s success handler fails every ask of the batch', () => {
+  it('findMany resolves to something that is not rows: both asks reject, none stays pending', async () => {
+    const admin = await db.user.create({ data: { email: 'adm10083@example.test', handle: 'adm10083' , roles: ['ADMIN'] } });
+    const a = await db.user.create({ data: { email: 'a10083@example.test', handle: 'a10083' } });
+    const b = await db.user.create({ data: { email: 'b10083@example.test', handle: 'b10083' } });
+    const ctx = adminCtx(admin.id, () => Promise.resolve(null));
+    const outcome = await settledWithin([userRegistrySuspended({ id: a.id }, {}, ctx), userRegistrySuspended({ id: b.id }, {}, ctx)]);
+    expect(outcome).not.toBe('pending');
+    expect(outcome).toEqual([{ status: 'rejected', reason: expect.any(TypeError) }, { status: 'rejected', reason: expect.any(TypeError) }]);
+  });
+});
+
 describe('#10054 (6) a batch is per request context', () => {
   it('two contexts asking in the same turn: two reads, each of its own ids, and each context gets its own read\'s answers', async () => {
     const admin = await db.user.create({ data: { email: 'adm10054c@example.test', handle: 'adm10054c', roles: ['ADMIN'] } });
