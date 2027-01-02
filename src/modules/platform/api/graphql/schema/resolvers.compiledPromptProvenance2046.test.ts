@@ -1,7 +1,6 @@
 /** #2046 P5: revision-owned, bounded provenance through the compiled node read gate. */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -13,6 +12,9 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const query = (args: Record<string, unknown>, ctx: Context) =>
   (resolvers.Query as any).compiledPromptProvenance(null, args, ctx);
 let ctx: Context;
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 let nodeId: string;
 let sourceId: string;
 let memoryId: string;
@@ -99,15 +101,7 @@ describe('compiledPromptProvenance', () => {
   });
 
   it('executes the public SDL with nested selection and nullable tag fields', async () => {
-    const response = await graphql({ schema: buildSchema(typeDefs),
-      source: 'query($ref:ID!){compiledPromptProvenance(nodeRef:$ref,revNo:2,limit:1){nodeId revNo version contentHash pruned total hasMore items{order depth parent kind nodeId revNo hash replacesNodeId position{line column} selection{rev approved signed} pruned}}}',
-      variableValues: { ref: nodeId }, contextValue: ctx,
-      fieldResolver: (parent, args, context, info) => {
-        const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
-        const fn = fields?.[info.fieldName];
-        return typeof fn === 'function' ? fn(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-      },
-    });
+    const response = await served.run('query($ref:ID!){compiledPromptProvenance(nodeRef:$ref,revNo:2,limit:1){nodeId revNo version contentHash pruned total hasMore items{order depth parent kind nodeId revNo hash replacesNodeId position{line column} selection{rev approved signed} pruned}}}', ctx, { ref: nodeId });
     expect(response.errors).toBeUndefined();
     expect(response.data?.compiledPromptProvenance).toMatchObject({ nodeId, total: 2, hasMore: true, version: 1,
       items: [{ kind: 'source', parent: null, replacesNodeId: null, position: null }] });

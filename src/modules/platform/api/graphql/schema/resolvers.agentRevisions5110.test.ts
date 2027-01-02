@@ -5,17 +5,18 @@
  * The code is the one repairAgentSystemMemory already uses for the same state. Run through the executor with the real
  * formatError: a direct resolver call never sees the mask.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
-import { ApolloServer } from '@apollo/server';
+import { afterAll, beforeAll, describe, it, expect, beforeEach } from 'vitest';
 import { buildSchema } from 'graphql';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 
-const server = new ApolloServer<Context>({ typeDefs, resolvers: resolvers as never, formatError: formatGraphQLError, includeStacktraceInErrorResponses: false });
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 
 let manager: { id: string };
 let reader: { id: string };
@@ -26,12 +27,8 @@ let agent: { id: string; systemMemoryId: string | null };
 
 /** The one error a list call answers on the wire. */
 async function wireError(userId: string | undefined, ref = agent.id) {
-  const r = await server.executeOperation(
-    { query: 'query($a: ID!){ agentRevisions(agentRef: $a){ highestSlotUsed } }', variables: { a: ref } },
-    { contextValue: { db, roles: userId ? ['READER'] : [], userId } as Context },
-  );
-  if (r.body.kind !== 'single') throw new Error('expected a single result');
-  const { errors, data } = r.body.singleResult;
+  const { errors, data } = await served.run('query($a: ID!){ agentRevisions(agentRef: $a){ highestSlotUsed } }',
+    { db, roles: userId ? ['READER'] : [], userId } as Context, { a: ref });
   expect(data ?? null).toBeNull(); // agentRevisions is non-null, so a refusal nulls the whole data (#5130 BLIND F8)
   expect(errors).toHaveLength(1);
   return { message: errors![0].message, extensions: errors![0].extensions };
