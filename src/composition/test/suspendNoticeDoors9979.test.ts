@@ -7,8 +7,8 @@
  * schema uses (`resolvers.Mutation`, with `endUserAccessMutations`' own post-commit delivery), the calls are GraphQL documents executed
  * against the served SDL, and the mail that reaches the provider must be the text of the act, to the person, with no reason in it.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql, isNonNullType, isObjectType, printType } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildSchema, isNonNullType, isObjectType, printType } from 'graphql';
 
 const send = vi.fn();
 vi.mock('resend', () => ({ Resend: class { emails = { send }; } }));
@@ -16,18 +16,16 @@ vi.mock('resend', () => ({ Resend: class { emails = { send }; } }));
 const { db } = await import('../../shared/integrations/db/client.js');
 const { generateId } = await import('../../shared/lib/id.js');
 const { cleanDb } = await import('../../shared/test/helpers.js');
-const { resolvers } = await import('../api/graphql/schema/resolvers.js');
 const { typeDefs } = await import('../api/graphql/schema/typeDefs.js');
+const { startServedSchema } = await import('./servedSchema.js');
 const { portalPersonCtx } = await import('../../modules/auth/test/portalPerson.js');
 const { sendAccessEndNotice } = await import('../../modules/auth/auth/email.js');
 
-const schema = buildSchema(typeDefs as unknown as string);
-const fieldResolver = (p: unknown, a: unknown, c: unknown, i: { parentType: { name: string }; fieldName: string }) => {
-  const fn = (resolvers as unknown as Record<string, Record<string, (...x: unknown[]) => unknown>>)[i.parentType.name]?.[i.fieldName];
-  return typeof fn === 'function' ? fn(p, a, c, i) : defaultFieldResolver(p, a as never, c, i as never);
-};
-const run = (source: string, contextValue: unknown, variableValues?: Record<string, unknown>) =>
-  graphql({ schema, source, contextValue, variableValues, fieldResolver: fieldResolver as never });
+const schema = buildSchema(typeDefs as unknown as string); // the SDL-level tests below read it; execution goes through the served schema
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
+const run = (source: string, contextValue: unknown, variableValues?: Record<string, unknown>) => served.run(source, contextValue, variableValues);
 
 const SUSPEND = 'mutation($u: ID!, $r: String!) { suspendUserHere(userRef: $u, reason: $r) { recordId userId suspendedAt changed } }';
 const LIFT = 'mutation($u: ID!, $r: String!) { liftUserSuspensionHere(userRef: $u, reason: $r) { recordId userId suspendedAt changed } }';

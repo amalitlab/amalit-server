@@ -1,5 +1,5 @@
 /** Bounded protocol and real transport rollback/refusal pins for #2054. */
-import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -64,11 +64,11 @@ describe('bounded stale-plan retry policy',()=>{
   });
 });
 
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 async function gqlReserve(loc='target', caller=context()){
-  const served=await startServedSchema();
-  try {
-    return await served.run('mutation($mem:ID!,$loc:String!){ reserveSpecCitation(memoryRef:$mem,loc:$loc){ id loc isPlaceholder } }',caller,{mem:memory.id,loc});
-  } finally {await served.stop();}
+  return served.run('mutation($mem:ID!,$loc:String!){ reserveSpecCitation(memoryRef:$mem,loc:$loc){ id loc isPlaceholder } }',caller,{mem:memory.id,loc});
 }
 
 describe('real caller transports and rolled-back state',()=>{

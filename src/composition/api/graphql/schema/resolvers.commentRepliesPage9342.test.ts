@@ -2,24 +2,18 @@
  * #9342 (S6 of #2213, cor:api:120:04), PR 1: `CommentThread.repliesPage`. The old `replies` stops at the oldest 200 and
  * `replyCount` is exact; the page reads a thread to its last reply, and its `total` is `replyCount`.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from './resolvers.js';
-import { typeDefs } from './typeDefs.js';
+import { startServedSchema } from '../../../test/servedSchema.js';
 
-const schema = buildSchema(typeDefs);
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 async function run(source: string, ctx: Context) {
-  return graphql({
-    schema, source, contextValue: ctx,
-    fieldResolver: (parent, args, context, info) => {
-      const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
-      const resolver = fields?.[info.fieldName];
-      return typeof resolver === 'function' ? resolver(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-    },
-  });
+  return served.run(source, ctx);
 }
 const as = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
