@@ -2,8 +2,7 @@
  * #3782 — regression pins the optional P3s of #3766 (`teamHeadRefs`, #3759) asked for. Test-only. Same fixture as
  * resolvers.teamHeadRefs3759.test.ts: heads A, B, C, messages 1:[A] 2:[B] 3:[C] 4:untagged 5:[A,B].
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, describe, it, expect, beforeEach, vi } from 'vitest';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -13,7 +12,7 @@ import { encryptNodeFieldsWithKey } from '../../../../core/lib/nodeCrypto.js';
 import { generateDataKey } from '../../../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -103,16 +102,12 @@ async function seal(): Promise<void> {
 }
 
 
-const schema = buildSchema(typeDefs);
-/** Real GraphQL execution (argument coercion, selection-driven `info`), resolvers wired as the server does. */
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
+/** Real GraphQL execution (argument coercion, selection-driven `info`) through the served schema. */
 function exec(source: string, variableValues: Record<string, unknown>) {
-  return graphql({
-    schema, source, variableValues, contextValue: ctx(manager.id),
-    fieldResolver(parent, args, context, info) {
-      const fn = (resolvers as any)[info.parentType.name]?.[info.fieldName];
-      return typeof fn === 'function' ? fn(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-    },
-  });
+  return served.run(source, ctx(manager.id), variableValues);
 }
 const CHANNEL_Q = `query($c: ID!, $h: [ID!], $l: Int, $o: Int) { channelMessages(channelRef: $c, teamHeadRefs: $h, limit: $l, offset: $o, advanceReadState: false) { items { seq } } }`;
 const CHANNEL_TOTAL_Q = `query($c: ID!, $h: [ID!], $l: Int, $o: Int) { channelMessages(channelRef: $c, teamHeadRefs: $h, limit: $l, offset: $o, advanceReadState: false) { items { seq } total } }`;

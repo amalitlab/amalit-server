@@ -28,8 +28,8 @@ afterEach(() => { leaveFake(); });
 
 describe('suspendIdentity and unsuspendIdentity', () => {
   it('a platform admin on a fresh sign-in suspends, then lifts', async () => {
-    expect(await suspend(ctxOf(admin))).toEqual({ userId: person, state: 'suspended' });
-    expect(await M.unsuspendIdentity!(null, { userRef: person }, ctxOf(admin, {}, 9 * 60_000))).toEqual({ userId: person, state: 'active' });
+    expect(await suspend(ctxOf(admin))).toEqual({ userId: person, state: 'SUSPENDED' });
+    expect(await M.unsuspendIdentity!(null, { userRef: person }, ctxOf(admin, {}, 9 * 60_000))).toEqual({ userId: person, state: 'ACTIVE' });
   });
 
   it('refuses a reader, an owner of an org only, an impersonation and a worker credential, however fresh their sign-in', async () => {
@@ -61,7 +61,7 @@ describe('suspendIdentity and unsuspendIdentity', () => {
     const handle = (await db.user.findUniqueOrThrow({ where: { id: person } })).handle;
     await db.user.update({ where: { id: person }, data: { deletedAt: new Date() } });
     await expect(suspend(ctxOf(admin))).rejects.toMatchObject({ extensions: { code: 'NOT_FOUND' } });
-    expect(await M.unsuspendIdentity!(null, { userRef: handle ?? person }, ctxOf(admin))).toEqual({ userId: person, state: 'active' });
+    expect(await M.unsuspendIdentity!(null, { userRef: handle ?? person }, ctxOf(admin))).toEqual({ userId: person, state: 'ACTIVE' });
   });
 
   it('an unknown user is NOT_FOUND (by id, handle or email), a platform OWNER may suspend, and a stale sign-in, an App key or an impersonation is refused on unsuspend too', async () => {
@@ -70,7 +70,7 @@ describe('suspendIdentity and unsuspendIdentity', () => {
       await expect(M.unsuspendIdentity!(null, { userRef: ref }, ctxOf(admin))).rejects.toMatchObject({ extensions: { code: 'NOT_FOUND' } });
     }
     const owner = (await db.user.create({ data: { email: 'owner@example.test', handle: 'own', roles: ['OWNER'] } })).id;
-    expect(await suspend(ctxOf(owner, {}, 0, ['OWNER']))).toEqual({ userId: person, state: 'suspended' });
+    expect(await suspend(ctxOf(owner, {}, 0, ['OWNER']))).toEqual({ userId: person, state: 'SUSPENDED' });
     // #10020 (5), #10055: each refusal by its code, on both mutations. A stale sign-in and an App key are refused by the fresh sign-in; an
     // impersonation carries no platform role and is refused before it.
     for (const [ctx, code] of [
