@@ -3137,18 +3137,31 @@ const TOP_LEVEL_BLOCK_LINE = /^(?:#{1,6}(?:[ \t][A-Za-z0-9 .,;:'"()-]*)?|>[ \t]?
 let lazyDisputes: Array<{ at: number; kind: 'ends' | 'lazy'; f: number }> | null = null;
 
 /**
+ * #9960 slice 1 (Victor's ruling on the trade, #10098 issuecomment-8299087663) — whether a plain line stood at or right of the outermost item's
+ * content column and left of a nested item's, which ends the nested item and stays in the outer one. Main's closer saves every reader in such a body
+ * where the two item readings cannot tell it (row 3 of the trade), so {@link keepAsWrittenWhereItemReadingsDiffer} leaves that closer. Null while no
+ * caller asks; the walk only records, and its answer does not change.
+ */
+let lineBetweenItemColumns: boolean | null = null;
+
+/**
  * #9960 — `text` as marked reads its items, written so that CommonMark reads them that way too: a blank line before each line marked ends the item at,
  * and each line marked takes in lazily indented to the item's content column. Null where the two readings take no line differently (or the walk
  * stops before one: it answers for modelled lines only). Used only to judge a closer against marked's item reading, never written.
  */
-function markedItemReading(text: string): string | null {
+function markedItemReading(text: string): { reading: string; betweenItemColumns: boolean } | null {
   const previous = lazyDisputes;
+  const previousBetween = lineBetweenItemColumns;
   const disputes: NonNullable<typeof lazyDisputes> = [];
   lazyDisputes = disputes;
+  lineBetweenItemColumns = false;
+  let between: boolean;
   try {
     topFenceOpenPastItems(text, true, true);
   } finally {
+    between = lineBetweenItemColumns === true;
     lazyDisputes = previous;
+    lineBetweenItemColumns = previousBetween;
   }
   if (disputes.length === 0) return null;
   let out = '';
@@ -3157,7 +3170,7 @@ function markedItemReading(text: string): string | null {
     out += text.slice(from, d.at) + (d.kind === 'ends' ? '\n' : ' '.repeat(d.f));
     from = d.at;
   }
-  return out + text.slice(from);
+  return { reading: out + text.slice(from), betweenItemColumns: between };
 }
 
 /** #9960 — whether CommonMark's walk, with an item's continuation-line fences placed in the item (#7593), finds the next anchor live after `text` in either of #9534's two item readings. */
@@ -3188,8 +3201,12 @@ function keepAsWrittenWhereItemReadingsDiffer(text: string, pre: string, out: st
   if (out === pre || !out.startsWith(pre)) return out;
   // Judged on the author's text, not on `pre`: the rule is about a reader that keeps the anchor as written, and an escape of the first pass can
   // itself save a reader (a `<!--` line), so a closer that costs that reader after the escape costs it nothing the author's text had.
-  const marked = markedItemReading(text);
-  if (marked === null) return out;
+  const readings = markedItemReading(text);
+  if (readings === null) return out;
+  // Victor's ruling on the trade (#10098): a plain line between the outer and a nested item's content columns keeps main's closer, which saves
+  // every reader in the bodies of row 3; the few it does not save come out as on main (slice 2's).
+  if (readings.betweenItemColumns) return out;
+  const marked = readings.reading;
   const added = out.slice(pre.length);
   const costsMarked = commonmarkLiveInItems(marked) && !commonmarkLiveInItems(marked + added);
   const costsCommonmark = commonmarkLiveInItems(text) && !commonmarkLiveInItems(text + added);
@@ -3250,6 +3267,8 @@ export function topFenceOpenPastItems(text: string, onlyCertain = false, openOnl
     const run = /^(?:`{3,}|~{3,})/.exec(rest)?.[0];
     let endedItem = false; // #9534: this line ends the item the walk was in
     if (col < item) {
+      // #9960 ({@link lineBetweenItemColumns}): a plain line that ends a nested item and stays in the outer one.
+      if (lineBetweenItemColumns === false && plain && items.length > 1 && col >= items[0]!) lineBetweenItemColumns = true;
       if (plain && run !== undefined) return null; // marked ends the item at any fence run, CommonMark reads on in its paragraph
       // #9514: a fence run right under the item's paragraph interrupts it for CommonMark and opens a top-level fence there, while marked
       // can read on in the item (#9523 sorts those bodies). Not certain, so `onlyCertain` names no run.

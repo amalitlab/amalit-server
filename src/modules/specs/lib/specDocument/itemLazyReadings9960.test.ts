@@ -43,6 +43,10 @@ const AS_WRITTEN: Array<[string, string, Reader[]]> = [
 /** A disputed line stands in the body, but the closer costs no reading that keeps the anchor: it stays, as main writes it. */
 const CLOSER_STAYS: Array<[string, string, string]> = [
   ['a lazy line after an inner fence, then a fence both readers leave open', '- b\n  - d\n    ```\n  x\nx\n   ```\n~~~~', '\n~~~~'],
+  // Victor's ruling on the trade (#10098, issuecomment-8299087663): a plain line at or right of the outer item's content column and left of the
+  // nested item's keeps main's closer, which saves every reader in these bodies (row 3 of the trade: main saved all three, the head none).
+  ['Victor\'s row 3, a line between the two items\' columns after the inner fence', '- b\n  - d\n    ~~~~\n   x\np\n  ````\n````', '\n````'],
+  ['Victor\'s row 3, a line between the two items\' columns after the inner item\'s paragraph', '- b\n  1. d\n      x\n   p\n     ````\n   ```\n```', '\n```'],
 ];
 
 describe('#9960 slice 1: where CommonMark and marked read an item\'s lazy line differently, the pass does not cost a reader the anchor', () => {
