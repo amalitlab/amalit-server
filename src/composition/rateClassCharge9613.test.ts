@@ -20,7 +20,7 @@ import { RATE_CLASS_TABLE, rateKey } from './rateClassTable.js';
 import { chargeToolClass, withRootFieldClassCharge } from './rateClassCharge.js';
 
 const QUERIES = `channelMessageSearch globalSearch teamChatSearch agentInstructions agentTaskList agentTaskListPage selectedSkillFilePlan
-skillPlan agentServedBootPrompt compiledPromptPartChanges nodeExport openSignInRemovals renderRunNode sessionBootPrompt specDocument agentTaskTree
+skillPlan agentServedBootPrompt compiledPromptPartChanges nodeExport renderRunNode sessionBootPrompt specDocument agentTaskTree
 agentTaskTreePage appNodes appNodesPage edges memoryEdges memoryNodes nodeBatch orgBootPromptSigningPreview recoveryEdges
 recoveryNodes scopeExplain specBacklinksPage specUnresolvedReferencesPage validateMemory verifyMemoryNodes accountUsageAccounts
 accountUsageProjection accountUseByWorker actionRegisterIndex previewAgentTaskMatch pullRequestReadiness registerRoleCandidates
@@ -33,6 +33,9 @@ const MUTATIONS = ['syncMemory', 'planNodeMove'];
 const TOOLS = `agent_boot_prompt agent_tasks get_instructions search get_next_node get_nodes list_nodes list_recovery_edges
 list_recovery_nodes run_action scope_explain sync_graph validate web_poll_list`.split(/\s+/).map((n) => `amalit_${n}`);
 const ROWS = [...QUERIES.map((n) => rateKey('Query', n)), ...MUTATIONS.map((n) => rateKey('Mutation', n)), ...TOOLS.map((n) => rateKey('MCP', n))];
+
+/** FAN_OUT_READS rows added after #9613, each by its own issue: #9898 the organization rename preview. */
+const LATER_ROWS = [rateKey('Query', 'organizationRenamePreview'), rateKey('Query', 'openSignInRemovals')];
 
 const COUNTED = 'FAN_OUT_READS:count';
 
@@ -79,10 +82,11 @@ const refs = (n: number) => Array.from({ length: n }, (_, i) => `"missing-${i}"`
 
 describe('#9613 the table (acceptance 1)', () => {
   it('every field and tool of the issue is charged as FAN_OUT_READS, count-only, and no other row of the class is', () => {
-    expect(ROWS).toHaveLength(87);
+    expect(ROWS).toHaveLength(86);
     for (const k of ROWS) expect(RATE_CLASS_TABLE.get(k), k).toEqual({ status: 'charged', fieldClass: 'FAN_OUT_READS', countOnly: true });
     const charged = [...RATE_CLASS_TABLE].filter(([, r]) => r.status === 'charged' && r.fieldClass === 'FAN_OUT_READS').map(([k]) => k);
-    expect(charged.sort()).toEqual([...ROWS].sort());
+    // The rows of this issue, and the ones later issues added to the class (each named with its issue).
+    expect(charged.sort()).toEqual([...ROWS, ...LATER_ROWS].sort());
   });
 
   it('every GraphQL field of the list is in the composed resolver map and is wrapped by the charge', () => {
