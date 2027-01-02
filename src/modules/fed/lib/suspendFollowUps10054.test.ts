@@ -27,15 +27,17 @@ describe('#10054 (1) pullFeed asks for no further page after an abort', () => {
     })));
     await setCursor(0);
     const controller = new AbortController();
+    const aborted = new Error('aborted by the test');
     // The first apply transaction is the moment after the answer was read and checked: abort there, as a time limit would.
     const aborting = new Proxy(db, {
       get(target, prop, receiver) {
         const value = Reflect.get(target, prop, receiver);
         if (prop !== '$transaction' || typeof value !== 'function') return value;
-        return (...args: unknown[]) => { controller.abort(); return (value as (...a: unknown[]) => unknown).apply(target, args); };
+        return (...args: unknown[]) => { controller.abort(aborted); return (value as (...a: unknown[]) => unknown).apply(target, args); };
       },
     }) as PrismaClient;
-    await expect(pullFeed(aborting, { signal: controller.signal })).rejects.toThrow();
+    // The abort itself (what `throwIfAborted` raises), not any error: a failed proxied transaction must not pass this row (#10083, BLIND F1 on #10065).
+    await expect(pullFeed(aborting, { signal: controller.signal })).rejects.toBe(aborted);
     expect(ctx.requests.filter((r) => r.startsWith('GET /v1/identities/changes'))).toEqual(['GET /v1/identities/changes?since=0']);
     // The answer in hand was applied (the apply is not stopped); the rest is the next pull's.
     expect(await cursorOf()).toBe(1000);
