@@ -253,13 +253,14 @@ describe('amalit-server#8429 the confirm page and the email say what happens in 
     expect(mail.html).toContain('same browser');
   });
 
-  // #8640 BLIND F1: each leg's pages name its own next step.
-  it('a revoke leg says "remove a passkey", never "add your passkey"', async () => {
+  // #8640 BLIND F1: each leg's pages name its own next step. (An email leg is never started for removing a passkey: that step
+  // takes no email confirmation, and the email start refuses it; freshSignInRequestedStepRoutes.test.ts.)
+  it('a window leg says "end your first passkey\'s cooling-off window", never "add your passkey"', async () => {
     const jar = new Jar();
-    const token = await sendLink(jar, 'revoke');
-    expect(sent[0].subject).toBe('Confirm this is your email, then remove a passkey');
+    const token = await sendLink(jar, 'window');
+    expect(sent[0].subject).toBe("Confirm this is your email, then end your first passkey's cooling-off window");
     const verify = await (await realFetch(`${base}/passkeys/sign-in/email/verify?token=${token}`, { headers: { cookie: jar.header() } })).text();
-    expect(verify).toContain('then remove a passkey');
+    expect(verify).toMatch(/then end your first passkey(&#39;|&#x27;|')s cooling-off window/);
     expect(verify).not.toContain('add your passkey');
   });
 

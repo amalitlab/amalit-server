@@ -2,7 +2,8 @@
  * cor:aut:030:01, cor:aut:040:09 (hadron-internal#302): the start routes decide the step a leg is for, from the `next` page the
  * request names, and store it with the leg: the email leg at once, an IdP leg through its pending login state to the callback.
  * No `next` is a leg for no step; a `next` the server does not know or does not serve is refused at the start, never stored as
- * the default page's step. The pages that peek see only a confirmation of their own step.
+ * the default page's step. The pages that peek see only a confirmation of their own step. The email start also refuses `next`
+ * revoke, with the unknown-`next` answer: removing a passkey takes no email confirmation.
  */
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -125,12 +126,41 @@ describe('the step comes from the page that started the leg', () => {
     expect(await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } })).toMatchObject({ method: 'github', requestedFor: step });
   });
 
-  it.each([
-    ['revoke', 'revoke'], ['window', 'end-window'], ['sign-in', 'register'], ['connect-apple', 'connect:apple'],
-  ] as const)('an email leg from %s records a row for %s', async (next, step) => {
+  it.each(Object.keys(CEREMONY_NEXT_PAGES).filter((p) => p !== 'revoke'))('an email leg from %s records a row for its step', async (next) => {
     expect((await startEmail(next)).status).toBe(200);
     expect(sent).toHaveLength(1);
-    expect(await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } })).toMatchObject({ method: 'email', requestedFor: step });
+    expect(await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } }))
+      .toMatchObject({ method: 'email', requestedFor: NEXT_PAGE_STEP[next as keyof typeof NEXT_PAGE_STEP] });
+  });
+});
+
+describe('an email leg is not started for removing a passkey', () => {
+  const answer = async (r: Response) => ({
+    status: r.status, type: r.headers.get('content-type'), cache: r.headers.get('cache-control'), body: await r.text(),
+    cookies: r.headers.getSetCookie(),
+  });
+
+  it('the email start with next revoke gets the answer an unknown next gets; no cookie, no email, no row', async () => {
+    const unknown = await answer(await startEmail('no-such-page'));
+    const revoke = await answer(await startEmail('revoke'));
+    expect(revoke).toEqual(unknown);
+    expect(revoke).toMatchObject({ status: 403, body: '{"error":"forbidden"}', cookies: [] });
+    expect(sent).toEqual([]);
+    expect(await db.freshSignIn.count()).toBe(0);
+  });
+
+  it('it is refused before the sending limits, as an unknown next is: refusals spend none of the address\'s sends', async () => {
+    for (let i = 0; i < 12; i++) expect((await startEmail('revoke')).status, `attempt ${i + 1}`).toBe(403);
+    expect((await startEmail('window')).status).toBe(200);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('a GitHub leg with next revoke still starts and records a row for revoke', async () => {
+    const start = await startGithub('revoke');
+    expect(start.status).toBe(303);
+    const state = new URL(start.headers.get('location')!).searchParams.get('state')!;
+    await realFetch(`${base}/auth/github/callback?code=c&state=${state}`, { redirect: 'manual' });
+    expect(await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } })).toMatchObject({ method: 'github', requestedFor: 'revoke' });
   });
 });
 
