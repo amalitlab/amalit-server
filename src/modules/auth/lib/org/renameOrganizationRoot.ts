@@ -35,7 +35,7 @@ export async function renameOrganizationRootInTx<I extends Prisma.OrganizationIn
   const { organizationId, oldUrn, oldPrincipalId, newUrn } = input;
   const principal = input.restorePrincipalId
     ? await restoreReleasedPrincipal(tx, input.restorePrincipalId, newUrn)
-    : await mintPrincipal(tx, { kind: 'org', name: newUrn });
+    : await mintPrincipal(tx, { kind: 'org', name: newUrn, renamingOrganizationId: organizationId });
   if (oldPrincipalId) await releasePrincipal(tx, oldPrincipalId, { reason: 'rename' });
   const updated = await tx.organization
     .update({
