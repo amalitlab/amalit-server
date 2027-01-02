@@ -144,7 +144,22 @@ describe('#9898 (6) what still holds the old address: counted from the check scr
     const other = await db.organization.create({ data: { name: 'Other', urn: 'rp9898-other.example' } });
     const otherApp = await db.app.create({ data: { name: 'OApp', urn: 'rp9898-other.example::app', organizationId: other.id } });
     await db.agentSchedule.create({ data: { id: generateId(), organizationId: other.id, appId: otherApp.id, name: 'rp-foreign', cron: '0 0 1 1 *', entryNodeUrn: OLD_PLANT('foreign') } });
-    return { app, agent, schedule, webhook, poll, node };
+    // The other organization holds a live row of EVERY field naming the old root: none may be counted (tenant scope, field by field).
+    const otherAgent = await db.agent.create({ data: { name: 'OA', urn: 'rp9898-other.example::oa', organizationId: other.id, bootPromptUrn: OLD_PLANT('foreign'), bootPromptNodeId: node.id } });
+    const oc = { organizationId: other.id, appId: otherApp.id } as const;
+    const otherRun = await db.appRun.create({ data: { id: generateId(), ...oc, agentId: otherAgent.id, triggerKind: 'MANUAL', entryNodeUrn: OLD_PLANT('foreign'), curNodeUrn: OLD_PLANT('foreign'), status: 'RUNNING' } as never });
+    await db.agentWebhook.create({ data: { id: generateId(), ...oc, name: 'rp-foreign-w', secret: 'z'.repeat(16), entryNodeUrn: OLD_PLANT('foreign') } });
+    await db.webFetchPollBinding.create({ data: { jobId: generateId(), sourceRunId: otherRun.id, ...oc, entryNodeUrn: OLD_PLANT('foreign'), url: 'https://example.invalid/f' } });
+    await db.triggerDetachment.create({ data: { id: generateId(), kind: 'schedule', triggerId: generateId(), ...oc, memoryId: node.memoryId, entryNodeUrn: OLD_PLANT('foreign'), priorState: {}, transferredAt: new Date(), detachedAt: new Date(), detachedBy: admin.id } });
+    await db.appAgent.create({ data: { appId: otherApp.id, agentId: otherAgent.id, bootPromptUrn: OLD_PLANT('foreign'), bootPromptNodeId: node.id } });
+    await db.appAgentCustomization.create({ data: { appId: otherApp.id, agentId: otherAgent.id, bootPromptUrn: OLD_PLANT('foreign'), bootPromptNodeId: node.id } });
+    await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: otherApp.id, agentId: otherAgent.id, name: 'OW', slug: 'ow', bootPromptUrn: OLD_PLANT('foreign'), bootPromptNodeId: node.id } });
+    // Not live, in this organization: a finished run that also holds a current address, a deleted webhook, a deleted Agent with a boot prompt.
+    await db.appRun.create({ data: { id: generateId(), organizationId: orgId, appId: app.id, agentId: agent.id, triggerKind: 'MANUAL', entryNodeUrn: OLD_PLANT('done2'), curNodeUrn: OLD_PLANT('done2'), status: 'FAILED' } as never });
+    await db.agentWebhook.create({ data: { id: generateId(), ...common, name: 'rp-del-w', secret: 'd'.repeat(16), entryNodeUrn: OLD_PLANT('deleted'), deletedAt: new Date() } });
+    const gone = await db.agent.findFirstOrThrow({ where: { organizationId: orgId, id: { not: agent.id } } });
+    await db.agent.update({ where: { id: gone.id }, data: { bootPromptUrn: OLD_PLANT('gone'), bootPromptNodeId: node.id, deletedAt: new Date() } });
+    return { app, agent, schedule, webhook, poll, node, other, otherApp };
   }
 
   // Mutant: the preview goes back to "not counted" (null): every row of this group is red. Mutant: a field left out of the preview's list: its row is red.
@@ -163,6 +178,7 @@ describe('#9898 (6) what still holds the old address: counted from the check scr
   // Mutant: the v4 branch counted too (the format test removed): the v4 pin makes it 2. Mutant: nodes not read (only the entry): the second v3 row is red.
   it('pinsChanged counts the v3 pins that name the old root (its entry or any node of its graph) and not a v4 pin, a pin elsewhere or a deleted trigger', async () => {
     const { app, agent } = await plant();
+    const plant2 = async () => { const other = await db.organization.findFirstOrThrow({ where: { urn: 'rp9898-other.example' } }); return { other, otherApp: await db.app.findFirstOrThrow({ where: { organizationId: other.id } }) }; };
     const principal = runAuthContext({ id: 'rp', appId: app.id, userId: admin.id, organizationId: orgId });
     const memory = await db.memory.findFirstOrThrow({ where: { organizationId: orgId, urn: `${ORG}::m1` } });
     const entry = await db.node.create({ data: { memoryId: memory.id, loc: 'flow', name: 'Flow', isRunnable: true, content: 'approved' } });
@@ -177,6 +193,12 @@ describe('#9898 (6) what still holds the old address: counted from the check scr
     await mk('rp-v3', v3);
     await mk('rp-v4', v4);
     await mk('rp-v3-deleted', v3, { deletedAt: new Date() });
+    // A v3 WEBHOOK pin counts (the pin loop reads webhooks too); a deleted one and another organization's v3 schedule do not.
+    const hook = (name: string, extra: Record<string, unknown> = {}) => db.agentWebhook.create({ data: { id: generateId(), organizationId: orgId, appId: app.id, name, secret: generateId().padEnd(16, 'h'), entryNodeUrn: address, automationPin: v3 as never, ...extra } });
+    await hook('rp-hook-v3');
+    await hook('rp-hook-v3-deleted', { deletedAt: new Date() });
+    const { other, otherApp } = await plant2();
+    await db.agentSchedule.create({ data: { id: generateId(), organizationId: other.id, appId: otherApp.id, name: 'rp-foreign-v3', cron: '0 0 1 1 *', entryNodeUrn: address, automationPin: v3 as never } });
     // A v4-format pin whose entry text names the old root anyway: a rename does not change a v4 pin, so it is not counted.
     await mk('rp-v4-planted', { ...(v4 as unknown as Record<string, unknown>), entry: address });
     // A v3 pin whose entry is elsewhere but one node of whose graph is under the old root, and one wholly elsewhere.
@@ -185,9 +207,9 @@ describe('#9898 (6) what still holds the old address: counted from the check scr
     await mk('rp-v3-node', { ...pin, entry: 'hrn:node:elsewhere.example:m:x' });
     await mk('rp-v3-elsewhere', { ...pin, entry: 'hrn:node:elsewhere.example:m:x', nodes: Object.fromEntries(Object.entries(nodes).map(([id, n]) => [id, { ...n, urn: 'hrn:node:elsewhere.example:m:y' }])) });
     const seen = await preview(NEW);
-    expect(seen.pinsChanged).toBe(2);
+    expect(seen.pinsChanged).toBe(3);
     // The same answer for an invalid name and the counts are not 0 there either: they do not depend on the new name.
-    expect((await preview('bad:name')).pinsChanged).toBe(2);
+    expect((await preview('bad:name')).pinsChanged).toBe(3);
   });
 
   it('the matcher: the bare and any-scheme forms, case-folded; not another root that starts the same, and not an address that merely contains :node: later', async () => {
