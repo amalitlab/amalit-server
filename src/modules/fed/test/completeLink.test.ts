@@ -5,6 +5,8 @@
  */
 import { createPrivateKey, type JsonWebKey } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Client } from 'pg';
+import { PrismaClient } from '../../../generated/prisma/index.js';
 import { FakeRegistry } from '@amalit/registry-client/fake';
 import { buildLink, type BindMethod, type RegistryClient } from '@amalit/registry-client';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -276,8 +278,32 @@ describe('#8933 an id that already has an account here: never a sign-in', () => 
       await proved(ceremony, 'google', G);
       starts.push({ link: t, ceremony });
     }
-    const outs = await Promise.all(starts.map((s) => completeLink(db, s).then((o) => o.result, (e: unknown) => `fault: ${String(e)}`)));
-    expect(outs.sort()).toEqual(['created', 'updated']);
+    // Made deterministic: a transaction of the test holds registry_receipts, which a complete writes after it creates the user, so the
+    // first complete waits there with its user row inserted and not committed. The second then runs beside it: with the per-identity
+    // lock it waits for the first and updates the account; without it, it inserts a second user and fails on the unique index.
+    const blocker = new Client({ connectionString: process.env.DATABASE_URL });
+    await blocker.connect();
+    // The second complete runs on a client of its own: the shared one would not run two interactive transactions side by side.
+    const other = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
+    const waiting = async () => Number((await blocker.query(
+      `SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type IN ('Lock', 'Advisory') AND pid <> pg_backend_pid()`,
+    )).rows[0].n);
+    // Each wait is short: a complete's transaction has Prisma's five seconds in all.
+    const until = async (n: number) => { for (let i = 0; i < 60 && (await waiting()) < n; i++) await new Promise((r) => setTimeout(r, 25)); };
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query('LOCK TABLE registry_receipts IN EXCLUSIVE MODE');
+      const settle = (p: Promise<{ result: string }>) => p.then((o) => o.result, (e: unknown) => `fault: ${String(e).slice(0, 80)}`);
+      const first = settle(completeLink(db, starts[0]!));
+      await until(1);
+      const second = settle(completeLink(other, starts[1]!));
+      await until(2);
+      await blocker.query('COMMIT');
+      expect([await first, await second]).toEqual(['created', 'updated']);
+    } finally {
+      await blocker.end();
+      await other.$disconnect();
+    }
     expect(await db.user.count({ where: { identityId: pat.sub } })).toBe(1);
     expect(await db.registryPendingLink.count()).toBe(0);
   });
