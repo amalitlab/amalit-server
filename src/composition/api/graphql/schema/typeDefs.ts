@@ -7899,7 +7899,7 @@ const restTypeDefs = `#graphql
       reference: AgentTaskReferenceFilter
       "#2663: true narrows to finished tasks with at least one undisposed finding; false/omitted do not narrow. Existing App read scope, before paging (hrn:node:hadronmemory.com:specs:cor:agt:050:30)."
       unresolvedFindings: Boolean
-      "Case-insensitive substring of the title, the description or the task handle (AT48.1 matches AT48.1 and AT48.10 to AT48.18), 1 to 200 characters after trimming (else BAD_USER_INPUT). Percent, underscore and backslash match literally. ANDed with every other filter, applied to the whole set before paging and inside the App read gate. Until #10066 the handle was not searched, so an existing text can now return more rows."
+      "Case-insensitive substring of the title, the description or the task handle (for example AT48.1 matches AT48.1 and AT48.10 to AT48.18, and deeper descendants such as AT48.1.1 too), 1 to 200 characters after trimming (else BAD_USER_INPUT). Percent, underscore and backslash match literally. ANDed with every other filter, applied to the whole set before paging and inside the App read gate."
       text: String
       "True: overdue on the server clock (the database clock). Two arms: a pending task, not started, whose start-by has passed; or a pending or started task whose finish-by has passed and which has not ended. An ended (finished or cancelled) task and a backlog task are never overdue, and neither is a task with neither time. Blocking is ignored. False: all other tasks. Not an alarm: listing raises nothing."
       overdue: Boolean
@@ -7971,7 +7971,7 @@ const restTypeDefs = `#graphql
       reference: AgentTaskReferenceFilter
       "#2663: true narrows to finished tasks with at least one undisposed finding; false/omitted do not narrow. Existing App read scope, before paging (hrn:node:hadronmemory.com:specs:cor:agt:050:30)."
       unresolvedFindings: Boolean
-      "Case-insensitive substring of the title, the description or the task handle (AT48.1 matches AT48.1 and AT48.10 to AT48.18), 1 to 200 characters after trimming (else BAD_USER_INPUT). Percent, underscore and backslash match literally. ANDed with every other filter, applied to the whole set before paging and inside the App read gate. Until #10066 the handle was not searched, so an existing text can now return more rows."
+      "Case-insensitive substring of the title, the description or the task handle (for example AT48.1 matches AT48.1 and AT48.10 to AT48.18, and deeper descendants such as AT48.1.1 too), 1 to 200 characters after trimming (else BAD_USER_INPUT). Percent, underscore and backslash match literally. ANDed with every other filter, applied to the whole set before paging and inside the App read gate."
       text: String
       "True: overdue on the server clock (the database clock). Two arms: a pending task, not started, whose start-by has passed; or a pending or started task whose finish-by has passed and which has not ended. An ended (finished or cancelled) task and a backlog task are never overdue, and neither is a task with neither time. Blocking is ignored. False: all other tasks. Not an alarm: listing raises nothing."
       overdue: Boolean
