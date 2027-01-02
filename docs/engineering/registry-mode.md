@@ -199,9 +199,10 @@ receipt. An account whose home is this server: while the replacement runs, nothi
 asks this server's admin. A client tells the two apart by `homeServerState.holderIsThisServer`.
 
 **A rehome** is a person's own request, when their home server has been revoked. They ask here, signed in within the last ten minutes
-(`requestRehome`, at most 5 an hour), and this server sends the registry the receipt and chain it stored. The registry's operator
+(`requestRehome`, at most 5 an hour per account and server process), and this server sends the registry the receipt and chain it stored. The registry's operator
 decides; the job `rehomePoll` asks again every ten minutes for the requests that are waiting. Once issued, this server is the home:
-the handle can be renamed and links are issued here. Nothing is sent for an account whose owner did not ask. The log lines are
+the handle can be renamed and links are issued here. Nothing is sent for an account whose owner did not ask. A request the
+registry answers as refused (a receipt it no longer counts as current included) is not asked again; the person asks again. The log lines are
 `fed.rehome.requested` (no name, no id), `fed.rehome.mismatch` and `fed.rehome.unreadable` (a principal id).
 
 ## Use another server

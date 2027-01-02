@@ -10,10 +10,10 @@ import { log } from '../../../shared/lib/log/index.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { fillFedSlots } from '../fill.js';
 import { refreshDirectory } from '../lib/directoryCopy.js';
-import { resetLinkRateForTests } from '../lib/linkRate.js';
+import { resetLinkRateForTests, takeLinkSlot } from '../lib/linkRate.js';
 import { storeReceipt } from '../lib/receiptStore.js';
 import { setRegistryClientForTests } from '../lib/registryClient.js';
-import { pollRehomes, rehomeState, requestRehome } from '../lib/rehome.js';
+import { pollRehomes, rehomeState, requestRehome, takeIssued } from '../lib/rehome.js';
 
 const realFetch = globalThis.fetch;
 let fake: FakeRegistry;
@@ -88,10 +88,18 @@ describe('#8938 S14 rehome', () => {
     const alice = await cameFromUs('alice');
     await expect(requestRehome(db, alice.userId)).rejects.toMatchObject(refusedWith('REHOME_NOT_NEEDED'));
     revokeAndOpen();
+    // A copy that shows the revocation, so that only the guard named can refuse.
+    await refreshDirectory(db);
     await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: { hops: [] } });
     await expect(requestRehome(db, alice.userId)).rejects.toMatchObject(refusedWith('REHOME_NOT_NEEDED'));
     await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: { hops: ['x'], holderServer: 'eu' } });
     await expect(requestRehome(db, alice.userId)).rejects.toMatchObject(refusedWith('REHOME_NOT_NEEDED'));
+    const [head, payload, signature] = alice.receipt.split('.') as [string, string, string];
+    const org = Buffer.from(JSON.stringify({ ...(JSON.parse(Buffer.from(payload, 'base64url').toString()) as object), kind: 'org' })).toString('base64url');
+    for (const receipt of [[head, org, signature].join('.'), 'broken']) {
+      await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: { receipt, hops: ['x'], holderServer: 'us' } });
+      await expect(requestRehome(db, alice.userId)).rejects.toMatchObject(refusedWith('REHOME_NOT_NEEDED'));
+    }
     expect(calls()).toBe(0);
   });
 
@@ -117,6 +125,15 @@ describe('#8938 S14 rehome', () => {
     fake.closeRehome();
     await pollRehomes(db);
     expect((await row(alice.principalId)).rehomeStatus).toBe('closed');
+  });
+
+  it.each(['refused', 'closed', null])('the poll does not ask again for a request that is %s', async (rehomeStatus) => {
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    await requestRehome(db, alice.userId);
+    await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: { rehomeStatus } });
+    expect(await pollRehomes(db)).toEqual({ asked: 0, done: 0 });
+    expect(calls()).toBe(1);
   });
 
   it('nothing is sent for an account that did not ask', async () => {
@@ -182,6 +199,140 @@ describe('#8938 S14 rehome', () => {
     await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: { receipt: alice.receipt } });
     expect(await pollRehomes(db)).toEqual({ asked: 1, done: 0 });
     expect((await row(alice.principalId)).receipt).toBe('newer');
+  });
+
+  const issuedAnswer = (edit: (answer: Response) => Promise<Response> | Response) => {
+    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const answer = await fake.fetch(input, init);
+      return String(input).includes('/v1/receipts/rehome') ? edit(answer) : answer;
+    }) as typeof fetch;
+  };
+  const forged = (receipt: string, claims: Record<string, unknown>) => {
+    const [head, payload, signature] = receipt.split('.') as [string, string, string];
+    const said = { ...(JSON.parse(Buffer.from(payload, 'base64url').toString()) as object), ...claims };
+    return [head, Buffer.from(JSON.stringify(said)).toString('base64url'), signature].join('.');
+  };
+
+  it.each([
+    ['issuer', { iss: 'https://elsewhere.test' }],
+    ['kind', { kind: 'org' }],
+    ['id', { sub: 'f'.repeat(32) }],
+    ['name', { name: 'erin' }],
+  ])('an issued receipt with another %s than the stored one is not stored', async (_what, claims) => {
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    await requestRehome(db, alice.userId);
+    fake.settleRehome('alice', 'eu', 'approve');
+    // The registry's own new receipt, held back from the poll: it verifies, so only the comparison can refuse it.
+    let issued = '';
+    issuedAnswer(async (answer) => {
+      issued = ((await answer.json()) as { receipt: string }).receipt;
+      return new Response(JSON.stringify({ status: 'noted' }), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    await pollRehomes(db);
+    const directory = await refreshDirectory(db);
+    // The stored side is only decoded, so it can be edited.
+    await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: { receipt: forged(alice.receipt, claims) } });
+    expect(await takeIssued(db, directory, 'eu', await row(alice.principalId), issued)).toBe('mismatch');
+    await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: { receipt: alice.receipt } });
+    expect(await takeIssued(db, directory, 'eu', await row(alice.principalId), issued)).toBe('stored');
+  });
+
+  it('an issued receipt held by another server is not stored, and is asked for again', async () => {
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    // `us`'s own receipt: it verifies and says the same name and id, with another holder.
+    issuedAnswer(() => new Response(JSON.stringify({ status: 'issued', receipt: alice.receipt }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    expect(await requestRehome(db, alice.userId)).toEqual({ status: 'requested' });
+    expect(await row(alice.principalId)).toMatchObject({ rehomeStatus: 'requested', holderServer: 'us' });
+  });
+
+  it('another host that stored it first makes this one answer done', async () => {
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    await requestRehome(db, alice.userId);
+    fake.settleRehome('alice', 'eu', 'approve');
+    issuedAnswer(async (answer) => {
+      await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: { receipt: 'theirs', holderServer: 'eu', hops: [] } });
+      return answer;
+    });
+    expect(await requestRehome(db, alice.userId)).toEqual({ status: 'done' });
+    expect((await row(alice.principalId)).receipt).toBe('theirs');
+  });
+
+  it('a status is not written on a receipt that replaced the one that was sent', async () => {
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    issuedAnswer(async (answer) => {
+      await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: { receipt: 'newer' } });
+      return answer;
+    });
+    await requestRehome(db, alice.userId);
+    expect((await row(alice.principalId)).rehomeStatus).toBeNull();
+  });
+
+  it('a receipt replaced while the new one is being stored is waited for, not overwritten', async () => {
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    await requestRehome(db, alice.userId);
+    fake.settleRehome('alice', 'eu', 'approve');
+    let locked = () => undefined as void;
+    let commit = () => undefined as void;
+    const held = new Promise<void>((resolve) => { commit = resolve; });
+    let replacing: Promise<unknown> = Promise.resolve();
+    issuedAnswer(async (answer) => {
+      const taken = new Promise<void>((resolve) => { locked = resolve; });
+      replacing = db.$transaction(async (tx) => {
+        await tx.registryReceipt.update({ where: { principalId: alice.principalId }, data: { receipt: 'newer' } });
+        locked();
+        await held;
+      });
+      await taken;
+      return answer;
+    });
+    const polling = pollRehomes(db);
+    await vi.waitFor(async () => {
+      const [{ n }] = await db.$queryRaw<[{ n: bigint }]>`
+        SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      expect(Number(n)).toBeGreaterThan(0);
+    }, { timeout: 5000, interval: 20 });
+    commit();
+    await replacing;
+    expect(await polling).toEqual({ asked: 1, done: 0 });
+    expect((await row(alice.principalId)).receipt).toBe('newer');
+  });
+
+  it.each([
+    ['another receipt stored after the request, the columns left as they were', (request: Date) => ({ storedAt: new Date(request.getTime() + 60_000) })],
+    ['no chain', () => ({ hops: [] })],
+    ['a holder that is not revoked', () => ({ holderServer: 'ap' })],
+    ['this server as holder', () => ({ holderServer: 'eu' })],
+    ['a receipt that cannot be read', () => ({ receipt: 'broken' })],
+  ])('the poll sends nothing and drops the request for %s', async (_what, change) => {
+    await fake.addServer({ id: 'ap' });
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    await requestRehome(db, alice.userId);
+    const asked = (await row(alice.principalId)).rehomeRequestedAt!;
+    await db.registryReceipt.update({ where: { principalId: alice.principalId }, data: change(asked) });
+    expect(await pollRehomes(db)).toEqual({ asked: 0, done: 0 });
+    expect(await row(alice.principalId)).toMatchObject({ rehomeStatus: null, rehomeRequestedAt: null });
+    expect(calls()).toBe(1);
+  });
+
+  it('a first request is judged on a directory copy no older than a minute', async () => {
+    const alice = await cameFromUs('alice');
+    await refreshDirectory(db);
+    revokeAndOpen();
+    await db.$executeRaw`UPDATE registry_state SET directory_fetched_at = directory_fetched_at - interval '2 minutes'`;
+    expect(await requestRehome(db, alice.userId)).toEqual({ status: 'requested' });
+  });
+
+  it('an hour of links does not use up the rehome requests', async () => {
+    const alice = await cameFromUs('alice');
+    revokeAndOpen();
+    for (let i = 0; i < 10; i += 1) takeLinkSlot(alice.userId);
+    expect(await asGraphql().Mutation.requestRehome!(null, {}, signedIn(alice.userId))).toBe('requested');
   });
 
   it('a new receipt under another name is not stored', async () => {

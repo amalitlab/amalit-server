@@ -65,7 +65,7 @@ export const fedTypeDefs = `#graphql
     holderServer: String
     "Whether that server is this one; false where none is stored."
     holderIsThisServer: Boolean!
-    "Whether the registry has revoked that server."
+    "Whether the registry has revoked that server, as this server last read the directory (up to an hour ago)."
     holderRevoked: Boolean!
     "Where the person's request to move stands: none, requested, review, refused or closed."
     rehome: String!

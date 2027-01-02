@@ -60,18 +60,29 @@ export async function rehomeState(db: PrismaClient, userId: string): Promise<Hom
   return state;
 }
 
+/** What a rehome is for: a user receipt that another, revoked server holds and that reached here over a chain. */
+function replaceable(row: RegistryReceipt, serverId: string): boolean {
+  if (row.holderServer === serverId || (row.hops as unknown[]).length === 0) return false;
+  try {
+    return decodeJwt(row.receipt).kind === 'user';
+  } catch {
+    return false;
+  }
+}
+
 /** Writes on the row only while it holds the receipt that was sent. */
 async function setStatus(db: PrismaClient, row: RegistryReceipt, rehomeStatus: Exclude<RehomeStatus, 'none'>): Promise<void> {
   // The time the person asked: asking again while it waits, and every poll, keep it.
   const waiting = row.rehomeStatus === 'requested' || row.rehomeStatus === 'review';
   await db.registryReceipt.updateMany({
     where: { principalId: row.principalId, receipt: row.receipt },
-    data: { rehomeStatus, ...(waiting ? {} : { rehomeRequestedAt: new Date() }) },
+    // Never before the receipt was stored (the two clocks differ): the poll reads a later store as a receipt nobody asked about.
+    data: { rehomeStatus, ...(waiting ? {} : { rehomeRequestedAt: new Date(Math.max(Date.now(), row.storedAt.getTime())) }) },
   });
 }
 
 /** Stores an issued receipt only if it verifies and names the same account with this server as holder. */
-async function takeIssued(db: PrismaClient, directory: Directory, serverId: string, row: RegistryReceipt, receipt: string): Promise<'stored' | 'mismatch' | 'replaced'> {
+export async function takeIssued(db: PrismaClient, directory: Directory, serverId: string, row: RegistryReceipt, receipt: string): Promise<'stored' | 'mismatch' | 'replaced' | 'already'> {
   try {
     // The old side is decoded, not verified: it is this server's own stored row, never a receipt from an answer.
     const [next, old] = [await verifyReceipt(receipt, directory.registryKeys), decodeJwt(row.receipt)];
@@ -84,9 +95,10 @@ async function takeIssued(db: PrismaClient, directory: Directory, serverId: stri
   }
   return db.$transaction(async (tx) => {
     // Locked: a link, a rename or an erasure that committed meanwhile wins, and nothing is written back.
-    const [now] = await tx.$queryRaw<Array<{ receipt: string }>>`
-      SELECT receipt FROM registry_receipts WHERE principal_id = ${row.principalId} FOR UPDATE`;
-    if (now?.receipt !== row.receipt) return 'replaced';
+    const [now] = await tx.$queryRaw<Array<{ receipt: string; holder_server: string }>>`
+      SELECT receipt, holder_server FROM registry_receipts WHERE principal_id = ${row.principalId} FOR UPDATE`;
+    // Another host stored it first: this server is the home already.
+    if (now?.receipt !== row.receipt) return now?.holder_server === serverId ? 'already' : 'replaced';
     await storeReceipt(tx, { principalId: row.principalId, receipt, hops: [], holderServer: serverId });
     return 'stored';
   });
@@ -104,7 +116,7 @@ async function present(db: PrismaClient, directory: Directory, serverId: string,
   }
   if (answer.status === 'issued') {
     const taken = await takeIssued(db, directory, serverId, row, answer.receipt);
-    if (taken === 'stored') return 'done';
+    if (taken === 'stored' || taken === 'already') return 'done';
     if (taken === 'mismatch') {
       log.error({ event: 'fed.rehome.mismatch', principalId: row.principalId });
       // Asked for and not settled: the job asks again.
@@ -123,7 +135,7 @@ export async function requestRehome(db: PrismaClient, userId: string, onSend?: (
   if (!serverId) throw refusal('ISLAND', 'This server has not joined a registry.');
   const row = await receiptOf(db, userId);
   const notNeeded = () => refusal('REHOME_NOT_NEEDED', 'This account has no home server to replace.');
-  if (!row || row.holderServer === serverId || (row.hops as unknown[]).length === 0 || decodeJwt(row.receipt).kind !== 'user') throw notNeeded();
+  if (!row || !replaceable(row, serverId)) throw notNeeded();
   const directory = await directoryCopy(db, REQUEST_COPY_MAX_AGE_SECONDS).catch(async (error: unknown) => {
     if (!(error instanceof CopiesStale)) throw error;
     return refreshDirectory(db);
@@ -155,6 +167,14 @@ export async function pollRehomes(db: PrismaClient): Promise<{ asked: number; do
   const directory = await refreshDirectory(db);
   let failed: { error: unknown } | null = null;
   for (const row of rows) {
+    // The request's own gate, again. A row that no longer meets it holds a receipt nobody asked about: a build without the
+    // request columns stores a new receipt and leaves them, so the store must not be later than the request.
+    const asked = replaceable(row, serverId) && isRevoked(directory, row.holderServer)
+      && row.rehomeRequestedAt !== null && row.storedAt <= row.rehomeRequestedAt;
+    if (!asked) {
+      await db.registryReceipt.updateMany({ where: { principalId: row.principalId, receipt: row.receipt }, data: { rehomeStatus: null, rehomeRequestedAt: null } });
+      continue;
+    }
     report.asked += 1;
     try {
       if (await present(db, directory, serverId, row) === 'done') report.done += 1;
