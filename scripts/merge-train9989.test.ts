@@ -4,6 +4,7 @@
  * (1) ORDER (SECURITY F1): `collect` must not run the rule when a build row is unreadable (`unreadableBuild`), and `record`
  *     (which throws on an unreadable row) must not run it either. Seen as: no `--parent` listing of the finished build.
  * (2) SEATS (SECURITY F1): a review seat child of the finished build is never counted as open.
+ * (3) ENDED CHILDREN (#10160, LOCAL F1 on #9989): a FINISHED or CANCELLED non-seat child does not hold the PR.
  * The wording of the rule (any open non-seat child, not only a completion child) is in `replacedFinishedBuilds`'s doc.
  */
 // @ts-expect-error — plain .mjs script, no type declarations by design
@@ -80,6 +81,12 @@ describe('#9989 seat children of the finished build are not counted as open', ()
   it('an open non-seat child holds it, whatever it is called (the wider, fail-closed reading)', () => {
     for (const status of ['PENDING', 'STARTED', null]) {
       expect(train.replacedFinishedBuilds([pair('FINISHED'), pair('STARTED')], () => [child(status)])).toEqual([]);
+    }
+  });
+  it('an ended non-seat child (FINISHED or CANCELLED) does not hold it (#10160)', () => {
+    for (const statuses of [['FINISHED'], ['CANCELLED'], ['FINISHED', 'CANCELLED']]) {
+      const a = pair('FINISHED');
+      expect(train.replacedFinishedBuilds([a, pair('STARTED')], () => statuses.map((s) => child(s)))).toEqual([a]);
     }
   });
 });
