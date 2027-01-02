@@ -1059,6 +1059,28 @@ const BLANK_REST = /[ \t]*\r?(?=\n|$)/y;
  */
 let itemContinuationFences = false;
 /** #9919 (tags), #9954 (declarations and instructions, below): a line that is a tag and nothing else, with nothing after its `>` (`</x> ` and `<?x?> y` are no refused line: marked's rule ends at the `>`). Marked's `lheading` refuses a heading whose text holds one. A declaration and a processing instruction are {@link DECLARATION_OR_PI_LINE}; a comment (already right), a CDATA section, a tag that does not start the line and the raw-text tags (`script`, `style`, `pre`, `textarea`: their own rules read them) are not. */
+/**
+ * #9994: whether `header` is a line markdown-it's table rule takes as the header row of a ONE-column table: indented by at most three columns,
+ * holding a `|`, and (split at the pipes that no backslash escapes, with an empty first and last cell dropped) exactly one cell. markdown-it's
+ * `escapedSplit`, as its table rule reads the header.
+ */
+function oneColumnPipeHeader(header: string): boolean {
+  if (!/^ {0,3}\S/.test(header)) return false;
+  const line = header.trim();
+  if (!line.includes('|')) return false;
+  const cells: string[] = [];
+  let from = 0;
+  let escaped = false;
+  for (let k = 0; k < line.length; k += 1) {
+    if (line[k] === '|' && !escaped) { cells.push(line.slice(from, k)); from = k + 1; }
+    escaped = line[k] === '\\';
+  }
+  cells.push(line.slice(from));
+  if (cells[0] === '') cells.shift();
+  if (cells.length > 0 && cells[cells.length - 1] === '') cells.pop();
+  return cells.length === 1;
+}
+
 const TAG_ONLY_LINE = /^ {0,3}<\/?(?!(?:script|style|pre|textarea)[\s/>])[A-Za-z][A-Za-z0-9-]*(?:[ \t][^\n>]*)?\/?>$/;
 /** #9954: a declaration or a processing-instruction line (`<?x?>`: a `<?x>` line is no instruction in CommonMark and stays with its own reading), nothing after its `>` (spaces and tabs after it are not taken: marked's rule ends at the `>`), counted only below a paragraph line (as the first line of a block it is raw HTML of its own). */
 const DECLARATION_OR_PI_LINE = /^ {0,3}(?:<![A-Za-z][^\n>]*>|<\?[^\n>]*\?>)$/;
@@ -1068,6 +1090,10 @@ let equalsGateOn = true;
 let declarationsOn = true;
 /** #9919: set when the refused-paragraph reading made a `=` line paragraph text, so the closing pass asks the second question only for such a body. */
 let equalsGateUsed = false;
+/** #9994: set where the table-delimiter reading (a dash line under a one-column pipe header is markdown-it's delimiter row) decided a line in the walk that read it. */
+let tableDelimiterUsed = false;
+/** #9994: whether that reading is on: only while the closer's `hidden` asks whether the fence is held under it; every other walk reads as before. */
+let tableDelimiterOn = false;
 /** #9534 — set only while {@link liveInItemReading} is asked to (`endOnCut`), for {@link closePastItemFence}: an item's continuation-line fence that a less indented line cuts then ends its item in the walk. */
 let itemEndsOnCut = false;
 /** #7593 — set while the closer found with {@link itemContinuationFences} is checked to be a fixed point of a second pass. */
@@ -1166,6 +1192,10 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   let paraRefusedDepth = 0;
   // The kind of the line before the one being read (`prev` is already the current line's kind once its head is handled).
   let prevBefore: LineKind = 'blank';
+  // #9994: whether the walk is inside a table a delimiter row opened, in the paragraph that is open (a row takes every line until the paragraph ends).
+  let tableOpen = false;
+  // #9994: whether that table is one a dash delimiter row opened: a line indented four columns or more ends it (markdown-it's table rule) and is code, so a tag line after it opens an HTML block.
+  let dashTable = false;
   // A link reference definition may spread over lines: its destination (and then its title) can sit on the next line. 1: the line before was a
   // label alone (`[a]:`), so this line is the destination; 2: the line before was a definition with a destination, so a title may follow; 3: inside a title that opened on an earlier line.
   let lrd: 0 | 1 | 2 | 3 = 0;
@@ -1515,7 +1545,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       }
       fence = step.open;
       // #7260 — a fence line is a line at its quote depth too: the line after a closed fence in a quote is judged against that depth.
-      if (step.fenceLine || wasOpen) { prev = 'nonpara'; lrd = 0; inDefinition = false; prevDepth = here.list.filter((c) => c.quote).length; i = end + 1; continue; }
+      if (step.fenceLine || wasOpen) { prev = 'nonpara'; lrd = 0; tableOpen = dashTable = false; inDefinition = false; prevDepth = here.list.filter((c) => c.quote).length; i = end + 1; continue; }
       // An indented code block: a line of four spaces or a tab, after a blank line, the start of the text or another such line.
       const quotes = line.slice(0, line.length - inner.length);
       const from = columnAfter(quotes);
@@ -1567,7 +1597,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const quoteLineToMarkdownIt = model === 'commonmark' && prevDepth > 0 && depth === 0 && /^[ \t]*>/.test(inner);
       prevDepth = depth;
       const codeIndent = listCol > 0 && !listedHere && depth === listDepth && lineCols >= listCol ? lineCols - listCol : indent;
-      if (codeIndent >= 4 && inner.trim() !== '' && ((prev !== 'other' && prev !== 'marker') || opensQuote) && !afterDefinition && !(fenceCut && model === 'marked') && !quoteLineToMarkdownIt) { prev = 'code'; lrd = 0; i = end + 1; continue; }
+      if (codeIndent >= 4 && inner.trim() !== '' && ((prev !== 'other' && prev !== 'marker') || opensQuote || dashTable) && !afterDefinition && !(fenceCut && model === 'marked') && !quoteLineToMarkdownIt) { prev = 'code'; lrd = 0; tableOpen = dashTable = false; i = end + 1; continue; }
       if (lrd === 3) {
         // Inside a title that opened on an earlier line: still the definition, until the line that closes it (or a blank line, which ends the attempt).
         if (inner.trim() === '') { prev = prev === 'code' ? 'code' : 'blank'; lrd = 0; } else { prev = 'nonpara'; inDefinition = true; lrd = hasCloser(inner, titleCloser) ? 0 : 3; }
@@ -1602,11 +1632,24 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
           return depth === listDepth && lineCols >= listCol;
         };
         const prevKindBefore: LineKind = prev;
-        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || /^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove() && !(model === 'marked' && equalsGateOn && paraRefused && (equalsGateUsed = true))) || (/^ {0,3}(?:--+ *|-)$/.test(innerNoCr) && plainForUnderline() && ((firstLtAt ??= text.indexOf('<')) === -1 || firstLtAt >= i) && ((!paraIndented && innerNoCr.trim() !== '-') || ((noFormFeed ??= !text.includes('\f')) && markedBlockAfter(innerNoCr, end))) && (!paraIndented || !paraLastIndented || innerNoCr.trim() === '-') && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/.test(inner)
+        // #9994: in the `commonmark` model (commonmark.js and markdown-it), a line of two dashes or more under a paragraph line that is the header of a one-column
+        // table is markdown-it's delimiter row, not an underline: the rows of the table take the lines after it, so a tag line there opens no HTML block and a fence
+        // line after it opens a fence that holds the anchor. (commonmark.js reads the same two lines as a setext heading and keeps the anchor; the closer the walk then
+        // asks for is one it does not need, and no more than the plain one.) A lone `-` is no delimiter row there, nor is a line in a container or with other cells.
+        const tableDelimiterAbove = (): boolean => {
+          if (model !== 'commonmark' || !tableDelimiterOn || tableOpen || !/^ {0,3}--+ *$/.test(innerNoCr) || prevKindBefore !== 'other' || paraSeq !== '' || lineSeq !== '') return false;
+          const before = i === 0 ? '' : text.slice(text.lastIndexOf('\n', i - 2) + 1, i - 1).replace(/\r$/, '');
+          return containersOf(before).list.length === 0 && !/^ {0,3}>/.test(before) && oneColumnPipeHeader(before) && (tableDelimiterUsed = true);
+        };
+        const tableHere = tableDelimiterAbove();
+        prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || (/^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) && !tableHere) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove() && !(model === 'marked' && equalsGateOn && paraRefused && (equalsGateUsed = true))) || (/^ {0,3}(?:--+ *|-)$/.test(innerNoCr) && !tableHere && plainForUnderline() && ((firstLtAt ??= text.indexOf('<')) === -1 || firstLtAt >= i) && ((!paraIndented && innerNoCr.trim() !== '-') || ((noFormFeed ??= !text.includes('\f')) && markedBlockAfter(innerNoCr, end))) && (!paraIndented || !paraLastIndented || innerNoCr.trim() === '-') && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/.test(inner)
 
           ? (prev === 'other' ? 'other' : 'marker')
           : prev === 'marker' && indent >= markerWidth + 4 ? 'marker' : 'other';
         if (prev === 'marker' && indent < 4) markerWidth = inner.trim().length + 1;
+        // #9994: a table is open from its delimiter row to the end of the paragraph (its rows take every line); another dash line in it is a row, not a delimiter row.
+        dashTable = prev === 'other' && (dashTable || tableHere);
+        tableOpen = prev === 'other' && (tableOpen || tableHere || (prevKindBefore === 'other' && /^ {0,3}(?=[^|]*\|)[ \t|:-]+\r?$/.test(innerNoCr)));
         paraIndented = prev === 'other' && inner.trim() !== '' && (indent >= 4 || (prevKindBefore === 'other' && paraIndented));
         paraLastIndented = paraIndented && indent >= 4; // a line indented four or more that leaves paraIndented set is one of the paragraph's (no second trim: #153's budget)
         paraRefused = prev === 'other' && (((innerNoCr.charCodeAt(0) === 60 || /^ {1,3}</.test(innerNoCr.slice(0, 4))) && (TAG_ONLY_LINE.test(innerNoCr) || (prevKindBefore === 'other' && declarationsOn && DECLARATION_OR_PI_LINE.test(innerNoCr)))) || (paraRefused && paraRefusedDepth === depth && !LIST_MARKER_LINE.test(innerNoCr)));
@@ -3897,11 +3940,31 @@ function closeFenceAfterBareMarker(text: string): string | null {
 function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
   closeScans = 0;
   if (!/`{3}|~{3}/.test(text)) return text;
+  // #9994: the `commonmark` model is two readers'. Where the walk read a dash line under a one-column pipe header as markdown-it's table delimiter row, commonmark.js reads
+  // a setext heading there and the two disagree. Only a body that is hidden through that reading and not without it is read with both (`tableMode`: hidden if either reading
+  // hides it, so a closer must save both); every other body is read as before, so nothing that was answered without this reading changes.
+  const readBoth = (t: string): { withTable: boolean; without: boolean; used: boolean } => {
+    tableDelimiterUsed = false;
+    tableDelimiterOn = true;
+    let withTable: boolean;
+    try {
+      withTable = fenceHides(t, 'commonmark');
+    } finally {
+      tableDelimiterOn = false;
+    }
+    if (!tableDelimiterUsed) return { withTable, without: withTable, used: false };
+    return { withTable, without: fenceHides(t, 'commonmark'), used: true };
+  };
+  const first = readBoth(text);
+  const tableMode = first.used && first.withTable && !first.without;
   const hidden = (t: string, model: ReaderModel): boolean => {
     closeScans += 1;
-    return fenceHides(t, model);
+    if (model !== 'commonmark' || !tableMode) return fenceHides(t, model);
+    const both = readBoth(t);
+    return both.withTable || both.without;
   };
-  const hiddenCm = hidden(text, 'commonmark');
+  const hiddenCm = tableMode || first.without;
+  const tableUsed = tableMode;
   equalsGateUsed = false;
   const hiddenMk = hidden(text, 'marked');
   if (!hiddenCm && !hiddenMk) return text;
@@ -3939,6 +4002,18 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
       }
       return null;
     }
+  }
+  // #9994: a body only CommonMark's walk hides, and only through the table-delimiter reading (markdown-it's: the rows of a one-column table take the tag line, so the
+  // fence line after it opens a fence; commonmark.js reads a heading and an HTML block there and marked no table): the reader that does not hold the fence needs nothing,
+  // so the plain closer is taken, as for #9919, and none of the closers that answer a fence the readers hold differently.
+  if (hiddenCm && !hiddenMk && tableUsed && container === false) {
+    let longest = 3;
+    for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > longest) longest = m[0].length;
+    for (const ch of ['`', '~']) {
+      const t = `${text}${sep(ch.repeat(longest))}${ch.repeat(longest)}`;
+      if (!hidden(t, 'commonmark') && !hidden(t, 'marked')) return t;
+    }
+    return null;
   }
   if (container === true) {
     // #7453: asked only here, where the body would be left as it is, so no body that gets a closer today gets another one.

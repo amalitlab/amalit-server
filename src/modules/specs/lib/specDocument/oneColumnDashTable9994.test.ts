@@ -40,8 +40,8 @@ const ref = (body: string): string => referencePass(body, () => undefined);
 const LOST: Array<[string, string, string]> = [
   ['the issue\'s body', L('| a |', '--', '</x>', '```x'), '\n```'],
   ['a paragraph line above', L('p', '| a |', '--', '</x>', '```x'), '\n```'],
-  ['CRLF line ends', crlf(L('| a |', '--', '</x>', '```x')), '\r\n```'],
-  ['CRLF line ends and a paragraph line above', crlf(L('p', '| a |', '--', '</x>', '```x')), '\r\n```'],
+  ['CRLF line ends', crlf(L('| a |', '--', '</x>', '```x')), '\n```'],
+  ['CRLF line ends and a paragraph line above', crlf(L('p', '| a |', '--', '</x>', '```x')), '\n```'],
   ['trailing spaces after the dashes', L('| a |', '--  ', '</x>', '```x'), '\n```'],
   ['three spaces before the dashes', L('| a |', '   --', '</x>', '```x'), '\n```'],
   ['five dashes', L('| a |', '-----', '</x>', '```x'), '\n```'],
@@ -50,6 +50,8 @@ const LOST: Array<[string, string, string]> = [
   ['a header with one pipe at its start', L('| a', '--', '</x>', '```x'), '\n```'],
   ['a header whose pipe is escaped (one cell)', L('a \\| b', '--', '</x>', '```x'), '\n```'],
   ['a header indented by two spaces', L('  | a |', '--', '</x>', '```x'), '\n```'],
+  ['a heading above', L('# h', '| a |', '--', '</x>', '```x'), '\n```'],
+  ['a closed fence above', L('```', 'c', '```', '| a |', '--', '</x>', '```x'), '\n```'],
 ];
 // Bodies that stay as main writes them: the closer they had, or none.
 const SAME: Array<[string, string, string, boolean]> = [
@@ -69,10 +71,34 @@ const SAME: Array<[string, string, string, boolean]> = [
   ['the table in a block quote (as main)', L('> | a |', '> --', '> </x>', '> ```x'), '', true],
   ['the table in a list item (as main)', L('- | a |', '  --', '  </x>', '  ```x'), '', true],
   ['an HTML block start of types 1 to 6 after the dashes', L('| a |', '--', '<div>', '```x'), '', true],
+  // Bodies markdown-it's table ends at a line indented four columns (code), so the tag line after it opens an HTML block around the fence: as written they keep the anchor.
+  ['a table ended by an indented line, then a tag line', L('| a |', '---', '    indented', '</x>', '```x'), '', false],
+  ['the same in CRLF, after a closed fence (the seed run found this one)', L('  ~~~', '<y>', '~~~', '| a |', '---', '    ``', '</x>', '  ```').replace(/\n/g, '\r\n'), '', false],
+  ['a header with one cell of a pipe and a letter, two indented fence lines', L('a |', '---', '    ~~~\t', '</x>', '---', '    ``x', '```'), '', false],
+  ['a table ended by an indented line, a pipe delimiter row after the tag line', L('| a |', '---', '    indented', '</x>', '   ```` ', '|--|', '```'), '', false],
+  // A second dash line is a row of the open table, not a delimiter row; a lone hr after a blank line is an hr.
+  // A list item after the table ends it; a fence on the item's continuation line ends with the item, so the anchor after it is kept and a closer would open a fence.
+  ['a list item and a fence on its continuation line after the table', L('| - |', '---', '</x>', '- a', ':-:', '</x>', '  ~~~'), '', false],
+  ['a second delimiter-looking row after a one-column table row', L('| a |', '--', '| b |', '---', '</x>', '```x'), '', false],
+  ['a dash line after a plain table row', L('| a |', '--', 'r |', '---', '</x>', '```x'), '', false],
+  ['a second dash line in the table', L('| a |', '--', '--', '</x>', '```x'), '\n```', true],
+  ['two tables', L('| a |', '--', '| b |', '', '| c |', '--', '</x>', '```x'), '\n```', true],
+  ['a table, a paragraph, a blank line and a thematic break', L('| a |', '--', 'x', '', '---', '</x>', '```x'), '', false],
+  ['spaced dashes are no delimiter row', L('| a |', '- - -', '</x>', '```x'), '', false],
+  ['a header that lazily continues a list item (no table there)', L('- a', '| - |', '---', '<y>', '  ~~~~`'), '', false],
+  // CommonMark's own reading (commonmark.js holds the fence: the tag line after a paragraph line opens nothing), with the table reading on in markdown-it only.
+  ['a paragraph and a table row, then indented code', L('', '| - |', '---', 'p', '| a |', '    indented', '<y>', '```'), '\n```', true],
 ];
 
+// The readers hold the fences of this body differently (markdown-it reads the table and closes the last fence on the one before). The table reading hides nothing in it
+// that the other reading does not, so it is answered as on main: the closer main wrote, which two of the three readers keep.
+const DISAGREE = L('~~~', '  ~~~~  ', '| a |', '---', '</x>', ' ~~~x', '   ````~', '', '~~~');
+
 describe('#9994 a one-column table with a dash delimiter row', () => {
-  for (const [name, body, closer] of LOST) {
+  it('a body the table reading does not hide is answered as before (pass and reference copy)', () => {
+    expect(pass(DISAGREE)).toBe(`${DISAGREE}\n~~~~`);
+    expect(ref(DISAGREE)).toBe(`${DISAGREE}\n~~~~`);
+  });  for (const [name, body, closer] of LOST) {
     describe(name, () => {
       it('loses the anchor in markdown-it as written', () => {
         expect(keepsAnchor(body, readers.markdownIt!)).toBe(false);
