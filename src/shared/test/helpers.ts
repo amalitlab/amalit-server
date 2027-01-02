@@ -311,6 +311,7 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   await db.registryGoneName.deleteMany();
   // Pending first-party login states (FK-free; keyed on the OAuth state).
   await db.pendingLoginState.deleteMany();
+  await db.linkProofResult.deleteMany();
   // #1079 — the URN alias map. Deliberately FK-FREE: it must outlive the row it
   // describes being hard-deleted, since a published URN keeps being followed
   // afterwards. That also means nothing below cascades it away, so it has to be
