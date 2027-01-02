@@ -18,6 +18,14 @@ import * as questionsModule from './resolvers.questions.js';
 import { WIDGET_DATA_PROVIDERS } from './resolvers.dashboard.js';
 import { memoryQueries } from '../../../../core/api/graphql/schema/resolvers.query.memory.js';
 
+/**
+ * #10166: the budget of a row that walks 25 or more rows, or runs a handful of gated resolver calls, on a loaded runner. The default 5,000 ms is
+ * what CI's `agentProcessListPage: 25 processes` (5,726 ms) and its sibling (4,142 ms) overran once on a slow shard; under a database pinned to one
+ * CPU with fifteen busy loops both take 6.7 to 6.8 s here, and the next rows 2.4 to 3.5 s. A row measured at 2.5 s or more there (half the default)
+ * has this; the others keep the default (they measured under 2.1 s). Not an assertion loosened: a stall still fails at 60 s.
+ */
+const PAGE_WALK_MS = 60_000;
+
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
 type Page<T = any> = { items: T[]; total: number; hasMore: boolean };
@@ -97,7 +105,7 @@ describe('mySecretReadClientsPage', () => {
     const rows = await walk((a) => page(a), 25, 7);
     expect(rows).toEqual(old);
     await sizeEdges((a) => page(a), 25);
-  });
+  }, PAGE_WALK_MS);
 
   it('spends the rate admission once per call; limit 0 too', async () => {
     const before = await spent();
@@ -288,7 +296,7 @@ describe('agentTaskListPage and agentProcessListPage', () => {
     const read = (a: Record<string, unknown>) => Q.agentTaskListPage({}, { ref: agentId, ...a }, ctx()) as Promise<Page>;
     expect(ids(await walk(read, 25, 7))).toEqual(ids(old));
     await sizeEdges(read, 25);
-  });
+  }, PAGE_WALK_MS);
 
   it('agentProcessListPage: 25 processes, pages joined equal agentProcessList in its order, size edges', async () => {
     const old = await Q.agentProcessList({}, { ref: agentId }, ctx());
@@ -296,7 +304,7 @@ describe('agentTaskListPage and agentProcessListPage', () => {
     const read = (a: Record<string, unknown>) => Q.agentProcessListPage({}, { ref: agentId, ...a }, ctx()) as Promise<Page>;
     expect(ids(await walk(read, 25, 7))).toEqual(ids(old));
     await sizeEdges(read, 25);
-  });
+  }, PAGE_WALK_MS);
 
   it('gate parity: the page refuses or empties exactly as the old field does, for an outsider and an unknown Agent', async () => {
     for (const [oldName, pageName] of [['agentTaskList', 'agentTaskListPage'], ['agentProcessList', 'agentProcessListPage']] as const) {
@@ -306,7 +314,7 @@ describe('agentTaskListPage and agentProcessListPage', () => {
         expect(p, `${pageName} ${String(ref).slice(0, 4)}`).toEqual(o);
       }
     }
-  });
+  }, PAGE_WALK_MS);
 });
 
 // ───────────────────────────────────── questionLogsPage ─────────────────────────────────────
@@ -337,7 +345,7 @@ describe('questionLogsPage', () => {
     // An explicit expectation, not the JS sort of the result: the database orders by its own collation, and the two agree only for these ASCII locs.
     expect(locs).toEqual(['questions', ...Array.from({ length: 200 }, (_, i) => `questions-${String(i).padStart(3, '0')}`)]);
     await sizeEdges((a) => read(a), 201);
-  });
+  }, PAGE_WALK_MS);
 
   it('below the cap the pages joined equal the old field', async () => {
     await db.node.deleteMany({ where: { memoryId: mem.id, loc: { gte: 'questions-024' } } }); // 1 + 24 = 25 logs
@@ -345,7 +353,7 @@ describe('questionLogsPage', () => {
     expect(old).toHaveLength(25);
     const rows = await walk((a) => read(a), old.length, 7);
     expect(rows.map((r) => r.row.id)).toEqual(old.map((r: any) => r.row.id));
-  });
+  }, PAGE_WALK_MS);
 
   it('scope rules as the old field: unknown or unreadable is the empty page; both or neither ref is BAD_USER_INPUT', async () => {
     const none = { items: [], total: 0, hasMore: false };
@@ -356,13 +364,13 @@ describe('questionLogsPage', () => {
       expect(await code(Q.questionLogsPage({}, args, as()))).toBe('BAD_USER_INPUT');
       expect(await code(Q.questionLogs({}, args, as()))).toBe('BAD_USER_INPUT');
     }
-  });
+  }, PAGE_WALK_MS);
 
   it('the old field\'s cap is its own: lowering it does not touch the page', async () => {
     vi.spyOn(questionsModule.questionListBounds, 'logCap').mockReturnValue(2);
     expect(await code(Q.questionLogs({}, { memoryRef: mem.id }, as()))).toBe('QUESTION_LOG_TOO_LARGE_FOR_FILTER');
     expect((await read()).total).toBe(201);
-  });
+  }, PAGE_WALK_MS);
 });
 
 // ─────────────────────────────────── chatAiConfigChoicesPage ───────────────────────────────────
