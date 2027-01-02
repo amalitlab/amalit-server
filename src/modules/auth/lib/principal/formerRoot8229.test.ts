@@ -34,7 +34,7 @@ describe('#8229 a former root is never minted again', () => {
     await expect(mintPrincipal(untouchedPool, { kind: 'user', name: ROOT })).rejects.toBeInstanceOf(RootNameTakenError);
   });
 
-  // amalit-server#10053: the temporary-handle seam refuses both for the same reason, not for their missing prefix.
+  // amalit-server#10053: the temporary-handle seam refuses the former root and the current root with RootNameTakenError (the name is taken), not the missing-prefix error.
   it.each([OLD, OLD.toUpperCase(), ROOT])('the temporary-handle mint refuses %s as taken', async (name) => {
     await expect(mintTemporaryPrincipal(untouchedPool, { kind: 'user', name })).rejects.toBeInstanceOf(RootNameTakenError);
   });

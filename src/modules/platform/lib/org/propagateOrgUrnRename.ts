@@ -1,6 +1,40 @@
-import type { Prisma } from '../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { recordUrnRenameBulk } from '../../../core/lib/urnAlias.js';
 import { renameOrganizationMemories } from '../../../core/lib/ownerRootRename.js';
+
+/** One Agent or App an organization rename moves: its id, the address it has, and the address it gets. */
+export interface MovingPlatformRow { id: string; urn: string; newUrn: string }
+
+/**
+ * #9898: the ONE choice of the Agents and Apps an organization rename moves and the address each gets, called by the rename
+ * (`lock: true`, below) and by its read-only preview (`lock: false`: no lock, so the preview delays nobody).
+ */
+export async function planOrganizationPlatformUrns(
+  db: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  organizationId: string,
+  oldOrgUrn: string,
+  newOrgUrn: string,
+  opts: { lock: boolean },
+): Promise<{ agents: MovingPlatformRow[]; apps: MovingPlatformRow[] }> {
+  if (oldOrgUrn === newOrgUrn) return { agents: [], apps: [] };
+  const agents = await db.$queryRaw<{ id: string; urn: string }[]>`
+    SELECT a.id, a.urn FROM agents a
+    WHERE a.organization_id = ${organizationId} AND strpos(a.urn, ':') > 0
+      AND NOT starts_with(a.urn, ${newOrgUrn} || ':')
+    ORDER BY a.id
+    ${opts.lock ? Prisma.sql`FOR UPDATE OF a` : Prisma.empty}
+  `;
+  const apps = await db.$queryRaw<{ id: string; urn: string }[]>`
+    SELECT ap.id, ap.urn FROM apps ap
+    WHERE ap.organization_id = ${organizationId} AND strpos(ap.urn, ':') > 0
+      AND NOT starts_with(ap.urn, ${newOrgUrn} || ':')
+    ORDER BY ap.id
+    ${opts.lock ? Prisma.sql`FOR UPDATE OF ap` : Prisma.empty}
+  `;
+  // As the UPDATEs compute it: the new root, then everything from the first colon on.
+  const reRooted = (r: { id: string; urn: string }) => ({ ...r, newUrn: newOrgUrn + r.urn.slice(r.urn.indexOf(':')) });
+  return { agents: agents.map(reRooted), apps: apps.map(reRooted) };
+}
 
 /** The Agent and App half (#6161). `core`'s `renameOrganizationMemories` runs first and holds the memory rows. */
 export async function renameOrganizationPlatformUrns(
@@ -19,26 +53,12 @@ export async function renameOrganizationPlatformUrns(
   // The alias INSERTs below run after these locks, so each reads the URN the row holds now, and the UPDATEs name the same
   // ids. `updateAgent` and `updateApp` hold the organization row FOR SHARE before their own row locks, so through the
   // public doors they serialize on the organization row; these locks keep any writer that does not take it out too.
-  const movingAgents = await tx.$queryRaw<{ id: string; urn: string }[]>`
-    SELECT a.id, a.urn FROM agents a
-    WHERE a.organization_id = ${organizationId} AND strpos(a.urn, ':') > 0
-      AND NOT starts_with(a.urn, ${newOrgUrn} || ':')
-    ORDER BY a.id
-    FOR UPDATE OF a
-  `;
-  const movingApps = await tx.$queryRaw<{ id: string; urn: string }[]>`
-    SELECT ap.id, ap.urn FROM apps ap
-    WHERE ap.organization_id = ${organizationId} AND strpos(ap.urn, ':') > 0
-      AND NOT starts_with(ap.urn, ${newOrgUrn} || ':')
-    ORDER BY ap.id
-    FOR UPDATE OF ap
-  `;
+  const { agents: movingAgents, apps: movingApps } = await planOrganizationPlatformUrns(tx, organizationId, oldOrgUrn, newOrgUrn, { lock: true });
   const movingAgentIds = movingAgents.map((a) => a.id);
   const movingAppIds = movingApps.map((ap) => ap.id);
-  const reRooted = (urn: string) => newOrgUrn + urn.slice(urn.indexOf(':'));
   await recordUrnRenameBulk(tx, [
-    ...movingAgents.map((a) => ({ urn: a.urn, entityType: 'AGENT' as const, entityId: a.id, replacedByUrn: reRooted(a.urn) })),
-    ...movingApps.map((ap) => ({ urn: ap.urn, entityType: 'APP' as const, entityId: ap.id, replacedByUrn: reRooted(ap.urn) })),
+    ...movingAgents.map((a) => ({ urn: a.urn, entityType: 'AGENT' as const, entityId: a.id, replacedByUrn: a.newUrn })),
+    ...movingApps.map((ap) => ({ urn: ap.urn, entityType: 'APP' as const, entityId: ap.id, replacedByUrn: ap.newUrn })),
   ], 'ORG_RENAME_CASCADE', createdBy);
   await tx.$executeRaw`
     UPDATE agents

@@ -55,6 +55,8 @@ describe('#8029 (2) a `<` line above the break that no HTML block holds open the
     ['an inline tag in a paragraph', `T.\n<b>x</b>\n\n- - -\n\n  ${F}`],
     ['a closed block of type 6', `<div>x</div>\n\n- - -\n\n  ${F}`],
     ['stars', `<!-- c -->\n\n* * *\n\n  ${F}`],
+    // #9683: the walk models a spaced thematic break, so the `<` line in the closed fence above it is read as code: the closer is written (main left all three readers losing).
+    ['a `<` line inside a fence directly above the break', `- a\n\n${F}\n<div>\n${F}\n- - -\n\n  ${F}`],
   ])('%s: a closer is added in every reader', (_name, body) => {
     expect(losers(body)).not.toEqual([]);
     const once = neutraliseBodyEnd(body);

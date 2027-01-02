@@ -2649,7 +2649,7 @@ function firstUnterminatedInItemReading(text: string, meter?: LookupMeter): numb
  * while the readers continue the quote, so an item fence whose `<!--` follows such a line is not read by this function.
  *
  * The cost is bounded: the first run with an accepted opener answers (every later run's positions are larger, and the loop takes the smallest), at most
- * {@link MAX_QUOTE_PROBES} runs are refused by the walk above them before the next one is read as not refused (each probe reads the text above its run), and the nesting is read to
+ * {@link MAX_QUOTE_PROBES} runs are refused by the walk above them before the next one is read as not refused (each probe reads the text above its run; #9862 F6: a run a column-0 fence holds open in every reader, {@link heldInColumn0Fence}, is refused past the cap without a probe), and the nesting is read to
  * {@link MAX_QUOTE_DEPTH} levels.
  */
 function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter | undefined, depth = 0): number[] {
@@ -2658,8 +2658,11 @@ function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter |
   const offsets: number[] = []; // where each line starts in the text
   for (let j = 0, at = 0; j < lines.length; at += lines[j]!.length + 1, j += 1) offsets.push(at);
   let refused = 0;
+  let held: boolean[] | undefined; // #9862 F6: read once, and only where the cap is reached
   /** One container's run: lines `from` on, each with `prefixes[j]` characters taken off. The positions of an accepted opener in the text, or `[]`. */
   const readRun = (from: number, run: ContainerRun): number[] => {
+    // #9862 F6: past the cap a run that a column-0 fence above holds open in every reader is code to all of them: it is refused without being read or probed, so 8 or more fenced examples are left as they are.
+    if (offsets[from]! > 0 && refused >= MAX_QUOTE_PROBES - 1 && (held ??= heldInColumn0Fence(lines))[from]) return [];
     const inner: string[] = [];
     const starts: Array<[number, number]> = []; // per line: where its inner text starts in the inner body, and in the text
     let innerLen = 0;
@@ -2714,6 +2717,61 @@ function firstUnterminatedInQuotedItemReading(text: string, meter: LookupMeter |
   }
   return [];
 }
+/**
+ * #9862 (F6, cor:spc:030:02 (b)) — per line, whether it starts inside a column-0 code fence that every reader holds open: one forward pass over the lines, three values
+ * (the open fence, `off`, `untilBlank`). SOUND, not complete: it answers `true` only for a fence it saw open and not closed, in a body where nothing above could have
+ * been read differently by the readers; everywhere else it answers `false` and the probe decides as before. It is not the hidden state of every run (a run held by an HTML block, an
+ * item's fence or a quote's fence gets no answer, #9960), because no single answer was found that keeps every body `main` keeps: the design (F2a, F2b) is in
+ * `hrn:node:hadronmemory.com:hadron-dev-team-shared:sprints:current:designs:amalit-server-9862-f6-forward-walk`.
+ *
+ * `off` (nothing is claimed for the rest of the body) is set by what the readers read differently or this pass does not model: a tab or a CR outside a fence; a fence-like
+ * line indented one to three; a backtick fence whose info text holds a backtick; a line that starts an HTML block of types 1 to 5; a fence-like or type 1 to 5 line inside an
+ * `untilBlank` stretch; inside a fence, a line of its run that a plain closer is not (marked closes ```` ``` ```` at ```` ```~ ````, the other readers do not), a closer with a tab or CR after
+ * the run, and a bare CR. `untilBlank` is set by a line-start tag or a line that starts with `[` (a link reference definition may take the next line as its destination) and cleared by
+ * the next blank line (spaces only: NBSP is not blank). A line whose first character cannot start any of these is skipped at once.
+ */
+function heldInColumn0Fence(lines: readonly string[]): boolean[] {
+  const held: boolean[] = new Array<boolean>(lines.length).fill(false);
+  let fence: { ch: string; len: number } | null = null;
+  let off = false;
+  let untilBlank = false;
+  for (let k = 0; k < lines.length; k += 1) {
+    const line = lines[k]!;
+    held[k] = fence !== null;
+    if (fence !== null) {
+      const cr = line.indexOf('\r');
+      if (cr !== -1 && cr !== line.length - 1) { fence = null; off = true; continue; }
+      const m = /^ {0,3}(`{3,}|~{3,})([^]*)$/.exec(line);
+      if (m && m[1]![0] === fence.ch && m[1]!.length >= fence.len) {
+        // A plain closer (spaces only after the run) closes the fence in every reader. A mixed line (```~), or a tab or CR after the run, does not in all of them: claim nothing after it.
+        if (/^ *$/.test(m[2]!)) fence = null;
+        else if (/^[ \t\r`~]*$/.test(m[2]!)) { fence = null; off = true; }
+      }
+      continue;
+    }
+    if (off) continue;
+    if (line.includes('\r') || line.includes('\t')) { off = true; continue; }
+    if (untilBlank) {
+      if (/^ *$/.test(line)) untilBlank = false;
+      else if (/^ {0,3}(?:`{3}|~{3}|<(?:script|pre|style|textarea|!--|\?|![A-Za-z]|!\[CDATA\[))/i.test(line)) off = true;
+      continue;
+    }
+    const c0 = line.charCodeAt(0);
+    if (c0 !== 96 && c0 !== 126 && c0 !== 60 && c0 !== 91 && c0 !== 32) continue; // none of ` ~ < [ or a space: no construct below can start here
+    const open = /^(`{3,}|~{3,})([^]*)$/.exec(line);
+    if (open) {
+      if (open[1]![0] === '`' && open[2]!.includes('`')) { off = true; continue; }
+      fence = { ch: open[1]![0]!, len: open[1]!.length };
+      continue;
+    }
+    if (/^ {1,3}(?:`{3}|~{3})/.test(line)) { off = true; continue; }
+    if (/^ {0,3}<(?:script|pre|style|textarea|!--|\?|![A-Za-z]|!\[CDATA\[)/i.test(line)) { off = true; continue; }
+    if (/^ {0,3}(?:<[!?/A-Za-z]|\[)/.test(line)) untilBlank = true;
+  }
+  return held;
+}
+/** Test seam (#9862 F6): the scan's answer, for a test that judges it against the readers and against the reference copy. */
+export const heldInColumn0FenceForTests = heldInColumn0Fence;
 /**
  * #9862 (F5) — the item reading placed the fence on a line after the item's marker line in the item, but a quote line outside the item's content column stands between that marker line and the
  * fence line: the quote ends the item, so the fence is the container's own and stays open past the line the reading ended it at (`- i\n> ```\n  ```\n<!--` inside a
@@ -3296,8 +3354,8 @@ const isType7TagLine = (line: string): boolean => HTML_ONE_TAG_LINE.test(line) &
 /** #9534: a fence run followed by backticks or tildes (and spaces): a closer for marked, code for CommonMark. */
 const MARKED_ONLY_CLOSER = /^(?:(`{3,})~[~`]*|(~{3,})`[~`]*)[ \t]*$/;
 
-/** #9534: a line {@link topFenceOpenPastItems} models outside every item: an ATX heading or a quote with plain text after the mark, or a thematic break of one character. */
-const TOP_LEVEL_BLOCK_LINE = /^(?:#{1,6}(?:[ \t][A-Za-z0-9 .,;:'"()-]*)?|>[ \t]?[A-Za-z][A-Za-z0-9 .,;:'"()-]*|-{3,}|\*{3,}|_{3,})$/;
+/** #9534: a line {@link topFenceOpenPastItems} models outside every item: an ATX heading (#9683: with a closing hash run, `# h #`) or a quote with plain text after the mark, or a thematic break of one character (#9683: its marks may be spaced, `- - -`, and blanks may follow). The heading text keeps the plain-text character class of the other lines: a heading with any other character in it (`# h! #`) is not modelled and the body is left as before. */
+const TOP_LEVEL_BLOCK_LINE = /^(?:#{1,6}(?:[ \t][A-Za-z0-9 .,;:'"()-]*)?(?:[ \t]#+[ \t]*)?|>[ \t]?[A-Za-z][A-Za-z0-9 .,;:'"()-]*|(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 
 /**
  * #7453 (cor:spc:030:02 (b)) — the run of the top-level fence that is certainly open at the end of `text`, or null. It reads past the two
@@ -3739,6 +3797,9 @@ function fenceEndsEmptyItem(lines: string[], e: number): boolean {
 /** #9524: the answer of {@link closeFenceAfterEndedItem} in `settledOnly` mode for a text that needs no closer. */
 const SETTLED = '\u0000settled';
 
+// TEST-ONLY EXPORTS (#9686): the five below (`itemLinesScannedForTests` over its counter `itemLinesScanned`, `itemContinuationFencesForTests`,
+// `closeFenceAfterEndedItemForTests` and `SETTLED_FOR_TESTS`) exist for the tests and nothing else: no caller of the pass reads them. Keep them as
+// they are; whether the counter should move into a wrapper module or be injected is a separate decision (#9686).
 /** #9634: how many lines {@link fenceStandsOutsideItem} has read in all (a counter for the linearity test, which counts lines instead of reading a clock). */
 let itemLinesScanned = 0;
 export const itemLinesScannedForTests = (): number => itemLinesScanned;
@@ -3822,12 +3883,11 @@ function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: Reade
   if (above.length > 1) return text;
   if (above.length === 1 && !fenceHeldByItemBelowMarker(lines, above[0]!, first)) return text;
   let open: { ch: string; len: number } | null = null;
-  let tabEnded = false; // #9804: a fence of the tail was closed by a run a tab follows (CommonMark and markdown-it close on it, marked does not)
   for (let k = first; k < lines.length; k += 1) {
     const l = lines[k]!;
     if (open !== null) {
       const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(l);
-      if (close && close[1]![0] === open.ch && close[1]!.length >= open.len) { if (l.includes('\t')) tabEnded = true; open = null; }
+      if (close && close[1]![0] === open.ch && close[1]!.length >= open.len) open = null;
       continue;
     }
     if (l.trim() === '' || PLAIN_TEXT_LINE.test(l)) continue;
@@ -3857,12 +3917,12 @@ function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: Reade
   itemContinuationFences = true;
   try {
     if (!hidden(t, 'commonmark') && !hidden(t, 'marked')) return t;
-    // #9804 (cor:spc:030:02 (b), Victor's ruling: all three readers keep the anchor): where the tail holds a run a tab follows and the one closer fails, it
-    // fails because marked does not take that run as a closer and reads the appended run as the opener of a new fence. Two lines hold all three: the run
-    // with a letter after it (no closer in CommonMark and markdown-it, which take it as text of the fence they hold open; an opener in marked, which
-    // holds none), then the run (the closer of whichever fence is open in each). Only for a body that loses the anchor as written, so a body that keeps it
-    // stays byte for byte, and only appended, so a second run finds every fence closed (the `settledOnly` walk above).
-    if (!tabEnded || (!hidden(text, 'commonmark') && !hidden(text, 'marked'))) return text;
+    // #9804 and #10031 (cor:spc:030:02 (b), Victor's ruling: all three readers keep the anchor): where the one closer fails, the readers part on the run that closes the
+    // fence in the tail: CommonMark and markdown-it close it on a run a tab follows and marked does not; marked closes it on a run the other fence character follows (`~~~` then a
+    // backtick) and the other two do not. The appended run then opens a fence in one reader instead of closing one. Two lines hold all three: the run with a letter after it (no closer in
+    // CommonMark and markdown-it, which take it as text of a fence they hold open; an opener in marked, which holds none), then the run (the closer of whichever fence is open in each).
+    // Only for a body that loses the anchor as written, so a body that keeps it stays byte for byte, and only appended, so a second run finds every fence closed (the `settledOnly` walk above).
+    if (!hidden(text, 'commonmark') && !hidden(text, 'marked')) return text;
     const run = open.ch.repeat(open.len);
     const two = `${text}${text.endsWith('\n') ? '' : '\n'}${run}x\n${run}`;
     return !hidden(two, 'commonmark') && !hidden(two, 'marked') ? two : text;
