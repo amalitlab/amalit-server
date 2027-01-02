@@ -21,13 +21,13 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createServer } from '../../../../composition/server.js';
-import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../shared/test/helpers.js';
-import { generateId } from '../../../../shared/lib/id.js';
-import { mintUserApiKey, type OAuthScope } from '../../../auth/middleware/auth.js';
+import { createServer } from '../../server.js';
+import { db } from '../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { generateId } from '../../../shared/lib/id.js';
+import { mintUserApiKey, type OAuthScope } from '../../../modules/auth/middleware/auth.js';
 
-vi.mock('../../../../tools/gh/integrations/github/pushMemoryToGit.js', () => ({
+vi.mock('../../../tools/gh/integrations/github/pushMemoryToGit.js', () => ({
   pushMemoryToGit: vi.fn().mockResolvedValue({ error: null }),
 }));
 
