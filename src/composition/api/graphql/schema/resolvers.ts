@@ -131,6 +131,7 @@ import { channelMutations, channelQueries, channelFieldResolvers } from '../../.
 import { channelMemberMutations, channelMemberQueries, channelMemberFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.channelMembers.js';
 import { registerMutations, registerQueries, registerFieldResolvers, readStateQueries, readStateMutations } from '../../../../modules/team/api/graphql/schema/resolvers.register.js';
 import { appMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.app.js';
+import { appKeyReadsPrivateMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.appKeyReadsPrivate.js';
 import { endUserAccessMutations, endUserAccessQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.endUserAccess.js';
 import { chatMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.chat.js';
 import { judgeChatReply, runChatTurn } from '../../../../modules/platform/controller/operations/chatTurn.js';
@@ -341,6 +342,7 @@ const ownResolvers = {
     ...registerMutations,
     ...readStateMutations,
     ...appMutations,
+    ...appKeyReadsPrivateMutations,
     ...endUserAccessMutations,
     ...chatMutations,
     // #1418: the server-owned chat turn and judge (src/modules/platform/controller/operations/chatTurn.ts).

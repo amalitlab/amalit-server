@@ -215,7 +215,7 @@ describe('#9906 the prefix and the row (Riana F2, F5)', () => {
     expect(APP_PRIVATE_READ_KEY_PREFIX.startsWith(APP_KEY_PREFIX)).toBe(false);
     expect(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(`${APP_PRIVATE_READ_KEY_PREFIX}${'a'.repeat(64)}`)).toBe(false);
   });
-  it('nothing in src writes the flavour of a key: it is fixed when the key is made (the creation door is slice C)', () => {
+  it('one file in src writes the flavour of a key, when the key is made: the row writer the creation door uses (slice C)', () => {
     const SRC = join(__dirname, '..', '..');
     const writers: string[] = [];
     const walk = (dir: string): void => {
@@ -229,6 +229,6 @@ describe('#9906 the prefix and the row (Riana F2, F5)', () => {
     walk(SRC);
     // `personalAppKeyRead.ts` filters on the column in a `where`; a write is in a `data:` block of a create or update.
     const writing = writers.filter((file) => /data:\s*\{[^}]*readsPrivateMemory/s.test(readFileSync(join(SRC, file), 'utf8')));
-    expect(writing).toEqual([]);
+    expect(writing).toEqual([join('modules', 'platform', 'api', 'graphql', 'schema', 'appKeyManagement.ts')]);
   });
 });
