@@ -6,7 +6,8 @@ export interface ListPageArgs { first?: number | null; after?: string | null; of
 export interface ListPage<T> { items: T[]; total: number; hasMore: boolean; nextCursor: string | null }
 export interface ListPosition { id: string; createdAt?: string; loc?: string }
 /** `loc-asc-id-asc` is the graph view's order (#471): `loc` is unique per memory, the id comes last so the order is total. */
-export type ListOrder = 'id-asc' | 'createdAt-desc-id-desc' | 'loc-asc-id-asc';
+/** `createdAt-asc-id-asc` (#10154): oldest first, the id last so the order is total. */
+export type ListOrder = 'id-asc' | 'createdAt-desc-id-desc' | 'createdAt-asc-id-asc' | 'loc-asc-id-asc';
 export interface ListWindow { take: number; offset: number; after: ListPosition | null; scope: string; order: ListOrder }
 const MAX_CURSOR_LENGTH = 16_384;
 const invalid = () => new GraphQLError('Invalid page cursor or size.', { extensions: { code: 'BAD_USER_INPUT' } });
@@ -45,7 +46,7 @@ export function listPageArgs(args: ListPageArgs, scope: string, order: ListOrder
     const cursor = JSON.parse(decryptBytesAad(bytes.toString('base64'), aad(scope, order)).toString('utf8'));
     const last = cursor.last;
     if (cursor.v !== 1 || typeof last?.id !== 'string' || last.id.length === 0) throw invalid();
-    if (order === 'createdAt-desc-id-desc') {
+    if (order === 'createdAt-desc-id-desc' || order === 'createdAt-asc-id-asc') {
       if (typeof last.createdAt !== 'string' || new Date(last.createdAt).toISOString() !== last.createdAt || last.loc !== undefined) throw invalid();
     } else if (order === 'loc-asc-id-asc') {
       if (typeof last.loc !== 'string' || last.loc.length === 0 || last.createdAt !== undefined) throw invalid();

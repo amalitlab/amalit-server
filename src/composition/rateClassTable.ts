@@ -157,7 +157,7 @@ const BLOCKS: readonly Block[] = [
     'myChannels', 'myChats', 'myChatsPage', 'myGrants', 'myHostLaunchConsents', 'myHostLaunchConsentsPage',
     'myPasskeys', 'myPasskeysPage', 'mySignInRemovals', 'mySignIns', 'myUserApiKeys', 'myUserApiKeysPage', 'nextNode', 'node',
     'nodeAuthoringCheck', 'nodeEdgeRemovals', 'nodeEdgeRemovalsPage', 'nodeRevision', 'nodeRevisions',
-    'nodeRevisionsPage', 'nodeUsage', 'object', 'orgBootPromptSigning', 'organization', 'organizations',
+    'nodeRevisionsPage', 'nodeUsage', 'object', 'openSignInRemovalsPage', 'orgBootPromptSigning', 'organization', 'organizations',
     'ownerLimits', 'previewAgentSchedule', 'previewAutomation', 'principalGrant', 'principalGrants', 'publicAgents',
     'publicOrganization', 'question', 'questionLog', 'questionLogs', 'questionLogsPage', 'questions', 'quotaCounters',
     'rateLimitPolicies', 'recoveryNode', 'registerEntries', 'registerEntry', 'resendSender', 'resendSenders',
