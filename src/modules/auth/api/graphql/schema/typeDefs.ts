@@ -726,6 +726,19 @@ export const authTypeDefs = `#graphql
     state: SignInRemovalState!
   }
 
+  """
+  An open request to remove a sign-in, as the list to stop shows it to a platform administrator (amalit-server#9970): what the
+  stop door shows the account, and the account's id. No reason, no administrator and no address.
+  """
+  type OpenSignInRemoval {
+    id: ID!
+    userId: ID!
+    provider: SignInProvider!
+    requestedAt: DateTime!
+    effectiveAt: DateTime!
+    state: SignInRemovalState!
+  }
+
   "One provider sign-in connected to the caller's account."
   type MySignIn {
     provider: SignInProvider!
@@ -858,6 +871,12 @@ export const authTypeDefs = `#graphql
     person signed in as themselves: an App key, a user API key, a worker session, a run and an impersonation are refused.
     """
     mySignInRemovals: [MySignInRemoval!]!
+    """
+    The open requests to remove a sign-in that a platform administrator may stop (amalit-server#9970), oldest first: each id is
+    the one stopSignInRemoval takes, and the one SIGN_IN_REMOVAL_ALREADY_OPEN returns in extensions.requestId. Only a live
+    platform administrator as a person as themselves; anyone else gets FORBIDDEN.
+    """
+    openSignInRemovals: [OpenSignInRemoval!]!
     """
     #1631 PR3: the caller's own passkey records, revoked ones included, newest first. Only the
     owner sees them: an App key or an impersonation session is refused. Registering and revoking are interactive

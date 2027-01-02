@@ -144,7 +144,7 @@ describe('#9611 what the rows say', () => {
     const pinned = {
       CREDENTIALS: 9 + 1,
       OUTBOUND: 15,
-      FAN_OUT_READS: 86 + 1,
+      FAN_OUT_READS: 86 + 1 + 1,
       SESSION_CREDENTIALS: 4,
       WRITES: 419 + 9 + 2 + 1,
       OTHER_READS: 230 + 1 + 1,

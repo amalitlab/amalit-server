@@ -35,7 +35,7 @@ list_recovery_nodes run_action scope_explain sync_graph validate web_poll_list`.
 const ROWS = [...QUERIES.map((n) => rateKey('Query', n)), ...MUTATIONS.map((n) => rateKey('Mutation', n)), ...TOOLS.map((n) => rateKey('MCP', n))];
 
 /** FAN_OUT_READS rows added after #9613, each by its own issue: #9898 the organization rename preview. */
-const LATER_ROWS = [rateKey('Query', 'organizationRenamePreview')];
+const LATER_ROWS = [rateKey('Query', 'organizationRenamePreview'), rateKey('Query', 'openSignInRemovals')];
 
 const COUNTED = 'FAN_OUT_READS:count';
 

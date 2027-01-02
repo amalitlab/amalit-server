@@ -9,6 +9,8 @@
  *   session, worker, run or impersonation, and no fresh sign-in (a stop only keeps access). The answer is the account's own
  *   view for both: no reason and no administrator.
  * - `mySignInRemovals`: the caller's own open requests, as a person as themselves.
+ * - `openSignInRemovals` (#9970): the open requests a live platform administrator may stop, as a person as themselves (no fresh
+ *   sign-in: it reads only). A non-administrator gets the one FORBIDDEN of every administrator-only query.
  */
 import { GraphQLError } from 'graphql';
 import { findUnstorableText } from '../../../../../shared/lib/unstorableTextInput.js';
@@ -18,8 +20,8 @@ import { refuseKeyOrApp, requirePersonAsThemselves } from '../../../lib/auth/per
 import { isPlatformAdmin } from '../../../lib/auth/platformRole.js';
 import { resolveUserRef } from '../../../lib/entityRef/userRef.js';
 import {
-  readMySignInRemovals, requestSignInRemoval, SIGN_IN_REMOVAL_REASON_MAX, stopSignInRemoval,
-  type SignInRemovalAdminView, type SignInRemovalOwnView,
+  readMySignInRemovals, readOpenSignInRemovalsToStop, requestSignInRemoval, SIGN_IN_REMOVAL_REASON_MAX, stopSignInRemoval,
+  type SignInRemovalAdminView, type SignInRemovalOwnView, type SignInRemovalToStopView,
 } from '../../../lib/signIns/signInRemoval.js';
 import type { LinkProvider } from '../../../lib/signIns/records.js';
 
@@ -39,6 +41,8 @@ function removalReason(reason: string | null | undefined): string {
 
 const ownOut = (v: SignInRemovalOwnView) => ({ ...v, provider: PUBLIC_NAME[v.provider] });
 const adminOut = (v: SignInRemovalAdminView) => ({ ...v, provider: PUBLIC_NAME[v.provider] });
+
+const toStopOut = (v: SignInRemovalToStopView) => ({ ...v, provider: PUBLIC_NAME[v.provider] });
 
 export const signInRemovalMutations = {
   requestSignInRemoval: async (
@@ -67,5 +71,11 @@ export const signInRemovalQueries = {
     refuseKeyOrApp(ctx, forbidden);
     const userId = await requirePersonAsThemselves(ctx, forbidden);
     return (await readMySignInRemovals(ctx.db, userId)).map(ownOut);
+  },
+  openSignInRemovals: async (_: unknown, __: unknown, ctx: AuthRequest) => {
+    refuseKeyOrApp(ctx, forbidden);
+    const userId = await requirePersonAsThemselves(ctx, forbidden);
+    if (!isPlatformAdmin(ctx)) throw forbidden();
+    return (await readOpenSignInRemovalsToStop(ctx.db, userId)).map(toStopOut);
   },
 };
