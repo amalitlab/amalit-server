@@ -23,7 +23,7 @@ const SAVED: Array<[string, string, string]> = [
   ['body 3 (seed 88): an item fence with an indented line, a tag line, then runs at the item\'s column', '- i\n  ```\n    indented\np\n~~~~`\n</x>\n  ~~~~\n  ```', '\n```x\n```'],
 ];
 
-/** Body 2 (seed 88): lost in all three as written, and left as written. Only ```` ``` ````, `~~~x`, `~~~` saves all three (Victor's FIT): #9683's writer. */
+/** Body 2 (seed 88): lost in all three as written; #9975 closes it. Only ```` ``` ````, `~~~x`, `~~~` saves all three (Victor's FIT): #9683's writer. */
 const BODY_2 = '   ~~~\n~~~~`\n---\n1. a\n  ~~~\n  ~~~\n   ~~~\n ```';
 
 describe('#9722 the item reading under a later open fence', () => {
@@ -43,24 +43,20 @@ describe('#9722 the item reading under a later open fence', () => {
     });
   });
 
-  describe('KNOWN LIMIT (#9683, #9975): body 2, both families hold a fence open', () => {
+  // #9975 (the writer this body waited for): CommonMark holds three backticks open and marked a tilde fence; the closers for both families are written (`G`, `Fx`, `F`).
+  describe('#9975: body 2, both families hold a fence open, and the closers for both are written', () => {
     it.each(READERS)('%s loses the anchor as written', (reader) => {
       expect(lives(BODY_2, reader)).toBe(false);
     });
 
-    it('the pass leaves it as written and warns that no closer works; the mirror agrees', () => {
-      let warned = 0;
-      expect(neutraliseBodyEnd(BODY_2, () => { warned += 1; })).toBe(BODY_2);
-      expect(warned).toBe(1);
-      expect(mirror(BODY_2)).toBe(BODY_2);
+    it('the pass appends the closers the FIT names, and the mirror agrees', () => {
+      expect(pass(BODY_2)).toBe(`${BODY_2}\n\`\`\`\n~~~x\n~~~`);
+      expect(mirror(BODY_2)).toBe(pass(BODY_2));
+      expect(pass(pass(BODY_2))).toBe(pass(BODY_2));
     });
 
-    it.each(READERS)('%s still loses it after the pass', (reader) => {
-      expect(lives(pass(BODY_2), reader)).toBe(false);
-    });
-
-    it('the closers the FIT names do save it in every reader (the writer #9683 is to build)', () => {
-      for (const reader of READERS) expect(lives(`${BODY_2}\n\`\`\`\n~~~x\n~~~`, reader)).toBe(true);
+    it.each(READERS)('%s keeps the anchor after the pass', (reader) => {
+      expect(lives(pass(BODY_2), reader)).toBe(true);
     });
   });
 });
