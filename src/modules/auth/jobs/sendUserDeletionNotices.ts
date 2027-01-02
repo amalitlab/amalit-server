@@ -26,7 +26,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { authNeeds, type LinkedServer } from '../needs.js';
-import { isEmailSenderConfigured, sendAccessEndNotice, sendAccountDeletionNotice, sendSignInRemovalNotice } from '../auth/email.js';
+import { deletionServerLabel, isEmailSenderConfigured, sendAccessEndNotice, sendAccountDeletionNotice, sendSignInRemovalNotice } from '../auth/email.js';
 import { decryptToken } from '../../../shared/lib/tokenCrypto.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
@@ -70,7 +70,7 @@ function linkedServersOf(ciphertext: string): LinkedServer[] {
 const emailSender: NoticeSender = {
   configured: isEmailSenderConfigured,
   send: (to, _act, notice) => sendAccountDeletionNotice(to, authNeeds.use('registryMode')() === 'registry'
-    ? { registry: true, linkedServers: notice?.linkedServersCiphertext ? linkedServersOf(notice.linkedServersCiphertext) : [] } : undefined),
+    ? { registry: true, server: deletionServerLabel(), linkedServers: notice?.linkedServersCiphertext ? linkedServersOf(notice.linkedServersCiphertext) : [] } : undefined),
 };
 const accessEndEmailSender: NoticeSender = { configured: isEmailSenderConfigured, send: sendAccessEndNotice };
 const signInRemovalEmailSender: NoticeSender = {
