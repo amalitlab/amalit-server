@@ -36,6 +36,7 @@ describe('#10168 a stand-in is honoured only outside production, with both varia
     expect(providerUrl('google', REAL.google, on())).toBe(`${STUB}/google/o/oauth2/v2/auth`);
     expect(providerUrl('github', 'https://github.com/login/oauth/access_token', on())).toBe(`${STUB}/github/login/oauth/access_token`);
     expect(providerUrl('apple', 'https://appleid.apple.com/auth/keys', on())).toBe(`${STUB}/apple/auth/keys`);
+    expect(`${providerUrl('github', 'https://api.github.com', on())}/user`).toBe(`${STUB}/github/user`); // a base with no path: no double slash
   });
 
   it('reaches the three builders through the environment', () => {

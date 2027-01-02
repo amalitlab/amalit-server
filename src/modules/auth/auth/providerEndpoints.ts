@@ -59,7 +59,8 @@ export function activeStubBase(env: NodeJS.ProcessEnv = process.env): string | n
 export function providerUrl(provider: IdentityProvider, real: string, env: NodeJS.ProcessEnv = process.env): string {
   const base = activeStubBase(env);
   if (!base) return real;
-  return `${base}/${provider}${new URL(real).pathname}`;
+  const path = new URL(real).pathname;
+  return `${base}/${provider}${path === '/' ? '' : path}`;
 }
 
 /** Production boot: refuses a server that has either variable set, whatever its value. Elsewhere it does nothing. */
