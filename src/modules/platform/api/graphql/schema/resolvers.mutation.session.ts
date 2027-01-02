@@ -3537,10 +3537,11 @@ export const sessionMutations = {
           redirect: '/',
           origin: 'graphql',
           // The same shared gate every writer under the person's anchor uses: a deleted person, a revoked key or an ended sign-in is refused.
-          // Ordering against End access (amalit-server#9963): this judge runs inside `issueConnectStart`'s transaction, after it took the person's
-          // user anchor shared, so the anchor orders this start as it orders the REST one. `liveTxContext` adds a second order of its own: it
-          // locks the presented sign-in row (or API key row) `FOR SHARE`, which End access's update of that row waits for. The GraphQL race
-          // test therefore stays green without the anchor line (only the REST one goes red); that is this second lock, not a missing pin.
+          //
+          // Against End access, which deletes the person's unredeemed nonces: a start must not write one after it, so the judge runs inside
+          // `issueConnectStart`'s transaction, after that transaction took the person's user anchor shared (End access holds it exclusively).
+          // `liveTxContext` orders a sign-in or API-key credential a second way: it locks that row `FOR SHARE`, which End access's update of
+          // the row waits for. A token with no sign-in row is ordered by the anchor alone.
           judgeCaller: async (tx) => { await liveTxContext(ctx, tx); },
         });
         return {
