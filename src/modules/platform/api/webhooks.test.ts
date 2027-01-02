@@ -44,6 +44,15 @@ let webhookId: string;
 let secret: string;
 let hpt: string;
 
+/**
+ * amalit-server#10155, budget, cause not confirmed: the rows that POST to the hook and then read the minted run get 60 s, not vitest's
+ * 5 s default, which one CI shard overran once (run 53276672605). Under the #6606 load (a private Postgres pinned to one CPU with 5 and
+ * 14 busy loops, 50 runs each) the row never went red and never took more than 0.65 s. What did go red with the same error: a callbackUrl
+ * host lookup held 5 s (one unanswered resolver query), because the accept-time egress check resolves `example.com` for real. That is a
+ * candidate, not a finding; the issue stays open for the next sighting.
+ */
+const POST_AND_READ_BUDGET_MS = 60_000;
+
 async function makeTicket(extra: Record<string, unknown> = {}) {
   return db.actionTicket.create({
     data: {
@@ -158,7 +167,7 @@ describe('POST args + callbackUrl acceptance', () => {
     expect(ev.topic).toBe('deploy');
     expect(ev.__callbackUrl).toBe('https://example.com/cb');
     expect(ev.webhookName).toBe('notify');
-  });
+  }, POST_AND_READ_BUDGET_MS);
 
   it('rejects an internal callbackUrl at accept time (egress policy)', async () => {
     const res = await fetch(`${base}/hooks/${secret}/notify?hpt=${hpt}`, {
@@ -210,7 +219,7 @@ describe('#183: a POST body\'s top-level __ keys are reserved', () => {
     const ev = (await db.appRun.findUniqueOrThrow({ where: { id: runId } })).eventData as Record<string, unknown>;
     expect(ev.__aiConfigName).toBe('cfg-183');
     expect(ev.__callbackUrl).toBe('https://example.com/cb');
-  });
+  }, POST_AND_READ_BUDGET_MS);
 
   it('control: a nested __ key is still data', async () => {
     const res = await post({ a: { __x: 1 } });
@@ -218,7 +227,7 @@ describe('#183: a POST body\'s top-level __ keys are reserved', () => {
     const { runId } = (await res.json()) as { runId: string };
     const ev = (await db.appRun.findUniqueOrThrow({ where: { id: runId } })).eventData as Record<string, unknown>;
     expect(ev.a).toEqual({ __x: 1 });
-  });
+  }, POST_AND_READ_BUDGET_MS);
 
   it('a nested __proto__ keeps its existing JSON_KEY_RESERVED answer (#5733)', async () => {
     const res = await fetch(`${base}/hooks/${secret}/notify?hpt=${hpt}`, {
