@@ -684,22 +684,30 @@ export async function chatbotValuesOfSplitChats(
 
 /**
  * #10046 (AT0.20109.1.90 F5): how many chatbot values the offline App-member split leaves kept with each source memory, by
- * scope: every value kept with one of `memoryIds` except those of the chats that move (`movedChannelIds`), which travel with
- * their chat. A memory's own values (`APP`, `TASK` and `user.` ones) and a value of a chat that stays are left. A count per
- * (memory, scope), in that order; no key, place or value.
+ * scope: every value kept with one of `memoryIds` except those the split moves. It moves a row of a moved chat only when the
+ * row is kept with the chat's MAPPED source memory, so `moved` names (memory, chat) PAIRS: a row of a moved chat kept with
+ * another source memory of the group is left, and counted here (BLIND P2, #10107). A memory's own values (`APP`, `TASK` and
+ * `user.` ones) and a value of a chat that stays are left too. A count per (memory, scope), in that order; no key, place or value.
  */
 export async function countChatbotValuesLeftWithSplitSources(
   tx: Prisma.TransactionClient,
-  { memoryIds, movedChannelIds }: { memoryIds: string[]; movedChannelIds: string[] },
+  { memoryIds, moved }: { memoryIds: string[]; moved: Array<{ memoryId: string; channelId: string }> },
 ): Promise<Array<{ memoryId: string; scope: ChatbotValueScope; count: number }>> {
   const groups = await tx.chatbotValue.groupBy({
-    by: ['memoryId', 'scope'],
-    where: { memoryId: { in: memoryIds }, OR: [{ channelId: null }, { channelId: { notIn: movedChannelIds } }] },
+    by: ['memoryId', 'scope', 'channelId'],
+    where: { memoryId: { in: memoryIds } },
     _count: { _all: true },
   });
-  return groups
-    .map((g) => ({ memoryId: g.memoryId!, scope: g.scope, count: g._count._all }))
-    .sort((x, y) => x.memoryId.localeCompare(y.memoryId) || x.scope.localeCompare(y.scope));
+  const movedPairs = new Set(moved.map((m) => `${m.memoryId}\u0000${m.channelId}`));
+  const left = new Map<string, { memoryId: string; scope: ChatbotValueScope; count: number }>();
+  for (const g of groups) {
+    if (g.channelId !== null && movedPairs.has(`${g.memoryId}\u0000${g.channelId}`)) continue;
+    const key = `${g.memoryId}\u0000${g.scope}`;
+    const entry = left.get(key) ?? { memoryId: g.memoryId!, scope: g.scope, count: 0 };
+    entry.count += g._count._all;
+    left.set(key, entry);
+  }
+  return [...left.values()].sort((x, y) => x.memoryId.localeCompare(y.memoryId) || x.scope.localeCompare(y.scope));
 }
 
 /**

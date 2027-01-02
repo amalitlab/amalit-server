@@ -57,7 +57,7 @@ export interface SplitManifest {
    * docstring. Counts only (no key, place or value). ADDITIVE: a reader that predates it ignores it, and a run stored before it has
    * none. Not part of the proof: a value written after the preview changes the count the apply stores, and nothing moves on it.
    */
-  leftChatbotValues:Array<{sourceMemoryId:string;scope:string;count:number}>;
+  leftChatbotValues:Array<{sourceMemoryId:string;scope:'APP'|'TASK'|'CHANNEL';count:number}>;
 }
 
 /** Stable value digest; JSON array order is significant. Never emits its input. */

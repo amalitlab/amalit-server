@@ -83,6 +83,20 @@ describe('#10046 F5: the manifest reports the values left with the source', () =
     expect(p.manifest.leftChatbotValues).toEqual([{ sourceMemoryId: source, scope: 'APP', count: 2 }]);
   });
 
+  it('counts a row of a moved chat kept with ANOTHER source memory of the group as left, by scope, and moves only the chat\'s own source rows (BLIND P2, #10107)', async () => {
+    const other = (await db.memory.create({ data: { name: 'legacy2', urn: `${(await db.organization.findUniqueOrThrow({ where: { id: orgId } })).urn}:legacy2`, class: 'personal', organizationId: orgId, userId: owner, createdBy: owner, appId: b, userMemoryOfAgentId: agentId } })).id;
+    const stray = (await db.chatbotValue.create({ data: { appId: b, scope: 'CHANNEL', channelId: chats.one, memoryId: other, key: 'stray', value: 'z', writtenByKind: 'AGENT' } })).id;
+    const twoSources = [...proofs, { sourceMemoryId: other, provenance: { creatingApp: { appId: b, evidenceRef: 'reviewed-source' }, chats: [] } }];
+    const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs: twoSources });
+    expect(p.manifest.blockers).toEqual([]);
+    expect(p.manifest.leftChatbotValues).toEqual([
+      { sourceMemoryId: source, scope: 'APP', count: 2 },
+      { sourceMemoryId: other, scope: 'CHANNEL', count: 1 },
+    ].sort((x, y) => x.sourceMemoryId.localeCompare(y.sourceMemoryId) || x.scope.localeCompare(y.scope)));
+    await applyMemberSplitGroup(db, { ownerUserId: owner, proofs: twoSources, expectedProofHash: p.manifest.proofHash });
+    expect((await db.chatbotValue.findUniqueOrThrow({ where: { id: stray } })).memoryId).toBe(other);
+  });
+
   it('is empty when the source keeps no value of its own', async () => {
     await db.chatbotValue.deleteMany({ where: { id: { in: [vals.name, vals.theme] } } });
     const p = await previewMemberSplitGroup(db, { ownerUserId: owner, proofs });
