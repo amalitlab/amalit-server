@@ -62,9 +62,9 @@ export async function createLinkedUserInTx(
 }
 
 async function takeOrMintPrincipal(tx: Prisma.TransactionClient, name: string): Promise<string> {
-  const held = await tx.principal.findUnique({ where: { name }, select: { id: true, status: true, releaseReason: true } });
+  const held = await tx.principal.findUnique({ where: { name }, select: { id: true } });
   if (held) {
-    if (held.status !== 'released' || held.releaseReason !== 'deletion') throw new LinkedHandleTaken();
+    // One statement decides: only a row still released by a deletion is taken over; held, or released for any other reason, refuses.
     const { count } = await tx.principal.updateMany({
       where: { id: held.id, status: 'released', releaseReason: 'deletion' },
       data: { status: 'active', releasedAt: null, releaseReason: null },
