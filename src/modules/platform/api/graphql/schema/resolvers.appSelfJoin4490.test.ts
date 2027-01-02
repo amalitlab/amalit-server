@@ -12,21 +12,20 @@
  *
  * Asserted through a real ApolloServer (formatError runs), apart from the direct resolver check of the nested-reach gate.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { ApolloServer } from '@apollo/server';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildSchema, type GraphQLObjectType } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js'; // the type-shape check reads the SDL
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 
-const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 async function ask(contextValue: Context, query: string, variables: Record<string, unknown> = {}) {
-  const res = await server.executeOperation({ query, variables }, { contextValue });
-  if (res.body.kind !== 'single') throw new Error('unexpected incremental response');
-  const { data, errors } = res.body.singleResult;
+  const { data, errors } = await served.run(query, contextValue, variables);
   const e = errors?.[0];
   const { stacktrace: _drop, ...extensions } = (e?.extensions ?? {}) as Record<string, unknown>;
   return { data: (data ?? null) as any, error: e ? { message: e.message, extensions } : null };
