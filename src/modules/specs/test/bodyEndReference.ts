@@ -4612,6 +4612,7 @@ const hasTab = (line: string): boolean => line.includes('\t');
  * A marker, one space and nothing else (`- `, `* `, `1. `): CommonMark and markdown-it start an empty item, marked reads paragraph text (marked 17: `<p>- </p>`; `-` alone and
  * `-  ` are lists). The two models part on it, so the walk answers `null` (LOCAL seat of #10085, P2-1).
  */
+// U+2028 and U+2029 are no line end to CommonMark or marked, and the walks before the models (#9922) give no answer on them: neither do the models.
 const isBareMarkerLine = (line: string): boolean => /^ {0,3}(?:[*+-]|\d{1,9}[.)]) $/.test(line);
 
 /**
@@ -4619,7 +4620,7 @@ const isBareMarkerLine = (line: string): boolean => /^ {0,3}(?:[*+-]|\d{1,9}[.)]
  * {@link isTagWithTextLine} (an HTML block). The walk answers `null` for the body.
  */
 function hasNoAnswerLine(line: string): boolean {
-  return isBareMarkerLine(line) || hasTab(line) || line.includes('|') || /^ *[>[]/.test(line) || (line.includes('<') && !isTagWithTextLine(line));
+  return isBareMarkerLine(line) || hasTab(line) || /[\u2028\u2029]/.test(line) || line.includes('|') || /^ *[>[]/.test(line) || (line.includes('<') && !isTagWithTextLine(line));
 }
 
 /** A line that holds only a run of fence characters (backticks and tildes, in any mix) and spaces, up to three spaces in: that run, else null. */

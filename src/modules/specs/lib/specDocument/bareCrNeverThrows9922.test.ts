@@ -25,6 +25,9 @@ const ROWS: ReadonlyArray<[label: string, body: string]> = [
   ['itemFenceEndedBefore: U+2029 in place of the CR', '* \u2029x\n  ```\n~~~'],
 ];
 
+/** The rows whose bare CR is a line end to the readers and the models of #9975 answer for: all three readers lose the anchor as written, none on the output. */
+const ANSWERED_BY_9975: ReadonlySet<string> = new Set(['- i\r```\n  ```\n```']);
+
 describe.each([['the pass', pass], ['its reference copy', reference]] as const)('#9922 %s', (_name, run) => {
   it.each(ROWS)('%s: the first call and the second call on its output do not throw, and the second changes nothing', (_label, body) => {
     let noCloser = 0;
@@ -35,7 +38,8 @@ describe.each([['the pass', pass], ['its reference copy', reference]] as const)(
     expect(second).toBe(first);
     // The walk cannot read the marker line, so no closer is one it can stand behind: the body stays as written (the CR in it too, never turned into
     // a line end), and the lint, which takes this as "no closer", reports it.
-    expect(first).toBe(body);
+    // #9975 (Victor's ruling on #10085: all three readers end a line at a bare CR): where the line-by-line models read the body, they answer, and the closer keeps the anchor.
+    expect(first).toBe(ANSWERED_BY_9975.has(body) ? `${body}\n\`\`\`` : body);
     expect(noCloser).toBeGreaterThan(0);
     // No reader that keeps the anchor on the body as written loses it on the output.
     const before = losers(body);
