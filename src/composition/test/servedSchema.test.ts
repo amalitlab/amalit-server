@@ -14,8 +14,20 @@ describe('the served schema helper', () => {
     // Depends on the real field `userAccessEndRecords(userRef: ID!)` (#9839): if it is renamed this fails at validation, not coercion, and loudly.
     const res = await served.run('query ($u: ID!) { userAccessEndRecords(userRef: $u) { id } }', {}, { u: { not: 'an id' } });
     expect(res.errors).toHaveLength(1);
-    expect(JSON.stringify(res.errors)).not.toContain('an id'); // the rejected value is in no field of the answer
+    expect(JSON.stringify(res)).not.toContain('an id'); // the rejected value is in no field of the answer: data and errors both
     expect(res.errors![0]).toMatchObject({ message: 'Invalid GraphQL variable input.', extensions: { code: 'BAD_USER_INPUT', inputRefusal: 'VARIABLE_COERCION' } });
+  });
+
+  it('runs the operation a multi-operation document names, and refuses the document when none is named', async () => {
+    const doc = 'query First { first: __typename } query Second { second: __typename }';
+    expect((await served.run(doc, {}, undefined, 'First')).data).toEqual({ first: 'Query' });
+    expect((await served.run(doc, {}, undefined, 'Second')).data).toEqual({ second: 'Query' });
+    const none = await served.run(doc, {});
+    expect(none.data ?? null).toBeNull();
+    expect(none.errors).toHaveLength(1);
+    const unknown = await served.run(doc, {}, undefined, 'Third');
+    expect(unknown.data ?? null).toBeNull();
+    expect(unknown.errors).toHaveLength(1);
   });
 
   it('serves the schema the deployment serves: a field of this server is in its Query type', async () => {

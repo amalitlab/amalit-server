@@ -129,14 +129,13 @@ it('keeps stored rows unchanged through surviving wake and delivery writes (#369
 });
 
 it('executes surviving wake get/pause/clearPause and delivery get/set; client provenance C1 remains separate', async () => {
- const {ApolloServer}=await import('@apollo/server');const{readFileSync}=await import('node:fs');
- const server=new ApolloServer<Context>({typeDefs,resolvers:resolvers as never});await server.start();
+ const{readFileSync}=await import('node:fs');
+ const server=await startServedSchema();
  const execute=async(name:string,file:string,variables:Record<string,unknown>,c:Context)=>{
   const query=readFileSync(new URL(`../../../test/fixtures/s7-sdl-removal3696/surviving-surface/${file}.graphql`,import.meta.url),'utf8');
   expect(validate(buildSchema(typeDefs),parse(query))).toEqual([]);
-  const result=await server.executeOperation({query,operationName:name,variables},{contextValue:c});
-  expect(result.body.kind).toBe('single');if(result.body.kind!=='single')throw new Error('single required');
-  expect(result.body.singleResult.errors).toBeUndefined();return result.body.singleResult.data as any;
+  const result=await server.run(query,c,variables,name);
+  expect(result.errors).toBeUndefined();return result.data as any;
  };
  try {
   expect((await execute('WorkerWakeSettings','cli-wake',{workerRef:targetId},ctx(holderId))).workerWakeSettings.mentions).toBe('IMMEDIATE');
