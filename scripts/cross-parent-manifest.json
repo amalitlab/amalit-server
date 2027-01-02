@@ -2412,8 +2412,8 @@
       "target": "RegisterRouteEntry"
     },
     "RegisterViewRow.channel": {
-      "class": "open",
-      "evidence": "private follow-up (hadron-internal#30); details withheld",
+      "class": "child-gated",
+      "test": "src/modules/platform/lib/resolveRegister.test.ts::attendeeRegister: a viewer who cannot read the host memory gets the reason and no name, loc or activity",
       "target": "RegisterViewChannel"
     },
     "RegisterViewRow.entry": {
