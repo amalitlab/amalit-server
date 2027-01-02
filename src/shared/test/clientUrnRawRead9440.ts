@@ -43,7 +43,7 @@
  *     one: the tree has many filters built from fixed keys. The spread and `AND`/`OR`/`NOT` channels follow a const alias or a
  *     destructured name for EVERY caller, not only a delegate call's `where` (#10042 N1: documented and pinned; it refuses more, the
  *     safe side). A `where` that is the client's own object, whole (`where: args`), by a const alias or by a destructured name
- *     (`const w = args.where`, `const { where } = args`), IS refused (#9971, #10042 N2) where it is the filter of a Prisma delegate call
+ *     (`const w = args.where`, `const { where } = args`; under a cast, `!`, `satisfies` or parens too, #10131), IS refused (#9971, #10042 N2) where it is the filter of a Prisma delegate call
  *     (`PRISMA_WHERE_OPS`: `db.x.findMany({ where: w })`), because there it is a URN-keyed Prisma read; it stays clean anywhere else,
  *     where it is a NodeWhere predicate (`firstUndeclaredField(schema, t, { match, where, sort })`, `resolvers.object.ts`). The delegate
  *     call is found (#10042 N3) through an `as`/`satisfies`/`!` on its argument, a `const q = { where: w }` passed as its argument, and a
@@ -568,13 +568,16 @@ export function rawClientUrnReads(file: string, source: string): RawRead[] {
         if (name && READERS.has(name) && n.arguments.some(isTainted)) at(n, 'reader', `${name}(${n.arguments.map((a) => a.getText()).join(', ')}) reads a client value raw`);
       }
       const whereOf = (value: ts.Expression, at_: ts.Node, strict: boolean): void => {
-        if (ts.isIdentifier(value)) {
-          const d = declOf(value);
-          if (d && urnAssigned.has(d)) at(at_, 'where', `where ${value.text} gets a urn key from a client value after it is built`);
+        // #10131 (#10111 seat F3): a name under a cast, `!`, `satisfies` or parens (`where: w as any`) is the name.
+        let bare: ts.Expression = value;
+        while (ts.isParenthesizedExpression(bare) || ts.isAsExpression(bare) || ts.isSatisfiesExpression(bare) || ts.isNonNullExpression(bare)) bare = bare.expression;
+        if (ts.isIdentifier(bare)) {
+          const d = declOf(bare);
+          if (d && urnAssigned.has(d)) at(at_, 'where', `where ${bare.text} gets a urn key from a client value after it is built`);
         }
         const objs = objectsOf(value);
         if (objs) objs.forEach(checkWhere);
-        else if ((isPropertyOf(value) || (strict && ts.isIdentifier(value))) && isOwnTainted(value)) at(at_, 'fail-closed', `where is fed by a client value the guard cannot read: ${at_.getText()}; build it with plain urn/legacyUrn keys`);
+        else if ((isPropertyOf(value) || (strict && ts.isIdentifier(bare))) && isOwnTainted(value)) at(at_, 'fail-closed', `where is fed by a client value the guard cannot read: ${at_.getText()}; build it with plain urn/legacyUrn keys`);
       };
       // A `where` that is the client's own object by a const alias or a destructured name (`const w = args.where`, `const { where } = args`)
       // is refused where it is the filter of a Prisma delegate call (`db.x.findMany({ where })`): there it is a URN-keyed Prisma read. Elsewhere

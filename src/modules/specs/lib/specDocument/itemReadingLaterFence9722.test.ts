@@ -26,6 +26,10 @@ const SAVED: Array<[string, string, string]> = [
 /** Body 2 (seed 88): lost in all three as written, and left as written. Only ```` ``` ````, `~~~x`, `~~~` saves all three (Victor's FIT): #9683's writer. */
 const BODY_2 = '   ~~~\n~~~~`\n---\n1. a\n  ~~~\n  ~~~\n   ~~~\n ```';
 
+/** The failure message of every KNOWN LIMIT row below (#10130): the same words in each. */
+const KNOWN_LIMIT =
+  "KNOWN LIMIT (#9683, #9975): body 2 is lost today. When the writer of #9683/#9975 saves body 2, this row goes red: flip it to 'kept' in the same PR, name that PR, and move the row out of the KNOWN LIMIT group.";
+
 describe('#9722 the item reading under a later open fence', () => {
   describe.each(SAVED)('%s', (_name, body, append) => {
     it.each(READERS)('%s loses the anchor as written', (reader) => {
@@ -43,24 +47,25 @@ describe('#9722 the item reading under a later open fence', () => {
     });
   });
 
+  // The PR that closes #9975 (#9683's writer) saves body 2 and so flips these rows: each assertion's message says what to do then (#10130).
   describe('KNOWN LIMIT (#9683, #9975): body 2, both families hold a fence open', () => {
     it.each(READERS)('%s loses the anchor as written', (reader) => {
-      expect(lives(BODY_2, reader)).toBe(false);
+      expect(lives(BODY_2, reader), KNOWN_LIMIT).toBe(false);
     });
 
     it('the pass leaves it as written and warns that no closer works; the mirror agrees', () => {
       let warned = 0;
-      expect(neutraliseBodyEnd(BODY_2, () => { warned += 1; })).toBe(BODY_2);
-      expect(warned).toBe(1);
-      expect(mirror(BODY_2)).toBe(BODY_2);
+      expect(neutraliseBodyEnd(BODY_2, () => { warned += 1; }), KNOWN_LIMIT).toBe(BODY_2);
+      expect(warned, KNOWN_LIMIT).toBe(1);
+      expect(mirror(BODY_2), KNOWN_LIMIT).toBe(BODY_2);
     });
 
     it.each(READERS)('%s still loses it after the pass', (reader) => {
-      expect(lives(pass(BODY_2), reader)).toBe(false);
+      expect(lives(pass(BODY_2), reader), KNOWN_LIMIT).toBe(false);
     });
 
     it('the closers the FIT names do save it in every reader (the writer #9683 is to build)', () => {
-      for (const reader of READERS) expect(lives(`${BODY_2}\n\`\`\`\n~~~x\n~~~`, reader)).toBe(true);
+      for (const reader of READERS) expect(lives(`${BODY_2}\n\`\`\`\n~~~x\n~~~`, reader), KNOWN_LIMIT).toBe(true);
     });
   });
 });

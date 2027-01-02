@@ -8,26 +8,18 @@
  * participant also reads these three memories through the ordinary per-memory gate (the App participant arm), so dropping one kind from the
  * set does not change what an edge lists today; the controls keep that listing from regressing, and the set test is the pin on the kinds.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { ADMITTING_SOURCES } from './resolvers.query.appNodes.js';
 
-const schema = buildSchema(typeDefs);
-async function run(source: string, ctx: Context) {
-  return graphql({
-    schema, source, contextValue: ctx,
-    fieldResolver: (parent, args, context, info) => {
-      const fields = resolvers[info.parentType.name as keyof typeof resolvers] as Record<string, Function> | undefined;
-      const resolver = fields?.[info.fieldName];
-      return typeof resolver === 'function' ? resolver(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-    },
-  });
-}
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
+const run = (source: string, ctx: Context) => served.run(source, ctx);
 
 let orgId: string, appId: string, participant: string;
 const mem: Record<string, string> = {};

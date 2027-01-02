@@ -20,7 +20,7 @@ import type { AssertionParts } from '../signing/verify.js';
 import { lockAuthorityAnchors } from '../auth/authorityAnchors.js';
 import { verifyCeremonyAssertion, type VerifiedAssertion } from './ceremony.js';
 import { consumeFreshSignIn, FRESH_SIGN_IN_MAX_AGE_SECONDS } from './freshSignIn.js';
-import { clientDataType, activeUser, lockOpenCeremony, lockVoucher } from './registration.js';
+import { activeUser, clientDataType, lockOpenCeremony, lockVoucher } from './registration.js';
 import { endSignInsCompletedBy } from '../../auth/signIn.js';
 import { isStrongMethod, NOT_STRONG, strongProviders, type NotStrong } from '../signIns/strong.js';
 

@@ -8,8 +8,9 @@ import { createTestableMcpServer } from '../../../../../composition/mcp/server.j
 import * as authorityAnchors from '../../../../auth/lib/auth/authorityAnchors.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { backendPid, waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { buildSchema, graphql } from 'graphql';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js'; // the operation's argument list is read off the SDL
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
+import { buildSchema } from 'graphql';
 import { releaseMainAgent } from '../../../test/releaseMainAgent.js';
 
 afterEach(() => vi.restoreAllMocks());
@@ -119,8 +120,8 @@ describe('#2661 new free-standing app memory', () => {
     const op = schema.getMutationType()!.getFields().createAppMemory;
     expect(op, 'GraphQL operation exists').toBeDefined();
     expect(op.args.map(a => a.name)).toEqual(['appRef','name','shortDescription','description','tags']);
-    const result = await graphql({ schema, source: 'mutation($a:ID!){createAppMemory(appRef:$a,name:"Wire Notes"){id class}}',
-      variableValues: { a: app.id }, rootValue: { createAppMemory: (args: any) => create(ctx(admin.id), args) } });
+    const served = await startServedSchema();
+    const result = await served.run('mutation($a:ID!){createAppMemory(appRef:$a,name:"Wire Notes"){id class}}', ctx(admin.id), { a: app.id }).finally(() => served.stop());
     expect(result.errors).toBeUndefined();
     expect((result.data as any).createAppMemory.class).toBe('app');
   });
