@@ -1,0 +1,217 @@
+/**
+ * amalit-server#9907, slice B: the takes-effect job. Xabat's gate (issue comment 8269739985) rulings (5)-(9) and the
+ * acceptance (12), each pinned on the real database:
+ * (5) at the effective time everything is judged again, and the request is dropped, with an event, when the sign-in is gone or
+ *     no other way in would be left, by `anotherWayIn` (the predicate behind `mySignIns.canDisconnect`);
+ * (6) only the named sign-in is removed: the email address and the other sign-ins are untouched;
+ * (7) nothing changes before the effective time, and the sign-in still signs in the day before;
+ * (8) idempotent, claimed with FOR UPDATE SKIP LOCKED, two runs at once remove once and record once, no impersonation;
+ * (9) a suspended account, a merged one, a deleted one and a sign-in the person removed meanwhile are each dropped.
+ * The security design seat's F2 (slice A design, revision 2): the job applies only once the notice was SENT.
+ *
+ * Events are append-only, so a due request is written as its `requested` row with an effective time in the past, with its
+ * notice, as slice A's own pin does: nothing here updates the record.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { signInRemovalMutations } from '../../api/graphql/schema/resolvers.signInRemovals.js';
+import { resolveAppleUser } from '../../auth/apple.js';
+import { authJobs } from '../../jobs/authJobs.js';
+import { portalPersonCtx } from '../../test/portalPerson.js';
+import { processDueSignInRemovals } from './signInRemoval.js';
+
+const M = signInRemovalMutations as any;
+const codeOf = async (p: Promise<unknown>): Promise<string> =>
+  p.then(() => 'NO_ERROR', (e) => (e as { extensions?: { code?: string } }).extensions?.code ?? String(e));
+
+let admin: string;
+let sue: string;
+
+const mkUser = async (handle: string, over: Record<string, unknown> = {}) =>
+  (await db.user.create({ data: { id: generateId(), handle, email: `${handle}@example.test`, roles: ['READER'], googleId: `g-${handle}`, appleId: `a-${handle}`, ...over } })).id;
+
+type NoticeStatus = 'PENDING' | 'SENT' | 'FAILED' | 'UNAVAILABLE';
+/** A request whose effective time is `hoursFromNow` away (negative: past), with its notice in `notice`. */
+async function requestDue(opts: { user?: string; provider?: 'apple' | 'google' | 'github'; hoursFromNow?: number; notice?: NoticeStatus } = {}) {
+  const requestId = generateId();
+  const user = opts.user ?? sue;
+  const provider = opts.provider ?? 'apple';
+  const hours = opts.hoursFromNow ?? -1;
+  await db.$executeRaw`INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, reason, effective_at, occurred_at)
+    VALUES (${generateId()}, ${requestId}, 'requested', ${user}, ${provider}, ${admin}, 'administrator', 'verified by video call',
+      (clock_timestamp() AT TIME ZONE 'UTC') + make_interval(hours => ${hours}::int),
+      (clock_timestamp() AT TIME ZONE 'UTC') - interval '7 days')`;
+  await db.signInRemovalNotice.create({
+    data: { requestId, provider, effectiveAt: new Date(Date.now() + hours * 3600_000), status: opts.notice ?? 'SENT' },
+  });
+  return requestId;
+}
+const eventsOf = (requestId: string) =>
+  db.$queryRaw<any[]>`SELECT kind, actor_user_id, actor_kind, drop_code FROM sign_in_removal_events WHERE request_id = ${requestId} ORDER BY occurred_at, id`;
+const terminalOf = async (requestId: string) => (await eventsOf(requestId)).filter((e) => e.kind !== 'requested');
+const userRow = () => db.user.findUniqueOrThrow({ where: { id: sue } });
+const signInRecords = () => db.providerSignInRecord.findMany({ where: { userId: sue }, orderBy: { provider: 'asc' } });
+
+beforeEach(async () => {
+  vi.stubEnv('RESEND_API_KEY', 'test-key');
+  vi.stubEnv('EMAIL_FROM', 'noreply@example.test');
+  await cleanDb(db);
+  admin = await mkUser('ada9907b', { roles: ['ADMIN'] });
+  sue = await mkUser('sue9907b');
+  await db.providerSignInRecord.createMany({ data: [{ userId: sue, provider: 'apple', addedVia: 'signup' }, { userId: sue, provider: 'google', addedVia: 'signup' }] as any });
+});
+afterEach(() => { vi.unstubAllEnvs(); });
+
+describe('#9907 (7) before the effective time', () => {
+  it('changes nothing, and the sign-in still signs in the day before', async () => {
+    const id = await requestDue({ hoursFromNow: 24 });
+    const before = await userRow();
+    expect(await processDueSignInRemovals(db as any)).toBe(0);
+    expect(await userRow()).toEqual(before);
+    expect(await terminalOf(id)).toEqual([]);
+    const signedIn = await resolveAppleUser({ sub: 'a-sue9907b', email: null, emailVerified: false, isPrivateEmail: false }, null);
+    expect(signedIn.id).toBe(sue);
+  });
+});
+
+describe('#9907 (6) at the effective time, with the notice sent', () => {
+  it('removes only the named sign-in and records it once, by the system', async () => {
+    const id = await requestDue();
+    const before = await userRow();
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    const after = await userRow();
+    expect(after.appleId).toBeNull();
+    // Only the removed provider's column changes: email, identityProvider and the other sign-ins are untouched.
+    expect({ ...after, appleId: before.appleId, updatedAt: before.updatedAt }).toEqual(before);
+    expect((await signInRecords()).map((r) => r.provider)).toEqual(['google']);
+    expect(await terminalOf(id)).toEqual([{ kind: 'applied', actor_user_id: null, actor_kind: 'system', drop_code: null }]);
+    // The removed sign-in no longer reaches the account.
+    const other = await resolveAppleUser({ sub: 'a-sue9907b', email: null, emailVerified: false, isPrivateEmail: false }, null);
+    expect(other.id).not.toBe(sue);
+  });
+
+  it('removes a GitHub sign-in as the person\'s own disconnect does: the id and the login', async () => {
+    await db.user.update({ where: { id: sue }, data: { githubId: '4242', githubUsername: 'sue-gh' } });
+    await requestDue({ provider: 'github' });
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    expect(await userRow()).toMatchObject({ githubId: null, githubUsername: null, appleId: 'a-sue9907b', googleId: 'g-sue9907b' });
+  });
+});
+
+describe('#9907 (8) exactly once', () => {
+  it('a second run finds nothing, and the request stays applied once', async () => {
+    const id = await requestDue();
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    expect(await processDueSignInRemovals(db as any)).toBe(0);
+    expect(await terminalOf(id)).toHaveLength(1);
+  });
+
+  it('two runs at once (two replicas) remove once and record once', async () => {
+    const ids = [await requestDue(), await requestDue({ provider: 'google', user: await mkUser('tom9907b') })];
+    const [a, b] = await Promise.all([processDueSignInRemovals(db as any), processDueSignInRemovals(db as any)]);
+    expect(a + b).toBe(2);
+    for (const id of ids) expect(await terminalOf(id)).toHaveLength(1);
+  });
+
+  it('a stop after it took effect is refused, and the record keeps one terminal row', async () => {
+    const id = await requestDue();
+    await processDueSignInRemovals(db as any);
+    expect(await codeOf(M.stopSignInRemoval({}, { requestId: id }, await portalPersonCtx(db, sue)))).toBe('SIGN_IN_REMOVAL_NOT_OPEN');
+    expect(await terminalOf(id)).toHaveLength(1);
+  });
+
+  it('a stop in time leaves the sign-in, and the job records nothing more once the time has passed', async () => {
+    // The stop is judged by state, not time: the request is already past its effective time when the job runs.
+    const id = await requestDue();
+    await M.stopSignInRemoval({}, { requestId: id }, await portalPersonCtx(db, sue));
+    const stopped = await userRow();
+    expect(await processDueSignInRemovals(db as any)).toBe(0);
+    expect(await userRow()).toEqual(stopped);
+    expect((await terminalOf(id)).map((e) => e.kind)).toEqual(['stopped']);
+  });
+});
+
+describe('#9907 (5)(9) dropped, with an event, never removed', () => {
+  const dropped = async (id: string, code: string) => {
+    expect(await terminalOf(id)).toEqual([{ kind: 'dropped', actor_user_id: null, actor_kind: 'system', drop_code: code }]);
+  };
+
+  it('SIGN_IN_GONE: the person removed the sign-in meanwhile', async () => {
+    const id = await requestDue();
+    await db.user.update({ where: { id: sue }, data: { appleId: null } });
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    await dropped(id, 'SIGN_IN_GONE');
+  });
+
+  it('NO_OTHER_WAY_IN: no other sign-in and no address would be left', async () => {
+    const id = await requestDue();
+    await db.user.update({ where: { id: sue }, data: { googleId: null, email: null } });
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    await dropped(id, 'NO_OTHER_WAY_IN');
+    expect((await userRow()).appleId).toBe('a-sue9907b');
+  });
+
+  it('NO_OTHER_WAY_IN: an address with no sender is not a way in', async () => {
+    const id = await requestDue();
+    await db.user.update({ where: { id: sue }, data: { googleId: null } });
+    vi.stubEnv('RESEND_API_KEY', '');
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    await dropped(id, 'NO_OTHER_WAY_IN');
+  });
+
+  it('ACCOUNT_SUSPENDED: suspended here, or by the registry', async () => {
+    const here = await requestDue();
+    await db.user.update({ where: { id: sue }, data: { localSuspendedAt: new Date() } });
+    const tom = await mkUser('tom9907b', { registrySuspendedAt: new Date() });
+    const registry = await requestDue({ user: tom });
+    expect(await processDueSignInRemovals(db as any)).toBe(2);
+    await dropped(here, 'ACCOUNT_SUSPENDED');
+    await dropped(registry, 'ACCOUNT_SUSPENDED');
+    expect((await userRow()).appleId).toBe('a-sue9907b');
+  });
+
+  it('ACCOUNT_MERGED: the account was merged into another', async () => {
+    const id = await requestDue();
+    const target = await mkUser('tgt9907b');
+    await db.userMerge.create({ data: { sourceUserId: sue, targetUserId: target } });
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    await dropped(id, 'ACCOUNT_MERGED');
+  });
+
+  it('ACCOUNT_GONE: the account was deleted', async () => {
+    const id = await requestDue();
+    await db.user.update({ where: { id: sue }, data: { deletedAt: new Date() } });
+    expect(await processDueSignInRemovals(db as any)).toBe(1);
+    await dropped(id, 'ACCOUNT_GONE');
+  });
+
+  it('NOTICE_NOT_DELIVERED: the notice failed or could not be sent', async () => {
+    const failed = await requestDue({ notice: 'FAILED' });
+    const unavailable = await requestDue({ provider: 'google', notice: 'UNAVAILABLE' });
+    expect(await processDueSignInRemovals(db as any)).toBe(2);
+    await dropped(failed, 'NOTICE_NOT_DELIVERED');
+    await dropped(unavailable, 'NOTICE_NOT_DELIVERED');
+    expect(await userRow()).toMatchObject({ appleId: 'a-sue9907b', googleId: 'g-sue9907b' });
+  });
+});
+
+describe('#9907 a notice still being sent', () => {
+  it('holds the request open past its time, removes nothing, and does not block a due one behind it', async () => {
+    const pending = await requestDue({ hoursFromNow: -48, notice: 'PENDING' });
+    const sent = await requestDue({ provider: 'google' });
+    expect(await processDueSignInRemovals(db as any, { batchSize: 1 })).toBe(1);
+    expect(await terminalOf(pending)).toEqual([]);
+    expect((await terminalOf(sent)).map((e) => e.kind)).toEqual(['applied']);
+    expect((await userRow()).appleId).toBe('a-sue9907b');
+  });
+});
+
+describe('#9907 the job is started', () => {
+  it('is in auth\'s jobs, off in tests and behind its own switch', () => {
+    const job = authJobs.find((j) => j.name === 'signInRemovals');
+    expect(job).toBeDefined();
+    expect(job!.disabledReason()).toBe('NODE_ENV=test');
+  });
+});
