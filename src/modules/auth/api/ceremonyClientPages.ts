@@ -12,7 +12,7 @@
  */
 import type { Express, Request, Response } from 'express';
 import { db } from '../../../shared/integrations/db/client.js';
-import { peekFreshSignIn } from '../lib/passkeys/freshSignIn.js';
+import { peekFreshSignIn, type FreshSignInPurpose } from '../lib/passkeys/freshSignIn.js';
 import { CEREMONY_BROWSER_COOKIE } from './freshSignInRoutes.js';
 import { createHash } from 'node:crypto';
 import { ceremonyShell } from './ceremonyShell.js';
@@ -53,10 +53,10 @@ export function send(res: Response, title: string, body: string): void {
 
 const METHOD_NAMES: Record<string, string> = { github: 'GitHub', google: 'Google', apple: 'Apple', email: 'an email link' };
 
-/** This browser's live fresh sign-in, if exactly one (spends nothing). */
-async function liveSignIn(req: Request) {
+/** This browser's live fresh sign-in for `purpose`, if exactly one (spends nothing; hadron-internal#302: another step's is unseen). */
+async function liveSignIn(req: Request, purpose: FreshSignInPurpose) {
   const raw = readRenamedCookie(req, CEREMONY_BROWSER_COOKIE);
-  return raw ? peekFreshSignIn(db, { browserNonceHash: createHash('sha256').update(raw).digest('hex') }) : null;
+  return raw ? peekFreshSignIn(db, { browserNonceHash: createHash('sha256').update(raw).digest('hex'), purpose }) : null;
 }
 
 /**
@@ -92,7 +92,7 @@ export function mountCeremonyClientPages(app: Express, opts: { windowHours: numb
     const { cancel, after } = returnMarkup(target);
     // Uma P2-1: show step 1 as done while this browser holds a live confirmation. amalit-server#8429: the sign-in choices
     // stay on the page, hidden, so an expiry shows them again in place; the add button is never disabled.
-    const live = await liveSignIn(req).catch(() => null);
+    const live = await liveSignIn(req, 'register').catch(() => null);
     const minutes = live ? Math.max(1, Math.ceil(live.secondsLeft / 60)) : 0;
     const liveLine = live
       // Uma (#8640 UX 2): the confirmation is the status; the countdown is a timer, which is not announced on each change.
@@ -143,7 +143,7 @@ ${signInForms('window')}
   // #1631 PR3 (cor:aut:040:08): remove a passkey after proving who you are with ANOTHER passkey or an identity
   // provider (never an email link). Removing it signs out the sessions it signed in (Holger, 2026-10-21, #29507).
   app.get('/passkeys/revoke', async (req, res) => {
-    const live = await liveSignIn(req).catch(() => null);
+    const live = await liveSignIn(req, 'revoke').catch(() => null);
     const viaProvider = live && live.method !== 'email'
       // Uma #2230 P2-1: start spends this one confirmation, so the provider buttons wait hidden for the script to swap in.
       ? `<p class="done" role="status" id="revoke-idp-confirmed"><strong>Confirmed with ${METHOD_NAMES[live.method] ?? live.method}</strong>. <button id="revoke-idp">Show my passkeys</button></p>

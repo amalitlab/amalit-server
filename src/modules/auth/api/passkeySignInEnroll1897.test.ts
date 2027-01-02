@@ -175,10 +175,15 @@ describe('a person with no passkey', () => {
     expect(leg.confirmBody).toContain('href="/passkeys/register?next=sign-in"');
     // amalit-server#8429: the plain-words Confirmed page still says the sign-in is not done.
     expect(leg.confirmBody).toContain("You aren't signed in yet");
-    // An unknown next never becomes an open redirect.
-    const other = await githubLeg('https://evil.example');
-    expect(other.confirmBody).toContain('href="/passkeys/register"');
-    expect(other.confirmBody).not.toContain('evil.example');
+    // An unknown next never becomes an open redirect: hadron-internal#302 refuses the start itself, so nothing leads anywhere.
+    const other = await realFetch(`${base}/passkeys/sign-in/github/start`, {
+      method: 'POST', redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: ORIGIN }, body: `next=${encodeURIComponent('https://evil.example')}`,
+    });
+    expect(other.status).toBe(403);
+    expect(other.headers.get('location')).toBeNull();
+    expect(other.headers.getSetCookie()).toEqual([]);
+    expect(await other.text()).not.toContain('evil.example');
   });
 
   it('end to end (portal): sign-in link, own confirmation, add the first passkey, return, sign in by assertion', async () => {

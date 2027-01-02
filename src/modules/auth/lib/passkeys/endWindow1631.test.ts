@@ -23,11 +23,11 @@ beforeEach(async () => {
 });
 
 async function idp(userId: string, method: 'github' | 'google', browser = BROWSER) {
-  const { legId } = await recordIdpSignIn(db, { userId, method, browserNonceHash: h(browser) });
+  const { legId } = await recordIdpSignIn(db, { userId, method, browserNonceHash: h(browser), requestedFor: 'end-window' });
   expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: h(browser), channel: 'idp' })).toBe(true);
 }
 async function email(userId: string, browser = BROWSER) {
-  const { token } = await startEmailSignIn(db, { userId, browserNonceHash: h(browser) });
+  const { token } = await startEmailSignIn(db, { userId, browserNonceHash: h(browser), requestedFor: 'end-window' });
   expect(await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: h(browser), channel: 'email' })).toBe(true);
 }
 const end = (browser = BROWSER) => endWindowEarly(db, { signInBrowserHash: h(browser) });

@@ -36,7 +36,7 @@ async function ceremony(cookie = CEREMONY_COOKIE, ttlSeconds = 300) {
 
 /** A confirmed IdP fresh sign-in for `userId` on the sign-in browser `cookie`. */
 async function freshSignIn(userId = ana, cookie = SIGN_IN_COOKIE, method: 'github' | 'google' = 'github') {
-  const { legId } = await recordIdpSignIn(db, { userId, method, browserNonceHash: h(cookie) });
+  const { legId } = await recordIdpSignIn(db, { userId, method, browserNonceHash: h(cookie), requestedFor: 'register' });
   expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: h(cookie), channel: 'idp' })).toBe(true);
 }
 
@@ -93,7 +93,7 @@ describe('first passkey: binding at the options step', () => {
   it('refuses with no fresh sign-in, an unconfirmed one, or one on another browser', async () => {
     const id = await ceremony();
     expect(await bindFirst(id)).toBeNull();
-    await recordIdpSignIn(db, { userId: ana, method: 'github', browserNonceHash: h(SIGN_IN_COOKIE) });
+    await recordIdpSignIn(db, { userId: ana, method: 'github', browserNonceHash: h(SIGN_IN_COOKIE), requestedFor: 'register' });
     expect(await bindFirst(id)).toBeNull();
     await freshSignIn(ana, 'another-browser');
     expect(await bindFirst(id)).toBeNull();
@@ -447,7 +447,7 @@ describe('finish', () => {
 
 describe('an email-leg first passkey', () => {
   it('records email as its registration method', async () => {
-    const { token } = await startEmailSignIn(db, { userId: ana, browserNonceHash: h(SIGN_IN_COOKIE) });
+    const { token } = await startEmailSignIn(db, { userId: ana, browserNonceHash: h(SIGN_IN_COOKIE), requestedFor: 'register' });
     expect(await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: h(SIGN_IN_COOKIE), channel: 'email' })).toBe(true);
     const id = await ceremony();
     expect(await bindFirst(id)).not.toBeNull();

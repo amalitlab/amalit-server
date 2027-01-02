@@ -177,9 +177,10 @@ export function mountSignInLinkRoutes(app: Express, env: NodeJS.ProcessEnv = pro
   const form = express.urlencoded({ extended: false, limit: '4kb' });
 
   /** The checks every act shares: the origin, and a fresh sign-in of the account the portal showed. */
-  const actor = async (req: Request, res: Response, provider: LinkProvider) => {
+  const actor = async (req: Request, res: Response, step: 'connect' | 'disconnect', provider: LinkProvider) => {
     const hash = browserHash(req);
-    const live = originAllowed(req) && hash ? await peekFreshSignInUser(db, { browserNonceHash: hash }) : null;
+    // hadron-internal#302: only a fresh sign-in requested for this step and provider names the account here.
+    const live = originAllowed(req) && hash ? await peekFreshSignInUser(db, { browserNonceHash: hash, purpose: `${step}:${provider}` }) : null;
     if (!live || !hash) return void resultPage(res, 'fresh_sign_in_required', provider);
     if (accountCookie(req) !== live.userId) return void resultPage(res, 'account_mismatch', provider);
     return { userId: live.userId, hash };
@@ -211,7 +212,7 @@ export function mountSignInLinkRoutes(app: Express, env: NodeJS.ProcessEnv = pro
       const name = LABEL[provider];
       const title = step === 'connect' ? `Add ${name}` : `Remove ${name}`;
       const hash = browserHash(req);
-      const live = hash ? await peekFreshSignInUser(db, { browserNonceHash: hash }) : null;
+      const live = hash ? await peekFreshSignInUser(db, { browserNonceHash: hash, purpose: `${step}:${provider}` }) : null;
       const user = live ? await db.user.findFirst({ where: { id: live.userId, deletedAt: null } }) : null;
       // While the account has a strong sign-in, only a strong one confirms a change (cor:aut:030:01).
       if (user && live && !await signInIsEnough(db, user, live.method)) {
@@ -244,7 +245,7 @@ ${backLink()}
   }
 
   app.post(`${SIGN_IN_PAGES_PATH}/disconnect/:provider`, limiter, form, handled('disconnect', 'disconnect', async (req, res, provider: LinkProvider) => {
-    const who = await actor(req, res, provider);
+    const who = await actor(req, res, 'disconnect', provider);
     if (!who) return;
     const done = await disconnectSignIn(db, { userId: who.userId, provider, browserNonceHash: who.hash });
     if ('refused' in done) return void resultPage(res, RESULT_OF[done.refused], provider);
@@ -253,7 +254,7 @@ ${backLink()}
   }));
 
   app.post(`${SIGN_IN_PAGES_PATH}/connect/:provider`, limiter, form, handled('connect', 'connect', async (req, res, provider: ConnectProvider) => {
-    const who = await actor(req, res, provider);
+    const who = await actor(req, res, 'connect', provider);
     if (!who) return;
     // A new binding for the provider round trip; the browser gets it only if the start succeeds.
     const nonce = randomBytes(32).toString('base64url');

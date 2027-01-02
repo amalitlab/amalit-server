@@ -38,7 +38,7 @@ afterEach(() => {
 const ceremony = async (cookie = CEREMONY_COOKIE) =>
   (await db.$transaction((tx) => createCeremony(tx, { purpose: 'REGISTER', browserNonceHash: h(cookie), ttlSeconds: 300, challengeIsId: true }))).id;
 async function freshSignIn(userId = ana, cookie = SIGN_IN_COOKIE) {
-  const { legId } = await recordIdpSignIn(db, { userId, method: 'github', browserNonceHash: h(cookie) });
+  const { legId } = await recordIdpSignIn(db, { userId, method: 'github', browserNonceHash: h(cookie), requestedFor: 'register' });
   expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: h(cookie), channel: 'idp' })).toBe(true);
 }
 const bindFirst = (id: string) =>

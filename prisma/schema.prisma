@@ -5721,6 +5721,8 @@ model PasskeyCancelToken {
 ///   token, held by the browser that finished the proof. `browserNonceHash` is the SHA-256 of the ceremony cookie,
 ///   held by the browser that started it. Neither raw value is stored. `confirmedAt` is set when both are presented
 ///   together.
+/// - `requestedFor` is the step the row was requested for, set when it is written and never changed. Only that step may
+///   spend it.
 /// - `consumedAt` and `consumedFor` (`register`, `end-window` or `revoke`) are set once, when a step spends the row.
 ///   The step must begin no more than 10 minutes after the identity proof (`signedInAt`), and a `revoke` never
 ///   accepts the `email` method (src/lib/passkeys/freshSignIn.ts).
@@ -5745,6 +5747,10 @@ model FreshSignIn {
   consumedAt       DateTime? @map("consumed_at")
   /// 'register' | 'end-window' | 'revoke', or 'connect:<provider>' / 'disconnect:<provider>' (provider: apple, google, github)
   consumedFor      String?   @map("consumed_for")
+  /// The step this sign-in was requested for, from the same values as `consumedFor`, fixed when the row is written. It is spent
+  /// only for that step; NULL (no step, or a row written before the step was stored) is spent for none
+  /// (prisma/fresh-sign-in-invariants.sql).
+  requestedFor     String?   @map("requested_for")
 
   @@index([browserNonceHash])
   @@index([createdAt])
@@ -6562,6 +6568,9 @@ model PendingLoginState {
   /// #1631 PR1b: SHA-256 of the ceremony browser cookie when this state is a passkey ceremony's sign-in leg.
   /// Such a state carries no return_to or client_state (CHECK), and its callback mints no session.
   ceremonyNonceHash String?  @map("ceremony_nonce_hash")
+  /// The step the ceremony's sign-in leg was started for (the values of `FreshSignIn.requestedFor`), written by the start route
+  /// and copied to the fresh sign-in at the callback. Only with `ceremony_nonce_hash` (CHECK); NULL is a leg for no step.
+  ceremonyStep      String?  @map("ceremony_step")
   /// #2204: SHA-256 of the OIDC `nonce` sent to Google/Apple (binds the ID token to this attempt). NULL only for
   /// GitHub and for rows minted before #2204; `chk_pending_login_provider_nonce` (NOT VALID) refuses a new
   /// google/apple row without it. Distinct from `client_state` and `ceremony_nonce_hash`, which bind the browser.
