@@ -73,3 +73,26 @@ describe('#9960 slice 1: where CommonMark and marked read an item\'s lazy line d
     });
   });
 });
+
+// Andi's F1 on #9889 (LOCAL delta at aeb35e41): the item reading takes a bare marker for an empty nested item only at most three columns past the
+// content column of an open item (`lineCols - … <= 3`); four or more in, it is that item's code. Without the limit `       1.` below (five past the
+// inner item's column) is read as an item, the comment opener's line then leaves that item, and the pass leaves the opener as written: every reader
+// loses the anchor. With it, the opener is escaped and every reader keeps it.
+describe('#9889 F1: a bare marker four or more columns past an item\'s content is no empty item', () => {
+  const body = '- a\n  - b\n    *\n   ````\n    ````\n       1.\n     <!--';
+  const out = '- a\n  - b\n    *\n   ````\n    ````\n       1.\n     &lt;!--';
+
+  it.each(READERS)('%s loses the anchor as written', (reader) => {
+    expect(lives(body, reader)).toBe(false);
+  });
+
+  it('the pass escapes the comment opener, the mirror agrees, and a second pass writes nothing', () => {
+    expect(pass(body)).toBe(out);
+    expect(mirror(body)).toBe(out);
+    expect(pass(out)).toBe(out);
+  });
+
+  it.each(READERS)('%s keeps the anchor after the pass', (reader) => {
+    expect(lives(out, reader)).toBe(true);
+  });
+});
