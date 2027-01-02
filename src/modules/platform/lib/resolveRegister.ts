@@ -635,7 +635,7 @@ export function compareRowsForViewer(
 export function toGqlRegisterRows(view: RegisterView) {
   // A Channel whose host memory the VIEWER cannot read keeps its id, kind and deleted flag and the row its reason (cor:dmo:090:05), and loses
   // the name, loc and activity, as `RegisterEntry.channel` does for the same viewer (cor:acl:110:02). The id and the deleted flag are not gated.
-  const rows = view.rows.map((r) => ({
+  const rows = [...view.rows].sort(compareRowsForViewer).map((r) => ({
     entry: r.raw,
     namedBy: r.entry.namedBy,
     channel: r.viewerCanRead
@@ -647,10 +647,8 @@ export function toGqlRegisterRows(view: RegisterView) {
     canPost: r.canPost === 'UNKNOWN' ? null : r.canPost,
     disclosure: r.disclosure,
     attendeeUrn: r.attendeeUrn,
-    viewerCanRead: r.viewerCanRead,
   }));
-  rows.sort(compareRowsForViewer);
-  return rows.map(({ viewerCanRead: _viewerCanRead, ...row }) => row);
+  return rows;
 }
 
 /** S5's reason as one human line. */
