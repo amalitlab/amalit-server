@@ -6,14 +6,17 @@
  *  C3  what is not live is not read: a finished run, a cancelled poll binding, a deleted schedule, an Agent with no boot prompt;
  *  C4  pins: the v3 and v4 pins are counted, a v4 pin still matches after the rename, a v3 pin no longer does (its shape is frozen), and the v3 pin is
  *      listed by trigger so its owner can be told;
- *  C5  it writes nothing, and it refuses an argument or a missing DATABASE_URL.
+ *  C5  it writes nothing, and it refuses an argument or a missing DATABASE_URL;
+ *  C6  the rename preview's per-field counts (#9898 item 6) are the rows this script reads whose address is under the old root, field by field.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as PinsModule from '../../src/modules/platform/lib/automation/pins.js';
 import { db } from '../../src/shared/integrations/db/client.js';
 import { cleanDb } from '../../src/shared/test/helpers.js';
 import { generateId } from '../../src/shared/lib/id.js';
-import { main as check, checkStoredAddresses } from './check-stored-addresses-9897.js';
+import { main as check, checkStoredAddresses, storedAddresses as scriptReads } from './check-stored-addresses-9897.js';
+import { previewOrganizationRename } from '../../src/modules/platform/lib/org/organizationRenamePreview.js';
+import { STORED_ADDRESS_FIELDS } from '../../src/modules/platform/lib/org/storedAddressFields.js';
 import { captureAutomationPin, storedAutomationPin } from '../../src/modules/platform/lib/automation/pins.js';
 import { runAuthContext } from '../../src/modules/auth/lib/auth/runPrincipal.js';
 import { renameOrganizationMemories } from '../../src/modules/core/lib/ownerRootRename.js';
@@ -109,7 +112,7 @@ describe('#9897 C1: an address stored before the rename opens after it', () => {
 describe('#9897 C2: a planted address that does not open is found', () => {
   const FIELDS = [
     ['app_runs', 'entry_node_urn', 'run'], ['app_runs', 'cur_node_urn', 'run'], ['agent_schedules', 'entry_node_urn', 'schedule'],
-    ['agent_webhooks', 'entry_node_urn', 'webhook'], ['web_fetch_poll_bindings', 'entry_node_urn', 'poll'], ['trigger_detachments', 'entry_node_urn', 'detachment'],
+    ['agent_webhooks', 'entry_node_urn', 'webhook'], ['webfetch_poll_bindings', 'entry_node_urn', 'poll'], ['trigger_detachments', 'entry_node_urn', 'detachment'],
     ['agents', 'boot_prompt_urn', 'agent'], ['app_agents', 'boot_prompt_urn', 'appAgent'], ['app_agent_customizations', 'boot_prompt_urn', 'customization'],
     ['workers', 'boot_prompt_urn', 'worker'],
   ] as const;
@@ -123,7 +126,7 @@ describe('#9897 C2: a planted address that does not open is found', () => {
     if (table === 'app_runs') await db.appRun.update({ where: { id: ids.run }, data: field === 'entry_node_urn' ? { entryNodeUrn: bad } : { curNodeUrn: bad } });
     if (table === 'agent_schedules') await db.agentSchedule.update({ where: { id: ids.schedule }, data: { entryNodeUrn: bad } });
     if (table === 'agent_webhooks') await db.agentWebhook.update({ where: { id: ids.webhook }, data: { entryNodeUrn: bad } });
-    if (table === 'web_fetch_poll_bindings') await db.webFetchPollBinding.update({ where: { jobId: ids.poll }, data: { entryNodeUrn: bad } });
+    if (table === 'webfetch_poll_bindings') await db.webFetchPollBinding.update({ where: { jobId: ids.poll }, data: { entryNodeUrn: bad } });
     if (table === 'trigger_detachments') await db.triggerDetachment.update({ where: { id: ids.detachment }, data: { entryNodeUrn: bad } });
     if (table === 'agents') await db.agent.update({ where: { id: ids.agent }, data: { bootPromptUrn: bad } });
     if (table === 'app_agents') await db.appAgent.update({ where: { appId_agentId: { appId: f.app.id, agentId: f.agent.id } }, data: { bootPromptUrn: bad } });
@@ -260,7 +263,7 @@ describe('#9897 C2b: what opens and what does not, at the edges', () => {
     const line = (table: string) => r.unopened.find((l) => l.includes(`table=${table} `))!;
     expect(line('app_runs')).toContain(`address=${JSON.stringify(f.at('deleted'))}`);
     expect(line('app_runs')).toContain('by_id=none');
-    expect(line('web_fetch_poll_bindings')).toContain('by_id=n/a');
+    expect(line('webfetch_poll_bindings')).toContain('by_id=n/a');
     expect(line('agent_webhooks')).toContain('by_id=none');
     expect(r.unopened).toHaveLength(3);
   });
@@ -311,5 +314,27 @@ describe('#9897 C5: it writes nothing and is strict about its arguments', () => 
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(new RegExp(`^${TAG}\\.failed error=\\w+`));
     expect(lines.join('\n')).not.toMatch(/hunter2pw|127\.0\.0\.1/);
+  });
+});
+
+describe('#9898 item 6 / #9897 C6: the rename preview counts what this script reads', () => {
+  // Mutant: the preview counts a field the script does not read, or the script reads one the preview does not (a field dropped from one side): the per-field
+  // comparison is red. Mutant: the preview counts a not-live row (the `live` clause dropped from its count): the finished run below raises app_runs.entry_node_urn.
+  it('per field, the preview count is the number of rows the script reads whose address is under the old root', async () => {
+    const f = await fixture();
+    await storeEverywhere(f, f.at('entry'), f.at('boot'));
+    // Rows the script does not read and the preview does not count: a finished run under the old root.
+    await db.appRun.create({ data: { id: generateId(), appId: f.app.id, agentId: f.agent.id, userId: f.user.id, organizationId: f.org.id, triggerKind: 'MANUAL', status: 'COMPLETED', entryNodeUrn: f.at('entry') } });
+    // A row that is read, and is not under the old root.
+    await db.appRun.create({ data: { id: generateId(), appId: f.app.id, agentId: f.agent.id, userId: f.user.id, organizationId: f.org.id, triggerKind: 'MANUAL', status: 'PENDING', entryNodeUrn: 'hrn:node:elsewhere:flow:entry' } });
+    const read: Record<string, number> = {};
+    for await (const r of scriptReads(db, 2)) {
+      if (r.address.toLowerCase().includes(`:${OLD}:`) || r.address.startsWith(`${OLD}:`)) read[`${r.table}.${r.field}`] = (read[`${r.table}.${r.field}`] ?? 0) + 1;
+    }
+    const seen = await previewOrganizationRename(db, f.org.id, NEW);
+    const counted = Object.fromEntries(seen.storedAddresses!.map((c) => [`${c.table}.${c.field}`, c.count]));
+    expect(Object.keys(counted)).toEqual(STORED_ADDRESS_FIELDS.map((x) => `${x.table}.${x.field}`));
+    expect(counted).toEqual({ ...Object.fromEntries(STORED_ADDRESS_FIELDS.map((x) => [`${x.table}.${x.field}`, 0])), ...read });
+    expect(Object.values(counted).reduce((a, b) => a + b, 0)).toBe(10);
   });
 });

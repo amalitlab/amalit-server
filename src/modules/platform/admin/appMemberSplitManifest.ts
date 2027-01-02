@@ -48,6 +48,16 @@ export interface SplitManifest {
   shares:Array<{appId:string;granteeId:string;outcome:'kept'|'narrowed'|'dropped';reason?:string;role:string|null;endsAt:string|null;grantorId:string|null;sourceMemoryIds:string[];droppedAppIds:string[]}>;
   /** Soft-deleted nodes (#9350, QAOC = A): left on the retired old memory, not moved, deleted or altered. `appId` is the App each would have gone to (null when no proof names it). */
   deletedNodes:Array<{sourceMemoryId:string;nodeId:string;appId:string|null}>;
+  /** #6332 A6 (QAOG): per moved chat, how many of its chatbot values move with it to `appId`'s memory. A count only: no key, no value. */
+  /** #6332 A6: per moved chat, the values that move (`count`) and how many of them change App, from `fromAppId` (the source memory's) to `appId` (the chat's mapped App). Counts only. */
+  movedChatValues:Array<{sourceMemoryId:string;channelId:string;fromAppId:string;appId:string;count:number;restamped:number}>;
+  /**
+   * #10046 F5: the chatbot values the split leaves kept with each source memory, by scope: the memory's own (`APP`, `TASK`, `user.`)
+   * and those of any chat that does not move. They stay with the retired old memory; a reviewer reads them here, never in a
+   * docstring. Counts only (no key, place or value). ADDITIVE: a reader that predates it ignores it, and a run stored before it has
+   * none. Not part of the proof: a value written after the preview changes the count the apply stores, and nothing moves on it.
+   */
+  leftChatbotValues:Array<{sourceMemoryId:string;scope:'APP'|'TASK'|'CHANNEL';count:number}>;
 }
 
 /** Stable value digest; JSON array order is significant. Never emits its input. */
@@ -81,7 +91,7 @@ export function buildMemberSplitManifest(inventories: readonly SplitInventory[],
       })),
       proofs:normalizedSplitProofs(proofs),
     }),sourceMemoryIds:inventories.map(i=>i.memory.id).sort(),appIds:[],
-    blockers:[],nodes:[],edges:[],removedEdges:[],revisions:[],assets:[],assetCopies:[],shares:[],deletedNodes:[],
+    blockers:[],nodes:[],edges:[],removedEdges:[],revisions:[],assets:[],assetCopies:[],shares:[],deletedNodes:[],movedChatValues:[],leftChatbotValues:[],
   };
   const block=(code:string,ids:string[])=>m.blockers.push({code,ids:[...new Set(ids)].sort()});
   if (!inventories.length || ownerIds.length!==1 || !ownerIds[0]) block('SINGLE_OWNER_GROUP_REQUIRED',m.sourceMemoryIds);

@@ -56,17 +56,24 @@ describe('#9981 (1) a marker-looking line inside a fence or an HTML block above 
 
 describe('#9981 (2) the probe cap counts an item-quote example once', () => {
   // An item that opens with a quote, a quote line indented into it, then a quote run of its own that carries a fenced item and a comment: the run starts
-  // inside the item's run, so it is read as a tail and as a whole. Under an open fence above every example is code; past the cap the next one is escaped.
+  // inside the item's run, so it is read as a tail and as a whole. Above every example stands a fence that holds them as code; past the cap the next one is escaped.
   const example = '- > a\n  > x\n> - i\n>   ```\n> <!--';
-  const body = (n: number) => `~~~\n${Array.from({ length: n }, () => example).join('\n\n')}`;
-  it.each([1, 3, 4, 5, 7])('%i examples under an open fence: none is escaped', (n) => {
-    const out = neutraliseBodyEnd(body(n), quiet);
+  const body = (fence: string, n: number) => `${fence}\n${Array.from({ length: n }, () => example).join('\n\n')}`;
+  // An INDENTED fence is not the column-0 fence #9862 F6 recognises, so the cap is what decides (on main the 4th example was already escaped).
+  it.each([1, 3, 4, 5, 7])('%i examples under an indented open fence: none is escaped', (n) => {
+    const out = neutraliseBodyEnd(body('  ~~~', n), quiet);
     expect(escapes(out)).toBe(0);
     expect(losers(out)).toEqual([]);
   });
   it('the eighth is the first one the cap escapes (MAX_QUOTE_PROBES is 8)', () => {
-    expect(escapes(neutraliseBodyEnd(body(8), quiet))).toBe(1);
-    expect(escapes(neutraliseBodyEnd(body(10), quiet))).toBe(3);
+    expect(escapes(neutraliseBodyEnd(body('  ~~~', 8), quiet))).toBe(1);
+    expect(escapes(neutraliseBodyEnd(body('  ~~~', 10), quiet))).toBe(3);
+  });
+  // A column-0 fence (#9862 F6): past the cap a run it holds open is refused unread, so 8 to 16 examples are left as they are and no reader loses the anchor.
+  it.each([8, 10, 16])('%i examples under a column-0 open fence: none is escaped, no reader loses the anchor', (n) => {
+    const out = neutraliseBodyEnd(body('~~~', n), quiet);
+    expect(escapes(out)).toBe(0);
+    expect(losers(out)).toEqual([]);
   });
 });
 

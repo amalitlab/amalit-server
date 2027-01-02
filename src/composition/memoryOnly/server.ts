@@ -42,6 +42,7 @@ import { readRenamedHeader } from '../../shared/lib/renamedRequestNames.js';
 import { slowRequestMs } from '../../shared/lib/telemetry/requestLine.js';
 import { logDetail } from '../../shared/lib/telemetry/jobLine.js';
 import { startProcessMinuteLine } from '../../shared/lib/telemetry/processLine.js';
+import { startFormerNameLine } from '../../shared/lib/telemetry/formerNameLine.js';
 import { getBusClient } from '../../shared/lib/bus/index.js';
 import { settleStep, type EmbeddingStopOutcomes } from '../../shared/lib/shutdownSteps.js';
 import { authModule } from '../../modules/auth/module.js';
@@ -165,7 +166,7 @@ export async function createMemoryOnlyServer({ readiness }: { readiness?: Readin
   mountHealthRoutes(app, db, { readiness, checkConfiguration: () => checkRateConfiguration(db) });
 
   await startModuleJobs('auth', authModule.jobs);
-  if (process.env.NODE_ENV !== 'test') startProcessMinuteLine();
+  if (process.env.NODE_ENV !== 'test') { startProcessMinuteLine(); startFormerNameLine(); }
   await startModuleJobs('core', coreModule.jobs);
   if (process.env.NODE_ENV !== 'test' && process.env.NATS_URL) void getBusClient();
 

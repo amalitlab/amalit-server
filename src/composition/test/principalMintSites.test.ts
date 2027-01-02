@@ -25,7 +25,7 @@ export const WRAPPED_SITES: Array<{ file: string; calls: number; note: string }>
   { file: 'src/modules/auth/admin/mint-bootstrap-token.ts', calls: 1, note: 'S3c: mintServiceUser' },
   { file: 'src/modules/platform/api/graphql/schema/resolvers.mutation.session.ts', calls: 1, note: 'S3c: startAgentSession implicit end user' },
   { file: 'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts', calls: 1, note: 'S3c: linkMemoryToUser' },
-  { file: 'scripts/rename/moveOrgRoot.ts', calls: 1, note: 'amalit-server#8229, NOT YET WRAPPED: the org-root move mints the new root (forRootMove); a hand-run script, one register-granted window' },
+  { file: 'src/modules/fed/lib/registryBackfill.ts', calls: 1, note: '#8930 (S6): the backfill gives a live organization without a principal row one and claims it in the same step, inside withClaimedRoot' },
 ];
 
 /** The definitions of the mint functions; they may call each other. */

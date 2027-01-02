@@ -4,9 +4,12 @@
  * directory, runs the package's eight checks (`verifyLink`, which asks the registry's prefix query after checks 1 to 6), and checks its
  * own pool of names, IN THAT ORDER. Nothing here creates an account (S8b, #8933) and nothing tells the registry about one (D-003).
  *
- * - The pending row is written from an UNVERIFIED token, on purpose: it must exist before the directory fetch, so that a suspension
- *   the registry pushes in between flags it (S9, `applyChange.ts`). The route's rate limit, the 300-second cap on `expires_at` and
- *   the sweep (S2a) bound it.
+ * - The pending row is written once checks 1 to 6 have passed, at the start of `fetchBlocked`, before the prefix query leaves
+ *   (amalit-server#9908 item 1, Victor's reading of #8932's order rule): a suspension from before the query is in its answer, and one
+ *   from after it is pushed and flags the row (S9, `applyChange.ts`). A forged or refused link never writes one, so it cannot hold off
+ *   a merge (`registrySourceUnlinked`). A start removes only the row it wrote itself. The 300-second cap on `expires_at` and the sweep
+ *   (S2a) bound it.
+ * - The directory is one fetched at most {@link LINK_DIRECTORY_FRESH_SECONDS} seconds ago (#9908 item 2); an older one is fetched again.
  * - The token is never stored and never logged: only its SHA-256 (`link_hash`). The person's browser gets a ceremony secret, once;
  *   only its SHA-256 is stored (`ceremony_hash`), and the later steps compare hashes in constant time.
  * - The registry hears a directory fetch and one prefix query of at most `prefixLength` characters: never a name, never a whole id
@@ -28,7 +31,7 @@ import { isEmailSenderConfigured } from '../../auth/auth/email.js';
 import { isGoogleConfigured } from '../../auth/auth/google.js';
 import { isGitHubConfigured } from '../../auth/auth/signInProviders.js';
 import { RegistryUnavailable } from '../../auth/lib/registry/registryUnavailable.js';
-import { CopiesStale, refreshDirectory } from './directoryCopy.js';
+import { CopiesStale, refreshDirectory, storedDirectoryWithAge } from './directoryCopy.js';
 import { ensureFeedCursor } from './feedCursor.js';
 import { appleTeam } from './linkOptions.js';
 import { callRegistry } from './registryClient.js';
@@ -143,6 +146,40 @@ async function fetchedAt(db: PrismaClient): Promise<Date> {
   return fetchedAtFromAge((await registryStateAges(db)).directoryAgeSeconds, Date.now());
 }
 
+/**
+ * amalit-server#9908 item 2: how old a directory may be and still count as fresh for a link (#8932's "a fresh directory for each link",
+ * read as "at most this old", Victor 8269889756). It keeps #8932's acceptance (a server revoked or suspended a minute ago is refused)
+ * inside the verifier's own 60 seconds; above 60 it would be Holger's question.
+ */
+export const LINK_DIRECTORY_FRESH_SECONDS = 10;
+
+/** The one age check and fetch of step 5 running in this process, shared by every start that arrives while it runs. */
+let linkDirectoryInFlight: Promise<{ directory: Directory; fetchedAt: Date }> | null = null;
+
+/**
+ * Step 5: the directory for this link and when it was fetched. The stored copy when its last successful fetch (this path's, a push's or
+ * the background loop's) is at most {@link LINK_DIRECTORY_FRESH_SECONDS} old; otherwise a fetch. Never a refusal of its own: a copy too
+ * old is fetched, and a failed fetch is what it was before (the registry is down). The date is the copy's real one, read in the same
+ * statement as the copy, so the verifier judges its true age.
+ *
+ * The age check and the fetch run as ONE shared flight (BLIND P2 1 on #9968): a start that arrives while another start's check or fetch
+ * runs takes its answer, and a start that arrives after it re-reads the age, which that fetch has just renewed. Checking the age first and
+ * sharing only the fetch would let a start that read the old copy before another's fetch ended fetch a second time.
+ */
+export function linkDirectory(db: PrismaClient): Promise<{ directory: Directory; fetchedAt: Date }> {
+  if (!linkDirectoryInFlight) {
+    linkDirectoryInFlight = (async () => {
+      const held = await storedDirectoryWithAge(db);
+      if (held && held.ageSeconds <= LINK_DIRECTORY_FRESH_SECONDS) {
+        return { directory: held.directory, fetchedAt: fetchedAtFromAge(held.ageSeconds, Date.now()) };
+      }
+      const directory = await refreshDirectory(db);
+      return { directory, fetchedAt: await fetchedAt(db) };
+    })().finally(() => { linkDirectoryInFlight = null; });
+  }
+  return linkDirectoryInFlight;
+}
+
 /** Step 8: the name in this server's own pool. Null when the person may go on; otherwise the log event that says why not. */
 async function poolRefusal(db: PrismaClient, name: string, sub: string): Promise<string | null> {
   const principal = await db.principal.findUnique({
@@ -163,8 +200,9 @@ async function poolRefusal(db: PrismaClient, name: string, sub: string): Promise
 }
 
 /**
- * Steps 1 to 9 of #8932 item 1, in this order. Throws {@link AcceptLinkRefused}; any other error is this server's own fault and passes
- * (the route answers it as an internal fault), after the pending row it wrote is removed.
+ * Steps 1 to 9 of #8932 item 1, in this order (step 4, the pending row, runs inside check 7 since #9908). Throws
+ * {@link AcceptLinkRefused}; any other error is this server's own fault and passes (the route answers it as an internal fault), after
+ * the pending row this start wrote, if it wrote one, is removed.
  */
 export async function acceptLinkStart(db: PrismaClient, linkToken: unknown): Promise<AcceptLinkStarted> {
   // 1. An island accepts no link and makes no call.
@@ -189,48 +227,68 @@ export async function acceptLinkStart(db: PrismaClient, linkToken: unknown): Pro
     throw error;
   }
 
-  // 4. The link's id, pending, before any fetch. An id already pending or already used is refused.
   const ceremony = randomBytes(32).toString('base64url');
   const expiresAt = new Date(Math.min(shape.exp * 1000, Date.now() + PENDING_LINK_MAX_SECONDS * 1000));
-  const stored = await db.$transaction(async (tx) => {
-    await lockIdentityAccount(tx, shape.sub);
-    const used = await tx.registryUsedLinkId.findUnique({ where: { jti: shape.jti }, select: { jti: true } });
-    if (used) return false;
-    // Through the client, not raw SQL: `expires_at` is a TIMESTAMP without a zone, read as UTC everywhere (the client, the sweep). A
-    // raw parameter is converted by the session's time zone, so a database not on UTC would store it shifted (train 460). The
-    // client writes UTC; `skipDuplicates` is `ON CONFLICT DO NOTHING`.
-    const { count } = await tx.registryPendingLink.createMany({
-      data: [{ jti: shape.jti, identityId: shape.sub, expiresAt, linkHash: sha256Hex(token), ceremonyHash: sha256Hex(ceremony), proofMethod: shape.method }],
-      skipDuplicates: true,
-    });
-    return count === 1;
-  });
-  if (!stored) {
-    log.info({ event: 'fed.link.refused_early', reason: 'seen', issuer: SERVER_ID.test(shape.iss) ? shape.iss : null });
-    throw new AcceptLinkRefused('LINK_REFUSED');
-  }
+  const issuerForLog = SERVER_ID.test(shape.iss) ? shape.iss : null;
+  /** The identity id of the pending row THIS start wrote, or null: a start removes only its own row (#9908's trap). */
+  let written: string | null = null;
+
+  /**
+   * 4. The link's id, pending (#9908 item 1): called once checks 1 to 6 have passed, before the prefix query leaves, keyed by the
+   * verified `sub`, under the account lock of #9595. A row already there (a concurrent start of the same link) or an insert that fails
+   * refuses the link, and the query is never sent.
+   */
+  const storePending = async (identityId: string): Promise<void> => {
+    let count: number;
+    try {
+      // Through the client, not raw SQL: `expires_at` is a TIMESTAMP without a zone, read as UTC everywhere (the client, the sweep). A
+      // raw parameter is converted by the session's time zone, so a database not on UTC would store it shifted (train 460). The
+      // client writes UTC; `skipDuplicates` is `ON CONFLICT DO NOTHING`.
+      ({ count } = await db.$transaction(async (tx) => {
+        await lockIdentityAccount(tx, identityId);
+        return tx.registryPendingLink.createMany({
+          data: [{ jti: shape.jti, identityId, expiresAt, linkHash: sha256Hex(token), ceremonyHash: sha256Hex(ceremony), proofMethod: shape.method }],
+          skipDuplicates: true,
+        });
+      }));
+    } catch (error) {
+      // Any failure of the insert: the link cannot be guarded against a suspension, so it is not checked further (gate, 8269937273). Its
+      // id is used up (check 2 ran), so the person needs a new link. If the insert committed and only its answer was lost, the row stays
+      // until the sweep at its `expires_at` (at most 300 s): this start cannot tell it wrote it, so it does not remove it.
+      log.error({ event: 'fed.link.pending_store_failed', error: error instanceof Error ? error.name : 'unknown' });
+      throw new AcceptLinkRefused('LINK_REFUSED');
+    }
+    if (count !== 1) {
+      // Another start of this link holds the row; it is that start's, so this one leaves it (and, having written nothing, removes nothing).
+      // Its own event, with no check number: this start passed check 2 (BLIND P3 4 on #9968).
+      log.info({ event: 'fed.link.refused_pending', issuer: issuerForLog });
+      throw new AcceptLinkRefused('LINK_REFUSED');
+    }
+    written = identityId;
+  };
 
   let verified: VerifiedLink;
   let directory: Directory;
   try {
-    // 5. The directory, fetched for this link. The background copy is not used, whatever its age. `refreshDirectory` shares a fetch
-    // already in flight, which may have left before the pending row was stored (BLIND F2). That is safe: the row guards against a
-    // suspension of the person, and that is asked by the prefix query, which always leaves after the row; a server revoked or
-    // suspended is in whichever directory comes back, at most as old as the in-flight fetch, and `directoryFetchedAt` says how old.
+    // 5. The directory for this link: one fetched at most 10 seconds ago, or fetched now (#9908 item 2). The pending row does not exist
+    // yet and need not: it guards against a suspension of the person, which only the prefix query asks, and that leaves after the row.
+    // A server revoked or suspended is in any directory fetched since, and `directoryFetchedAt` says how old the one used is.
+    let directoryFetchedAt: Date;
     try {
-      directory = await refreshDirectory(db);
+      ({ directory, fetchedAt: directoryFetchedAt } = await linkDirectory(db));
     } catch (error) {
       if (error instanceof RegistryUnavailable || error instanceof CopiesStale) throw new AcceptLinkRefused('REGISTRY_UNAVAILABLE');
       throw error;
     }
-    // 6. The eight checks. `claimJti` records the id as used (check 2); `fetchBlocked` is the prefix query (check 7).
+    // 6. The eight checks. `claimJti` records the id as used (check 2), so a second start of a link fails there; `fetchBlocked` stores
+    // the pending row (step 4) and then asks the prefix query (check 7).
     try {
       verified = await verifyLink(token, {
         self: config.serverId,
         // Choice (not in the plan): the receipt's `iss` must equal the registry's own name for itself; this server's `REGISTRY_URL` is it.
         registry: config.url,
         directory,
-        directoryFetchedAt: await fetchedAt(db),
+        directoryFetchedAt,
         now: new Date(),
         claimJti: async (jti, exp) => {
           // Through the client for the same reason as the pending row: the stored time is UTC whatever the session's zone.
@@ -238,6 +296,8 @@ export async function acceptLinkStart(db: PrismaClient, linkToken: unknown): Pro
           return count === 1;
         },
         fetchBlocked: async (id) => {
+          // `id` is the receipt's `sub`, verified by checks 3 to 5.
+          await storePending(id);
           const length = await prefixLength(db);
           try {
             return (await callRegistry((c) => c.suspended(id.slice(0, length)))).ids;
@@ -263,7 +323,7 @@ export async function acceptLinkStart(db: PrismaClient, linkToken: unknown): Pro
       if (error instanceof RegistryClientError && error.code === 'COPIES_STALE') throw new AcceptLinkRefused('REGISTRY_UNAVAILABLE');
       if (error instanceof RegistryClientError && error.code === 'LINK_INVALID') {
         // 7. One line: the check and the issuer's id. Before check 1 passed the issuer is unverified, so only a well-formed id is written.
-        log.info({ event: 'fed.link.refused', check: error.check ?? null, issuer: SERVER_ID.test(shape.iss) ? shape.iss : null });
+        log.info({ event: 'fed.link.refused', check: error.check ?? null, issuer: issuerForLog });
         throw new AcceptLinkRefused('LINK_REFUSED');
       }
       throw error;
@@ -278,12 +338,15 @@ export async function acceptLinkStart(db: PrismaClient, linkToken: unknown): Pro
     // The whole acceptance finishes before the link's `exp`: a start that ran past it (a slow registry) is refused, not summarized.
     if (Date.now() >= verified.exp * 1000) throw new AcceptLinkRefused('LINK_REFUSED');
   } catch (error) {
-    // A refused link leaves no pending row; its used `jti` stays until `exp`.
+    // A refused link leaves no pending row of its own; its used `jti` stays until `exp`. Only the row this start wrote is removed: a
+    // row of the same `jti` that another start wrote is that start's (#9908's trap).
     // The original refusal is what the caller gets, even if the cleanup fails (BLIND F3); the row then ends with the sweep at its
     // `expires_at`, at most 300 seconds on.
-    await deletePending(db, shape.jti, shape.sub).catch((cleanup: unknown) => {
-      log.error({ event: 'fed.link.pending_cleanup_failed', error: cleanup instanceof Error ? cleanup.name : 'unknown' });
-    });
+    if (written !== null) {
+      await deletePending(db, shape.jti, written).catch((cleanup: unknown) => {
+        log.error({ event: 'fed.link.pending_cleanup_failed', error: cleanup instanceof Error ? cleanup.name : 'unknown' });
+      });
+    }
     throw error;
   }
 

@@ -6,6 +6,9 @@ import type { Request, Response, NextFunction } from 'express';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { brandName, brandNameHtml } from '../../../shared/lib/brandName.js';
+import type { LinkedServer } from '../needs.js';
+import { activeRegistryConfig } from '../../../shared/lib/registryConfig.js';
+import { LINKED_SERVERS_ADVICE, LINKED_SERVERS_LABEL } from '../lib/accountDeletionScope.js';
 
 /** Magic-link lifetime. Exported so the OAuth email-entry pages (#804)
  *  can surface the same number without hardcoding a drift-prone copy. */
@@ -79,11 +82,22 @@ async function sendAcked(message: Parameters<Resend['emails']['send']>[0]): Prom
  * #1647: tell a user an administrator erased their account. The text deliberately carries NO reason: the reason is an
  * audit record, not something the notice discloses. Throws when the provider refuses, so the caller can count a try.
  */
-export function accountDeletionNoticeContent(): { subject: string; html: string } {
+export function accountDeletionNoticeContent(opts: { registry?: boolean; linkedServers?: LinkedServer[] } = {}): { subject: string; html: string } {
   const brand = brandNameHtml();
+  // amalit-server#8936: on a registry server the mail says the deletion was this server's only, and names the servers it issued links to
+  // (the same sentences as the confirmation page: it says only what it knows). The address is the server's, escaped like any tenant text.
+  const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const servers = opts.registry ? opts.linkedServers ?? [] : [];
+  // Victor's FIT (#8936): the server by its own address, not the product's name (`brand` is the same on every server). Without an address
+  // set, the id this server has at the registry.
+  const base = process.env.BASE_URL?.trim();
+  const here = esc(base && /^https?:\/\//.test(base) ? base : activeRegistryConfig()?.serverId ?? 'this server');
+  const scope = opts.registry ? `<p>This deleted your account on ${here} only.</p>` : '';
+  const linked = servers.length === 0 ? '' :
+    `<p>${LINKED_SERVERS_LABEL}:</p><ul>${servers.map((s) => `<li>${esc(s.url ?? s.id)}</li>`).join('')}</ul><p>${LINKED_SERVERS_ADVICE}</p>`;
   return {
     subject: `Your ${brandName()} account was deleted`,
-    html: `<p>An ${brand} administrator deleted your account, and your data was erased.</p>` +
+    html: `<p>An ${brand} administrator deleted your account, and your data was erased.</p>` + scope + linked +
       `<p>If you believe this was a mistake, contact ${brand} support.</p>`,
   };
 }
@@ -116,8 +130,9 @@ export async function sendRootNotice(to: string, n: RootNoticeContent): Promise<
   await sendAcked({ from: mailSender(), to, ...rootNoticeEmail(n) });
 }
 
-export async function sendAccountDeletionNotice(to: string): Promise<void> {
-  await sendAcked({ from: mailSender(), to, ...accountDeletionNoticeContent() });
+/** `registry`: the server has joined a registry (the notice job asks the slot); its mail says the deletion was this server's only. */
+export async function sendAccountDeletionNotice(to: string, scope?: { registry: true; linkedServers: LinkedServer[] }): Promise<void> {
+  await sendAcked({ from: mailSender(), to, ...accountDeletionNoticeContent(scope) });
 }
 
 /**
@@ -165,6 +180,31 @@ export function accessNoticeContentFor(act: string | undefined): { subject: stri
 
 export async function sendAccessEndNotice(to: string, act?: string): Promise<void> {
   await sendAcked({ from: mailSender(), to, ...accessNoticeContentFor(act) });
+}
+
+/** The provider's name as the notice writes it. */
+const PROVIDER_LABEL: Record<string, string> = { apple: 'Apple', google: 'Google', github: 'GitHub' };
+
+/**
+ * amalit-server#9907: the notice to the person whose sign-in support asked to remove. It names the sign-in, the account (the
+ * address it goes to) and the day it is set to take effect. It carries no link and never the reason recorded for support. Until
+ * the portal can stop a request, support is the way to stop it, and the text says so.
+ */
+export function signInRemovalNoticeContent(provider: string, effectiveAt: Date, account: string): { subject: string; html: string } {
+  const brand = brandNameHtml();
+  const label = PROVIDER_LABEL[provider] ?? 'A';
+  const day = effectiveAt.toISOString().slice(0, 10);
+  const who = account.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  return {
+    subject: `Your ${label} sign-in is set to be removed from ${brandName()} on ${day}`,
+    html: `<p>An ${brand} administrator asked to remove the ${label} sign-in from the ${brand} account for ${who}, because it may have been lost. ` +
+      `It is set to be removed on ${day} (UTC) unless the removal is stopped before then. Your email address stays a way to sign in, and your account and its content are kept.</p>` +
+      `<p>If you still use this sign-in, contact ${brand} support before ${day} and ask them to stop the removal. If the removal has already been stopped, nothing changes.</p>`,
+  };
+}
+
+export async function sendSignInRemovalNotice(to: string, provider: string, effectiveAt: Date): Promise<void> {
+  await sendAcked({ from: mailSender(), to, ...signInRemovalNoticeContent(provider, effectiveAt, to) });
 }
 
 /**

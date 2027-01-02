@@ -11,7 +11,7 @@ import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js
 import { generateId } from '../../../../shared/lib/id.js';
 import { lockAuthorityAnchors } from '../auth/authorityAnchors.js';
 import { consumeFreshSignIn, type FreshSignInMethod } from '../passkeys/freshSignIn.js';
-import { connectedVia, forgetSignIns, recordSignIn, type LinkProvider } from './records.js';
+import { clearedProviderColumns, connectedVia, forgetSignIns, recordSignIn, type LinkProvider } from './records.js';
 import { connectedSignIns, strongSignIns } from './strongSignIns.js';
 import { anotherWayIn } from './waysIn.js';
 
@@ -167,10 +167,7 @@ export async function disconnectSignIn(
       strong: await strongSignIns(tx, user),
     });
     if (!fresh) return refused('FRESH_SIGN_IN_REQUIRED');
-    const data = input.provider === 'apple' ? { appleId: null }
-      : input.provider === 'google' ? { googleId: null }
-        : { githubId: null, githubUsername: null };
-    await tx.user.update({ where: { id: user.id }, data });
+    await tx.user.update({ where: { id: user.id }, data: clearedProviderColumns(input.provider) });
     await forgetSignIns(tx, user.id, [input.provider]);
     return { ok: true };
   });

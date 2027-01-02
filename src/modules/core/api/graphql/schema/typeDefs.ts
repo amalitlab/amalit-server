@@ -2163,8 +2163,9 @@ export const coreTypeDefs = `#graphql
     enabled: Boolean!
     "Set by applying a required template (#1334). A locked rule refuses every ordinary edit and delete (RULE_LOCKED); unlockNodeRoleRule is the deliberate step."
     locked: Boolean!
-    "The template this rule was copied from, if any (provenance only; no live link)."
+    "The template this rule was copied from, if any (provenance only; no live link). Null unless the caller may manage the template's owner, as memoryConfigTemplate would show it."
     sourceTemplateId: ID
+    "The template, answered as memoryConfigTemplate answers it: null unless the caller may manage the template's owner, or when it is not there. A deleted template is shown, with deleted: true, to such a caller."
     sourceTemplate: NodeRoleRuleSourceTemplate
     "Optimistic-concurrency token: pass it as expectedRevision to update or delete."
     revision: Int!
@@ -2191,6 +2192,7 @@ export const coreTypeDefs = `#graphql
     field: String!
     "REFERENCE_UNAVAILABLE: deleted, unreadable to the organization, or not a task."
     reason: String!
+    "The template, answered as memoryConfigTemplate answers it: null unless the caller may manage the template's owner, or when it is not there. A deleted template is shown, with deleted: true, to such a caller."
     sourceTemplate: NodeRoleRuleSourceTemplate
     ref: String
     refState: NodeRoleRuleRefState!
@@ -4644,6 +4646,17 @@ export const coreTypeDefs = `#graphql
     committed stay committed (re-running completes the merge). Hard-delete the
     tombstone, or recreate a node there so it folds, then re-run.
 
+    A merge of two memories of different Apps (a memory with no App counts as
+    a different App; two with no App do not) is refused
+    MERGE_CHAT_VALUES_OF_OTHER_APP while a chat of the source holds data a
+    chatbot saved in it (its channel. or channel.user. values): moving the
+    chat would give that data to another App (#9980,
+    hrn:node:hadronmemory.com:specs:cor:cht:010:02). extensions.chats counts
+    those chats; no value, chat or App is named. Nothing of such a chat is
+    moved. It is judged before the first batch commits, and again as each
+    chat moves, so a value saved mid-merge refuses there, as a partial merge.
+    Within one App, a chat's values move with it.
+
     A caller who holds the platform ADMIN or OWNER role must also read the source in their own right; the role alone
     does not admit it (hrn:node:hadronmemory.com:specs:cor:acl:010:01). It is asked again in
     every batch, so a read that ends mid-merge refuses the next batch, as a partial merge.
@@ -5090,7 +5103,8 @@ export const coreTypeDefs = `#graphql
     you read it is refused CONFLICT (extensions.currentRevision) and nothing is
     written; omitted, the last writer wins. A rule you may not manage reads as
     NOT_FOUND. A LOCKED rule (#1334) is refused with RULE_LOCKED (extensions
-    ruleId, role, sourceTemplateId) for EVERY caller: unlock it first
+    ruleId, role, and sourceTemplateId, which is null unless you may manage the
+    template's owner) for EVERY caller: unlock it first
     (unlockNodeRoleRule) or re-apply its required template.
     """
     updateNodeRoleRule(ref: ID!, input: UpdateNodeRoleRuleInput!, expectedRevision: Int): NodeRoleRulePayload!

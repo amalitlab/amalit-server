@@ -20,7 +20,7 @@ import type { AssertionParts } from '../signing/verify.js';
 import { lockAuthorityAnchors } from '../auth/authorityAnchors.js';
 import { verifyCeremonyAssertion, type VerifiedAssertion } from './ceremony.js';
 import { consumeFreshSignIn, FRESH_SIGN_IN_MAX_AGE_SECONDS } from './freshSignIn.js';
-import { clientDataType, liveUser, lockOpenCeremony, lockVoucher } from './registration.js';
+import { activeUser, clientDataType, lockOpenCeremony, lockVoucher } from './registration.js';
 import { endSignInsCompletedBy } from '../../auth/signIn.js';
 import { isStrongMethod, NOT_STRONG, strongProviders, type NotStrong } from '../signIns/strong.js';
 
@@ -63,7 +63,7 @@ export async function bindRevokeByPasskey(
   } catch { return null; }
   return db.$transaction(async (tx) => {
     await lockAuthorityAnchors(tx, [{ kind: 'user', id: verified.ownerId }], 'exclusive');
-    if (!(await liveUser(tx, verified.ownerId)) || !(await lockVoucher(tx, verified, { requireOutOfWindow: false }))) return null;
+    if (!(await activeUser(tx, verified.ownerId)) || !(await lockVoucher(tx, verified, { requireOutOfWindow: false }))) return null;
     if (!(await lockOpenCeremony(tx, input.ceremonyId, input.ceremonyNonceHash, 'REVOKE'))) return null;
     await tx.$executeRaw`UPDATE passkey_credentials
        SET last_used_at = GREATEST(COALESCE(last_used_at, registered_at), (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3)),
@@ -94,7 +94,7 @@ export async function bindRevokeByIdp(
   if (!(await isStrongMethod(db, userId, peek[0].method))) return NOT_STRONG;
   return db.$transaction(async (tx) => {
     await lockAuthorityAnchors(tx, [{ kind: 'user', id: userId }], 'exclusive');
-    if (!(await liveUser(tx, userId))) return null;
+    if (!(await activeUser(tx, userId))) return null;
     if (!(await lockOpenCeremony(tx, input.ceremonyId, input.ceremonyNonceHash, 'REVOKE'))) return null;
     const recheck = await qualifying(tx);
     if (recheck.length !== 1 || recheck[0].user_id !== userId || recheck[0].method === 'email') return null;
@@ -159,7 +159,7 @@ function revokeAttempt(
 ): Promise<{ passkeyId: string; windowCancelled: boolean } | null> {
   return db.$transaction(async (tx) => {
     await lockAuthorityAnchors(tx, [{ kind: 'user', id: userId }], 'exclusive');
-    if (!(await liveUser(tx, userId))) return null;
+    if (!(await activeUser(tx, userId))) return null;
     const [ceremony] = await tx.$queryRaw<Array<{ user_id: string; vouch_passkey_id: string | null; sign_in_browser_hash: string | null }>>`
       SELECT user_id, vouch_passkey_id, sign_in_browser_hash FROM passkey_ceremonies
        WHERE id = ${input.ceremonyId} AND purpose = 'REVOKE' AND kind = 'revoke' AND browser_nonce_hash = ${input.ceremonyNonceHash}

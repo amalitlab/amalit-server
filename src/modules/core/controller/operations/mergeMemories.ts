@@ -32,6 +32,7 @@ import {
 } from '../../lib/nodeMerge.js';
 import { NodeAbstractTooLongError } from '../../../../shared/lib/entityRef/errors.js';
 import { GraphQLError } from 'graphql';
+import { mergeChatValuesOfOtherAppError, mergeCrossesApps } from '../../lib/mergeChatValuesRefusal.js';
 import { validateNodeAgainstSchema, NodeSchemaViolation } from '../../lib/validateNodeAgainstSchema.js';
 import { normalizeObjectType } from '../../lib/enforceNodeSchema.js';
 import type { MemorySchema } from '../../lib/memorySchema.js';
@@ -439,6 +440,19 @@ async function runMerge(
     target: await db.memory.findUniqueOrThrow({ where: { id: targetMemoryId }, select: { id: true, class: true, userId: true } }),
   };
   const sourceChannels = await refuseMergeChannelCollisions(db, mergeEnds);
+  // #9980 (QATX = a; cor:cht:010:02): across Apps (a memory with no App counts as another), a chat that holds a chatbot
+  // value of its own refuses the merge, before anything commits. Fail-fast like the rest: the caller's access to both
+  // memories was proved before this call (so it cannot probe another App's chats), and `channelsOfMemory.rehome` judges
+  // each chat again inside its own move, under the locks a value write takes, so a value saved after this read still refuses.
+  {
+    const appOf = async (id: string) => (await db.memory.findUniqueOrThrow({ where: { id }, select: { appId: true } })).appId;
+    const sourceApp = await appOf(sourceMemoryId);
+    const targetApp = await appOf(targetMemoryId);
+    if (mergeCrossesApps(sourceApp, targetApp)) {
+      const chats = await coreNeeds.use('channelsOfMemory')().chatsHoldingValues(db, sourceMemoryId);
+      if (chats > 0) throw mergeChatValuesOfOtherAppError(chats);
+    }
+  }
   // #1684 — a target TOMBSTONE at an address this merge would move into.
   // Classification below matches live rows only (a tombstone is no fold
   // counterpart), but the unique index is total, so a node at such a loc can

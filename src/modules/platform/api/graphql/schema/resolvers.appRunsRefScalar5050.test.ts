@@ -8,24 +8,23 @@
  * and merge only after this one is deployed. The pins below execute the companions' documents as they ship TODAY (refused)
  * and as they ship AFTER (accepted, same rows), and pin that the resolver behaves exactly as before for every ref form.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { ApolloServer } from '@apollo/server';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildSchema, getNamedType, isNonNullType, type GraphQLObjectType } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js'; // the field-shape checks read the SDL
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 
-const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 const ADMIN = { roles: ['ADMIN'] } as Partial<Context>;
 
 async function exec(query: string, variables: Record<string, unknown>, ctx: Partial<Context> = ADMIN) {
-  const out = await server.executeOperation({ query, variables }, { contextValue: { db, roles: [], ...ctx } as Context });
-  if (out.body.kind !== 'single') throw new Error('incremental response');
-  return out.body.singleResult;
+  return served.run(query, { db, roles: [], ...ctx } as Context, variables);
 }
 const ids = (r: { data?: unknown }) => ((r.data as any).appRuns.items as { id: string }[]).map((i) => i.id).sort();
 const code = (r: { errors?: readonly { extensions?: Record<string, unknown> }[] }) => r.errors?.[0]?.extensions?.code;

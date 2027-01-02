@@ -158,18 +158,29 @@ describe('include scanners match the pre-#41 parser (hadron-internal#41 oracle)'
     expect(n).toBe(88573);
   }, 60_000);
 
-  it('maskCode: every string to length 6 over six symbols (fences, CR, tilde, space)', () => {
-    for (const s of allStrings(['`', 'a', '\n', ' ', '\r', '~'], 6)) {
+  // A CR line end is read as the LF twin reads it (hadron-internal#97): parseIncludeTagsLineEnds.test.ts owns it, so no CR stands in this oracle's alphabets.
+  it('maskCode: every string to length 6 over five symbols (fences, tilde, space)', () => {
+    for (const s of allStrings(['`', 'a', '\n', ' ', '~'], 6)) {
       if (maskCode(s) !== oldMaskCode(s)) expect({ s, got: maskCode(s) }).toEqual({ s, got: oldMaskCode(s) });
     }
   }, 60_000);
 
-  it('tags and literal tags: every string to length 7 over the tag alphabet', () => {
-    for (const s of allStrings(['{', '>', '}', ' ', 'a'], 7)) {
+  // The unmasked scans read a CR as any other character, so CR stays in a run of its own: the 5-symbol run keeps its length 7,
+  // and the 6-symbol run with CR goes to length 6 (length 7 over six symbols is too slow for the suite).
+  // `withCr` pins what each alphabet holds: the count alone stays green if the CR is swapped for a letter (#10103).
+  it.each([
+    ['five symbols, length 7', ['{', '>', '}', ' ', 'a'], 7, 97_656, false],
+    ['six symbols with CR, length 6', ['{', '>', '}', ' ', 'a', '\r'], 6, 55_987, true],
+  ] as const)('tags and literal tags: every string over the tag alphabet, %s', (_name, alphabet, maxLen, count, withCr) => {
+    expect((alphabet as readonly string[]).includes('\r')).toBe(withCr);
+    let n = 0;
+    for (const s of allStrings([...alphabet], maxLen)) {
       const blank = ' '.repeat(s.length);
       expect(outcome(() => locateIncludeTags(s, Infinity, s))).toEqual(outcome(() => oldLocateIncludeTags(s, Infinity, s)));
       expect(locateLiteralIncludeTags(s, blank)).toEqual(oldLocateLiteralIncludeTags(s, blank));
+      n++;
     }
+    expect(n).toBe(count);
   }, 60_000);
 
   it('seeded random bodies: mask, tags, literal tags and both refusals under several caps', () => {
@@ -177,12 +188,16 @@ describe('include scanners match the pre-#41 parser (hadron-internal#41 oracle)'
     for (let i = 0; i < 30_000; i++) {
       const s = randomBody(next, 14);
       const ctx = { i, s };
-      expect({ ...ctx, mask: maskCode(s) }).toEqual({ ...ctx, mask: oldMaskCode(s) });
-      expect({ ...ctx, literal: locateLiteralIncludeTags(s) }).toEqual({ ...ctx, literal: oldLocateLiteralIncludeTags(s) });
+      // What reads a line end (the mask, and so the masked scans) is judged against the LF twin in parseIncludeTagsLineEnds.test.ts (hadron-internal#97); the scans with no mask read a CR as any other character, here as before.
+      const hasCr = /\r/.test(s);
+      if (!hasCr) {
+        expect({ ...ctx, mask: maskCode(s) }).toEqual({ ...ctx, mask: oldMaskCode(s) });
+        expect({ ...ctx, literal: locateLiteralIncludeTags(s) }).toEqual({ ...ctx, literal: oldLocateLiteralIncludeTags(s) });
+      }
       // Every raw match, unmasked: the literal walk against a mask with no tags in it.
       const blank = ' '.repeat(s.length);
       expect({ ...ctx, raw: locateLiteralIncludeTags(s, blank) }).toEqual({ ...ctx, raw: oldLocateLiteralIncludeTags(s, blank) });
-      for (const cap of [Infinity, 0, 1, 2]) {
+      if (!hasCr) for (const cap of [Infinity, 0, 1, 2]) {
         expect({ ...ctx, cap, r: outcome(() => locateIncludeTags(s, cap)) }).toEqual({ ...ctx, cap, r: outcome(() => oldLocateIncludeTags(s, cap)) });
       }
       // Unmasked parse: every `{{>` the raw scan sees, settings and errors included.

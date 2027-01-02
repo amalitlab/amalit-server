@@ -512,17 +512,20 @@ const restTypeDefs = `#graphql
     EVERYONE
   }
 
-  "The Channel half of a register view row; the host memory's URN only when the viewer may read it."
+  "The Channel half of a register view row. Its name, loc, host memory and activity are there only when the viewer may read the host memory; the id, kind and deleted flag always are, so the row still comes back with its reason."
   type RegisterViewChannel {
     id: ID!
-    name: String!
+    "Null when the viewer may not read the host memory."
+    name: String
     kind: ChannelKind!
-    loc: String!
+    "Null when the viewer may not read the host memory."
+    loc: String
     hostMemoryUrn: String
     "The host memory's id — like the URN, only when the viewer may read it."
     hostMemoryId: ID
-    "The Channel's watermark — the highest seq issued, not a count."
-    lastSeq: Int!
+    "The Channel's watermark — the highest seq issued, not a count. Null when the viewer may not read the host memory."
+    lastSeq: Int
+    "Null when there is no message, or when the viewer may not read the host memory."
     lastMessageAt: DateTime
     deleted: Boolean!
   }
@@ -533,7 +536,7 @@ const restTypeDefs = `#graphql
   never unioned), the Channel's watermark, and the ATTENDEE's real standing on
   the host memory — canRead / canPost are the existing gates, the register
   grants nothing. A row the attendee cannot act on is returned with its reason,
-  never dropped. Host memory identifiers remain gated for the VIEWER.
+  never dropped. The Channel's name, loc and activity, and the host memory's identifiers, are gated on the VIEWER's read of the host memory.
   """
   type RegisterViewRow {
     entry: RegisterEntry!
@@ -1171,6 +1174,18 @@ const restTypeDefs = `#graphql
     input only, never an authorization input: it is self-declared.
     """
     family: String
+    """
+    #10032 — whether family is one the platform knows: the families its classifier derives (claude, codex, gemini, glm),
+    one table, never a second list. False for a session with no family and for a well-formed token it does not know
+    (a typo such as claud, or a deliberate custom family): such a token is still accepted and still matched on. Additive;
+    advisory, never authorization.
+    """
+    familyKnown: Boolean!
+    """
+    #10032 — for a session whose family is a token the platform does not know: a note saying so and listing the known
+    families; null when the family is known or the session has none. A constant text: it holds no session's value.
+    """
+    familyNote: String
     """
     #4291 — the effort this session runs at (hrn:node:hadronmemory.com:specs:cor:agt:060:04), as the launcher applied it and the session
     reported it at start, on a resume or through updateSession. Null until reported; NOT_APPLICABLE for a family with no
@@ -2133,7 +2148,7 @@ const restTypeDefs = `#graphql
     revSeq: Int!
     "The node behind the question, under its memory's read gate: null for the asker of a private question (#9642), who reads the question only."
     node: Node
-    "#9642 (hrn:node:hadronmemory.com:specs:cor:dmo:140:05): asked privately of one member of the App, in their personal memory there. Only the member and the asker read it; a worker's asker is the worker and whoever holds it now, so a new holder reads it and the previous one no longer does (#9739)."
+    "#9642 (hrn:node:hadronmemory.com:specs:cor:dmo:140:05): asked privately of one member of the App, in their personal memory there. Only the member and the asker read it; a worker's new holder does not read what the worker asked before."
     private: Boolean!
   }
 
@@ -2262,7 +2277,7 @@ const restTypeDefs = `#graphql
     noRecommendation: QuestionNoRecommendationInput
     "#4431 — the agent task this question blocks, by id or handle (a bare handle is in the App of the log\'s memory). Only a worker may name one, and only its own open task (pending or started) in the App the log\'s memory belongs to; anything else is QUESTION_INVALID at /taskRef, with one message whatever the reason. An answer then records question.answered on the task and wakes its current assignee; a take-back records question.answer-retracted and wakes nobody (hrn:node:hadronmemory.com:specs:cor:agt:050:11)."
     taskRef: ID
-    "#9642 (hrn:node:hadronmemory.com:specs:cor:dmo:140:05): ask the one member named as assignee privately. logRef is the App's shared log, and whoever may ask there may ask privately. The question goes into the log at questions in the member's personal memory in the App (made when missing); the member is its only decider; the asker (the worker that asked, in any of its sessions, and the person it works for; or the person who asked) reads that one question and its answer through the question operations, and nothing else in the memory. Only that member and the asker read it. When a worker asks, the asker is that worker and whoever it works for: if the worker gets a new holder, the new holder can read it and the previous one no longer can. Refused, with nothing made: QUESTION_PRIVATE_ASKER_REFUSED (an App key, a run, an Agent session or a session of another App), QUESTION_FORBIDDEN (the asker, or the person its worker works for, is not a member of the App, or cannot ask in the shared log), QUESTION_INVALID (no assignee, deciders named, a taskRef, or a logRef that is itself a log of private questions, which takes no other ask), QUESTION_ASSIGNEE_NOT_MEMBER, QUESTION_AUTHORIZING_NOT_ADDRESSABLE, QUESTION_LOG_ENCRYPTED (the member's personal memory is encrypted) and QUESTION_PRIVATE_UNAVAILABLE."
+    "#9642 (hrn:node:hadronmemory.com:specs:cor:dmo:140:05): ask the one member named as assignee privately. logRef is the App's shared log, and whoever may ask there may ask privately. The question goes into the log at questions in the member's personal memory in the App (made when missing); the member is its only decider; the asker reads that one question and its answer through the question operations, and nothing else in the memory. Only that member and the asker read it. When a worker asks, the asker is that worker and the person it works for at that moment. If the worker later gets a new holder, the new holder can't read it. A person who asks is their own asker. Refused, with nothing made: QUESTION_PRIVATE_ASKER_REFUSED (an App key, a run, an Agent session or a session of another App), QUESTION_FORBIDDEN (the asker, or the person its worker works for, is not a member of the App, or cannot ask in the shared log), QUESTION_INVALID (no assignee, deciders named, a taskRef, or a logRef that is itself a log of private questions, which takes no other ask), QUESTION_ASSIGNEE_NOT_MEMBER, QUESTION_AUTHORIZING_NOT_ADDRESSABLE, QUESTION_LOG_ENCRYPTED (the member's personal memory is encrypted) and QUESTION_PRIVATE_UNAVAILABLE."
     private: Boolean
   }
 
@@ -3995,6 +4010,82 @@ const restTypeDefs = `#graphql
     changesToRevSeq: Int
   }
 
+  """amalit-server#9898: why a rename cannot go ahead."""
+  enum OrganizationRenameBlockerReason {
+    """Not a legal organization name."""
+    INVALID
+    """Reserved, or held by someone: never which, nor whose (the availability check's word)."""
+    TAKEN
+  }
+
+  """amalit-server#9898: what a blocker is about."""
+  enum OrganizationRenameBlockerSubject {
+    """The new name itself."""
+    NAME
+    """New addresses of memories, Agents or Apps that another row already holds."""
+    ADDRESS
+  }
+
+  """amalit-server#9898: one thing in the way of a rename."""
+  type OrganizationRenameBlocker {
+    reason: OrganizationRenameBlockerReason!
+    subject: OrganizationRenameBlockerSubject!
+    """1 for the name; for ADDRESS, how many new addresses are taken."""
+    count: Int!
+  }
+
+  """amalit-server#9898: why the preview does not count what still holds the old address."""
+  enum OrganizationRenameNotCountedReason {
+    """
+    Kept for a server that cannot count them; this server counts them, so it answers null here. A null count means unknown, never none:
+    do not plan a rename window on it.
+    """
+    NOT_YET_COUNTED
+  }
+
+  """amalit-server#9898: how many rows of one stored field still hold the old address after the rename (resolved through the alias)."""
+  type OrganizationRenameStoredAddressCount {
+    table: String!
+    field: String!
+    count: Int!
+  }
+
+  """amalit-server#9898: a read-only preview of an organization rename."""
+  type OrganizationRenamePreview {
+    organizationId: ID!
+    currentUrn: String!
+    newUrn: String!
+    """Empty when nothing in the preview stops the rename. An INVALID name is the only blocker reported, with no counts."""
+    blockers: [OrganizationRenameBlocker!]!
+    """Memories that get a new address."""
+    memories: Int!
+    """Agents that get a new address."""
+    agents: Int!
+    """Apps that get a new address."""
+    apps: Int!
+    """Alias records the rename writes or refreshes: the organization's own, and one per memory, Agent and App that moves."""
+    aliasesWritten: Int!
+    """Private memories addressed under their user's handle: the rename leaves them as they are."""
+    privateMemoriesLeftUnderHandle: Int!
+    """
+    Per stored field (schedules, webhooks, polls, detached triggers, runs, boot prompts), the organization's OWN live rows that
+    still hold an address under its current root afterwards (another organization's rows are never counted; a finished run,
+    a cancelled poll and a deleted trigger are not live). Text in pages is not counted. Null when not counted
+    (oldAddressNotCountedReason says why): unknown, never none.
+    """
+    storedAddresses: [OrganizationRenameStoredAddressCount!]
+    """
+    The pins the rename would change: the organization's live schedules and webhooks whose v3 pin names the old root (its
+    entry or a node of its graph). A v4 pin is not changed by a rename and is not counted. Null when not counted
+    (oldAddressNotCountedReason says why): unknown, never 0.
+    """
+    pinsChanged: Int
+    """Why storedAddresses and pinsChanged are null; null when they are counted."""
+    oldAddressNotCountedReason: OrganizationRenameNotCountedReason
+    """Says that this is not a guarantee."""
+    notice: String!
+  }
+
   """
   #2973 PR2 / hrn:node:hadronmemory.com:specs:cor:agt:040:09: the preview shown BEFORE an organisation's switch goes on,
   one page of it. Each request mints its own previewToken over the FULL preview (every row, every page) at one consistent
@@ -4889,6 +4980,15 @@ const restTypeDefs = `#graphql
     a turn reads the memory only as far as its caller may.
     """
     retrieval: Boolean!
+    """
+    Whether the caller may change this item (its retrieval mark): true exactly when updateAgentMemoryRole, sent no role, would
+    not refuse this caller for this item (hrn:node:hadronmemory.com:specs:cor:dmo:050:09). Read from the same gate the mutation
+    checks (the right on the Agent, and the attach gate at read), so the two cannot drift. Only the caller's own capability;
+    false, never null, for a caller who can read the item but not change it.
+    A hint for showing or hiding a control, never an authorization: every mutation re-runs the gate, and within one request a later
+    mutation root can read an answer built before an earlier root changed a right.
+    """
+    viewerMayChange: Boolean!
     createdAt: DateTime!
   }
 
@@ -7807,7 +7907,7 @@ const restTypeDefs = `#graphql
       reference: AgentTaskReferenceFilter
       "#2663: true narrows to finished tasks with at least one undisposed finding; false/omitted do not narrow. Existing App read scope, before paging (hrn:node:hadronmemory.com:specs:cor:agt:050:30)."
       unresolvedFindings: Boolean
-      "Case-insensitive substring of the title or description, 1 to 200 characters after trimming (else BAD_USER_INPUT). Percent, underscore and backslash match literally. ANDed with every other filter."
+      "Case-insensitive substring of the title, the description or the task handle (for example AT48.1 matches AT48.1 and AT48.10 to AT48.18, and deeper descendants such as AT48.1.1 too), 1 to 200 characters after trimming (else BAD_USER_INPUT). Percent, underscore and backslash match literally. ANDed with every other filter, applied to the whole set before paging and inside the App read gate."
       text: String
       "True: overdue on the server clock (the database clock). Two arms: a pending task, not started, whose start-by has passed; or a pending or started task whose finish-by has passed and which has not ended. An ended (finished or cancelled) task and a backlog task are never overdue, and neither is a task with neither time. Blocking is ignored. False: all other tasks. Not an alarm: listing raises nothing."
       overdue: Boolean
@@ -7879,7 +7979,7 @@ const restTypeDefs = `#graphql
       reference: AgentTaskReferenceFilter
       "#2663: true narrows to finished tasks with at least one undisposed finding; false/omitted do not narrow. Existing App read scope, before paging (hrn:node:hadronmemory.com:specs:cor:agt:050:30)."
       unresolvedFindings: Boolean
-      "Case-insensitive substring of the title or description, 1 to 200 characters after trimming (else BAD_USER_INPUT). Percent, underscore and backslash match literally. ANDed with every other filter."
+      "Case-insensitive substring of the title, the description or the task handle (for example AT48.1 matches AT48.1 and AT48.10 to AT48.18, and deeper descendants such as AT48.1.1 too), 1 to 200 characters after trimming (else BAD_USER_INPUT). Percent, underscore and backslash match literally. ANDed with every other filter, applied to the whole set before paging and inside the App read gate."
       text: String
       "True: overdue on the server clock (the database clock). Two arms: a pending task, not started, whose start-by has passed; or a pending or started task whose finish-by has passed and which has not ended. An ended (finished or cancelled) task and a backlog task are never overdue, and neither is a task with neither time. Blocking is ignored. False: all other tasks. Not an alarm: listing raises nothing."
       overdue: Boolean
@@ -9096,6 +9196,13 @@ const restTypeDefs = `#graphql
     orgBootPromptSigning's.
     """
     orgBootPromptSigningPreview(orgRef: ID!, first: Int, after: String): BootPromptSigningPreview!
+    """
+    amalit-server#9898: what renaming the organization to urn would do, without doing it. It writes nothing and takes no lock
+    that delays others. It chooses the rows and the new addresses with the rename's own code. Only someone who may rename the
+    organization (updateOrganization's gate: ADMIN in it) sees it; anyone else gets updateOrganization's refusal. Not a
+    guarantee: the rename checks everything again and rolls back whole if anything is in the way.
+    """
+    organizationRenamePreview(ref: ID!, urn: String!): OrganizationRenamePreview!
 
     """
     Uniform paginated agent list (#473). Scope: Agents owned by the caller's
@@ -17512,6 +17619,10 @@ const restTypeDefs = `#graphql
     liveSession: Boolean!
     "The binding's model family: its newest open session's (hrn:node:hadronmemory.com:specs:cor:agt:060:04), kept while the session is quiet. Null when unbound or none was reported."
     family: String
+    "#10032 — whether family is one the platform knows (the classifier's own table); false when there is none or it is a custom token. Additive; advisory, never authorization."
+    familyKnown: Boolean!
+    "#10032 — family as the roster shows it: the name when known, custom when it is a token the platform does not know (a typo is visible), null when there is none (such a bound worker is in state NO_FAMILY)."
+    familyLabel: String
     "Self-reported model of the same newest open binding as family, retained while quiet. Null when unbound or unreported; advisory, never authorization."
     model: String
     "When that binding last reported its model; null when unbound or never reported. Not inferred from session activity."

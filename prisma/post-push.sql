@@ -1405,5 +1405,9 @@ ALTER TABLE "act_confirmation_requests" ADD CONSTRAINT "chk_act_confirmation_req
 \ir user-access-end-invariants.sql
 \ir user-access-epoch-invariants.sql
 
+-- amalit-server#9907: the sign-in removal record (CHECK, unique indexes, append-only triggers). One source, shared verbatim with
+-- migration 20270101120000_sign_in_removal_9907.
+\ir sign-in-removal-invariants.sql
+
 -- #5096: pin every guard function's search path; LAST, after every file above that (re)creates a function.
 \ir guard-search-path-invariants.sql

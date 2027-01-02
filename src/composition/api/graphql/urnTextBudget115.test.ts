@@ -155,6 +155,42 @@ describe('the operator setting and /mcp, with a small budget', () => {
     expect(over).not.toContain('a'.repeat(100)); // never quotes the URN back
   });
 
+  // #9971 (#9440 Rico P2-5 remainder): `amalit_run_task` reads its `memory` hint through `parseUrnInput`; the budget's refusal is the
+  // caller's, not a "no match" (runTools.ts: `if (e instanceof UrnTextBudgetError) throw e`).
+  it('amalit_run_task: a memory hint over the budget is refused with the budget code, not read as "No memory matches"; one inside it is ranked as before', async () => {
+    const user = await db.user.findFirstOrThrow({ where: { handle: 'u115-reader' } });
+    const org = await db.organization.create({ data: { id: generateId(), name: 'Acme 9971', urn: `acme-${generateId().slice(-8).toLowerCase()}.example` } });
+    const mine = await db.memory.create({ data: { id: generateId(), organizationId: org.id, name: 'Mine', urn: `${org.urn}:mine-9971`, class: 'personal', userId: user.id } });
+    let passed = false;
+    try {
+      const sid = await session();
+      const run = async (memory: string): Promise<string> =>
+        (await mcp({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name: 'amalit_run_task', arguments: { memory } } }, sid)).text();
+      const over = await run(`hrn:mem:${org.urn}:${'a'.repeat(BUDGET + 10)}`);
+      expect(over).toContain('too much URN text');
+      expect(over).toContain('limit: urn-text');
+      expect(over).not.toContain('a'.repeat(100));
+      // #10042 F9: inside the budget, the hint names the created memory by its own URN, so the row shows the hint is READ (it
+      // resolves to that memory), not only that no budget error came back.
+      const inside = await run(`hrn:mem:${mine.urn}`);
+      expect(inside).not.toContain('too much URN text');
+      expect(inside).not.toContain('No memory matches');
+      expect(inside).toContain('No runnable tasks in Mine.'); // the hint named this memory, which holds no task
+      const none = await run(`hrn:mem:${org.urn}:nothing-like-it`);
+      expect(none).not.toContain('too much URN text');
+      expect(none).toContain('No memory matches');
+      passed = true;
+    } finally {
+      // #10131 (#10111 seat F2): each delete runs whatever the other does, and a failed cleanup never replaces the assertion that failed first
+      // (a throw in a `finally` wins over the error in flight); a cleanup that fails after a passing body is still the test's failure.
+      const failed: unknown[] = [];
+      for (const cleanup of [() => db.memory.delete({ where: { id: mine.id } }), () => db.organization.delete({ where: { id: org.id } })]) {
+        try { await cleanup(); } catch (e) { failed.push(e); }
+      }
+      if (passed && failed.length > 0) throw failed[0];
+    }
+  });
+
   it('each MCP call has its own budget: a refused call does not refuse the next', async () => {
     const sid = await session();
     expect(await call(sid, `hrn:node:acme.example:notes:${'a'.repeat(BUDGET + 10)}`)).toContain('too much URN text');

@@ -322,7 +322,11 @@ describe('resolveUserApps', () => {
 
     it('#9440: a former organization root (#8229) and a urn:app: prefix resolve as the current App, prefixed and bare', async () => {
       // An App whose stored URN sits under the current root; a client (a released CLI) may still send it under a former one.
-      const [formerRoot, currentRoot] = [...FORMER_ORG_ROOTS.entries()][0]!;
+      // The entry whose root is `hadronmemory.com`, read from the list: the row pins that root, whatever else the list comes to hold (#9971).
+      // #10042 F11: a list without that entry fails here, by name, not as a TypeError on the destructuring below.
+      const entry = [...FORMER_ORG_ROOTS.entries()].find(([, to]) => to === 'hadronmemory.com');
+      expect(entry).toBeDefined();
+      const [formerRoot, currentRoot] = entry!;
       const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'former', urn: `${currentRoot}:former9440` } });
       await db.appMember.create({ data: { appId: app.id, userId: user.id, role: 'owner' } });
       const id = app.id;

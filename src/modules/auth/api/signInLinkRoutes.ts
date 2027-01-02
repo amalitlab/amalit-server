@@ -68,7 +68,7 @@ function resultText(result: SignInPageResult, provider: LinkProvider): string {
   const texts: Record<SignInPageResult, string> = {
     connected: `${name} now signs in to your account.`,
     disconnected: `${name} no longer signs in to your account. Your email address is unchanged.`,
-    account_mismatch: 'You confirmed a different account from the one open in account settings. Nothing was changed.',
+    account_mismatch: 'You confirmed a different account from the one open in account settings. Nothing was changed. To confirm again, go back to account settings and confirm with the account that is open there.',
     fresh_sign_in_required: 'That confirmation is used up or too old. Nothing was changed. Start again from account settings.',
     not_connected: `${name} is not connected to this account.`,
     last_way_in: LAST_WAY_IN_REASON,
@@ -83,7 +83,9 @@ function backLink(result?: SignInPageResult, provider?: LinkProvider): string {
   const portal = getPortalBaseUrl();
   if (!portal) return '';
   const query = result ? `?signIn=${result}&amp;provider=${provider}` : '';
-  return `<p><a class="button" href="${portal}/app/account${query}">${result ? 'Back to account settings' : 'Cancel'}</a></p>`;
+  // A refusal that asks the person to try again says so on the link (a verb, not only a place; amalit-server#10045).
+  const label = result === 'account_mismatch' ? 'Go back and confirm again' : result ? 'Back to account settings' : 'Cancel';
+  return `<p><a class="button" href="${portal}/app/account${query}">${label}</a></p>`;
 }
 
 function resultPage(res: Response, result: SignInPageResult, provider: LinkProvider): void {

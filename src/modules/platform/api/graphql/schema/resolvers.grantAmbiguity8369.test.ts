@@ -165,10 +165,15 @@ describe('#8369 item 3: an ambiguous legacy App URN', () => {
 
   it('control: ONE live claimant still resolves for its manager on appGrants, and createGrant over the legacy URN is unchanged', async () => {
     await claimedBy(w.appId);
-    const a = await answers(managerKey, legacy);
-    expect(a.list.errors).toBeUndefined();
-    expect(a.list.data.appGrants.total).toBe(0);
-    expect(refusalOf(a.create).code).not.toBe(AMBIGUOUS);
+    // The list is read before the create: `answers` fires them together, and the create of this row succeeds, so a create that
+    // committed first made the list count its grant (#9952).
+    const list = await gql(managerKey, LIST, { a: legacy });
+    expect(list.errors).toBeUndefined();
+    expect(list.data.appGrants.total).toBe(0);
+    const create = await gql(managerKey, CREATE, { i: createInput(legacy) });
+    expect(refusalOf(create).code).not.toBe(AMBIGUOUS);
+    expect(create.errors).toBeUndefined();
+    expect((await gql(managerKey, LIST, { a: legacy })).data.appGrants.total).toBe(1);
   });
 });
 

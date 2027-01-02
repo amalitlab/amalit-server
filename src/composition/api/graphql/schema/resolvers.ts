@@ -75,6 +75,7 @@ import { workerMutations, workerQueries, workerFieldResolvers } from '../../../.
 import { agentServedBootPromptQueries, bootPromptPointerFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.bootPromptPointer.js';
 import { bootPromptPointerMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.bootPromptPointer.js';
 import { orgBootPromptSigningMutations, orgBootPromptSigningQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.orgBootPromptSigning.js';
+import { organizationRenamePreviewQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.organizationRenamePreview.js';
 import { compileBootPromptMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.compileBootPrompt.js';
 import { teamRoleMutations, teamRoleQueries } from '../../../../modules/team/api/graphql/schema/resolvers.teamRole.js';
 import { teamSpecQueries } from '../../../../modules/team/api/graphql/schema/resolvers.teamSpec.js';
@@ -149,6 +150,7 @@ const ownResolvers = {
   // the modules above; Query and Mutation below do the same for the root fields.
   ...auth,
   AccountLinkOptions: fedResolvers.AccountLinkOptions,
+  AccountDeletionScope: fedResolvers.AccountDeletionScope,
   // core's maps as its endpoint serves them, once (#7871): core's field resolvers; its queries and mutations join the roots below.
   // typeResolvers comes after and holds core's type maps (it spreads coreTypeResolvers) with the fields a module above adds.
   ...coreResolvers,
@@ -217,6 +219,7 @@ const ownResolvers = {
     ...agentQueries,
     ...agentServedBootPromptQueries,
     ...orgBootPromptSigningQueries,
+    ...organizationRenamePreviewQueries,
     ...serverInfoQueries,
     ...appQueries,
     ...appKeyScopeQueries,

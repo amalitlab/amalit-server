@@ -41,7 +41,7 @@ const ADMITTED_TOOLS = ['amalit_find_nodes', 'amalit_get_node', 'amalit_get_node
  * decision that a new field stays closed; honouring a branch on it means moving it to ADMITTED_QUERY with pins of its own.
  */
 const CLOSED_QUERY = `
-  accountLinkOptions accountLogins accountUsageAccounts accountUsageProjection accountUseByWorker action actionRegisterIndex actionTickets agent agentAssets
+  accountDeletionScope accountLinkOptions accountLogins accountUsageAccounts accountUsageProjection accountUseByWorker action actionRegisterIndex actionTickets agent agentAssets
   agentInstructions agentModelGroups agentProcessList agentRevisions agentSchedules agentServedBootPrompt agentSubscriptions
   agentSubscriptionsPage agentTask agentTaskExternalIdChanges agentTaskLint agentTaskList agentTaskStallSchedule agentTaskTree agentTasks
   agentTasksPage agentTeamEvents agentTeamEventsPage agentTeamHost agentTeamHosts agentTickerSubscriptions agentTickerTemplates agentWebhooks agents
@@ -60,9 +60,9 @@ const CLOSED_QUERY = `
   impersonationSession impersonationSessions installMemory invitation latestAppRun marketplaceAgents marketplaceMemories
   marketplaceOrganizations matchPaths mcpServer mcpServerTools mcpServerToolsPage mcpServers me memories memory memoryAssets memoryConfig memoryConfigTemplate
   memoryConfigTemplates memoryEdges memoryLocSegments memoryMembers memoryNodes memoryUsageSummary mergeUsersPreview myAgentSubscriptions myAgentSubscriptionsPage
-  myApp myChannelMembership myChannels myChats myChatsPage myGrants myHostLaunchConsents myPasskeys mySecretReadClients mySignIns myUserApiKeys myUserApiKeysPage nextNode nodeAuthoringCheck
+  myApp myChannelMembership myChannels myChats myChatsPage myGrants myHostLaunchConsents myPasskeys mySecretReadClients mySignInRemovals mySignIns myUserApiKeys myUserApiKeysPage nextNode nodeAuthoringCheck
   nodeEdgeRemovals nodeEdgeRemovalsPage nodeExport nodeRevision nodeRevisions nodeRevisionsPage nodeUsage object orgBootPromptSigning
-  orgBootPromptSigningPreview organization organizations ownerLimits piiAccessRecords previewAgentSchedule previewAgentTaskMatch previewAutomation principalGrant
+  orgBootPromptSigningPreview organization organizationRenamePreview organizations ownerLimits piiAccessRecords previewAgentSchedule previewAgentTaskMatch previewAutomation principalGrant
   principalGrants publicAgents publicOrganization pullRequestReadiness question questionLog questionLogs questions quotaCounters
   rateLimitPolicies recoveryEdges recoveryNode recoveryNodes registerEntries registerEntry registerRoleCandidates registerRolePick
   renderRunNode resendSender resendSenders resolveAIConfig resolveAiServiceConfigs resolveAiServiceConfigsPage resolveUrn reviewQualityReport

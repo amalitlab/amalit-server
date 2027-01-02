@@ -77,6 +77,9 @@ const authStatus = async (bearer: string): Promise<string | undefined> => {
   return json.data?.authenticationStatus ?? json.errors?.[0]?.extensions?.code;
 };
 
+/** The codes the loser of a race between two administrators suspending each other may read (#10002). */
+const LOSER_CODES = ['FORBIDDEN', 'LAST_PLATFORM_ADMIN', 'ACCOUNT_SUSPENDED'];
+
 const suspendHere = async (userRef: string, reason = 'abuse report', actor = w.admin.id) =>
   M.suspendUserHere({}, { userRef, reason }, await portalPersonCtx(db, actor));
 const liftHere = async (userRef: string, reason = 'resolved', actor = w.admin.id) =>
@@ -98,6 +101,27 @@ describe('#9738 on a server with no registry (an island)', () => {
     expect(await liftHere(w.sue.id)).toMatchObject({ userId: w.sue.id, suspendedAt: null, changed: true });
     expect(await authStatus(w.jwt)).toBe('AUTHENTICATED');
     expect(await authStatus(w.userKey)).toBe('AUTHENTICATED');
+  });
+
+  it('amalit-server#9979: suspend and lift deliver from the door under the one tag; a throw at once or a rejection never fails the act', async () => {
+    const SEND_FAILED = '[user-access-end-notice] post-commit send failed:';
+    const logged: unknown[][] = [];
+    const quiet = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { logged.push(args); });
+    try {
+      const ctx = async () => portalPersonCtx(db, w.admin.id);
+      const cases: Array<['rejects' | 'throws at once', () => Promise<unknown>]> = [
+        ['rejects', async () => { throw new Error('mail provider down'); }],
+        ['throws at once', (() => { throw new Error('sender not built'); }) as () => Promise<unknown>],
+      ];
+      for (const [reason, deliver] of cases) {
+        const doors = createEndUserAccessMutations(deliver);
+        expect(await doors.suspendUserHere({}, { userRef: w.sue.id, reason }, await ctx())).toMatchObject({ userId: w.sue.id });
+        expect(await doors.liftUserSuspensionHere({}, { userRef: w.sue.id, reason }, await ctx())).toMatchObject({ userId: w.sue.id, suspendedAt: null });
+      }
+      await vi.waitFor(() => expect(logged.filter((args) => args[0] === SEND_FAILED)).toHaveLength(4));
+      // Nothing is logged under the tag the suspension door used before.
+      expect(logged.some((args) => String(args[0]).includes('[user-suspension-notice]'))).toBe(false);
+    } finally { quiet.mockRestore(); }
   });
 
   it('it holds under the registry policy `ignore` too', async () => {
@@ -158,15 +182,24 @@ describe('#9738: the last live administrator', () => {
     }
   });
 
+  it('the loser whose own suspension committed first is refused at authentication, one of the codes the race row accepts (#10002)', async () => {
+    const second = await mkUser(`adm2-${generateId().slice(-6).toLowerCase()}`, ['ADMIN']);
+    expect((await suspendHere(second.id, 'x', w.admin.id)).changed).toBe(true);
+    // The other administrator's request now finds its own account suspended before any resolver runs.
+    expect(LOSER_CODES).toContain(await codeOf(suspendHere(w.admin.id, 'x', second.id)));
+    expect((await db.user.findUniqueOrThrow({ where: { id: w.admin.id } })).localSuspendedAt).toBeNull();
+  });
+
   it('two administrators suspending each other at once: one is refused, one live administrator remains', async () => {
     const second = await mkUser(`adm2-${generateId().slice(-6).toLowerCase()}`, ['ADMIN']);
     const [a, b] = await Promise.all([
       codeOf(suspendHere(second.id, 'x', w.admin.id)),
       codeOf(suspendHere(w.admin.id, 'x', second.id)),
     ]);
-    // The second in line finds itself suspended (FORBIDDEN), or its target the last one live (LAST_PLATFORM_ADMIN).
+    // The second in line finds itself suspended (FORBIDDEN), or its target the last one live (LAST_PLATFORM_ADMIN), or, when the other's
+    // suspension of it committed before its own request was authenticated, it is refused before the resolver runs (ACCOUNT_SUSPENDED).
     expect([a, b].filter((c) => c === 'NO_ERROR')).toHaveLength(1);
-    expect(['FORBIDDEN', 'LAST_PLATFORM_ADMIN']).toContain([a, b].find((c) => c !== 'NO_ERROR'));
+    expect(LOSER_CODES).toContain([a, b].find((c) => c !== 'NO_ERROR'));
     const live = await db.user.count({ where: { id: { in: [w.admin.id, second.id] }, localSuspendedAt: null } });
     expect(live).toBe(1);
   });
@@ -250,6 +283,9 @@ describe('#9738: the record and the notice', () => {
     // UTC that stored it an hour off (train 464). This client's sessions alone run in Europe/Berlin (UTC+1 in winter).
     const url = new URL(process.env.DATABASE_URL!);
     url.searchParams.set('options', '-c TimeZone=Europe/Berlin');
+    // One connection, so the zone asserted below is read on the session the writes run in. That is all the assertion shows: a pooler between
+    // this client and the database that gives each statement another server connection is not caught by it (it reads one session).
+    url.searchParams.set('connection_limit', '1');
     const berlin = new PrismaClient({ datasourceUrl: url.toString() });
     try {
       const [{ zone }] = await berlin.$queryRaw<Array<{ zone: string }>>`SELECT current_setting('TimeZone') AS zone`;
@@ -268,10 +304,10 @@ describe('#9738: the record and the notice', () => {
       expect(Math.abs((await sue()).updatedAt.getTime() - lifted)).toBeLessThan(60_000);
 
       // End access writes the same way (amalit-server#9637): the revocation of the account's keys, and the account's row.
-      await userKey(w.olga.id);
+      const olgaKey = await userKey(w.olga.id);
       const ended = Date.now();
       await endUserAccess(berlin, { actorUserId: w.admin.id, targetUserId: w.olga.id, reason: 'x', deliverNotices: async () => {} });
-      const keys = await db.userApiKey.findMany({ where: { userId: w.olga.id }, select: { revokedAt: true } });
+      const keys = await db.userApiKey.findMany({ where: { userId: w.olga.id, keyHash: hashUserApiKey(olgaKey) }, select: { revokedAt: true } });
       expect(keys).toHaveLength(1);
       expect(keys[0]!.revokedAt).not.toBeNull();
       expect(Math.abs(keys[0]!.revokedAt!.getTime() - ended)).toBeLessThan(60_000);

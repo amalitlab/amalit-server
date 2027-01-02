@@ -13,17 +13,17 @@
  * cor:acl:040:07 states it. The platform-ADMIN arm on an org-owned App is as built with no ruling of
  * its own (that rule's Edge Cases).
  */
-import { describe, it, expect, beforeEach, afterAll } from 'vitest';
-import { ApolloServer } from '@apollo/server';
+import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
+import { type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js'; // the mutation's arguments are read off the SDL
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 
-const server = new ApolloServer({ typeDefs, resolvers, formatError: formatGraphQLError });
-afterAll(async () => { await server.stop(); });
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 
 const ctx = (userId: string, roles: string[] = ['READER']): Context => ({ db, roles, userId }) as Context;
 
@@ -33,9 +33,7 @@ const UPDATE = `mutation($ref: ID!, $policy: JSON, $name: String) {
 const UPDATE_NAME_ONLY = `mutation($ref: ID!, $name: String) { updateApp(ref: $ref, name: $name) { id } }`;
 
 async function run(query: string, variables: Record<string, unknown>, userId: string, roles?: string[]) {
-  const res = await server.executeOperation({ query, variables }, { contextValue: ctx(userId, roles) });
-  const body = (res.body as { kind: 'single'; singleResult: { data?: any; errors?: any[] } }).singleResult;
-  return body;
+  return served.run(query, ctx(userId, roles), variables) as Promise<{ data?: any; errors?: any[] }>;
 }
 /** The public shape of a refusal: message, code and path, nothing environment-specific. */
 const shape = (errors: any[] | undefined) =>

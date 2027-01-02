@@ -63,7 +63,7 @@ describe('#8921 the registry settings and a server', () => {
     try {
       await provisionEmailUser(db, 'island8921@example.test');
       // amalit-server#8924: the four sign-up paths create their users, with a name and a principal, and call nobody.
-      await resolveGoogleUser({ sub: 'g8924i', email: 'g8924i@example.test', emailVerified: true, name: 'Ivy Island', picture: null, authTime: null });
+      await resolveGoogleUser({ sub: 'g8924i', email: 'g8924i@example.test', emailVerified: true, name: 'Ivy Island', picture: null });
       await resolveAppleUser({ sub: 'a8924i', email: 'a8924i@example.test', emailVerified: true, isPrivateEmail: false } as never, 'Ian Island');
       await resolveGithubUser(db, { id: 892499, login: 'island8924', name: 'Isla', avatar_url: 'https://example.test/a.png' });
       const made = await db.user.findMany({ where: { OR: [{ googleId: 'g8924i' }, { appleId: 'a8924i' }, { githubId: 892499 }, { email: 'island8921@example.test' }] } });
@@ -118,9 +118,9 @@ describe('#8921 the registry settings and a server', () => {
       http.closeAllConnections();
       await new Promise<void>((resolve) => http.close(() => resolve()));
     }
-    // The jobs the server would start outside a test: the three feed jobs are off for want of a registry.
+    // The jobs the server would start outside a test: the feed jobs and the reissue watch are off for want of a registry.
     vi.stubEnv('NODE_ENV', 'development');
-    for (const name of ['refreshDirectory', 'refreshPrefixLength', 'pullFeed']) {
+    for (const name of ['refreshDirectory', 'refreshPrefixLength', 'pullFeed', 'reissueWatch']) {
       expect(fedJobs.find((j) => j.name === name)?.disabledReason(), name).toBe('no registry is configured');
     }
     expect(outbound).toEqual([]);

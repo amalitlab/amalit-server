@@ -30,7 +30,10 @@ export const fedTypeDefs = `#graphql
 
   """
   What the signed-in person may do about taking their account to another server (amalit-server#8931). When 'available' is false,
-  'reason' says why: ISLAND, REGISTRY_CLAIM_OPEN, ACCOUNT_SUSPENDED or COPIES_STALE. The list of reasons grows (a client reads one it does not
+  'reason' says why: ISLAND, REGISTRY_CLAIM_OPEN, ACCOUNT_SUSPENDED, COPIES_STALE or RECEIPT_REPLACED (the registry has replaced the key
+  the account's receipt is signed with). For RECEIPT_REPLACED what to do depends on where the account's home is: where another server is
+  its home, link it again from there once that server has its new receipt; where this server is its home and the replacement is still
+  running, wait; where this server is its home and the receipt was lost, ask this server's admin. The list of reasons grows (a client reads one it does not
   know as 'not available'), and 'servers' and 'proofs' are empty then.
   """
   type AccountLinkOptions {
@@ -51,9 +54,52 @@ export const fedTypeDefs = `#graphql
     expiresAt: DateTime!
   }
 
+  """
+  What deleting the signed-in person's account reaches (amalit-server#8936). Deleting is per server: it never reaches another server, and
+  tells the registry nothing (hrn:node:hadronmemory.com:specs:cor:aut:020:03). The server says only what it knows: 'linkedServers' are the
+  servers it issued links to, which may never have been used; it does not know of accounts made onward from them.
+  """
+  type AccountDeletionScope {
+    "True on a server that has joined a registry; false on an island, where the account exists nowhere else."
+    thisServerOnly: Boolean!
+    "The servers this account asked links to, by id with an address when the server is still in the directory copy. Empty on an island. ${PAGE_ARGS_TEXT}"
+    linkedServers(limit: Int, offset: Int): LinkedServersPage!
+  }
+
+  "One page of AccountDeletionScope.linkedServers. The address is null for a server no longer in the directory copy."
+  type LinkedServersPage {
+    items: [LinkedServerRef!]!
+    total: Int!
+    hasMore: Boolean!
+  }
+
+  "A server this account asked a link to: its id, and its address when it is still in the directory copy."
+  type LinkedServerRef {
+    id: String!
+    url: String
+  }
+
+  """
+  An identity's state at the registry (amalit-server#10020): SUSPENDED while any server's or
+  the operator's suspension of it stands, ACTIVE when none does, DELETED when Amalit's operator deleted the identity.
+  """
+  enum IdentitySuspensionState {
+    SUSPENDED
+    ACTIVE
+    DELETED
+  }
+
+  "The identity's state at the registry after a suspend or an unsuspend of it."
+  type IdentitySuspension {
+    userId: ID!
+    state: IdentitySuspensionState!
+  }
+
   extend type Query {
     "For the signed-in person, about their own account: where it can be taken, and by which sign-in."
     accountLinkOptions: AccountLinkOptions!
+    "For the signed-in person, about their own account: what deleting it reaches, and the servers it asked links to."
+    accountDeletionScope: AccountDeletionScope!
   }
 
   extend type Mutation {
@@ -64,5 +110,20 @@ export const fedTypeDefs = `#graphql
     directory. At most ten links an hour per account (RATE_LIMITED). LINK_INPUT_INVALID when the registry client cannot build a link from the stored receipt. Nothing is sent to the registry.
     """
     issueAccountLink(targetServer: String!, proof: LinkProof!): AccountLink!
+
+    """
+    Suspends the user's identity across the network (userRef: the user's id or handle) (amalit-server#8935): the registry tells every joined server, and each decides what a
+    suspension does there. It deletes nothing and is reversible. Only a platform admin on a fresh portal sign-in
+    (hrn:node:hadronmemory.com:specs:cor:aut:020:03), not an API key or an impersonation. Refused with REGISTRY_NOT_PERMITTED when this
+    server has no permission to suspend, REGISTRY_RATE_LIMITED past the registry's hourly limit, REGISTRY_UNAVAILABLE when the registry
+    cannot be reached (nothing changes here; the registry may have applied it, and the feed then sets the flag), NO_IDENTITY for a user with no identity at the registry, NOT_FOUND for a user that does not exist (userRef is an id, a handle or an email), BAD_USER_INPUT for yourself, and ISLAND
+    on a server with no registry. The user's flag here follows the registry's feed.
+    """
+    suspendIdentity(userRef: String!): IdentitySuspension!
+    """
+    Lifts THIS server's suspension of the user's identity. The identity stays suspended while another server's or the operator's stands
+    (the answer's state is then SUSPENDED). The same gates and refusals as suspendIdentity.
+    """
+    unsuspendIdentity(userRef: String!): IdentitySuspension!
   }
 `;

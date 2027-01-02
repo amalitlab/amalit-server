@@ -41,7 +41,7 @@ describe('AGENTS.md', () => {
   // state; they live in the ops node it links to.
   it('Production database section links the ops node and keeps the guardrails', () => {
     const prod = section(doc, 'Production database');
-    expect(prod).toContain('hrn:node:hadronmemory.com:dev:ops:alpha:db-access');
+    expect(prod).toContain('ama:node:hadronmemory.com:dev:ops:alpha:db-access');
     for (const kept of ['scripts/docker-start.sh', 'runtime-role.sql', 'serve-role-smoke', 'MIGRATE_DATABASE_URL']) {
       expect(prod, kept).toContain(kept);
     }

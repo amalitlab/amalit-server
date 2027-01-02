@@ -111,6 +111,7 @@ import {
   primeAgentAiConfig,
   primeAppRow,
 } from './resolvers.types.batches.js';
+import { viewerMayChangeAgentMemoryItem } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.agentMemory.js';
 import { getMemberOrgIds } from '../../../../modules/auth/lib/auth/memberOrgIds.js';
 import { WORKLOG_LOC } from '../../../../modules/team/api/graphql/schema/resolvers.teamWork.js';
 import { isSessionLive, loadLastEventBySession, sessionLapsesAt, sessionState, DEFAULT_SESSION_DORMANCY_DAYS } from '../../../../modules/platform/lib/sessionActivity.js';
@@ -119,6 +120,7 @@ import { hasBoundAppSession, strictSessionMemoryFilter } from '../../../../modul
 import { projectSessionEventsFor } from '../../../../modules/core/api/graphql/schema/resolvers.usageProjection.js';
 import { createdAtThen, pageArgs, pageEnvelope, pageOfField, sameValueThen } from '../../../../shared/api/graphql/pageBounds.js';
 import { secretFields } from '../../../../modules/platform/api/graphql/schema/resolvers.secret.js';
+import { familyNote, isKnownFamily } from '../../../../modules/platform/lib/family.js';
 
 // Request-local only: a session list computes the event memory set once.
 type SessionEventMemorySet = { ids: string[]; delegatedMemoryId: string | null };
@@ -1570,6 +1572,17 @@ export const typeResolvers = {
     },
   },
   // 008-agent-installation: Agent dependency edge.
+  AgentMemoryItem: {
+    // #10018 (cor:dmo:050:09): the caller's own right to change this item, by the gate `updateAgentMemoryRole` checks. The item is
+    // reached only where Agent.memoryItems shows it, so this adds no reach of its own; it answers false, never null.
+    viewerMayChange: async (i: { agentId: string; memoryId: string; memory?: unknown }, _: unknown, ctx: Context) => {
+      const agent = await agentRowOf(ctx, i.agentId);
+      if (!agent || agent.deletedAt) return false;
+      const memory = (i.memory as Parameters<typeof viewerMayChangeAgentMemoryItem>[2] | undefined)
+        ?? await ctx.db.memory.findUnique({ where: { id: i.memoryId } });
+      return memory ? viewerMayChangeAgentMemoryItem(ctx, agent, memory) : false;
+    },
+  },
   AgentImport: {
     parentAgent: async (s: { parentAgentId: string }, _: unknown, ctx: Context) =>
       readableNestedAgent(ctx, await agentRowOf(ctx, s.parentAgentId)),
@@ -1621,6 +1634,10 @@ export const typeResolvers = {
     },
   },
   Session: {
+    /** #10032: whether `family` is one the platform knows (the classifier's own table); false when the session has none. Advisory, never authorization. */
+    familyKnown: (s: { family?: string | null }) => isKnownFamily(s.family),
+    /** #10032: a note naming the known families, only for a session whose family is unknown; null otherwise. A constant text, no session's value. */
+    familyNote: (s: { family?: string | null }) => familyNote(s.family),
     /** #1880 (S1): the credential the bind that produced THIS answer issued, or null; never read from the database. */
     credential: (s: object) => issuedCredentialOf(s),
     // amalit-server#8996: whether the credential on this answer is accepted (the switch on); false where there is none.

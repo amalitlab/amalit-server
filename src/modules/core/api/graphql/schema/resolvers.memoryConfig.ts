@@ -62,6 +62,7 @@ import { type Context,
   requireMemoryManageAccess,
   withoutRequestCaches,
   requireCallerIdentity, type ContextBase } from './resolvers.helpers.js';
+import { sourceTemplateOf } from './resolvers.memoryConfigTemplateOwner.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { EntityNotFoundError, NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
@@ -170,12 +171,26 @@ export async function hasLockAuthority(ctx: ContextBase, memory: MemoryGateRow):
  * required) or re-applying a required template. The rule is readable to
  * whoever manages it, so this reveals nothing.
  */
-export function ruleLocked(rule: Pick<NodeRoleRule, 'id' | 'role' | 'sourceTemplateId'>, reason?: string): GraphQLError {
+export function ruleLocked(rule: Pick<NodeRoleRule, 'id' | 'role'>, reason?: string, sourceTemplateId: string | null = null): GraphQLError {
   return new GraphQLError(
     reason ??
       `The rule for role "${rule.role}" is locked by a required template. Unlock it first (unlockNodeRoleRule, org admin) or re-apply the template.`,
-    { extensions: { code: 'RULE_LOCKED', ruleId: rule.id, role: rule.role, sourceTemplateId: rule.sourceTemplateId } },
+    { extensions: { code: 'RULE_LOCKED', ruleId: rule.id, role: rule.role, sourceTemplateId } },
   );
+}
+
+/**
+ * hadron-internal#198: the id of the template a rule was copied from, for the caller who manages that template's owner, and null for
+ * everyone else (the same gate as `NodeRoleRule.sourceTemplate`). A template that is not there answers null too.
+ */
+export async function visibleSourceTemplateId(ctx: ContextBase, sourceTemplateId: string | null): Promise<string | null> {
+  if (sourceTemplateId == null) return null;
+  return (await sourceTemplateOf(ctx, sourceTemplateId))?.id ?? null;
+}
+
+/** {@link ruleLocked} for this caller: the refusal names the source template only to a caller who may see it. */
+export async function ruleLockedFor(ctx: ContextBase, rule: Pick<NodeRoleRule, 'id' | 'role' | 'sourceTemplateId'>, reason?: string): Promise<GraphQLError> {
+  return ruleLocked(rule, reason, await visibleSourceTemplateId(ctx, rule.sourceTemplateId));
 }
 
 /** Lock authority, asked fresh inside the write transaction on the memory row as it reads now. */
@@ -187,7 +202,7 @@ async function assertLockAuthority(
 ): Promise<void> {
   const memory = await tx.memory.findFirst({ where: { id: memoryId }, select: MEMORY_GATE_SELECT });
   if (!memory || !(await hasLockAuthority(withoutRequestCaches(ctx, tx), memory))) {
-    throw ruleLocked(rule, `Only an org admin can unlock the rule for role "${rule.role}".`);
+    throw await ruleLockedFor(ctx, rule, `Only an org admin can unlock the rule for role "${rule.role}".`);
   }
 }
 
@@ -550,7 +565,7 @@ export const memoryConfigMutations = {
       await lockMemoryConfigExclusive(tx, memoryId);
       await reassertManage(ctx, tx, memoryId, () => new NodeRoleRuleNotFoundError(ref));
       if (expectedRevision != null && current.revision !== expectedRevision) throw conflict(current.revision);
-      if (current.locked) throw ruleLocked(current);
+      if (current.locked) throw await ruleLockedFor(ctx, current);
       assertValidateByHasTask({
         validateBy: ('validateBy' in data ? data.validateBy : current.validateBy) as Validator | null,
         validationTaskId: ('validationTaskId' in refs ? refs.validationTaskId : current.validationTaskId) as string | null,
@@ -581,7 +596,7 @@ export const memoryConfigMutations = {
       await lockMemoryConfigExclusive(tx, memoryId);
       await reassertManage(ctx, tx, memoryId, () => new NodeRoleRuleNotFoundError(ref));
       if (expectedRevision != null && current.revision !== expectedRevision) throw conflict(current.revision);
-      if (current.locked) throw ruleLocked(current);
+      if (current.locked) throw await ruleLockedFor(ctx, current);
       await tx.nodeRoleRule.delete({ where: { id } });
       await touchConfig(tx, current.configId, actor);
     });
@@ -712,11 +727,8 @@ export const memoryConfigFieldResolvers = {
     field: ({ row }: { row: { field: string } }) => row.field,
     reason: ({ row }: { row: { reason: string } }) => row.reason,
     createdAt: ({ row }: { row: { createdAt: Date } }) => row.createdAt,
-    sourceTemplate: async ({ row }: { row: { templateId: string | null } }, _: unknown, ctx: Context) => {
-      if (row.templateId == null) return null;
-      const t = await ctx.db.memoryConfigTemplate.findUnique({ where: { id: row.templateId }, select: { id: true, name: true, deletedAt: true } });
-      return t ? { id: t.id, name: t.name, deleted: t.deletedAt != null } : null;
-    },
+    // hadron-internal#198 (cor:acl:110:02): the template's own audience, not the memory's manager's.
+    sourceTemplate: ({ row }: { row: { templateId: string | null } }, _: unknown, ctx: Context) => (row.templateId == null ? null : sourceTemplateOf(ctx, row.templateId)),
     ref: async ({ row }: { row: SkipRow }, _: unknown, ctx: Context) => (await skipView(ctx, row)).urn,
     refState: async ({ row }: { row: SkipRow }, _: unknown, ctx: Context) => {
       const v = await skipView(ctx, row);
@@ -725,13 +737,9 @@ export const memoryConfigFieldResolvers = {
   },
   NodeRoleRule: {
     ...ruleRefFieldResolvers,
-    sourceTemplate: async (r: NodeRoleRule, _: unknown, ctx: Context) => {
-      if (r.sourceTemplateId == null) return null;
-      const t = await ctx.db.memoryConfigTemplate.findUnique({
-        where: { id: r.sourceTemplateId },
-        select: { id: true, name: true, deletedAt: true },
-      });
-      return t ? { id: t.id, name: t.name, deleted: t.deletedAt != null } : null;
-    },
+    // hadron-internal#198 (cor:acl:110:02): both answer as the template's own read does. The id is provenance for the callers who
+    // manage the template's owner; to anyone else it is null, as the name is (Victor's FIT, Xavier's ruling on the issue).
+    sourceTemplate: (r: NodeRoleRule, _: unknown, ctx: Context) => (r.sourceTemplateId == null ? null : sourceTemplateOf(ctx, r.sourceTemplateId)),
+    sourceTemplateId: async (r: NodeRoleRule, _: unknown, ctx: Context) => visibleSourceTemplateId(ctx, r.sourceTemplateId),
   },
 };

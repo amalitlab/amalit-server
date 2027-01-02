@@ -50,7 +50,7 @@ export type Block = readonly [RateStatus, FieldClass | null, RateWhere, readonly
 const BLOCKS: readonly Block[] = [
   ['charged', 'CREDENTIALS', 'Mutation', [
     'acceptInvitation', 'approveMergeUsersConsent', 'createAgentWebhook', 'createAppKey', 'createUserApiKey',
-    'regenerateAppKey', 'rotateAgentWebhook', 'startConnection', 'startImpersonation',
+    'regenerateAppKey', 'requestSignInRemoval', 'rotateAgentWebhook', 'startConnection', 'startImpersonation',
   ]],
   ['charged', 'OUTBOUND', 'Mutation', [
     'calendarCreateEvent', 'calendarDeleteEvent', 'calendarRespondToEvent', 'calendarUpdateEvent', 'createSlackConnection',
@@ -80,8 +80,13 @@ const BLOCKS: readonly Block[] = [
     'createAgentTask', 'createAgentTasks', 'createSecret', 'deleteSecret', 'recordAppAction', 'setAppPiiAccessList',
     'setAppSecurityReviewers', 'setSecretProtected', 'updateSecret', 'withdrawSecretChangeRequest',
   ]],
+  // #8935, #10020, #10055: `elsewhere` for the two suspend mutations below means limited upstream, not charged in another class: the registry
+  // limits them (the caller is also a platform admin on a fresh sign-in). It says nothing of `joinWaitingList` and `sendContactMessage`,
+  // which sit in the same row and which the registry does not limit. `suspendIdentity` has the registry's 60 suspends an hour per server
+  // (LIMIT_SUSPEND_PER_HOUR); `unsuspendIdentity` does NOT share that budget: it has only the registry's general signed limit
+  // (LIMIT_SIGNED_PER_MINUTE, 600 a minute per server). amalit-registry `src/config.ts` and `src/api/identities.ts` at fe58a87b24.
   ['elsewhere', null, 'Mutation', [
-    'joinWaitingList', 'sendContactMessage',
+    'joinWaitingList', 'sendContactMessage', 'suspendIdentity', 'unsuspendIdentity',
   ]],
   ['elsewhere', null, 'Query', [
     'invitation',
@@ -105,7 +110,7 @@ const BLOCKS: readonly Block[] = [
     'dashboardWidgetDataPage', 'deleteWorkerPreview', 'driveFile', 'driveFileExport', 'driveFiles', 'edges',
     'effectiveAccess', 'exchangeFolders', 'exchangeFoldersPage', 'exchangeMessages', 'globalSearch', 'mcpServerTools',
     'mcpServerToolsPage', 'memoryEdges', 'memoryNodes', 'memoryUsageSummary', 'memoryUsageSummaryPage', 'nodeBatch',
-    'nodeExport', 'orgBootPromptSigningPreview', 'previewAgentTaskMatch', 'pullRequestReadiness', 'recoveryEdges',
+    'nodeExport', 'orgBootPromptSigningPreview', 'organizationRenamePreview', 'previewAgentTaskMatch', 'pullRequestReadiness', 'recoveryEdges',
     'recoveryNodes', 'registerRoleCandidates', 'registerRolePick', 'renderRunNode', 'reviewQualityReport',
     'scopeExplain', 'selectedSkillFilePlan', 'sessionBootPrompt', 'skillPlan', 'specBacklinksPage', 'specDocument',
     'specUnresolvedReferencesPage', 'teamAvailability', 'teamChatSearch', 'teamComposition', 'teamHealth',
@@ -126,7 +131,7 @@ const BLOCKS: readonly Block[] = [
     'session', 'teamChatMessages',
   ]],
   ['charged', 'OTHER_READS', 'Query', [
-    'accountLinkOptions', 'accountLogins', 'action', 'actionTickets', 'agent', 'agentAssets', 'agentModelGroups', 'agentModelGroupsPage',
+    'accountDeletionScope', 'accountLinkOptions', 'accountLogins', 'action', 'actionTickets', 'agent', 'agentAssets', 'agentModelGroups', 'agentModelGroupsPage',
     'agentProcessList', 'agentProcessListPage', 'agentRevisions', 'agentSchedules', 'agentSubscriptions',
     'agentSubscriptionsPage', 'agentTask', 'agentTaskExternalIdChanges', 'agentTaskLint', 'agentTaskStallSchedule',
     'agentTasks', 'agentTeamEvents', 'agentTeamEventsPage', 'agentTeamHost', 'agentTeamHosts', 'agentTeamHostsPage',
@@ -150,7 +155,7 @@ const BLOCKS: readonly Block[] = [
     'me', 'memories', 'memory', 'memoryAssets', 'memoryConfig', 'memoryConfigTemplate', 'memoryConfigTemplates',
     'memoryMembers', 'mergeUsersPreview', 'myAgentSubscriptions', 'myAgentSubscriptionsPage', 'myChannelMembership',
     'myChannels', 'myChats', 'myChatsPage', 'myGrants', 'myHostLaunchConsents', 'myHostLaunchConsentsPage',
-    'myPasskeys', 'myPasskeysPage', 'mySignIns', 'myUserApiKeys', 'myUserApiKeysPage', 'nextNode', 'node',
+    'myPasskeys', 'myPasskeysPage', 'mySignInRemovals', 'mySignIns', 'myUserApiKeys', 'myUserApiKeysPage', 'nextNode', 'node',
     'nodeAuthoringCheck', 'nodeEdgeRemovals', 'nodeEdgeRemovalsPage', 'nodeRevision', 'nodeRevisions',
     'nodeRevisionsPage', 'nodeUsage', 'object', 'orgBootPromptSigning', 'organization', 'organizations',
     'ownerLimits', 'previewAgentSchedule', 'previewAutomation', 'principalGrant', 'principalGrants', 'publicAgents',
@@ -238,7 +243,7 @@ const BLOCKS: readonly Block[] = [
     'setReviewSchedule', 'setSaturationAlarmWakeRoles', 'setTeamPause', 'setTeamStopSignal', 'setUserApiKeyHidden',
     'setWorkerAvailability', 'setWorkerBootPrompt', 'setWorkerLeaveAlone', 'setWorkerLifecycle',
     'setWorkerOpenTaskLimit', 'setWorkerReportsTo', 'setWorkerWakeSettings', 'softDeleteAsset', 'startAgentSession',
-    'startAgentTask', 'startChat', 'startSession', 'stopImpersonation', 'subscribeWorker', 'suspendUserHere', 'takeSessionCheckpoint',
+    'startAgentTask', 'startChat', 'startSession', 'stopImpersonation', 'stopSignInRemoval', 'subscribeWorker', 'suspendUserHere', 'takeSessionCheckpoint',
     'transferMemoryOwnership', 'triggerAppRun', 'unassignHostWorker', 'uninstallAgentFromApp', 'uninstallApp',
     'unlinkGithubApp', 'unlockNodeRoleRule', 'unsubscribeWorker', 'updateAgent', 'updateAgentMemoryRole',
     'updateAgentSchedule', 'updateAgentTask', 'updateAgentTeamHost', 'updateAgentTickerTemplate',

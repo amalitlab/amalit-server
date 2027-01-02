@@ -152,7 +152,10 @@ describe('evaluate (the rules, with no I/O)', () => {
   });
 });
 
-describe('the check on real git history', () => {
+// amalit-server#10097: every test here builds a throwaway git repository and runs git subprocesses (up to ~15), so its time is the
+// runner's process-spawn time, not a hang. On CI the first one took 332 ms on a green run (53205779618) and 5771 ms on a loaded runner
+// (53231146631), past vitest's 5 s default; 30 s keeps a margin of about five times the worst seen, for every test of the block.
+describe('the check on real git history', { timeout: 30_000 }, () => {
   it('a branch adding one note passes; deleting it, renaming it or adding a stray fails', () => {
     const r = repo();
     const base = r.git('rev-parse', 'HEAD');
