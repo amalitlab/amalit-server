@@ -54,6 +54,8 @@ export interface SuspensionAnswer {
  */
 export const SUSPEND_PULL_WITHIN_MS = 5_000;
 
+/** The refusal of a change the registry applied but answered with a state word outside the three (amalit-server#10127). */
+export const CHANGE_APPLIED_STATE_UNKNOWN = 'REGISTRY_CHANGE_APPLIED_UNKNOWN_STATE';
 const refusal = (code: string, message: string) => new GraphQLError(message, { extensions: { code } });
 
 /** This server has no registry: nothing is sent. The same code as the link fields (S7). */
@@ -103,7 +105,8 @@ async function change(db: PrismaClient, input: { actorUserId: string; targetUser
   if (!state) {
     // Loud, and without the word, which is the registry's to explain.
     log.error({ event: 'fed.suspend.state_unknown', action });
-    throw new Error('The registry applied the change, but answered an identity state this server does not know. Do not repeat the request; check the identity\'s state first.');
+    // amalit-server#10127 (Xenophon's ruling on #10134): a refusal with a code of its own, so the text reaches the administrator (a plain Error is concealed by formatGraphQLError).
+    throw refusal(CHANGE_APPLIED_STATE_UNKNOWN, 'The registry applied the change, but answered an identity state this server does not know. Read the identity\'s state before you repeat the request.');
   }
   return { state };
 }

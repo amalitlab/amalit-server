@@ -97,7 +97,7 @@ describe('#10020 (1) IdentitySuspension.state is an enum in capitals', () => {
     for (const secret of ['frozen', identityId, person]) expect(line).not.toContain(secret);
   });
 
-  // amalit-server#10127 (BLIND F1, F4): both mutations, and the wrong-case word (the table is exact: `Suspended` is not `suspended`).
+  // amalit-server#10127 (BLIND F1, F4; what a caller gets through formatGraphQLError is pinned in src/composition/test/suspensionUnknownState10127.test.ts): both mutations, and the wrong-case word (the table is exact: `Suspended` is not `suspended`).
   describe.each(['suspendIdentity', 'unsuspendIdentity'] as const)('%s with a word outside the three', (field) => {
     it.each(['frozen', 'Suspended'])('the word %j is refused; the error says the registry applied the change and leaks neither word, id nor user', async (word) => {
       if (field === 'unsuspendIdentity') await run('suspendIdentity');
@@ -106,7 +106,7 @@ describe('#10020 (1) IdentitySuspension.state is an enum in capitals', () => {
       expect(result.data).toBeNull();
       expect(result.errors).toHaveLength(1);
       const error = result.errors![0]!;
-      expect(error.extensions?.code).toBe('INTERNAL_SERVER_ERROR');
+      expect(error.extensions?.code).toBe('REGISTRY_CHANGE_APPLIED_UNKNOWN_STATE');
       expect(error.message).toMatch(/registry applied the change/);
       for (const secret of [word, identityId, person, admin]) expect(JSON.stringify(result.errors)).not.toContain(secret);
       expect(await db.registryAdminAction.findMany({ select: { detail: true } })).toEqual([{ detail: { outcome: 'applied-unknown' } }]);
