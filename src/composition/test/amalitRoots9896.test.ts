@@ -360,7 +360,11 @@ describe('#9896 the pool\'s own reading of renamingOrganizationId (it is not a p
       }
     };
     walk(join(root, 'src')); walk(join(root, 'scripts'));
-    expect(hits.sort()).toEqual(['src/modules/auth/lib/org/renameOrganizationRoot.ts', 'src/modules/auth/lib/principal/mintPrincipal.ts']);
+    expect(hits.sort()).toEqual([
+      'src/modules/auth/lib/org/organizationRenameGate.ts', // the rename preview's gate hands the organization it previews to the probe (#10026)
+      'src/modules/auth/lib/org/renameOrganizationRoot.ts',
+      'src/modules/auth/lib/principal/mintPrincipal.ts',
+    ]);
   });
 
   // #10145: `isPlatformOwnRename` reads the organization's row with a plain `findUnique`, which is sound only because the organization's row is
