@@ -33,7 +33,7 @@ const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
 
 /**
  * The loops, each with the file that names its job and runs its pass. The 29 of #7100's Scope 2, the two that #7098
- * already passed, and the registry row sweep of #8922. `startEmbeddingWorkerLoop` only nudges the shared dispatcher,
+ * already passed, the registry row sweep of #8922, and #9907's sign-in removals. `startEmbeddingWorkerLoop` only nudges the shared dispatcher,
  * whose drain is the pass (dispatcher.ts).
  */
 const LOOPS: Record<string, { file: string; constant: string; job: string }> = {
@@ -53,6 +53,7 @@ const LOOPS: Record<string, { file: string; constant: string; job: string }> = {
   startGrantLapseSweepLoop: { file: 'src/modules/platform/jobs/sweepGrantLapse.ts', constant: 'GRANT_LAPSE_SWEEP_JOB', job: 'grant-lapse-sweep' },
   startUserDeletionNoticeLoop: { file: 'src/modules/auth/jobs/sendUserDeletionNotices.ts', constant: 'USER_DELETION_NOTICE_JOB', job: 'user-deletion-notice' },
   startPasskeyRegistrationNoticeLoop: { file: 'src/modules/auth/jobs/sendPasskeyRegistrationNotices.ts', constant: 'PASSKEY_REGISTRATION_NOTICE_JOB', job: 'passkey-registration-notice' },
+  startSignInRemovalLoop: { file: 'src/modules/auth/jobs/applySignInRemovals.ts', constant: 'SIGN_IN_REMOVAL_JOB', job: 'sign-in-removal' },
   startAssetJanitorLoop: { file: 'src/modules/core/jobs/janitorAssets.ts', constant: 'ASSET_JANITOR_JOB', job: 'asset-janitor' },
   startAssetScanSweepLoop: { file: 'src/modules/core/jobs/scanPendingAssets.ts', constant: 'ASSET_SCAN_SWEEP_JOB', job: 'asset-scan-sweep' },
   startOrphanObjectReaperLoop: { file: 'src/modules/core/jobs/reapOrphanAssetObjects.ts', constant: 'ASSET_ORPHAN_SWEEP_JOB', job: 'asset-orphan-sweep' },
@@ -100,7 +101,7 @@ describe('#7100 every loop the server starts has a pass line', () => {
       for (const [, name] of source.matchAll(STARTER_CALL)) started.add(name);
     }
     expect([...started].sort()).toEqual([...Object.keys(LOOPS), ...NOT_LOOPS].sort());
-    expect(Object.keys(LOOPS)).toHaveLength(36);
+    expect(Object.keys(LOOPS)).toHaveLength(37);
   });
 
   it.each(Object.entries(LOOPS))('%s names its job and runs its pass through runJobPass', (_starter, { file, constant, job }) => {
