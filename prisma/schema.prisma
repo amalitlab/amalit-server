@@ -5722,7 +5722,7 @@ model PasskeyCancelToken {
 ///   held by the browser that started it. Neither raw value is stored. `confirmedAt` is set when both are presented
 ///   together.
 /// - `requestedFor` is the step the row was requested for, set when it is written and never changed. Only that step may
-///   spend it (hadron-internal#302).
+///   spend it.
 /// - `consumedAt` and `consumedFor` (`register`, `end-window` or `revoke`) are set once, when a step spends the row.
 ///   The step must begin no more than 10 minutes after the identity proof (`signedInAt`), and a `revoke` never
 ///   accepts the `email` method (src/lib/passkeys/freshSignIn.ts).
@@ -5749,7 +5749,7 @@ model FreshSignIn {
   consumedFor      String?   @map("consumed_for")
   /// The step this sign-in was requested for, from the same values as `consumedFor`, fixed when the row is written. It is spent
   /// only for that step; NULL (no step, or a row written before the step was stored) is spent for none
-  /// (prisma/fresh-sign-in-invariants.sql, hadron-internal#302).
+  /// (prisma/fresh-sign-in-invariants.sql).
   requestedFor     String?   @map("requested_for")
 
   @@index([browserNonceHash])
