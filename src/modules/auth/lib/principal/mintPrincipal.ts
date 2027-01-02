@@ -46,7 +46,7 @@ const PLATFORM_RENAME_TARGET = 'amalit.ai';
 /**
  * The platform organization's own rename (amalit-server#9896, the gate's ruling): allowed iff the organization being renamed holds,
  * as STORED, exactly the current root of a former root (the platform's root, {@link READ_AS_ROOTS}) and the new name is
- * exactly {@link PLATFORM_RENAME_TARGET}. The stored row is read here, inside the caller's transaction: a plain `findUnique`, with no lock
+ * exactly {@link PLATFORM_RENAME_TARGET} (the name is lower-cased before it is judged, so `AMALIT.AI` is that name). The stored row is read here, inside the caller's transaction: a plain `findUnique`, with no lock
  * of its own, because every caller of `renameOrganizationRootInTx` (the only code that passes the id: a test pins that) has already
  * locked this organization's row with `SELECT id FROM organizations WHERE id = … FOR UPDATE` before it calls: `updateOrganization`
  * (`resolvers.mutation.org.ts`, with `urn` and `principal_id` read in the same statement), the open-claims job's two renames

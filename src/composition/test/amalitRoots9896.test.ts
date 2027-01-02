@@ -156,10 +156,10 @@ describe('#9896 the platform\'s own rename with a registry', () => {
       await reportClaim(db, claim);
       expect(fake.nameState(PLATFORM)).toBe('active');
       const other = await resolvers.Mutation.createOrganization({}, { name: 'Other', urn: 'otherreg' }, ctxFor(admin.id)) as { id: string };
-      // The refusal: the pool refuses after the rename reserved the name, and the reservation is given back, so the name is exactly free.
-      expect(fake.nameState(AMALIT)).toBe('free');
+      expect(fake.nameState(AMALIT)).toBe('free'); // before: nothing holds or has reserved it
       const refused = await failureOf(() => resolvers.Mutation.updateOrganization({}, { ref: other.id, urn: AMALIT }, ctxFor(admin.id)));
       expect(refused?.extensions?.code).toBe('CONFLICT');
+      // The pool refuses after the rename reserved the name at the registry, and the reservation is given back: exactly free, not reserved.
       expect(fake.nameState(AMALIT)).toBe('free');
       expect(await principalCount(AMALIT)).toBe(0);
       expect((await db.organization.findUniqueOrThrow({ where: { id: other.id } })).urn).toBe('otherreg');
@@ -364,25 +364,29 @@ describe('#9896 the pool\'s own reading of renamingOrganizationId (it is not a p
   });
 
   // #10145: `isPlatformOwnRename` reads the organization's row with a plain `findUnique`, which is sound only because the organization's row is
-  // already locked by whoever renames it. The doc on that function names the callers; this keeps the doc true.
-  it('every call of renameOrganizationRootInTx follows a FOR UPDATE of the organization row in its own transaction, and these are all the calls', () => {
+  // already locked by whoever renames it. The doc on that function names the callers; this keeps the doc true. A textual pin: each call, in any
+  // spelling of its first argument, must sit in a transaction (after comments are stripped) that selects THIS call's `organizationId` FOR UPDATE.
+  it('every call of renameOrganizationRootInTx follows a FOR UPDATE of the organization it renames, in its own transaction, and these are all the calls', () => {
     const root = fileURLToPath(new URL('../../..', import.meta.url));
     const calls: string[] = [];
     const unlocked: string[] = [];
+    const stripComments = (t: string) => t.replace(/\/\*[^]*?\*\//g, (c) => c.replace(/[^\n]/g, ' ')).replace(/\/\/[^\n]*/g, (c) => ' '.repeat(c.length));
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {
         if (name === 'generated' || name === 'node_modules') continue;
         const full = join(dir, name);
         if (statSync(full).isDirectory()) { walk(full); continue; }
         if (!/\.(ts|mjs)$/.test(name) || name.endsWith('.test.ts')) continue;
-        const text = readFileSync(full, 'utf8');
-        for (const m of text.matchAll(/\brenameOrganizationRootInTx\(tx,/g)) {
-          const file = relative(root, full).split(sep).join('/');
+        const text = stripComments(readFileSync(full, 'utf8'));
+        const file = relative(root, full).split(sep).join('/');
+        // Every call, whatever the first argument is called; the definition (`function renameOrganizationRootInTx`) is not a call.
+        for (const m of text.matchAll(/(?<!function\s)\brenameOrganizationRootInTx\s*[(<]/g)) {
           calls.push(file);
-          // From the transaction that holds the call to the call itself.
           const before = text.slice(0, m.index);
           const opener = Math.max(before.lastIndexOf('$transaction('), before.lastIndexOf('withClaimedRoot('));
-          if (!/FROM organizations WHERE id = \$\{[^}]+\} FOR UPDATE/.test(before.slice(opener))) unlocked.push(`${file}@${m.index}`);
+          const id = /organizationId:\s*([\w.]+)/.exec(text.slice(m.index, m.index + 600))?.[1];
+          const lock = id === undefined ? null : new RegExp(`FROM organizations WHERE id = \\$\\{${id.replace(/\./g, '\\.')}\\} FOR UPDATE`);
+          if (!lock || !lock.test(before.slice(opener))) unlocked.push(`${file}@${m.index}`);
         }
       }
     };
