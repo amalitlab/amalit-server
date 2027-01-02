@@ -29,15 +29,28 @@ const READ_AS_ROOTS: ReadonlySet<string> = new Set(FORMER_ORG_ROOTS.values());
 /**
  * amalit-server#9896 (Holger's decision 9 on #9654; cor:urn:010:01): every root that starts with `amalit.` is refused to every
  * CLAIM, on every server, with and without a registry: the platform's own root after its rename is `amalit.ai`, and whoever held
- * it (or `amalit.com`, or any name under the prefix) first would block that rename on their server. Not `amalit`, `amalitlab` or
- * `x.amalit.ai`: the pattern is the prefix `amalit.`, in any letter case, and nothing else. A name already held keeps working: the
- * rule governs CLAIMING only, as `tmp-` roots do (`held` recordings, renames away and updates that leave the name pass).
+ * it (or `amalit.com`, or any name under the prefix) first would block that rename on their server. amalit-server#10052 (Holger's
+ * "`*.amalit.*` is reserved"): so is every root with a LABEL equal to `amalit` anywhere inside it, such as `eu.amalit.ai`: a label
+ * that has another label after it. The match is on labels, split on the dot, never on a substring: not `amalit`, `amalitlab`,
+ * `myamalit.com`, `x.amalitlab.com`, `amalit-ai` or `foo.amalit` (the word is the last label there, nothing follows it). The name is judged
+ * the way the mint stores it: lower case, one trailing dot dropped; a name with a lookalike letter is not in the root-name grammar at all
+ * ({@link isValidStoredRootName}, judged first), and a punycode label (`xn--...`) is another ASCII label, never read as the word.
+ * A name already held keeps working: the rule governs CLAIMING only, as `tmp-` roots do (`held` recordings, renames away and
+ * updates that leave the name pass).
  */
 export const AMALIT_ROOT_PREFIX = 'amalit.';
 
-/** True iff `name` (any case) starts with {@link AMALIT_ROOT_PREFIX}. The one predicate the probe and the claim share. */
+/** The label that reserves a root when another label follows it (the prefix's word, without its dot). */
+export const AMALIT_ROOT_LABEL = 'amalit';
+
+/**
+ * True iff some label of `name` (any case, one trailing dot ignored) equals {@link AMALIT_ROOT_LABEL} and is not the last one: `amalit.ai`
+ * and `eu.amalit.ai`, not `amalit` or `foo.amalit`. The one predicate the probe and the claim share.
+ */
 export function isAmalitRoot(name: string): boolean {
-  return name.toLowerCase().startsWith(AMALIT_ROOT_PREFIX);
+  const lower = name.toLowerCase();
+  const labels = (lower.endsWith('.') ? lower.slice(0, -1) : lower).split('.');
+  return labels.slice(0, -1).includes(AMALIT_ROOT_LABEL);
 }
 
 /** The one amalit.* root an organization may take: the platform's own new name. */

@@ -3,7 +3,7 @@
  * server; only the platform organization's own rename to exactly `amalit.ai` may take it.
  *
  * What this pins:
- *   - the pattern: `amalit.` plus anything, in any letter case; `amalit`, `amalitlab`, `amalit-ai` and `x.amalit.ai` are not covered;
+ *   - the pattern: `amalit.` plus anything, in any letter case; `amalit`, `amalitlab` and `amalit-ai` are not covered (`x.amalit.ai` is, since #10052);
  *   - one shared predicate: the probe (`checkRootAvailable`, which the generated names and the availability check use) and the claim
  *     (`mintPrincipal`, which every door uses) answer 'taken' / `RootNameTakenError`, with and without a registry, and never a word that says
  *     "reserved";
@@ -55,8 +55,8 @@ async function orgHolding(urn: string, admin: { id: string }) {
   return org;
 }
 
-const REFUSED = ['amalit.ai', 'Amalit.AI', 'AMALIT.AI', 'amalit.com', 'amalit.eu.example', 'amalit.a', 'amalit.ai.x'];
-const NEAR_MISSES = ['amalit', 'amalitlab', 'amalit-ai', 'amalitai.ai', 'x.amalit.ai', 'us.amalit', 'ama.lit.ai'];
+const REFUSED = ['amalit.ai', 'Amalit.AI', 'AMALIT.AI', 'amalit.com', 'amalit.eu.example', 'amalit.a', 'amalit.ai.x', 'x.amalit.ai'];
+const NEAR_MISSES = ['amalit', 'amalitlab', 'amalit-ai', 'amalitai.ai', 'us.amalit', 'ama.lit.ai'];
 
 beforeEach(async () => { await cleanDb(db); });
 afterEach(() => { vi.unstubAllEnvs(); setRegistryClientForTests(null); });
