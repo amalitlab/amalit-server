@@ -79,7 +79,8 @@ describe.each([
   // bare-CR twin's three pairs are no regression of the variant any more.
   // #9596: 28 -> 17. A `=` line is an underline only under a paragraph, so the eleven pairs that began with a lone `=` (the variant read it as a line of its own
   // and the walk took it for an underline) are no regression of the variant any more; none was added.
-  ['bareCr6022.bareCrAsLf.json', 17],
+  // #10077: 17 -> 16. A PI that opens the body and that no `?>` closes is left as written, so `<?# \r<!x\r\n<title><!<script>` keeps the anchor in marked, its LF twin included: the pair is gone; none was added.
+  ['bareCr6022.bareCrAsLf.json', 16],
   ['bareCr6022.narrow.json', 2],
   ['bareCr6022.union.json', 2],
 ] as Array<[string, number]>)('#6022: the regressing pairs of %s', (name, size) => {

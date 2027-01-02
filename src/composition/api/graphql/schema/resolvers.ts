@@ -150,6 +150,7 @@ const ownResolvers = {
   // the modules above; Query and Mutation below do the same for the root fields.
   ...auth,
   AccountLinkOptions: fedResolvers.AccountLinkOptions,
+  AccountDeletionScope: fedResolvers.AccountDeletionScope,
   // core's maps as its endpoint serves them, once (#7871): core's field resolvers; its queries and mutations join the roots below.
   // typeResolvers comes after and holds core's type maps (it spreads coreTypeResolvers) with the fields a module above adds.
   ...coreResolvers,

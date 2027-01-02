@@ -16,6 +16,24 @@ ALTER TABLE sign_in_removal_events ADD CONSTRAINT chk_sign_in_removal_event_shap
   AND (kind <> 'requested' OR actor_kind = 'administrator')
   AND (kind <> 'stopped' OR actor_kind IN ('administrator', 'account'))
 );
+-- amalit-server#9970 slice 3: who wrote the row, and how long the notice runs. Two checks of their own, each added beside the
+-- shape check so a release that cannot yet write a violating row can carry them.
+-- Actor: an administrator's `requested` row is never about the administrator's own account (the door refuses it); a `stopped`
+-- row is `account` exactly when the actor is the account itself, and `administrator` when it is someone else.
+ALTER TABLE sign_in_removal_events DROP CONSTRAINT IF EXISTS chk_sign_in_removal_event_actor;
+ALTER TABLE sign_in_removal_events ADD CONSTRAINT chk_sign_in_removal_event_actor CHECK (
+  (kind <> 'requested' OR actor_user_id <> account_user_id)
+  AND (kind <> 'stopped' OR (actor_kind = 'account') = (actor_user_id = account_user_id))
+);
+-- Notice gap: a `requested` row takes effect seven days after it was written, both dates from ONE timestamp (the door writes
+-- them so). The floor is the notice period, never shorter by more than one second; the ceiling is seven days. The second of
+-- slack is there for the previous release, which read the clock twice in one statement (microseconds apart), and is for a later
+-- release to close to equality.
+ALTER TABLE sign_in_removal_events DROP CONSTRAINT IF EXISTS chk_sign_in_removal_event_notice_gap;
+ALTER TABLE sign_in_removal_events ADD CONSTRAINT chk_sign_in_removal_event_notice_gap CHECK (
+  kind <> 'requested'
+  OR (effective_at - occurred_at) BETWEEN interval '7 days' - interval '1 second' AND interval '7 days'
+);
 -- One `requested` row and at most one terminal row per request: a double run removes once and records once, and a stop that
 -- races the job has one winner.
 CREATE UNIQUE INDEX IF NOT EXISTS sign_in_removal_events_one_request_uniq ON sign_in_removal_events (request_id) WHERE kind = 'requested';
