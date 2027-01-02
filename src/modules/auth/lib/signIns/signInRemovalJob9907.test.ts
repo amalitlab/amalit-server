@@ -93,7 +93,7 @@ describe('#9907 (6) at the effective time, with the notice sent', () => {
   });
 
   it('removes a GitHub sign-in as the person\'s own disconnect does: the id and the login', async () => {
-    await db.user.update({ where: { id: sue }, data: { githubId: '4242', githubUsername: 'sue-gh' } });
+    await db.user.update({ where: { id: sue }, data: { githubId: 4242, githubUsername: 'sue-gh' } });
     await requestDue({ provider: 'github' });
     expect(await processDueSignInRemovals(db as any)).toBe(1);
     expect(await userRow()).toMatchObject({ githubId: null, githubUsername: null, appleId: 'a-sue9907b', googleId: 'g-sue9907b' });
