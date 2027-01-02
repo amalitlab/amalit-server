@@ -3771,7 +3771,7 @@ function htmlBlockOpenAt(lines: string[], from: number, to: number): boolean {
  * #9524 (cor:spc:030:02 (b)) — a fence indented two or three columns that stands at the top level because a list item ended above it (a quote line,
  * a type 6 HTML block, a heading or a rule, or a line under the item's content column) is no fence of that item, though {@link lastFenceInContainer}
  * answers "in a container" for it (an indented fence under an earlier marker line) and {@link topFenceOpenPastItems} does not model the line that ended
- * the item. Asked only where the body would be left as it is (a null from that walk), so no body that gets a closer today gets another one.
+ * the item. Asked only where the body would be left as it is (a null from that walk), so no body that gets a closer from the asking without it gets another one (a body it left as it is may get the indented closer).
  * The first such fence line is the opener; from there the tail may hold only fence runs, blank lines and plain text (every other line leaves the
  * body as it is), and the closer is a bare run of the fence that is open at the end. It is taken only where both walks then find the next anchor
  * live, with an item's continuation-line fences placed in the item ({@link itemContinuationFences}, #7593).
@@ -3996,14 +3996,14 @@ function closeFenceAfterBareMarker(text: string): string | null {
   return bareMarkerWalk(t) === 'closed' ? t : null;
 }
 
-/** #7241 — {@link closeFenceAtEnd} without its warning: the closed text (the text itself where nothing needs closing), or null where no closing lines work. `legacy` is main's pass before #7376 and must stay byte-identical to it. */
 /** #10125: a list marker line with a pipe in it and a dash line under it: the only bodies the marker reading can change. */
 const MARKER_HEADER_LINES = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[^\n]*\|[^\n]*\n {0,3}--+ *\r?(?:\n|$)/m;
 /** #10125: whether the walk reads a marker line that is a one-column table's header as no list item; on only in the second asking of {@link tryCloseFenceAtEnd}. */
 let markerHeaderOn = false;
 
+/** #7241 — {@link closeFenceAtEnd} without its warning: the closed text (the text itself where nothing needs closing), or null where no closing lines work. `legacy` is main's pass before #7376 and must stay byte-identical to it. */
 function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
-  // #10125: the reading of a list marker as a table header is asked only for a body the asking without it leaves as it is, so no body that gets a closer today gets another one.
+  // #10125: the reading of a list marker as a table header is asked only for a body the asking without it leaves as it is, so no body that gets a closer from the asking without it gets another one (a body it left as it is may get the indented closer).
   markerHeaderOn = false;
   const main = closeFenceAtEndOnce(text, legacy, false);
   if ((main !== null && main !== text) || legacy || !MARKER_HEADER_LINES.test(text)) return main;
@@ -4017,6 +4017,7 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
 }
 
 function closeFenceAtEndOnce(text: string, legacy: boolean, markerPass: boolean): string | null {
+  tableHeaderAt = -1; // module-level walk state: cleared here, set by the walk that reads a marker line as a table's header
   closeScans = 0;
   if (!/`{3}|~{3}/.test(text)) return text;
   // #9994: the `commonmark` model is two readers'. Where the walk read a dash line under a one-column pipe header as markdown-it's table delimiter row, commonmark.js reads
@@ -4099,6 +4100,14 @@ function closeFenceAtEndOnce(text: string, legacy: boolean, markerPass: boolean)
     const fenceLines = [...text.matchAll(/^([ \t]*)(?:`{3,}|~{3,})/gm)];
     // One fence line only: with more, which of them the readers pair differs by reader, and the walk's answer for marked is not one to close on.
     if (fenceLines.length !== 1) return null;
+    // Every line after the header line sits in the item to commonmark.js and marked only if it is indented to the item's content: a dash line, a tag line or a fence line at
+    // a smaller indent ends the item for them, and then an indented closer is the fence of the top level there (markdown-it reads that line as a row or a fence of its own).
+    const headerLine = text.slice(markerHeaderAt, text.indexOf('\n', markerHeaderAt) === -1 ? text.length : text.indexOf('\n', markerHeaderAt));
+    const contentAt = /^( {0,3}(?:[-+*]|\d{1,9}[.)]))( {1,4})?/.exec(headerLine)!;
+    const contentCol = contentAt[1]!.length + (contentAt[2]?.length ?? 1);
+    for (const later of text.slice(markerHeaderAt + headerLine.length).split('\n').slice(1)) {
+      if (later.trim() !== '' && (/^[ ]*/.exec(later) as RegExpExecArray)[0].length < contentCol) return null;
+    }
     const indent = fenceLines[0]![1]!;
     for (const lead of indent === '' ? [''] : [indent, '']) {
       for (const ch of ['`', '~']) {
@@ -4119,7 +4128,7 @@ function closeFenceAtEndOnce(text: string, legacy: boolean, markerPass: boolean)
     return null;
   }
   if (container === true) {
-    // #7453: asked only here, where the body would be left as it is, so no body that gets a closer today gets another one.
+    // #7453: asked only here, where the body would be left as it is, so no body that gets a closer from the asking without it gets another one (a body it left as it is may get the indented closer).
     const run = legacy ? null : topFenceOpenPastItems(text);
     if (run === null) {
       if (legacy) return text;

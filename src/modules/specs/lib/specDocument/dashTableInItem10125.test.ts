@@ -67,6 +67,9 @@ const SAME: Array<[string, string, string, boolean]> = [
 ];
 // Shapes of the same cause that this change does not fix (each its own issue if the sweep shows a loss): today's output, markdown-it loses the anchor.
 const UNFIXED: Array<[string, string]> = [
+  // BLIND's P2: a line at a smaller indent than the item's content ends the item for commonmark.js and marked; an indented closer would be a top-level fence's there, so none is written.
+  ['the dash line at column 0 and the fence indented', L('- a |', '--', '<x>', '  ```x', 'x')],
+  ['the dash line at column 0, the tag line indented', L('- a |', '--', '  <x>', '  ```x')],
   ['a pipe delimiter row under the header item', L('- a |', '  |--|', '  </x>', '  ```x')],
   ['a one-column dash table at the top level and a lone `=` line after a blank line (marked reads the `=` differently; its own issue)', L('| a |', '--', '</x>', '```x', '', 'z', '=')],
   ['four fence lines (the readers pair them differently; the walk\'s answer for marked is not one to close on)', L('- a |', '--', '  ```', '  x', ':-:', '   ~~~', '```  ', ' ```')],
