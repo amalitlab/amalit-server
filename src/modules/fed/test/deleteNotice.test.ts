@@ -227,6 +227,8 @@ describe('#8936 the job\'s own sender (not a stub) builds the scope from the row
       const lines = logged.mock.calls.map((c) => c.map(String).join(' ')).join('\n');
       expect(lines).toContain('linked-servers-unreadable');
       expect(lines).not.toContain(ciphertext);
+      // Nor the text the ciphertext held, which a JSON parse error quotes (the addresses of the list): only the code is logged.
+      expect(lines).not.toMatch(/not json|this is/);
     }
     logged.mockRestore();
   });

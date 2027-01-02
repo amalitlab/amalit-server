@@ -41,13 +41,13 @@ export interface NoticeSender {
   send: (to: string, act?: string, notice?: NoticeRow) => Promise<void>;
 }
 
-/** The list the deletion transaction stored, encrypted: JSON `[{id, url}]` (amalit-server#8936). */
-/**
- * A list that cannot be read (a ciphertext that does not decrypt, or text that is not JSON) is an empty list, so the notice goes without it
- * and is not retried to FAILED for a list it does not need (amalit-server#10119). The failure is logged as a code only: never the
- * ciphertext, nor the error's message, which may quote it.
- */
+/** The code the job line logs for a list that cannot be read (amalit-server#10119): only this, never the ciphertext nor an error's message. */
 export const LINKED_SERVERS_UNREADABLE = 'linked-servers-unreadable';
+/**
+ * The list the deletion transaction stored, encrypted: JSON `[{id, url}]` (amalit-server#8936). A list that cannot be read (a ciphertext that
+ * does not decrypt, or text that is not JSON) is an empty list, so the notice goes without it and is not retried to FAILED for a list it
+ * does not need. The failure is logged as the code only: an error's message may quote the decrypted list.
+ */
 function linkedServersOf(ciphertext: string): LinkedServer[] {
   let parsed: unknown;
   try {
