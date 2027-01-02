@@ -3537,6 +3537,11 @@ export const sessionMutations = {
           redirect: '/',
           origin: 'graphql',
           // The same shared gate every writer under the person's anchor uses: a deleted person, a revoked key or an ended sign-in is refused.
+          //
+          // Against End access, which deletes the person's unredeemed nonces: a start must not write one after it, so the judge runs inside
+          // `issueConnectStart`'s transaction, after that transaction took the person's user anchor shared (End access holds it exclusively).
+          // `liveTxContext` also judges a sign-in, API-key or worker-session credential under a lock on that credential's row (for a
+          // sign-in, the row End access's update waits for). A caller presenting none of these is ordered by the anchor alone.
           judgeCaller: async (tx) => { await liveTxContext(ctx, tx); },
         });
         return {
