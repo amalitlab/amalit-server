@@ -10,6 +10,8 @@ import { db } from '../../../shared/integrations/db/client.js';
 const sql = readFileSync(new URL('../../../../prisma/migrations/20261231010000_waiting_list_email_unique_9648/migration.sql', import.meta.url), 'utf8');
 const dedupe = sql.slice(sql.indexOf('DELETE FROM'), sql.indexOf(';', sql.indexOf('DELETE FROM')) + 1);
 const unique = sql.slice(sql.indexOf('CREATE UNIQUE INDEX'));
+/** The migration's statements without its comment lines, indented ones included (#9956 F1: `startsWith('--')` alone keeps a comment that is indented). */
+const codeOf = (text: string): string => text.split('\n').filter(l => !l.trim().startsWith('--')).join('\n');
 const probeIndex = unique.replace('"waiting_list_email_key"', '"waiting_list_email_key_9648_probe"').replace('ON "waiting_list"', 'ON pg_temp."waiting_list"');
 
 describe('the waiting_list email unique migration', () => {
@@ -37,7 +39,7 @@ describe('the waiting_list email unique migration', () => {
     // names swapped. After each statement another connection tries an insert of a repeat and a read, each giving up at 300 ms:
     // the order is pinned by what the second connection can do, not by where the words stand in the file.
     const scratch = '"waiting_list_scratch_9753"';
-    const statements = sql.split('\n').filter(l => !l.startsWith('--')).join('\n').split(';').map(x => x.trim()).filter(Boolean)
+    const statements = codeOf(sql).split(';').map(x => x.trim()).filter(Boolean)
       .map(x => x.replaceAll('"waiting_list"', scratch).replaceAll('"waiting_list_email_idx"', '"waiting_list_scratch_9753_idx"').replaceAll('"waiting_list_email_key"', '"waiting_list_scratch_9753_key"'));
     expect(statements.map(x => x.split(/\s+/).slice(0, 2).join(' '))).toEqual(['LOCK TABLE', 'DELETE FROM', 'DROP INDEX', 'CREATE UNIQUE']);
     class Probed extends Error {}
@@ -80,13 +82,21 @@ describe('the waiting_list email unique migration', () => {
     }
   });
 
+  it('the statement filter drops an indented comment that says LOCK TABLE, as it drops a comment at column 0 (#9956 F1)', () => {
+    const text = '-- LOCK TABLE "a" IN SHARE MODE;\n   -- LOCK TABLE "b" IN SHARE MODE;\n\t-- DELETE FROM "b";\nLOCK TABLE "waiting_list" IN SHARE ROW EXCLUSIVE MODE;';
+    expect(codeOf(text)).toBe('LOCK TABLE "waiting_list" IN SHARE ROW EXCLUSIVE MODE;');
+    expect(codeOf(sql)).not.toMatch(/^\s*--/m);
+  });
+
   it('the lock excludes a second holder of its own mode, and a write: a mode that does not conflict with itself fails (#9863)', async () => {
     // Pins the MODE, which the order test above cannot: it asks only whether a write is refused, and `SHARE` refuses writes too, but a mode
     // that does not conflict with itself lets two migrators hold it at once, and each then waits on the other's DELETE. So the second
     // connection replays the migration's OWN lock statement (whatever mode it names) with NOWAIT: it must be refused. A hard-coded
     // `SHARE ROW EXCLUSIVE` would not do: `SHARE` conflicts with that mode, so a `SHARE` migration would still be refused by it.
+    // This row needs two pool connections at once (the holder's transaction and the second connection's): a `connection_limit=1` URL fails the
+    // premise below loudly (a pool timeout), it does not hang or pass (#9956 F2).
     const scratch = '"waiting_list_scratch_9863"';
-    const code = sql.split('\n').filter(l => !l.startsWith('--')).join('\n'); // the comments say LOCK TABLE too
+    const code = codeOf(sql); // the comments say LOCK TABLE too
     const lock = code.slice(code.indexOf('LOCK TABLE'), code.indexOf(';', code.indexOf('LOCK TABLE'))).replaceAll('"waiting_list"', scratch);
     expect(lock).toMatch(/^LOCK TABLE "waiting_list_scratch_9863" IN [A-Z ]+ MODE$/); // the statement was found and swapped, else the probe locks nothing
     const refusal = async (statement: string): Promise<string> => {
