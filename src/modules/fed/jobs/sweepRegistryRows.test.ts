@@ -28,7 +28,7 @@ describe('#8922 the sweep of expired registry rows', () => {
     await pending('expired', past);
     await pending('live', future);
     await db.registryUsedLinkId.createMany({ data: [{ jti: 'expired', expiresAt: past }, { jti: 'live', expiresAt: future }] });
-    expect(await runRegistryRowSweep(db)).toEqual({ ran: true, value: { pendingLinks: 1, usedLinkIds: 1 } });
+    expect(await runRegistryRowSweep(db)).toEqual({ ran: true, value: { pendingLinks: 1, usedLinkIds: 1, refusedLinksEmptied: 0 } });
     expect(await rows()).toEqual({ pending: ['live'], used: ['live'] });
   });
 
