@@ -120,7 +120,7 @@ The registry suspends an identity (S10 is the way a server asks for one). Every 
   and the cursor. Nothing is deleted and no session ends (what the flag refuses while it is set is below).
 - **`REGISTRY_SUSPENSION_POLICY`.** With `block` (the default), a suspension stops every sign-in and every credential of the
   person on this server (amalit-server#9623, decided by Holger as QAQS, answer a, 2026-12-30); the scheduled runs and
-  webhooks of an App they own are not stopped yet (see "Not stopped yet" below):
+  webhooks of an App they own are not stopped, by decision (see "Not stopped, by decision" below):
   - **A new sign-in** is refused. The person sees `ACCOUNT_SUSPENDED` only after proving the sign-in (a link, a provider's
     callback, a passkey), never when asking for a link.
   - **Every credential that already exists** is refused from the next request on, with HTTP 403 and the code
@@ -148,8 +148,9 @@ The registry suspends an identity (S10 is the way a server asks for one). Every 
   A suspended account is not merged (`MERGE_ACCOUNT_SUSPENDED`). With `ignore`, a suspension blocks nothing here.
   **`ignore` costs this:** a merge on a server set to `ignore` is not refused, and the merged-away account's suspension mark is
   lost with that account, so it stays missing even if the server later switches to `block`.
-  **Not stopped yet:** scheduled runs and webhooks of an App a suspended person owns keep running until Holger answers
-  QAQU. A suspended person cannot delete their own account (every credential is refused); support does it on request.
+  **Not stopped, by decision (QAQU, answer a, Holger, 2026-12-30):** scheduled runs and webhooks of an App a suspended person
+  owns keep running. A suspension stops what the person does, not what their App does on a schedule. A suspended person cannot
+  delete their own account (every credential is refused); support does it on request.
 - **When the server's only admin is suspended.** Every credential of theirs is refused, so no admin can act until the lift.
   To recover, set `REGISTRY_SUSPENSION_POLICY=ignore` and restart the server. The suspension then blocks nothing here, and
   the admin can work. Nothing was deleted, so nothing has to be restored. Set it back to `block` (or unset it) and restart
