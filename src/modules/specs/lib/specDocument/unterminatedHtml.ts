@@ -1147,6 +1147,8 @@ let equalsGateUsed = false;
 let tableDelimiterUsed = false;
 /** #9994: whether that reading is on: only while the closer's `hidden` asks whether the fence is held under it; every other walk reads as before. */
 let tableDelimiterOn = false;
+/** #10125: the start of the marker line the walk read as a table's header (a list marker that is no item), or -1; set in the walk that has the reading on. */
+let tableHeaderAt = -1;
 /** #9534 — set only while {@link liveInItemReading} is asked to (`endOnCut`), for {@link closePastItemFence}: an item's continuation-line fence that a less indented line cuts then ends its item in the walk. */
 let itemEndsOnCut = false;
 /** #7593 — set while the closer found with {@link itemContinuationFences} is checked to be a fixed point of a second pass. */
@@ -1625,6 +1627,13 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const listed = here.list.some((c) => !c.quote);
       // A number other than 1 starts no list in the middle of a paragraph; it is an item only where a list is open already.
       if (listed && prev === 'other' && !inList && /^ {0,3}(?:> ?)*(?!0*1[.)])\d/.test(line)) here = { list: [], at: 0 };
+      // #10125: markdown-it's table rule runs before its list rule, so a marker line that is a one-column header with a dash delimiter row under it is the table's header
+      // and no list item: the lines after it are at the top level (a fence on one is no item's). Read only where the table reading is on, in a walk that has no list open.
+      if (tableDelimiterOn && markerHeaderOn && model === 'commonmark' && here.list.length === 1 && !here.list[0]!.quote && !inList && oneColumnPipeHeader(line.replace(/\r$/, ''))) {
+        const nextAt = end + 1;
+        const nextEnd = text.indexOf('\n', nextAt);
+        if (nextAt < n && /^ {0,3}--+ *\r?$/.test(text.slice(nextAt, nextEnd === -1 ? n : nextEnd))) { here = { list: [], at: 0 }; tableHeaderAt = i; tableDelimiterUsed = true; }
+      }
       if (here.list.some((c) => !c.quote)) inList = true;
       else if (line.trim() !== '' && prev === 'blank' && !/^[ \t]{2}/.test(line)) inList = false;
       const hereListed = here.list.some((c) => !c.quote);
@@ -1798,8 +1807,9 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         // asks for is one it does not need, and no more than the plain one.) A lone `-` is no delimiter row there, nor is a line in a container or with other cells.
         const tableDelimiterAbove = (): boolean => {
           if (model !== 'commonmark' || !tableDelimiterOn || tableOpen || !/^ {0,3}--+ *$/.test(innerNoCr) || prevBefore !== 'other' || paraSeq !== '' || lineSeq !== '') return false;
-          const before = i === 0 ? '' : text.slice(text.lastIndexOf('\n', i - 2) + 1, i - 1).replace(/\r$/, '');
-          return containersOf(before).list.length === 0 && !/^ {0,3}>/.test(before) && oneColumnPipeHeader(before) && (tableDelimiterUsed = true);
+          const beforeAt = i === 0 ? 0 : text.lastIndexOf('\n', i - 2) + 1;
+          const before = i === 0 ? '' : text.slice(beforeAt, i - 1).replace(/\r$/, '');
+          return (containersOf(before).list.length === 0 || tableHeaderAt === beforeAt) && !/^ {0,3}>/.test(before) && oneColumnPipeHeader(before) && (tableDelimiterUsed = true);
         };
         const tableHere = tableDelimiterAbove();
         prev = inner.trim() === '' ? (prev === 'code' ? 'code' : 'blank') : label || (/^ {0,3}(?:#{1,6}(?:[ \t]|$)|(?:[-*_][ \t]*){3,}$)/.test(innerNoCr) && !tableHere) || (/^ {0,3}=+[ \t]*$/.test(innerNoCr) && underlinesAbove() && !(model === 'marked' && equalsGateOn && paraRefused && (equalsGateUsed = true))) || (/^ {0,3}(?:--+ *|-)$/.test(innerNoCr) && !tableHere && plainForUnderline() && ((firstLtAt ??= look.index('<', from, 'plain')) === -1 || firstLtAt >= i) && ((!paraIndented && innerNoCr.trim() !== '-') || ((noFormFeed ??= look.index('\f', from, 'plainFormFeed') === -1) && markedBlockAfter(innerNoCr, end))) && (!paraIndented || !paraLastIndented || innerNoCr.trim() === '-') && underlinesAbove()) || /^ {0,3}#{1,6}(?:[ \t]|$)/.test(content) ? 'nonpara' : /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/.test(inner)
@@ -4186,7 +4196,26 @@ function closeFenceAfterBareMarker(text: string): string | null {
 }
 
 /** #7241 — {@link closeFenceAtEnd} without its warning: the closed text (the text itself where nothing needs closing), or null where no closing lines work. `legacy` is main's pass before #7376 and must stay byte-identical to it. */
+/** #10125: a list marker line with a pipe in it and a dash line under it: the only bodies the marker reading can change. */
+const MARKER_HEADER_LINES = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[^\n]*\|[^\n]*\n {0,3}--+ *\r?(?:\n|$)/m;
+/** #10125: whether the walk reads a marker line that is a one-column table's header as no list item; on only in the second asking of {@link tryCloseFenceAtEnd}. */
+let markerHeaderOn = false;
+
 export function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
+  // #10125: the reading of a list marker as a table header is asked only for a body the asking without it leaves as it is, so no body that gets a closer today gets another one.
+  markerHeaderOn = false;
+  const main = closeFenceAtEndOnce(text, legacy, false);
+  if ((main !== null && main !== text) || legacy || !MARKER_HEADER_LINES.test(text)) return main;
+  markerHeaderOn = true;
+  try {
+    const marker = closeFenceAtEndOnce(text, legacy, true);
+    return marker !== null && marker !== text ? marker : main;
+  } finally {
+    markerHeaderOn = false;
+  }
+}
+
+function closeFenceAtEndOnce(text: string, legacy: boolean, markerPass: boolean): string | null {
   closeScans = 0;
   if (!/`{3}|~{3}/.test(text)) return text;
   // #9994: the `commonmark` model is two readers'. Where the walk read a dash line under a one-column pipe header as markdown-it's table delimiter row, commonmark.js reads
@@ -4194,6 +4223,7 @@ export function tryCloseFenceAtEnd(text: string, legacy = false): string | null 
   // hides it, so a closer must save both); every other body is read as before, so nothing that was answered without this reading changes.
   const readBoth = (t: string): { withTable: boolean; without: boolean; used: boolean } => {
     tableDelimiterUsed = false;
+    tableHeaderAt = -1;
     tableDelimiterOn = true;
     let withTable: boolean;
     try {
@@ -4205,7 +4235,8 @@ export function tryCloseFenceAtEnd(text: string, legacy = false): string | null 
     return { withTable, without: fenceHides(t, 'commonmark'), used: true };
   };
   const first = readBoth(text);
-  const tableMode = first.used && first.withTable && !first.without;
+  const markerHeaderAt = tableHeaderAt;
+  const tableMode = first.used && first.withTable && (!first.without || markerHeaderAt >= 0);
   const hidden = (t: string, model: ReaderModel): boolean => {
     closeScans += 1;
     if (model !== 'commonmark' || !tableMode) return fenceHides(t, model);
@@ -4255,6 +4286,28 @@ export function tryCloseFenceAtEnd(text: string, legacy = false): string | null 
   // #9994: a body only CommonMark's walk hides, and only through the table-delimiter reading (markdown-it's: the rows of a one-column table take the tag line, so the
   // fence line after it opens a fence; commonmark.js reads a heading and an HTML block there and marked no table): the reader that does not hold the fence needs nothing,
   // so the plain closer is taken, as for #9919, and none of the closers that answer a fence the readers hold differently.
+  // #10125: a body whose table header is a list marker line (markdown-it's table rule takes `- a |` for the header, so the fence after it is at the top level, and
+  // commonmark.js and marked read an item whose fence ends with the item): the closer has to close the fence in both, so it is indented as the fence line is.
+  // The marker is blanked for the question whether a later item holds the fence: that one is the item's, as it is without the table reading, and is left to the branches below.
+  const headerMarker = tableUsed && markerHeaderAt >= 0 ? /^ {0,3}(?:[-+*]|\d{1,9}[.)])/.exec(text.slice(markerHeaderAt)) : null;
+  const masked = headerMarker === null ? text : `${text.slice(0, markerHeaderAt)}${' '.repeat(headerMarker[0].length)}${text.slice(markerHeaderAt + headerMarker[0].length)}`;
+  const containerWithoutMarker = headerMarker === null ? container : outerFenceOpenAtEnd(masked, legacy) === 'open' ? false : lastFenceInContainer(masked, legacy);
+  if (hiddenCm && tableUsed && markerHeaderAt >= 0 && containerWithoutMarker === false) {
+    let longest = 3;
+    for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > longest) longest = m[0].length;
+    const fenceLines = [...text.matchAll(/^([ \t]*)(?:`{3,}|~{3,})/gm)];
+    // One fence line only: with more, which of them the readers pair differs by reader, and the walk's answer for marked is not one to close on.
+    if (fenceLines.length !== 1) return null;
+    const indent = fenceLines[0]![1]!;
+    for (const lead of indent === '' ? [''] : [indent, '']) {
+      for (const ch of ['`', '~']) {
+        const t = `${text}${sep(ch.repeat(longest))}${lead}${ch.repeat(longest)}`;
+        if (!hidden(t, 'commonmark') && !hidden(t, 'marked')) return t;
+      }
+    }
+    return null;
+  }
+  if (markerPass) return null;
   if (hiddenCm && !hiddenMk && tableUsed && container === false) {
     let longest = 3;
     for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > longest) longest = m[0].length;

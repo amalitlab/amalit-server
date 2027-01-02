@@ -33,18 +33,19 @@ const crlf = (s: string): string => s.replace(/\n/g, '\r\n');
 const pass = (body: string): string => neutraliseBodyEnd(body, () => undefined);
 const ref = (body: string): string => referencePass(body, () => undefined);
 
+// The closer is indented as the fence line is: commonmark.js and marked read an item whose fence a closer at column 0 would leave open (it ends the item).
 // Bodies markdown-it reads as a one-column table (its table rule runs before the list rule, so `- a |` is a header row and no list item) and loses the anchor in.
 const LOST: Array<[string, string, string]> = [
-  ['the issue\'s body', L('- a |', '  --', '  </x>', '  ```x'), '\n```'],
-  ['an ordered marker', L('1. a |', '   --', '   </x>', '   ```x'), '\n```'],
-  ['an ordered marker and three dashes', L('1. a |', '   ---', '   </x>', '   ```x'), '\n```'],
-  ['a star marker', L('* a |', '  --', '  </x>', '  ```x'), '\n```'],
-  ['a plus marker', L('+ a |', '  --', '  </x>', '  ```x'), '\n```'],
-  ['CRLF line ends', crlf(L('- a |', '  --', '  </x>', '  ```x')), '\n```'],
-  ['a tilde fence', L('- a |', '  --', '  </x>', '  ~~~x'), '\n~~~'],
-  ['trailing spaces after the dashes', L('- a |', '  --  ', '  </x>', '  ```x'), '\n```'],
-  ['no tag line', L('- a |', '  --', '  ```x'), '\n```'],
-  ['the dashes indented three spaces', L('- a |', '   --', '   </x>', '   ```x'), '\n```'],
+  ['the issue\'s body', L('- a |', '  --', '  </x>', '  ```x'), '\n  ```'],
+  ['an ordered marker', L('1. a |', '   --', '   </x>', '   ```x'), '\n   ```'],
+  ['an ordered marker and three dashes', L('1. a |', '   ---', '   </x>', '   ```x'), '\n   ```'],
+  ['a star marker', L('* a |', '  --', '  </x>', '  ```x'), '\n  ```'],
+  ['a plus marker', L('+ a |', '  --', '  </x>', '  ```x'), '\n  ```'],
+  ['CRLF line ends', crlf(L('- a |', '  --', '  </x>', '  ```x')), '\n  ```'],
+  ['a tilde fence', L('- a |', '  --', '  </x>', '  ~~~x'), '\n  ~~~'],
+  ['trailing spaces after the dashes', L('- a |', '  --  ', '  </x>', '  ```x'), '\n  ```'],
+  ['no tag line', L('- a |', '  --', '  ```x'), '\n  ```'],
+  ['the dashes indented three spaces', L('- a |', '   --', '   </x>', '   ```x'), '\n   ```'],
 ];
 // Bodies that stay as main writes them, and every reader keeps the anchor after the pass (or as written).
 const SAME: Array<[string, string, string, boolean]> = [
@@ -58,11 +59,17 @@ const SAME: Array<[string, string, string, boolean]> = [
   ['no dash line (a list item with a paragraph)', L('- a |', '  x', '  </x>', '  ```x'), '', false],
   ['a header without a pipe (a list item with a setext heading)', L('- a', '  --', '  </x>', '  ```x'), '', false],
   ['the fence at column 0 (ends the item; as main)', L('- a |', '  --', '  </x>', '```x'), '\n```', true],
+  // The header's cell count mirrors markdown-it's split at unescaped pipes; a pipe inside a backtick span is left as a pipe (markdown-it's own code-span handling is not mirrored).
+  ['a header with a pipe inside a backtick span (one cell to markdown-it; every reader keeps the anchor as written)', L('- `a|b`', '  --', '  </x>', '  ```x'), '', false],
+  // A list item after the table holds the fence: its fence ends with the item, so the anchor after it is kept and a closer would open a fence.
+  ['a later list item holds the fence', L('1. a |', '---', '- i', '  ```', '  |--|'), '', false],
   ['a lone dash under the header (no delimiter row)', L('- a |', '  -', '  </x>', '  ```x'), '', false],
 ];
 // Shapes of the same cause that this change does not fix (each its own issue if the sweep shows a loss): today's output, markdown-it loses the anchor.
 const UNFIXED: Array<[string, string]> = [
   ['a pipe delimiter row under the header item', L('- a |', '  |--|', '  </x>', '  ```x')],
+  ['a one-column dash table at the top level and a lone `=` line after a blank line (marked reads the `=` differently; its own issue)', L('| a |', '--', '</x>', '```x', '', 'z', '=')],
+  ['four fence lines (the readers pair them differently; the walk\'s answer for marked is not one to close on)', L('- a |', '--', '  ```', '  x', ':-:', '   ~~~', '```  ', ' ```')],
   ['two cells and `--|--` under the header item', L('- a | b |', '  --|--', '  </x>', '  ```x')],
 ];
 
