@@ -3995,6 +3995,77 @@ const restTypeDefs = `#graphql
     changesToRevSeq: Int
   }
 
+  """amalit-server#9898: why a rename cannot go ahead."""
+  enum OrganizationRenameBlockerReason {
+    """Not a legal organization name."""
+    INVALID
+    """Reserved, or held by someone: never which, nor whose (the availability check's word)."""
+    TAKEN
+  }
+
+  """amalit-server#9898: what a blocker is about."""
+  enum OrganizationRenameBlockerSubject {
+    """The new name itself."""
+    NAME
+    """New addresses of memories, Agents or Apps that another row already holds."""
+    ADDRESS
+  }
+
+  """amalit-server#9898: one thing in the way of a rename."""
+  type OrganizationRenameBlocker {
+    reason: OrganizationRenameBlockerReason!
+    subject: OrganizationRenameBlockerSubject!
+    """1 for the name; for ADDRESS, how many new addresses are taken."""
+    count: Int!
+  }
+
+  """amalit-server#9898: why the preview does not count what still holds the old address."""
+  enum OrganizationRenameNotCountedReason {
+    """
+    This server does not count them yet: the counts are those amalit-server#9897 (slice C) defines. The null means unknown,
+    never none: do not plan a rename window on it.
+    """
+    NOT_YET_COUNTED
+  }
+
+  """amalit-server#9898: how many rows of one stored field still hold the old address after the rename (resolved through the alias)."""
+  type OrganizationRenameStoredAddressCount {
+    table: String!
+    field: String!
+    count: Int!
+  }
+
+  """amalit-server#9898: a read-only preview of an organization rename."""
+  type OrganizationRenamePreview {
+    organizationId: ID!
+    currentUrn: String!
+    newUrn: String!
+    """Empty when nothing in the preview stops the rename. An INVALID name is the only blocker reported, with no counts."""
+    blockers: [OrganizationRenameBlocker!]!
+    """Memories that get a new address."""
+    memories: Int!
+    """Agents that get a new address."""
+    agents: Int!
+    """Apps that get a new address."""
+    apps: Int!
+    """Alias records the rename writes or refreshes: the organization's own, and one per memory, Agent and App that moves."""
+    aliasesWritten: Int!
+    """Private memories addressed under their user's handle: the rename leaves them as they are."""
+    privateMemoriesLeftUnderHandle: Int!
+    """
+    Per stored field (schedules, webhooks, polls, detached triggers, runs, boot prompts), the rows that still hold the old
+    address afterwards. Text in pages is not counted. Null when not counted (oldAddressNotCountedReason says why): unknown,
+    never none.
+    """
+    storedAddresses: [OrganizationRenameStoredAddressCount!]
+    """The pins the rename would change. Null when not counted (oldAddressNotCountedReason says why): unknown, never 0."""
+    pinsChanged: Int
+    """Why storedAddresses and pinsChanged are null; null when they are counted."""
+    oldAddressNotCountedReason: OrganizationRenameNotCountedReason
+    """Says that this is not a guarantee."""
+    notice: String!
+  }
+
   """
   #2973 PR2 / hrn:node:hadronmemory.com:specs:cor:agt:040:09: the preview shown BEFORE an organisation's switch goes on,
   one page of it. Each request mints its own previewToken over the FULL preview (every row, every page) at one consistent
@@ -9103,6 +9174,13 @@ const restTypeDefs = `#graphql
     orgBootPromptSigning's.
     """
     orgBootPromptSigningPreview(orgRef: ID!, first: Int, after: String): BootPromptSigningPreview!
+    """
+    amalit-server#9898: what renaming the organization to urn would do, without doing it. It writes nothing and takes no lock
+    that delays others. It chooses the rows and the new addresses with the rename's own code. Only someone who may rename the
+    organization (updateOrganization's gate: ADMIN in it) sees it; anyone else gets updateOrganization's refusal. Not a
+    guarantee: the rename checks everything again and rolls back whole if anything is in the way.
+    """
+    organizationRenamePreview(ref: ID!, urn: String!): OrganizationRenamePreview!
 
     """
     Uniform paginated agent list (#473). Scope: Agents owned by the caller's

@@ -34,6 +34,9 @@ const TOOLS = `agent_boot_prompt agent_tasks get_instructions search get_next_no
 list_recovery_nodes run_action scope_explain sync_graph validate web_poll_list`.split(/\s+/).map((n) => `amalit_${n}`);
 const ROWS = [...QUERIES.map((n) => rateKey('Query', n)), ...MUTATIONS.map((n) => rateKey('Mutation', n)), ...TOOLS.map((n) => rateKey('MCP', n))];
 
+/** FAN_OUT_READS rows added after #9613, each by its own issue: #9898 the organization rename preview. */
+const LATER_ROWS = [rateKey('Query', 'organizationRenamePreview')];
+
 const COUNTED = 'FAN_OUT_READS:count';
 
 let server: Server | undefined;
@@ -82,7 +85,8 @@ describe('#9613 the table (acceptance 1)', () => {
     expect(ROWS).toHaveLength(86);
     for (const k of ROWS) expect(RATE_CLASS_TABLE.get(k), k).toEqual({ status: 'charged', fieldClass: 'FAN_OUT_READS', countOnly: true });
     const charged = [...RATE_CLASS_TABLE].filter(([, r]) => r.status === 'charged' && r.fieldClass === 'FAN_OUT_READS').map(([k]) => k);
-    expect(charged.sort()).toEqual([...ROWS].sort());
+    // The rows of this issue, and the ones later issues added to the class (each named with its issue).
+    expect(charged.sort()).toEqual([...ROWS, ...LATER_ROWS].sort());
   });
 
   it('every GraphQL field of the list is in the composed resolver map and is wrapped by the charge', () => {

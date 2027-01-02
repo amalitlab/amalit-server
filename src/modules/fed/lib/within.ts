@@ -17,9 +17,11 @@ export async function within<T>(ms: number, run: (signal: AbortSignal) => Promis
       reject(new RegistryUnavailable());
     }, ms);
   });
-  const call = run(controller.signal);
-  call.catch(() => {});
+  // #10054 (BLIND F2 on #10025): `run` is called inside the `try`, so a synchronous throw still clears the timer (else it would fire later,
+  // abort a signal nobody holds and reject `late` with nobody listening).
   try {
+    const call = run(controller.signal);
+    call.catch(() => {});
     return await Promise.race([call, late]);
   } finally {
     clearTimeout(timer);

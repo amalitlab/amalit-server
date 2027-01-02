@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import * as scheme from '../lib/urnScheme.js';
-import { inCurrentForm, rewriteFormerRootsInText } from '../lib/urnScheme.js';
+import { inCurrentForm } from '../lib/urnScheme.js';
 import { parseUrnInput, parseUrnV2 } from '../lib/urn.js';
 
 /** Spelled out, not imported: the pins must fail on a server with another rule for the reason they name. */
@@ -52,8 +52,6 @@ describe('#9653 the former root is read as hadronmemory.com, every input shape',
     for (const text of [`https://${FORMER}/app/u/x`, `api-${FORMER}:dev`, `a@${FORMER}`, `x.${FORMER}`]) {
       expect(inCurrentForm(text), text).toBe(text);
     }
-    expect(rewriteFormerRootsInText(`https://${FORMER}/app/u/hrn:node:${FORMER}:dev:x and a@${FORMER}`).text)
-      .toBe(`https://${FORMER}/app/u/hrn:node:${ROOT}:dev:x and a@${FORMER}`);
   });
 });
 

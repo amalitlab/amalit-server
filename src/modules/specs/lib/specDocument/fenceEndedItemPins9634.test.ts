@@ -81,20 +81,63 @@ describe('#9634 (2) the final confirmation and the settledOnly guards of closeFe
     expect(closeFenceAfterEndedItemForTests(closed, true)).toBe(SETTLED_FOR_TESTS);
   });
 
-  for (const body of [tabCloserThenFence, '- a\n> q\n  ~~~\n~~~\t\nx\n  ~~~', `- a\n> q\n  ${F}\n${F}\t\n  ${F}`, '- a\n> q\n  ~~~\n   ~~~\t\n  ~~~']) {
-    it(`the final confirmation: the closer is appended only where both readers then keep the anchor: ${JSON.stringify(body)}`, () => {
-      // `return t` in place of the double check turns every row red: the appended run does not rescue the body, and the text is returned as it is.
-      expect(closeFenceAfterEndedItemForTests(body, false)).toBe(body);
-      expect(pass(body)).toBe(body);
-      expect(referencePass(body, () => {})).toBe(body);
+  // #9804 (Victor's ruling: all three readers keep the anchor): the run a tab follows closes the fence in commonmark.js and markdown-it and not in marked, so the one closer
+  // the pass tries leaves marked with a fence open, and the body gets two lines: the run with a letter after it (text in the fence CommonMark holds open, the opener of a fence
+  // in marked), then the run. The four bodies were KNOWN UNFIXED rows (from #9686 item 1) that lost the anchor in commonmark.js and markdown-it.
+  for (const [body, run] of [
+    [tabCloserThenFence, '~~~'],
+    ['- a\n> q\n  ~~~\n~~~\t\nx\n  ~~~', '~~~'],
+    [`- a\n> q\n  ${F}\n${F}\t\n  ${F}`, F],
+    ['- a\n> q\n  ~~~\n   ~~~\t\n  ~~~', '~~~'],
+    ['- a\n> q\n  ~~~\n~~~ \t\n  ~~~', '~~~'], // a space and a tab after the run
+  ] as const) {
+    const closed = `${body}\n${run}x\n${run}`;
+    it(`the tab-ended closer body gets two closing lines and no reader loses the anchor: ${JSON.stringify(body)}`, () => {
+      expect(losers(body)).not.toEqual([]);
+      expect(closeFenceAfterEndedItemForTests(body, false)).toBe(closed);
+      expect(pass(body)).toBe(closed);
+      expect(referencePass(body, () => {})).toBe(closed);
+      expect(losers(pass(body))).toEqual([]);
     });
-
-    // KNOWN UNFIXED (#9804, from #9686 item 1; it waits on a ruling on which readers bind): the body stays as written, and CommonMark's two readers (commonmark.js and markdown-it) still lose the next
-    // anchor; marked keeps it. A fix that closes the gap turns this red: change the list to `[]` then.
-    it(`KNOWN UNFIXED (#9804): commonmark.js and markdown-it still lose the anchor after the pass: ${JSON.stringify(body)}`, () => {
-      expect(losers(pass(body))).toEqual(['commonmark', 'markdownIt']);
+    it(`a second run leaves the two closing lines as they are: ${JSON.stringify(body)}`, () => {
+      expect(pass(closed)).toBe(closed);
+      expect(referencePass(closed, () => {})).toBe(closed);
     });
   }
+});
+
+describe('#10031 the two-line closer is for any body where the one closer fails, not only after a tab (Victor, cor:spc:030:02 (b))', () => {
+  // marked also closes a fence on a run the OTHER fence character follows (`~~~` then a backtick): CommonMark and markdown-it read that line as text and keep the fence open, so the
+  // one closer fails as it does after a tab, and the same two lines keep all three readers. Adding back the `tabEnded` requirement turns every row here red (the body stays as written).
+  const rows: Array<[string, string, string]> = [
+    ['a heading above a tilde fence and a tilde run with a backtick after it', '- a\n# q\n  ~~~\n  ~~~`', '~~~'],
+    ['a quote above a backtick fence and a backtick run with a tilde after it', `- a\n> q\n  ${F}\n  ${F}~`, F],
+    ['the same with a plain line above and below the run', `- a\n> q\n  ${F}\nx\n  ${F}~\nx`, F],
+  ];
+  it.each(rows)('%s: the pass appends the two lines and no reader loses the anchor', (_name, body, run) => {
+    const closed = `${body}\n${run}x\n${run}`;
+    expect(losers(body)).toEqual(['commonmark', 'markdownIt']); // marked closes on the run, the other two do not
+    expect(closeFenceAfterEndedItemForTests(body, false)).toBe(closed);
+    expect(referenceCloseFenceAfterEndedItem(body, false)).toBe(closed);
+    expect(pass(body)).toBe(closed);
+    expect(referencePass(body, () => {})).toBe(closed);
+    for (const reader of Object.keys(readers)) expect(losers(pass(body)).includes(reader), `${reader} keeps the anchor`).toBe(false);
+    expect(pass(closed)).toBe(closed); // a second run changes nothing
+  });
+});
+
+describe('#10031 the guard before the two-line closer: a body the walk reads as keeping the anchor is left as it is', () => {
+  // The two lines are written only where commonmark's and marked's walks read the body as losing the anchor as written (`hidden(text, ...)`). Here the walks read it as live, so the
+  // function answers the body as it is. Dropping the guard (so the two lines are written whenever the one closer fails) turns both rows red, in the pass and in the copy. The readers
+  // themselves lose the anchor in commonmark.js and markdown-it here (the walk and the readers part on the second tab-ended run), and the whole pass writes the same two lines by another
+  // route, so no body exists where all three readers keep the anchor and only this guard holds the pass back: this pins the function's own answer, not the pass's.
+  const walkLive = `- a\n  ${F}\n~~~\t\n  ${F}\n   ~~~\t\n  ~~~`;
+  it.each([
+    ['the pass', closeFenceAfterEndedItemForTests],
+    ['the copy in bodyEndReference.ts', referenceCloseFenceAfterEndedItem],
+  ])('%s answers the body as it is', (_which, closeFn) => {
+    expect(closeFn(walkLive, false)).toBe(walkLive);
+  });
 });
 
 describe('#9634 (3) the ITEM_SCAN_LINES window', () => {
@@ -158,6 +201,8 @@ describe.each([
 ])('#9686 (4) the closing branch of closeFenceAfterEndedItem gives back the item-fence flag as it found it: %s', (_which, closeFenceAfterEndedItemFn, flag) => {
   // A body whose closer the branch appends (the plain line, not the quote, is what lets the item's fence hold): `- a` / `  x` / `  ~~~` / `# h` / a fence run.
   const closable = `- a\n  x\n  ~~~\n# h\n  ${F}`;
+  // A body the closing branch refuses at the final confirmation (neither the one closer nor the two lines of #9804 keep the anchor): its tail holds a fence line of the other character.
+  const refused = '- a\n> q\n  ~~~\n~~~\t\n  ~~~\n```\n  ~~~\n  ~~~';
   // Removing the `previous` restore from the closing branch (the branch ending in `itemContinuationFences = false`) turns the first two rows red, in the pass and in the copy.
   it('flag set by an outer reading: still set after the closer is appended', () => {
     flag.set(true);
@@ -171,7 +216,7 @@ describe.each([
   it('flag set by an outer reading: still set when the closer is refused (the final confirmation fails)', () => {
     flag.set(true);
     try {
-      expect(closeFenceAfterEndedItemFn('- a\n> q\n  ~~~\n~~~\t\n  ~~~', false)).toBe('- a\n> q\n  ~~~\n~~~\t\n  ~~~');
+      expect(closeFenceAfterEndedItemFn(refused, false)).toBe(refused);
       expect(flag.get()).toBe(true);
     } finally {
       flag.set(false);
