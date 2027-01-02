@@ -73,6 +73,8 @@ const LOOPS: Record<string, { file: string; constant: string; job: string }> = {
   startDirectoryLoop: { file: 'src/modules/fed/jobs/feedJobs.ts', constant: 'DIRECTORY_REFRESH_JOB', job: 'directory-refresh' },
   startPrefixLengthLoop: { file: 'src/modules/fed/jobs/feedJobs.ts', constant: 'PREFIX_LENGTH_JOB', job: 'prefix-length' },
   startFeedLoop: { file: 'src/modules/fed/jobs/feedJobs.ts', constant: 'FEED_PULL_JOB', job: 'feed-pull' },
+  // amalit-server#8938
+  startReissueLoop: { file: 'src/modules/fed/jobs/feedJobs.ts', constant: 'REISSUE_JOB', job: 'reissue-watch' },
   // #7098
   startTaskStallEvaluatorLoop: { file: 'src/modules/proj/jobs/taskStallEvaluator.ts', constant: 'TASK_STALL_JOB', job: 'task-stall' },
   startTaskMatcherLoop: { file: 'src/modules/proj/jobs/taskMatcher.ts', constant: 'TASK_MATCHER_JOB', job: 'task-matcher' },

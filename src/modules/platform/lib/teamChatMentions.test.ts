@@ -42,3 +42,17 @@ describe('extractMentions — Markdown code (#1423)', () => {
     expect(extractMentions('(@iris) start@end @real-one')).toEqual(['iris', 'real-one']);
   });
 });
+
+// Pinned as it is (amalit-server#10057, change manager's gate): the mention mask ends a line at LF only, so a CRLF reads as
+// its LF twin but a lone CR is not a line end here, unlike the include mask (hadron-internal#97). Changing this moves which
+// texts mention whom, and goes to the change manager first as its own issue; this pin is what such a change turns red.
+describe('extractMentions — line ends (#10057)', () => {
+  const lines = ['text', '', '    @x', '', '@y'];
+  it('an indented block after a blank line is code in LF and in CRLF', () => {
+    expect(extractMentions(lines.join('\n'))).toEqual(['y']);
+    expect(extractMentions(lines.join('\r\n'))).toEqual(['y']);
+  });
+  it('a lone CR is not a line end: the same lines joined by CR are one paragraph, so the indented mention counts', () => {
+    expect(extractMentions(lines.join('\r'))).toEqual(['x', 'y']);
+  });
+});

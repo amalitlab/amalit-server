@@ -1172,6 +1172,18 @@ const restTypeDefs = `#graphql
     """
     family: String
     """
+    #10032 — whether family is one the platform knows: the families its classifier derives (claude, codex, gemini, glm),
+    one table, never a second list. False for a session with no family and for a well-formed token it does not know
+    (a typo such as claud, or a deliberate custom family): such a token is still accepted and still matched on. Additive;
+    advisory, never authorization.
+    """
+    familyKnown: Boolean!
+    """
+    #10032 — for a session whose family is a token the platform does not know: a note saying so and listing the known
+    families; null when the family is known or the session has none. A constant text: it holds no session's value.
+    """
+    familyNote: String
+    """
     #4291 — the effort this session runs at (hrn:node:hadronmemory.com:specs:cor:agt:060:04), as the launcher applied it and the session
     reported it at start, on a resume or through updateSession. Null until reported; NOT_APPLICABLE for a family with no
     effort control. A report, never a control: nothing makes a running session adopt a value.
@@ -3995,6 +4007,77 @@ const restTypeDefs = `#graphql
     changesToRevSeq: Int
   }
 
+  """amalit-server#9898: why a rename cannot go ahead."""
+  enum OrganizationRenameBlockerReason {
+    """Not a legal organization name."""
+    INVALID
+    """Reserved, or held by someone: never which, nor whose (the availability check's word)."""
+    TAKEN
+  }
+
+  """amalit-server#9898: what a blocker is about."""
+  enum OrganizationRenameBlockerSubject {
+    """The new name itself."""
+    NAME
+    """New addresses of memories, Agents or Apps that another row already holds."""
+    ADDRESS
+  }
+
+  """amalit-server#9898: one thing in the way of a rename."""
+  type OrganizationRenameBlocker {
+    reason: OrganizationRenameBlockerReason!
+    subject: OrganizationRenameBlockerSubject!
+    """1 for the name; for ADDRESS, how many new addresses are taken."""
+    count: Int!
+  }
+
+  """amalit-server#9898: why the preview does not count what still holds the old address."""
+  enum OrganizationRenameNotCountedReason {
+    """
+    This server does not count them yet: the counts are those amalit-server#9897 (slice C) defines. The null means unknown,
+    never none: do not plan a rename window on it.
+    """
+    NOT_YET_COUNTED
+  }
+
+  """amalit-server#9898: how many rows of one stored field still hold the old address after the rename (resolved through the alias)."""
+  type OrganizationRenameStoredAddressCount {
+    table: String!
+    field: String!
+    count: Int!
+  }
+
+  """amalit-server#9898: a read-only preview of an organization rename."""
+  type OrganizationRenamePreview {
+    organizationId: ID!
+    currentUrn: String!
+    newUrn: String!
+    """Empty when nothing in the preview stops the rename. An INVALID name is the only blocker reported, with no counts."""
+    blockers: [OrganizationRenameBlocker!]!
+    """Memories that get a new address."""
+    memories: Int!
+    """Agents that get a new address."""
+    agents: Int!
+    """Apps that get a new address."""
+    apps: Int!
+    """Alias records the rename writes or refreshes: the organization's own, and one per memory, Agent and App that moves."""
+    aliasesWritten: Int!
+    """Private memories addressed under their user's handle: the rename leaves them as they are."""
+    privateMemoriesLeftUnderHandle: Int!
+    """
+    Per stored field (schedules, webhooks, polls, detached triggers, runs, boot prompts), the rows that still hold the old
+    address afterwards. Text in pages is not counted. Null when not counted (oldAddressNotCountedReason says why): unknown,
+    never none.
+    """
+    storedAddresses: [OrganizationRenameStoredAddressCount!]
+    """The pins the rename would change. Null when not counted (oldAddressNotCountedReason says why): unknown, never 0."""
+    pinsChanged: Int
+    """Why storedAddresses and pinsChanged are null; null when they are counted."""
+    oldAddressNotCountedReason: OrganizationRenameNotCountedReason
+    """Says that this is not a guarantee."""
+    notice: String!
+  }
+
   """
   #2973 PR2 / hrn:node:hadronmemory.com:specs:cor:agt:040:09: the preview shown BEFORE an organisation's switch goes on,
   one page of it. Each request mints its own previewToken over the FULL preview (every row, every page) at one consistent
@@ -4894,6 +4977,8 @@ const restTypeDefs = `#graphql
     not refuse this caller for this item (hrn:node:hadronmemory.com:specs:cor:dmo:050:09). Read from the same gate the mutation
     checks (the right on the Agent, and the attach gate at read), so the two cannot drift. Only the caller's own capability;
     false, never null, for a caller who can read the item but not change it.
+    A hint for showing or hiding a control, never an authorization: every mutation re-runs the gate, and within one request a later
+    mutation root can read an answer built before an earlier root changed a right.
     """
     viewerMayChange: Boolean!
     createdAt: DateTime!
@@ -7814,7 +7899,7 @@ const restTypeDefs = `#graphql
       reference: AgentTaskReferenceFilter
       "#2663: true narrows to finished tasks with at least one undisposed finding; false/omitted do not narrow. Existing App read scope, before paging (hrn:node:hadronmemory.com:specs:cor:agt:050:30)."
       unresolvedFindings: Boolean
-      "Case-insensitive substring of the title or description, 1 to 200 characters after trimming (else BAD_USER_INPUT). Percent, underscore and backslash match literally. ANDed with every other filter."
+      "Case-insensitive substring of the title, the description or the task handle (AT48.1 matches AT48.1 and AT48.10 to AT48.18), 1 to 200 characters after trimming (else BAD_USER_INPUT). Percent, underscore and backslash match literally. ANDed with every other filter, applied to the whole set before paging and inside the App read gate. Until #10066 the handle was not searched, so an existing text can now return more rows."
       text: String
       "True: overdue on the server clock (the database clock). Two arms: a pending task, not started, whose start-by has passed; or a pending or started task whose finish-by has passed and which has not ended. An ended (finished or cancelled) task and a backlog task are never overdue, and neither is a task with neither time. Blocking is ignored. False: all other tasks. Not an alarm: listing raises nothing."
       overdue: Boolean
@@ -7886,7 +7971,7 @@ const restTypeDefs = `#graphql
       reference: AgentTaskReferenceFilter
       "#2663: true narrows to finished tasks with at least one undisposed finding; false/omitted do not narrow. Existing App read scope, before paging (hrn:node:hadronmemory.com:specs:cor:agt:050:30)."
       unresolvedFindings: Boolean
-      "Case-insensitive substring of the title or description, 1 to 200 characters after trimming (else BAD_USER_INPUT). Percent, underscore and backslash match literally. ANDed with every other filter."
+      "Case-insensitive substring of the title, the description or the task handle (AT48.1 matches AT48.1 and AT48.10 to AT48.18), 1 to 200 characters after trimming (else BAD_USER_INPUT). Percent, underscore and backslash match literally. ANDed with every other filter, applied to the whole set before paging and inside the App read gate. Until #10066 the handle was not searched, so an existing text can now return more rows."
       text: String
       "True: overdue on the server clock (the database clock). Two arms: a pending task, not started, whose start-by has passed; or a pending or started task whose finish-by has passed and which has not ended. An ended (finished or cancelled) task and a backlog task are never overdue, and neither is a task with neither time. Blocking is ignored. False: all other tasks. Not an alarm: listing raises nothing."
       overdue: Boolean
@@ -9103,6 +9188,13 @@ const restTypeDefs = `#graphql
     orgBootPromptSigning's.
     """
     orgBootPromptSigningPreview(orgRef: ID!, first: Int, after: String): BootPromptSigningPreview!
+    """
+    amalit-server#9898: what renaming the organization to urn would do, without doing it. It writes nothing and takes no lock
+    that delays others. It chooses the rows and the new addresses with the rename's own code. Only someone who may rename the
+    organization (updateOrganization's gate: ADMIN in it) sees it; anyone else gets updateOrganization's refusal. Not a
+    guarantee: the rename checks everything again and rolls back whole if anything is in the way.
+    """
+    organizationRenamePreview(ref: ID!, urn: String!): OrganizationRenamePreview!
 
     """
     Uniform paginated agent list (#473). Scope: Agents owned by the caller's
@@ -17519,6 +17611,10 @@ const restTypeDefs = `#graphql
     liveSession: Boolean!
     "The binding's model family: its newest open session's (hrn:node:hadronmemory.com:specs:cor:agt:060:04), kept while the session is quiet. Null when unbound or none was reported."
     family: String
+    "#10032 — whether family is one the platform knows (the classifier's own table); false when there is none or it is a custom token. Additive; advisory, never authorization."
+    familyKnown: Boolean!
+    "#10032 — family as the roster shows it: the name when known, custom when it is a token the platform does not know (a typo is visible), null when there is none (such a bound worker is in state NO_FAMILY)."
+    familyLabel: String
     "Self-reported model of the same newest open binding as family, retained while quiet. Null when unbound or unreported; advisory, never authorization."
     model: String
     "When that binding last reported its model; null when unbound or never reported. Not inferred from session activity."

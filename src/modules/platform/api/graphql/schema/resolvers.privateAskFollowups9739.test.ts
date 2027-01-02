@@ -345,8 +345,8 @@ describe('#9870 each re-check inside a private ask\'s transaction, alone (SECURI
     expect(await footprint()).toEqual(before);
   });
 
-  // SECURITY F1 of #10023: the three terms that keep the ask inside the asker's App and the member's own memory. A member split
-  // re-homes a live holding (`appMemberSplitExecutor`: `appId` and `appMemberHolding` set on the target); each row makes that one change.
+  // SECURITY F1 of #10023: the three terms that keep the ask inside the asker's App and the member's own memory. App deletion
+  // moves a live holding (`detachAppOwnerMemories`: `appId` set to null and `appMemberHolding` cleared); each row makes one such change.
   // `appId` and `userId` are each pinned by their own term (mutant red). `!holding.appMemberHolding` is a second line: `isPrivateQuestionPlace`
   // reads `appMemberHolding` too and refuses with the same code, so its row pins the outcome, not that term.
 

@@ -1,13 +1,13 @@
 /** #1178: allocateSpecNode mints-or-refuses the next citation server-side. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
-import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
-import { generateId } from '../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { safeNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 
-vi.mock('../../../tools/gh/integrations/github/mirrorNodeMove.js', () => ({
+vi.mock('../../../../tools/gh/integrations/github/mirrorNodeMove.js', () => ({
   mirrorNodeMoveToGit: vi.fn().mockResolvedValue(undefined),
 }));
 

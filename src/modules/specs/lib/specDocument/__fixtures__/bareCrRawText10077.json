@@ -1,0 +1,73 @@
+{
+ "issue": "#9846 item 2, split as #10077",
+ "measuredOn": "origin/main 2b5f85cce9 (run by Cedric, qa-engineer; node ama:node:hadronmemory.com:hadron-dev-team-cedric:qa:amalit-server-9846:seeded-corpus-main-breaks)",
+ "generator": "corpus(seed, count, maxLen = 8, alphabet = ALPHABET) in src/modules/specs/test/specDocumentDifferential.ts",
+ "alphabetHash": "3f3566e2",
+ "alphabetLength": 73,
+ "lcg": "s = seed >>> 0; rnd = (s = (imul(s,1664525) + 1013904223) >>> 0) / 2**32; per body one rnd for the length (1 + floor(rnd * maxLen)), then one per fragment (alphabet[floor(rnd * 73)])",
+ "maxLen": 8,
+ "seeds": [
+  1,
+  2
+ ],
+ "countPerSeed": 20000,
+ "lineEndVariants": [
+  "LF (as generated)",
+  "LF + \\n",
+  "CRLF (every \\n or \\r\\n as \\r\\n, a bare \\r kept)",
+  "CRLF + \\r\\n"
+ ],
+ "broken": "a body is broken when no reader loses the anchor as written and one does after neutraliseBodyEnd; 10 distinct bodies, 40 with the variants (24 from seed 1, 16 from seed 2)",
+ "bodies": [
+  {
+   "seed": 1,
+   "index": 1824,
+   "body": "</div><?>\r<!x# \n\r<?<!<script>"
+  },
+  {
+   "seed": 1,
+   "index": 2603,
+   "body": "<?<!x\r<script>\r<?<title>"
+  },
+  {
+   "seed": 1,
+   "index": 7040,
+   "body": "\r<?]]></<script> \n```\r    "
+  },
+  {
+   "seed": 1,
+   "index": 8199,
+   "body": "<pre><!x\r<![CDATA[\r<!x<!<?\r<style>"
+  },
+  {
+   "seed": 1,
+   "index": 11373,
+   "body": "```\r<!--<!<style>\n\n```\n\n</style> "
+  },
+  {
+   "seed": 1,
+   "index": 17141,
+   "body": "<pre><!<\r<script>"
+  },
+  {
+   "seed": 2,
+   "index": 5043,
+   "body": "\r<?\r<![CDATA[\n<textarea></pre><!-[<template>"
+  },
+  {
+   "seed": 2,
+   "index": 11763,
+   "body": "<pre></\r<style>/><b><!<textarea>"
+  },
+  {
+   "seed": 2,
+   "index": 13245,
+   "body": "<div/<!<textarea><!<script></pre>```<iframe></pre></textarea>"
+  },
+  {
+   "seed": 2,
+   "index": 16723,
+   "body": "<?<!-\r<![CDATA[</pre>"
+  }
+ ]
+}

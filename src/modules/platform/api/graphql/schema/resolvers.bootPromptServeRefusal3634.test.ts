@@ -1,12 +1,14 @@
 /** #3634: real fields must serialize the live licence refusal, not null plus a GraphQL error. */
-import { beforeEach, expect, it } from 'vitest';
-import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
+import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 let userId: string, orgId: string, appId: string, workerId: string;
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 beforeEach(async () => {
   await cleanDb(db);
   const owner = await db.user.create({ data: { handle: 'enum3634-owner', roles: ['READER'] } });
@@ -25,16 +27,10 @@ beforeEach(async () => {
   workerId = (await db.worker.create({ data: { appId, agentId: agent.id, name: 'Iris', slug: 'iris', signature: '', trailer: '' } })).id;
 });
 async function select() {
-  return graphql({ schema: buildSchema(typeDefs),
-    source: `query($worker: ID!, $app: ID!) {
+  return served.run(`query($worker: ID!, $app: ID!) {
       worker(ref: $worker) { bootPromptServe { refusal served { pointerLevel } } }
       app(ref: $app) { appAgents { bootPromptServe { refusal served { pointerLevel } } } }
-    }`, variableValues: { worker: workerId, app: appId }, contextValue: { workerCredential: null, db, userId, roles: ['READER'] } satisfies Context,
-    fieldResolver(parent, args, context, info) {
-      const fn = (resolvers as any)[info.parentType.name]?.[info.fieldName];
-      return typeof fn === 'function' ? fn(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);
-    },
-  });
+    }`, { workerCredential: null, db, userId, roles: ['READER'] } satisfies Context, { worker: workerId, app: appId });
 }
 it('selects readable Worker and AppAgent served positives without GraphQL errors', async () => {
   const result = await select();
