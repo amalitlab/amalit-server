@@ -292,7 +292,7 @@ export async function collectWorkersRegisterRows(db: Prisma.TransactionClient, w
   // pair, and the derived read only for the pairs that read left out.
   const pairs = [...new Map(workers.map((w) => [`${w.appId}\u0000${w.agentId}`, { appId: w.appId, agentId: w.agentId }] as const)).values()];
   const physical = await db.appAgent.findMany({ where: { OR: pairs, agent: { deletedAt: null } }, select: { appId: true, agentId: true } });
-  const installed = new Map(physical.map((r) => [`${r.appId}\u0000${r.agentId}`, true] as const));
+  const installed = new Map<string, boolean>(physical.map((r) => [`${r.appId}\u0000${r.agentId}`, true]));
   for (const pair of pairs) {
     const key = `${pair.appId}\u0000${pair.agentId}`;
     if (!installed.has(key)) installed.set(key, !!(await resolveAppInstallation(db, pair.appId, pair.agentId)));
