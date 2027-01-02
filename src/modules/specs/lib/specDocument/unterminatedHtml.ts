@@ -3537,7 +3537,7 @@ function keepAsWrittenWhereItemReadingsDiffer(text: string, pre: string, out: st
   if (process.env.R2K === '1') {
     // SCRATCH #10180 round 2 (K): where a plain line cuts an item's fence (D3 against M1), the closer is kept only if it costs neither D's reading
     // of the author's text nor D's reading of marked's (M1), where that reading keeps the anchor as written. Judged by D; slice 1's carve-out is not used.
-    const m = markedCutReading(text);
+    const m = markedCutReading(text, markedLazyInItem);
     if (m !== text) {
       const add = out.slice(pre.length);
       const costs = (t: string): boolean => !depthOpenAtEnd(t) && depthOpenAtEnd(t + add);

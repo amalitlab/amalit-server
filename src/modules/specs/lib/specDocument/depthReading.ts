@@ -6,7 +6,7 @@
  */
 
 export type DClass = 'html' | 'code' | 'text' | 'blank' | 'other';
-export interface DLine { cls: DClass; start: boolean; cutCol?: number }
+export interface DLine { cls: DClass; start: boolean; cutCol?: number; outerCol?: number }
 
 const TAGNAME = '[A-Za-z][A-Za-z0-9-]*';
 const ATTRIBUTE = `(?:\\s+[a-zA-Z_:][a-zA-Z0-9:._-]*(?:\\s*=\\s*(?:[^"'=<>\`\\x00-\\x20]+|'[^']*'|"[^"]*"))?)`;
@@ -62,6 +62,7 @@ export function depthReading(text: string): DLine[] {
     const allMatched = matched === stack.length;
     const top = stack[stack.length - 1];
     const cutCol = !allMatched && !blank && leaf?.kind === 'fence' && top?.kind === 'item' ? top.col : undefined;
+    const outerCol = (stack.find((x) => x.kind === 'item') as { col: number } | undefined)?.col;
     // 2. A fence, HTML block or indented code the line continues.
     if (allMatched && leaf?.kind === 'fence') {
       const ind = indentAt(pos);
@@ -152,7 +153,7 @@ export function depthReading(text: string): DLine[] {
     }
     const inner = stack[stack.length - 1];
     if (inner?.kind === 'item' && !blank) inner.hasChild = true;
-    if (cutCol !== undefined) result.cutCol = cutCol;
+    if (cutCol !== undefined) { result.cutCol = cutCol; result.outerCol = outerCol; }
     out.push(result);
   }
   return out;
@@ -169,15 +170,18 @@ export function depthOpenAtEnd(text: string): boolean {
 const MARKED_BREAK = /^ {0,3}(?:```|~~~|#|>|<(?:[a-z].*>|!--)|(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|(?:(?:- *){3,}|(?:_ *){3,}|(?:\* *){3,})$)/i;
 
 /**
- * M1 — `text` as marked reads an item fence cut by a plain line (D3 against M1), written so that D reads it that way: each such line is indented
- * to the content column of the item that holds the fence. The same text where no line is cut so. At most eight rewrites.
+ * M1 — `text` as marked reads an item fence cut by a plain line (D3 against M1), written so that D reads it that way: each such line that marked
+ * takes in lazily (`lazy`: the walk's `markedLazyInItem`, measured from the outermost item's content column) is indented to the content column of
+ * the item that holds the fence. The same text where no line is cut so. At most eight rewrites.
  */
-export function markedCutReading(text: string): string {
+export function markedCutReading(text: string, lazy?: (text: string, at: number, line: string, f: number) => boolean): string {
   let cur = text;
   for (let k = 0; k < 8; k += 1) {
     const d = depthReading(cur);
     const lines = cur.split('\n');
-    const i = d.findIndex((x, j) => x.cutCol !== undefined && !MARKED_BREAK.test(lines[j]!.replace(/\r$/, '')));
+    const at = (j: number): number => lines.slice(0, j).reduce((n, l) => n + l.length + 1, 0);
+    const i = d.findIndex((x, j) => x.cutCol !== undefined && !MARKED_BREAK.test(lines[j]!.replace(/\r$/, ''))
+      && (lazy === undefined || lazy(cur, at(j), lines[j]!, x.outerCol ?? x.cutCol!)));
     if (i === -1) return cur;
     lines[i] = ' '.repeat(d[i]!.cutCol!) + lines[i]!.replace(/^[ \t]*/, '');
     cur = lines.join('\n');
