@@ -15,7 +15,8 @@
  *
  * The request carries the identity id, in a POST body, and nothing else: no reason, no name, no user id. `suspend` and `unsuspend` are the only requests
  * that do. The id is in no log line and no row here: the action row names the actor and the local user, and is written before the call (outcome
- * `attempted`, then `applied`, `failed` for a refusal, or `unknown` when the registry could not be reached).
+ * `attempted`, then `applied`, `applied-unknown` when the registry applied the call but answered a word outside the three states, `failed` for a
+ * refusal, or `unknown` when the registry could not be reached).
  */
 import { RegistryClientError } from '@amalit/registry-client';
 import { GraphQLError } from 'graphql';
