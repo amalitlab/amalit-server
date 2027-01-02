@@ -287,11 +287,15 @@ export async function collectWorkersRegisterRows(db: Prisma.TransactionClient, w
   if (workers.length === 0) return new Map();
   const apps = await db.app.findMany({ where: { id: { in: [...new Set(workers.map((w) => w.appId))] } }, select: { id: true, organizationId: true } });
   const orgOf = new Map(apps.map((a) => [a.id, a.organizationId] as const));
-  // #3628 (item 3): a worker whose Agent has no installation in its App reads, and is woken by, nothing: one judgement per (App, Agent) pair, as `attendeeColumns` makes it.
-  const installed = new Map<string, boolean>();
-  for (const pair of new Set(workers.map((w) => `${w.appId}\u0000${w.agentId}`))) {
-    const [appId, agentId] = pair.split('\u0000') as [string, string];
-    installed.set(pair, !!(await resolveAppInstallation(db, appId, agentId)));
+  // #3628 (item 3): a worker whose Agent has no installation in its App reads, and is woken by, nothing. This read takes no session, so the Agent judged is `worker.agentId` (the
+  // single read judges the placed Agent of the worker's own open session). Statements do not follow the Agents (#7092): ONE read of the physical installations of every (App, Agent)
+  // pair, and the derived read only for the pairs that read left out.
+  const pairs = [...new Map(workers.map((w) => [`${w.appId}\u0000${w.agentId}`, { appId: w.appId, agentId: w.agentId }] as const)).values()];
+  const physical = await db.appAgent.findMany({ where: { OR: pairs, agent: { deletedAt: null } }, select: { appId: true, agentId: true } });
+  const installed = new Map(physical.map((r) => [`${r.appId}\u0000${r.agentId}`, true] as const));
+  for (const pair of pairs) {
+    const key = `${pair.appId}\u0000${pair.agentId}`;
+    if (!installed.has(key)) installed.set(key, !!(await resolveAppInstallation(db, pair.appId, pair.agentId)));
   }
   const live = workers.filter((w) => installed.get(`${w.appId}\u0000${w.agentId}`));
   const members = await db.channelMember.findMany({

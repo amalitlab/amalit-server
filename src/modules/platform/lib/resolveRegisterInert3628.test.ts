@@ -1,11 +1,12 @@
 /**
- * amalit-server#3628 item 3 (Xabat's contract stamp, issue comment 8288380976, and the ruling on the finding, comment after 8288466523; cor:dmo:090:04 rev 4, Proposed):
- * a kept register row is INERT for every attendee kind while its Agent has no installation in the App, and live again, unchanged, when it is installed again.
+ * amalit-server#3628 item 3 (Xabat's contract stamp, issue comment 8288380976; the ruling on the finding; QAUO answered B by Holger, comment 8291194048: point 1 is void, every door
+ * still deletes a dependent Agent's rows when its installation goes): a register row is INERT for every attendee kind while its Agent has no installation in the App.
  *   - a bare Agent attendee reads nothing (as before); a worker attendee reads, and is woken by, nothing either (main answered the row: the red probe in the first commit);
- *   - the Agent judged is the one whose columns are taken: the one the worker's open session was placed under, else `worker.agentId` (both pinned);
- *   - one place judges it (`attendeeColumns`), so each reader inherits it: resolveRegister, collectRegisterRows, the wake read (collectWorkersRegisterRows), attendeeRegister, Worker.prompt;
- *   - ROW and DERIVED installations both; a change to an inert row is refused AGENT_NOT_INSTALLED, a delete is not; nothing deletes, creates or edits the row on uninstall or reinstall;
+ *   - the Agent judged is the one whose columns are taken: the one the worker's open session was placed under, else `worker.agentId` (both pinned); the wake read takes no session, so it judges `worker.agentId`;
+ *   - one place judges it (`attendeeColumns`), so each reader inherits it: resolveRegister, collectRegisterRows, the wake read (collectWorkersRegisterRows), attendeeRegister, Worker.prompt (each with an installed control);
+ *   - ROW and DERIVED installations both; a change to an inert row is refused AGENT_NOT_INSTALLED, a delete is not;
  *   - another App's or another Agent's worker is untouched.
+ * The uninstall here is a direct delete of the `app_agents` row: the real doors delete the Agent's App-owned rows too, so an inert row with a live Agent is a state the tests make.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -80,15 +81,20 @@ describe('#3628 item 3: point 2, a worker of an uninstalled Agent reads and is w
     expect((await resolveRegister(db, { attendee: { agentId: b.id, appId: app.id }, actor: ctx(admin.id) }))?.rows).toHaveLength(2);
   });
 
-  it('ROW: each reader answers nothing after the installation is gone (and the bare Agent does, as before)', async () => {
+  it('ROW: each reader answers rows while installed and nothing after the installation is gone (and the bare Agent does, as before)', async () => {
+    const w = () => db.worker.findUniqueOrThrow({ where: { id: worker.id } });
+    const prompt = async () => String(await W.prompt(await w(), {}, ctx(admin.id)));
+    expect((await collectRegisterRows(db, { workerId: worker.id }))?.rows).toHaveLength(2); // controls: installed
+    expect((await collectWorkersRegisterRows(db, [worker.id])).get(worker.id)).toHaveLength(2);
+    expect(await Q.attendeeRegister({}, { workerRef: worker.id }, ctx(admin.id))).toHaveLength(2);
+    expect(await prompt()).toContain('## Channels (register)');
     await uninstall(app.id, b.id);
     expect(await resolveRegister(db, { attendee: { agentId: b.id, appId: app.id }, actor: ctx(admin.id) })).toBeNull();
     expect(await resolveRegister(db, { attendee: { workerId: worker.id }, actor: ctx(admin.id) })).toBeNull();
     expect(await collectRegisterRows(db, { workerId: worker.id })).toBeNull();
     expect((await collectWorkersRegisterRows(db, [worker.id])).get(worker.id)).toEqual([]); // the wake read
     expect(await Q.attendeeRegister({}, { workerRef: worker.id }, ctx(admin.id))).toEqual([]);
-    const w = await db.worker.findUniqueOrThrow({ where: { id: worker.id } });
-    expect(await W.prompt(w, {}, ctx(admin.id)).catch(() => '')).not.toContain('## Channels (register)');
+    expect(await prompt()).not.toContain('## Channels (register)'); // resolves, with no register block
   });
 
   it('DERIVED: B derived from A reads while A is installed; A uninstalled leaves B with nothing; B physically installed again reads', async () => {
@@ -145,18 +151,8 @@ describe('#3628 item 3: point 2, a worker of an uninstalled Agent reads and is w
   });
 });
 
-describe('#3628 item 3: points 1, 3, 4, 5, the row is kept, a change is refused, a delete is not, reinstall brings the same row back once', () => {
+describe('#3628 item 3: point 3 and 5, a change to an inert row is refused, a delete is not', () => {
   const snapshot = async () => db.registerEntry.findMany({ where: { appId: app.id }, orderBy: { id: 'asc' } });
-
-  it('nothing deletes, creates or edits a row on uninstall; the same row is live again after reinstall, exactly once', async () => {
-    const before = await snapshot();
-    await uninstall(app.id, b.id);
-    expect(await snapshot()).toEqual(before); // kept: same ids, same content, same updatedAt
-    await install(app.id, b.id);
-    expect(await snapshot()).toEqual(before); // reinstall invents nothing, drops nothing
-    expect(before.filter((r) => r.id === keptEntryId)).toHaveLength(1);
-    expect(await rowsOf(worker.id)).toEqual(BOTH);
-  });
 
   it('a change to an inert row is refused AGENT_NOT_INSTALLED and writes nothing', async () => {
     await uninstall(app.id, b.id);

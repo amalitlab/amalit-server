@@ -70,7 +70,8 @@ async function writableEntry(ctx: ContextBase, ref: string): Promise<RegisterEnt
 
 /**
  * #3628 (item 3, cor:dmo:090:04): a row whose attendee's Agent has no installation in the row's App is INERT (kept, read and woken by no one). Changing it is refused with the
- * App's own code for an Agent that is not installed. Deleting it is not: it stays the way a manager cleans up. Only App-owned rows with an Agent or Worker attendee are judged.
+ * App's own code for an Agent that is not installed. Deleting it is not: it stays the way a manager cleans up. Only App-owned rows with an Agent or Worker attendee are judged. A worker's
+ * row is judged by `worker.agentId`: a change has no session, so the placed Agent of the worker's own open session (which the single read judges) does not apply.
  */
 async function requireAttendeeInstalled(db: Prisma.TransactionClient, row: RegisterEntry): Promise<void> {
   if (!row.appId || (!row.attendeeAgentId && !row.attendeeWorkerId)) return;

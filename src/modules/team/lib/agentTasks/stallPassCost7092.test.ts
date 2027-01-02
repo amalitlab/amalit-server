@@ -101,6 +101,22 @@ describe('#8156 — the engine reports statements in the order they answered (wh
   });
 });
 
+describe('#3628 — the wake read judges installations in a few statements however many Agents there are', () => {
+  it('the registers of workers of five Agents take as many statements as those of one', async () => {
+    const app = (await db.app.create({ data: { organizationId: org.id, name: 'multi', urn: `${org.urn}:multi` }, select: { id: true } })).id;
+    const mk = async (n: number) => {
+      const agent = await db.agent.create({ data: { organizationId: org.id, name: `M${n}`, urn: `${org.urn}:m${n}`, visibility: 'ORGANIZATION' } });
+      await db.appAgent.create({ data: { appId: app, agentId: agent.id } });
+      return (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app, agentId: agent.id, name: `M${n}`, slug: `m${n}` } })).id;
+    };
+    const one = [await mk(0)];
+    const five = [...one, await mk(1), await mk(2), await mk(3), await mk(4)];
+    const few = await statements((c) => collectWorkersRegisterRows(c as never, one));
+    const many = await statements((c) => collectWorkersRegisterRows(c as never, five));
+    expect(many).toBe(few);
+  });
+});
+
 describe('#7092 — statements do not follow the number of workers, nor the Apps nobody works in', () => {
   it('the due wakes of twelve workers take as many statements as those of two', async () => {
     const { app, ids } = await makeApp('team', 2);
