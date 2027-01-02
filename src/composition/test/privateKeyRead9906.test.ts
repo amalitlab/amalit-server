@@ -147,7 +147,8 @@ describe('#9906 each condition is judged on every request (Riana F1)', () => {
     const k = await makeKey();
     const base = k.ctx as Record<string, unknown>;
     // `requestSession` (Riana F1 on #9921): a request bound to a session, or whose session was refused, never takes the rule. The run client
-    // id is also refused by the shape test (`isPureAppKeyShape`), so `isRunPrincipal` in the rule is a second guard of the same thing.
+    // id is not read by the shape test (`isPureAppKeyShape`); here the row gate's own run arm refuses it, and the rule's `isRunPrincipal`
+    // is pinned on a path without that arm in `privateKeyPins9957.test.ts` (#9957 item 2).
     for (const over of [{ sessionId: generateId() }, { clientId: `run:${w.appId}` }, { impersonation: { actorUserId: w.ownerId } }, { requestSession: { sessionId: generateId() } }, { requestSession: { refused: true } }, { userId: w.ownerId }]) {
       // the user arm is the owner acting as themselves: it reads through its own gate, so only the key's own rule is judged here
       if ('userId' in over) continue;
