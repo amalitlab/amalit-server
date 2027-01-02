@@ -101,6 +101,40 @@ describe('#8156 — the engine reports statements in the order they answered (wh
   });
 });
 
+describe('#3628 — the wake read judges installations in a few statements however many Agents there are', () => {
+  it('the registers of workers of five Agents take as many statements as those of one', async () => {
+    const app = (await db.app.create({ data: { organizationId: org.id, name: 'multi', urn: `${org.urn}:multi` }, select: { id: true } })).id;
+    const mk = async (n: number) => {
+      const agent = await db.agent.create({ data: { organizationId: org.id, name: `M${n}`, urn: `${org.urn}:m${n}`, visibility: 'ORGANIZATION' } });
+      await db.appAgent.create({ data: { appId: app, agentId: agent.id } });
+      return (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app, agentId: agent.id, name: `M${n}`, slug: `m${n}` } })).id;
+    };
+    const one = [await mk(0)];
+    const five = [...one, await mk(1), await mk(2), await mk(3), await mk(4)];
+    const few = await statements((c) => collectWorkersRegisterRows(c as never, one));
+    const many = await statements((c) => collectWorkersRegisterRows(c as never, five));
+    expect(many).toBe(few);
+  });
+
+  it('the same for Agents installed only by derivation (the roles an installed Agent imports)', async () => {
+    const app = (await db.app.create({ data: { organizationId: org.id, name: 'derived', urn: `${org.urn}:derived` }, select: { id: true } })).id;
+    const parent = await db.agent.create({ data: { organizationId: org.id, name: 'Parent', urn: `${org.urn}:parent`, visibility: 'ORGANIZATION' } });
+    await db.appAgent.create({ data: { appId: app, agentId: parent.id } });
+    const mk = async (n: number) => {
+      const agent = await db.agent.create({ data: { organizationId: org.id, name: `D${n}`, urn: `${org.urn}:d${n}`, visibility: 'ORGANIZATION' } });
+      await db.agentOrgGrant.create({ data: { orgId: org.id, agentId: agent.id, activatedAt: new Date(), revokedAt: null } });
+      await db.agentImport.create({ data: { parentAgentId: parent.id, importedAgentId: agent.id, position: 100 + n, required: true, agentOrgGrantOrgId: org.id, agentOrgGrantAgentId: agent.id } });
+      return (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app, agentId: agent.id, name: `D${n}`, slug: `d${n}` } })).id;
+    };
+    const one = [await mk(0)];
+    const five = [...one, await mk(1), await mk(2), await mk(3), await mk(4)];
+    expect((await collectWorkersRegisterRows(db, five)).size).toBe(5);
+    const few = await statements((c) => collectWorkersRegisterRows(c as never, one));
+    const many = await statements((c) => collectWorkersRegisterRows(c as never, five));
+    expect(many).toBe(few);
+  });
+});
+
 describe('#7092 — statements do not follow the number of workers, nor the Apps nobody works in', () => {
   it('the due wakes of twelve workers take as many statements as those of two', async () => {
     const { app, ids } = await makeApp('team', 2);
@@ -151,6 +185,7 @@ describe('#7092 — the registers of many workers, read at once, are the ones re
     const a = await makeApp('a', 3);
     const b = await makeApp('b', 2);
     const other = await db.agent.create({ data: { organizationId: org.id, name: 'Other', urn: `${org.urn}:other`, visibility: 'ORGANIZATION' } });
+    await db.appAgent.create({ data: { appId: a.app.id, agentId: other.id } }); // #3628: a worker reads the App's register through an INSTALLED Agent
     const own = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: a.app.id, agentId: other.id, name: 'O', slug: 'o' } });
     const ch = await Promise.all(['c1', 'c2', 'c3', 'c4'].map((n) => makeChannel(a.app.id, n)));
     const row = (i: number, data: Record<string, unknown>) => db.registerEntry.create({ data: { channelId: ch[i]!.id, role: 'BOTH', ...data } as never });
