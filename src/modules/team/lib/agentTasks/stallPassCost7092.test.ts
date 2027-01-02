@@ -115,6 +115,24 @@ describe('#3628 — the wake read judges installations in a few statements howev
     const many = await statements((c) => collectWorkersRegisterRows(c as never, five));
     expect(many).toBe(few);
   });
+
+  it('the same for Agents installed only by derivation (the roles an installed Agent imports)', async () => {
+    const app = (await db.app.create({ data: { organizationId: org.id, name: 'derived', urn: `${org.urn}:derived` }, select: { id: true } })).id;
+    const parent = await db.agent.create({ data: { organizationId: org.id, name: 'Parent', urn: `${org.urn}:parent`, visibility: 'ORGANIZATION' } });
+    await db.appAgent.create({ data: { appId: app, agentId: parent.id } });
+    const mk = async (n: number) => {
+      const agent = await db.agent.create({ data: { organizationId: org.id, name: `D${n}`, urn: `${org.urn}:d${n}`, visibility: 'ORGANIZATION' } });
+      await db.agentOrgGrant.create({ data: { orgId: org.id, agentId: agent.id, activatedAt: new Date(), revokedAt: null } });
+      await db.agentImport.create({ data: { parentAgentId: parent.id, importedAgentId: agent.id, position: 100 + n, required: true, agentOrgGrantOrgId: org.id, agentOrgGrantAgentId: agent.id } });
+      return (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app, agentId: agent.id, name: `D${n}`, slug: `d${n}` } })).id;
+    };
+    const one = [await mk(0)];
+    const five = [...one, await mk(1), await mk(2), await mk(3), await mk(4)];
+    expect((await collectWorkersRegisterRows(db, five)).size).toBe(5);
+    const few = await statements((c) => collectWorkersRegisterRows(c as never, one));
+    const many = await statements((c) => collectWorkersRegisterRows(c as never, five));
+    expect(many).toBe(few);
+  });
 });
 
 describe('#7092 — statements do not follow the number of workers, nor the Apps nobody works in', () => {
