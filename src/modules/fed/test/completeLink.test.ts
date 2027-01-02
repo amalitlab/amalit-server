@@ -100,6 +100,14 @@ async function accept(token: string, provider: 'google' | 'github' | 'apple', ac
   return { ceremony, out: await completeLink(db, { link: token, ceremony }) };
 }
 
+/** An account of this server with the id, its handle and principal. */
+async function existing(sub: string, handle: string, data: Record<string, unknown>) {
+  const user = await db.user.create({ data: { handle, identityId: sub, ...data } });
+  const principal = await db.principal.create({ data: { name: handle, kind: 'user' } });
+  await db.user.update({ where: { id: user.id }, data: { principalId: principal.id } });
+  return { ...user, principalId: principal.id };
+}
+
 const G = '108123456789012345678';
 const H = '4242';
 const AP = '001234.abcdef0123456789.1234';
@@ -192,13 +200,6 @@ describe('#8933 the proof', () => {
 });
 
 describe('#8933 an id that already has an account here: never a sign-in', () => {
-  async function existing(sub: string, handle: string, data: Record<string, unknown>) {
-    const user = await db.user.create({ data: { handle, identityId: sub, ...data } });
-    const principal = await db.principal.create({ data: { name: handle, kind: 'user' } });
-    await db.user.update({ where: { id: user.id }, data: { principalId: principal.id } });
-    return { ...user, principalId: principal.id };
-  }
-
   it('a valid link, completed with the Google account in bind but not attached to the account, is refused and the attempt recorded', async () => {
     const pat = await personAtA();
     const mine = await existing(pat.sub, 'pat', { githubId: 7 });
@@ -361,6 +362,28 @@ describe('#8933 the link itself', () => {
     expect(await db.registryUsedLinkId.count()).toBe(1);
     expect(await db.registryReceipt.count()).toBe(0);
     expect(await db.user.count()).toBe(0);
+  });
+
+  it('#10110 SECURITY F1: a token altered after the start (same jti, same ceremony) is refused; nothing created or renamed, the row kept', async () => {
+    const pat = await personAtA();
+    const mine = await existing(pat.sub, 'pat', { googleId: G });
+    const t = await linkOf('a', pat.receipt, { m: 'google', value: G });
+    const { ceremony } = await acceptLinkStart(db, t);
+    await proved(ceremony, 'google', G);
+    // The parts completeLink reads without verifying: bind, the receipt's name, the issuer and the hops. Only link_hash ties them to
+    // the token S8a verified.
+    const [head, body, sig] = t.split('.') as [string, string, string];
+    const claims = JSON.parse(Buffer.from(body, 'base64url').toString()) as Record<string, unknown> & { receipt: string };
+    const [rh, rb, rs] = claims.receipt.split('.') as [string, string, string];
+    const receipt = { ...JSON.parse(Buffer.from(rb, 'base64url').toString()), name: 'mallory' };
+    const enc = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url');
+    const forged = [head, enc({ ...claims, iss: 'a', hops: [(claims.hops as string[])[0]!], bind: { ...(claims.bind as object), m: 'github' },
+      receipt: [rh, enc(receipt), rs].join('.') }), sig].join('.');
+    expect(await code(completeLink(db, { link: forged, ceremony }))).toBe('LINK_REFUSED');
+    expect(await db.user.findUniqueOrThrow({ where: { id: mine.id } })).toMatchObject({ handle: 'pat' });
+    expect(await db.user.count()).toBe(1);
+    expect(await db.registryPendingLink.count()).toBe(1);
+    expect(await db.linkProofResult.count()).toBe(1);
   });
 
   it('a wrong or missing ceremony secret is refused and leaves the pending row', async () => {
