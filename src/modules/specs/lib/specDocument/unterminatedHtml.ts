@@ -2887,6 +2887,28 @@ function itemEndedBeforeFence(body: string, hit: number): boolean {
   // A tab in a line's indent or after a marker is a tab stop of the whole line, quote marker included, which this body no longer has: such a body is not judged (main's reading stands).
   if (lines.some((line) => /^[ \t]*\t|^ {0,3}(?:[-+*]|\d{1,9}[.)])[ ]*\t/.test(line))) return false;
   const columns = lines.map((line) => /^ */.exec(line)![0].length);
+  // #10179: the scan below a marker was O(markers x lines). What it finds depends on the marker's content column `width` alone: the first line after it that is
+  // either indented to that column and an indented fence (the item holds its fence: not judged) or a quote line outside that column (the quote ends the item).
+  // Per distinct width (there are at most about twenty) one backward sweep fills, for every line, the nearest such fence line and the nearest such quote line at or below it,
+  // so each marker is answered by two table reads: the same answers, in O(lines) per width.
+  const isFence = lines.map((line) => INDENTED_FENCE.test(line));
+  const isQuote = lines.map((line) => QUOTE_LINE.test(line));
+  const tables = new Map<number, { fence: Int32Array; quote: Int32Array }>();
+  const tableFor = (width: number) => {
+    let t = tables.get(width);
+    if (t === undefined) {
+      const fence = new Int32Array(lines.length + 1).fill(-1);
+      const quote = new Int32Array(lines.length + 1).fill(-1);
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
+        const inColumn = columns[i]! >= width;
+        fence[i] = inColumn && isFence[i]! ? i : fence[i + 1]!;
+        quote[i] = !inColumn && isQuote[i]! ? i : quote[i + 1]!;
+      }
+      t = { fence, quote };
+      tables.set(width, t);
+    }
+    return t;
+  };
   let judged = false;
   for (let j = 0; j < lines.length; j += 1) {
     const m = BARE_ITEM_START.exec(lines[j]!);
@@ -2894,10 +2916,11 @@ function itemEndedBeforeFence(body: string, hit: number): boolean {
     const gap = (m[3] ?? '').length;
     const width = m[1]!.length + m[2]!.length + (gap >= 1 && gap <= 4 ? gap : 1); // the item's content column
     // This item's fence is the first line after its marker indented to its content column; a quote line outside that column before it ended the item.
-    for (let i = j + 1; i < lines.length; i += 1) {
-      if (columns[i]! >= width) { if (INDENTED_FENCE.test(lines[i]!)) return false; continue; } // the item's own quote does not end it
-      if (QUOTE_LINE.test(lines[i]!)) { judged = true; break; }
-    }
+    const { fence, quote } = tableFor(width);
+    const f = fence[j + 1]!;
+    const q = quote[j + 1]!;
+    if (f !== -1 && (q === -1 || f < q)) return false;
+    if (q !== -1) judged = true;
   }
   return judged;
 }
