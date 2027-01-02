@@ -10,8 +10,8 @@
   "count": 8000,
   "maxLen": 8,
   "bodies": 24000,
-  "fixedPairs": 671,
-  "newOverEscapes": 64,
+  "fixedPairs": 664,
+  "newOverEscapes": 62,
   "regressions": [
     {
       "body": "=\r<div/\r<![CDATA[```](/>",
@@ -92,11 +92,6 @@
       "body": "<?><!<style></div>](<![CDATA[\r    <div/",
       "reader": "marked",
       "lfTwin": "<?><!<style></div>](<![CDATA[\n    <div/"
-    },
-    {
-      "body": "<?# \r<!x\r\n<title><!<script>",
-      "reader": "marked",
-      "lfTwin": "<?# \n<!x\r\n<title><!<script>"
     }
   ]
 }

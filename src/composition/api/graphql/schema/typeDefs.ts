@@ -512,17 +512,20 @@ const restTypeDefs = `#graphql
     EVERYONE
   }
 
-  "The Channel half of a register view row; the host memory's URN only when the viewer may read it."
+  "The Channel half of a register view row. Its name, loc, host memory and activity are there only when the viewer may read the host memory; the id, kind and deleted flag always are, so the row still comes back with its reason."
   type RegisterViewChannel {
     id: ID!
-    name: String!
+    "Null when the viewer may not read the host memory."
+    name: String
     kind: ChannelKind!
-    loc: String!
+    "Null when the viewer may not read the host memory."
+    loc: String
     hostMemoryUrn: String
     "The host memory's id — like the URN, only when the viewer may read it."
     hostMemoryId: ID
-    "The Channel's watermark — the highest seq issued, not a count."
-    lastSeq: Int!
+    "The Channel's watermark — the highest seq issued, not a count. Null when the viewer may not read the host memory."
+    lastSeq: Int
+    "Null when there is no message, or when the viewer may not read the host memory."
     lastMessageAt: DateTime
     deleted: Boolean!
   }
@@ -533,7 +536,7 @@ const restTypeDefs = `#graphql
   never unioned), the Channel's watermark, and the ATTENDEE's real standing on
   the host memory — canRead / canPost are the existing gates, the register
   grants nothing. A row the attendee cannot act on is returned with its reason,
-  never dropped. Host memory identifiers remain gated for the VIEWER.
+  never dropped. The Channel's name, loc and activity, and the host memory's identifiers, are gated on the VIEWER's read of the host memory.
   """
   type RegisterViewRow {
     entry: RegisterEntry!
@@ -4034,8 +4037,8 @@ const restTypeDefs = `#graphql
   """amalit-server#9898: why the preview does not count what still holds the old address."""
   enum OrganizationRenameNotCountedReason {
     """
-    This server does not count them yet: the counts are those amalit-server#9897 (slice C) defines. The null means unknown,
-    never none: do not plan a rename window on it.
+    Kept for a server that cannot count them; this server counts them, so it answers null here. A null count means unknown, never none:
+    do not plan a rename window on it.
     """
     NOT_YET_COUNTED
   }
@@ -4065,12 +4068,17 @@ const restTypeDefs = `#graphql
     """Private memories addressed under their user's handle: the rename leaves them as they are."""
     privateMemoriesLeftUnderHandle: Int!
     """
-    Per stored field (schedules, webhooks, polls, detached triggers, runs, boot prompts), the rows that still hold the old
-    address afterwards. Text in pages is not counted. Null when not counted (oldAddressNotCountedReason says why): unknown,
-    never none.
+    Per stored field (schedules, webhooks, polls, detached triggers, runs, boot prompts), the organization's OWN live rows that
+    still hold an address under its current root afterwards (another organization's rows are never counted; a finished run,
+    a cancelled poll and a deleted trigger are not live). Text in pages is not counted. Null when not counted
+    (oldAddressNotCountedReason says why): unknown, never none.
     """
     storedAddresses: [OrganizationRenameStoredAddressCount!]
-    """The pins the rename would change. Null when not counted (oldAddressNotCountedReason says why): unknown, never 0."""
+    """
+    The pins the rename would change: the organization's live schedules and webhooks whose v3 pin names the old root (its
+    entry or a node of its graph). A v4 pin is not changed by a rename and is not counted. Null when not counted
+    (oldAddressNotCountedReason says why): unknown, never 0.
+    """
     pinsChanged: Int
     """Why storedAddresses and pinsChanged are null; null when they are counted."""
     oldAddressNotCountedReason: OrganizationRenameNotCountedReason

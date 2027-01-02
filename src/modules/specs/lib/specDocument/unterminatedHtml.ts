@@ -164,6 +164,26 @@ function beforeReachesStart(text: string, from: number, start: HiddenStart, bare
   return start.sitsInsideTheLine;
 }
 
+/**
+ * #10077 — whether the construct at `at` opens the body: only blanks (spaces, tabs, line ends, bare CRs) stand before it, with at most three spaces of indent on its line. A bare CR is a line end to every reader, so `\r<?` is a line
+ * head for them, and nothing above it can hold a paragraph, a container, a fence or an HTML block open. Such a block that no closer ends runs to the end of the text in every reader,
+ * so what follows it is emitted as written and a browser reads it as it reads the string. Not where a later `<!>`, `<!->` or `<!-->` stands: linkedom reads those another way than
+ * parse5, and the anchor is lost to all three readers with the block left as written.
+ */
+function blockOpensBody(text: string, at: number): boolean {
+  // The first construct of the text is found from its start and stops there, so a text of many `<?` costs each one the blanks before it, not the text.
+  const first = /[^ \t\r\n]/.exec(text);
+  if ((first === null ? text.length : first.index) < at) return false;
+  // At most three spaces of indent on its own line (four, or a tab, make indented code there).
+  let line = at;
+  while (line > 0 && (text[line - 1] === ' ' || text[line - 1] === '\t')) line -= 1;
+  if (at - line > 3 || text.slice(line, at).includes('\t')) return false;
+  EMPTY_DECLARATION.lastIndex = at;
+  return !EMPTY_DECLARATION.test(text);
+}
+/** A `<!` with nothing, one to three `-`, or nothing but dashes before its `>`: `<!>`, `<!->`, `<!-->`, `<!--->`. */
+const EMPTY_DECLARATION = /<!-{0,3}>/g;
+
 /** Whether a CR that no LF follows stands in `text` from `from` up to `to`; a CR that is the last character there counts, whatever follows it. */
 function bareCrBetween(look: Lookups, from: number, to: number): boolean {
   if (to > from && look.text[to - 1] === '\r') return true;
@@ -346,6 +366,17 @@ function bogusHiddenTag(text: string, at: number, close: number, look: Lookups, 
   if (start.inBlock ??= inHtmlBlock(text, ctx(), start.at)) return -1;
   if (rawName !== 'plaintext') {
     if (emittedEndTag(text, ctx(), at, close + 1, rawName) !== -1) return -1;
+    // #10077 — a live raw-text start right behind a bogus `<!` or `</` (or a line-head `<div/` and one) whose end tag ends the body, on one line, in a text with no bare CR: every reader emits the element as written and
+    // closes it at that end tag, so nothing after it is left open, whatever the raw reading of the string makes of the tags inside it (an `<iframe>` there is the element's text).
+    // The walk goes on after the end tag, not after the comment's `>`, which is where the raw reading puts it. Where text follows the end tag the raw reading stays the rule.
+    const end = emittedEndTag(text, ctx(), at, close + 1, rawName, false);
+    if (end !== -1) {
+      const stopAt = look.tagEnd(end + 2);
+      if (stopAt !== -1 && /^(?:<[A-Za-z][A-Za-z0-9]*\/)?<[!/]$/.test(text.slice(at, start.at)) && /^[ \t]*\r?\n?$/.test(text.slice(stopAt)) && !bareCrBetween(look, 0, text.length) && !/[\r\n]/.test(text.slice(at, stopAt))) {
+        (ctx().liveSkip ??= new Map()).set(at, stopAt);
+        return -1;
+      }
+    }
   }
   return start.at;
 }
@@ -504,6 +535,8 @@ interface HiddenContext {
   readonly firstRawStart: number;
   /** The raw reader's one pass over the text (see {@link rawReader}), built on first use. */
   raw?: RawWalks;
+  /** #10077 — for a bogus comment that hides a live raw-text start: where that start's element ends (just past its end tag). */
+  liveSkip?: Map<number, number>;
   /** Where each line starts. */
   readonly lineStarts: readonly number[];
   /** The walk of {@link inHtmlBlock}: where each step starts, and the walk's state before it. */
@@ -543,7 +576,7 @@ function hiddenContext(text: string, look: Lookups): HiddenContext {
  * stacked or not), and no backslash right before it. Anything else is not counted, which keeps the escape. The first end tag that is not
  * held in code or behind a backslash decides; one before it held in a code span keeps the escape as well.
  */
-function emittedEndTag(text: string, ctx: HiddenContext, at: number, from: number, name: string): number {
+function emittedEndTag(text: string, ctx: HiddenContext, at: number, from: number, name: string, rawReading = true): number {
   let index = ctx.endTags.get(name);
   if (index === undefined) { index = endTagIndex(text, ctx, name); ctx.endTags.set(name, index); }
   let lo = 0;
@@ -558,6 +591,7 @@ function emittedEndTag(text: string, ctx: HiddenContext, at: number, from: numbe
   // pass of {@link rawReader} from the start when that pass reads the bogus comment at `at` from data too; otherwise a walk from the comment's
   // `>`, which stops where it meets a token an earlier walk read from data (both read alike from there), so every offset is walked once.
   const end = index.at[stop];
+  if (!rawReading) return end;
   const walks = (ctx.raw ??= { owner: new Map(), walks: [] });
   if (walks.walks.length === 0) rawReader(ctx.look, 0, walks);
   let w = walks.owner.get(at) === 0 ? walks.walks[0] : rawReader(ctx.look, from, walks);
@@ -1336,6 +1370,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
   // Inside an HTML block (types 1 to 7) Markdown reads no fence, code span, backslash escape or indented code: the lines are raw HTML, and
   // a browser reads them as markup. `rawUntil` is the end of the last such line; the scan skips the Markdown rules below it.
   let rawUntil = -1;
+  // #10077: a PI that opens the body with no `?>` after it made the rest of the text one raw block (see the PI branch).
+  let piBlockToEnd = false;
   // Whether that block sits in a block quote. Markdown takes the quote markers off and a reader of the raw text does not (a marker is a `>` to
   // it), so a construct there may not run past its line.
   let rawQuoted = false;
@@ -1843,6 +1879,14 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       if (model === 'marked' && startsLine(i) && i >= rawUntil && lineContainers.length === 0 && text[i + 2] === '>' && look.index('?>', i + 2) === -1) { markedPiOpen = true; markedPiBang = text.indexOf('<!>', i + 3); }
       const first = look.index('>', i + 2);
       const closer = text.indexOf('?>', i + 1);
+      // #10077 — a PI that no `?>` ever closes is a type 3 block to the end of the text where it opens the body ({@link blockOpensBody}): every reader emits what follows as
+      // written, and a browser reads it as a bogus comment to the first `>` and then as markup, which is the reading here. Escaping the PI turns the rest into text, where a tag it hid is live.
+      if (first !== -1 && closer === -1 && (blockOpensBody(text, i) || (piBlockToEnd && i < rawUntil))) {
+        piBlockToEnd = true;
+        raw(n);
+        i = first + 1;
+        continue;
+      }
       if (first === -1 || closer === -1 || first !== closer + 1 || closer + 2 > blockLimit(i, closer + 2)) return i;
       // #6418 / #6419 — marked ends the block at `?>` and reads the rest of the line as a block of its own; CommonMark keeps it raw. Not for
       // `<?>`: marked looks for its `?>` after the `<?`, so that block runs on past this `>` (#6420), and the line keeps main's reading.
@@ -1883,6 +1927,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       if (i >= rawUntil && !isLetter(text[i + 2])) {
         const hidden = bogusHiddenTag(text, i, close, look, hiddenCtx);
         if (hidden !== -1) return hidden;
+        const skip = blocks?.liveSkip?.get(i);
+        if (skip !== undefined) { i = skip; continue; }
       }
       // #5323 — the `>` that ends the bogus comment may be that of a type 1 end tag alone at the head of a later line (`<!\n\n</textarea>`):
       // Markdown reads that line afresh, so the end tag's rule below applies to it as well.
@@ -1918,6 +1964,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       if (i >= rawUntil) {
         const hidden = bogusHiddenTag(text, i, close, look, hiddenCtx);
         if (hidden !== -1) return hidden;
+        const skip = blocks?.liveSkip?.get(i);
+        if (skip !== undefined) { i = skip; continue; }
       }
       i = close + 1;
       continue;
@@ -1967,6 +2015,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       if (own !== null) {
         const hidden = bogusHiddenTag(text, i, start + own[0].length - 1, look, hiddenCtx);
         if (hidden !== -1) return hidden;
+        const skip = blocks?.liveSkip?.get(i);
+        if (skip !== undefined) { i = skip; continue; }
       }
     }
     // #6422 — a type 6 start needs a blank, `>`, `/>` or the line's end after the name (CommonMark, markdown-it, marked alike): `<div/e>` starts no

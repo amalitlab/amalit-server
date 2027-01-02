@@ -11,9 +11,10 @@
  * value on the session or the record afterwards can only have come from the start's args or from the bind.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GraphQLError, buildSchema, defaultFieldResolver, graphql } from 'graphql';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GraphQLError } from 'graphql';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js'; // the SDL-text check below reads it
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -26,6 +27,9 @@ import { joinHostForKey } from '../../../../team/test/agentTeamHost.js';
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
+let served: Awaited<ReturnType<typeof startServedSchema>>;
+beforeAll(async () => { served = await startServedSchema(); });
+afterAll(async () => { await served?.stop(); });
 const T = (resolvers as any).AgentTask;
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, roles: [] }) as Context;
@@ -197,12 +201,9 @@ describe('the field reaches the resolver through the executable schema (#4310)',
     await startedAsCodex();
     const [op] = await starts(sam);
     const got = (await M.collectHostOperations({}, { appRef: app.id }, keyCtx(orca1)) as Array<{ id: string; launchGrant: string | null }>).find((o) => o.id === op!.id);
-    const schema = buildSchema(typeDefs);
-    const fieldResolver = (p: any, a: any, c: any, i: any) =>
-      typeof (resolvers as any)[i.parentType.name]?.[i.fieldName] === 'function' ? (resolvers as any)[i.parentType.name][i.fieldName](p, a, c, i) : defaultFieldResolver(p, a, c, i);
     const source = 'mutation($input: SessionInput!){ startSession(input: $input){ id } }';
     const input = { id: generateId(), tool: 'exec-runner', launchGrant: got!.launchGrant, startSettingsApplied: false };
-    const out = await graphql({ schema, source, variableValues: { input }, contextValue: ctx(bo.id), fieldResolver });
+    const out = await served.run(source, ctx(bo.id), { input });
     expect(out.errors).toBeUndefined();
     const id = (out.data!.startSession as { id: string }).id;
     expect(await sessionOf(id)).toEqual({ family: null, model: null, effort: null });

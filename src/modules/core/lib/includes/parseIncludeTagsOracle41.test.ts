@@ -167,10 +167,12 @@ describe('include scanners match the pre-#41 parser (hadron-internal#41 oracle)'
 
   // The unmasked scans read a CR as any other character, so CR stays in a run of its own: the 5-symbol run keeps its length 7,
   // and the 6-symbol run with CR goes to length 6 (length 7 over six symbols is too slow for the suite).
+  // `withCr` pins what each alphabet holds: the count alone stays green if the CR is swapped for a letter (#10103).
   it.each([
-    ['five symbols, length 7', ['{', '>', '}', ' ', 'a'], 7, 97_656],
-    ['six symbols with CR, length 6', ['{', '>', '}', ' ', 'a', '\r'], 6, 55_987],
-  ] as const)('tags and literal tags: every string over the tag alphabet, %s', (_name, alphabet, maxLen, count) => {
+    ['five symbols, length 7', ['{', '>', '}', ' ', 'a'], 7, 97_656, false],
+    ['six symbols with CR, length 6', ['{', '>', '}', ' ', 'a', '\r'], 6, 55_987, true],
+  ] as const)('tags and literal tags: every string over the tag alphabet, %s', (_name, alphabet, maxLen, count, withCr) => {
+    expect((alphabet as readonly string[]).includes('\r')).toBe(withCr);
     let n = 0;
     for (const s of allStrings([...alphabet], maxLen)) {
       const blank = ' '.repeat(s.length);
