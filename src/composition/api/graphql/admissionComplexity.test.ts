@@ -17,6 +17,7 @@ import { DEFAULT_OMITTED_PAGE_SIZE, OMITTED_PAGE_SIZE, QUERY_TOO_COMPLEX, QueryT
 import { FULL_ADMISSION_TABLES } from './fullAdmissionTables.js';
 
 const REVIEWED_PAGED_FIELDS = [
+  "AccountDeletionScope.linkedServers", // #8936: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "AccountLinkOptions.servers", // #8931: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "Agent.appAgentsPage", // #9342: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "Agent.extendedBy",

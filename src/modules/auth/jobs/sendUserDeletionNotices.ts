@@ -25,6 +25,7 @@
 
 import { randomBytes } from 'node:crypto';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import { authNeeds, type LinkedServer } from '../needs.js';
 import { isEmailSenderConfigured, sendAccessEndNotice, sendAccountDeletionNotice, sendSignInRemovalNotice } from '../auth/email.js';
 import { decryptToken } from '../../../shared/lib/tokenCrypto.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
@@ -40,7 +41,25 @@ export interface NoticeSender {
   send: (to: string, act?: string, notice?: NoticeRow) => Promise<void>;
 }
 
-const emailSender: NoticeSender = { configured: isEmailSenderConfigured, send: sendAccountDeletionNotice };
+/** The list the deletion transaction stored, encrypted: JSON `[{id, url}]` (amalit-server#8936). */
+function linkedServersOf(ciphertext: string): LinkedServer[] {
+  const parsed: unknown = JSON.parse(decryptToken(ciphertext));
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((e): LinkedServer[] =>
+    e && typeof e === 'object' && typeof (e as LinkedServer).id === 'string'
+      ? [{ id: (e as LinkedServer).id, url: typeof (e as LinkedServer).url === 'string' ? (e as LinkedServer).url : null }] : []);
+}
+
+/**
+ * amalit-server#8936: on a registry server the deletion notice says the deletion was this server's only and names the servers a link was
+ * issued to (the list the deletion transaction stored in the row). Only this sender: End access, suspension and sign-in removal notices
+ * have no such text.
+ */
+const emailSender: NoticeSender = {
+  configured: isEmailSenderConfigured,
+  send: (to, _act, notice) => sendAccountDeletionNotice(to, authNeeds.use('registryMode')() === 'registry'
+    ? { registry: true, linkedServers: notice?.linkedServersCiphertext ? linkedServersOf(notice.linkedServersCiphertext) : [] } : undefined),
+};
 const accessEndEmailSender: NoticeSender = { configured: isEmailSenderConfigured, send: sendAccessEndNotice };
 const signInRemovalEmailSender: NoticeSender = {
   configured: isEmailSenderConfigured,
@@ -55,7 +74,7 @@ const signInRemovalEmailSender: NoticeSender = {
  * and `sign_in_removal_notices` (#9907). `key` is the row's key, whatever its column is called (`auditId` in the first three,
  * `requestId` in the last); `provider` and `effectiveAt` are only on the last, whose text names them; `audit` only on the suspension table.
  */
-export interface NoticeRow { key: string; recipientCiphertext: string | null; attempts: number; provider?: string; effectiveAt?: Date; audit?: { act: string } }
+export interface NoticeRow { key: string; recipientCiphertext: string | null; attempts: number; provider?: string; effectiveAt?: Date; audit?: { act: string }; linkedServersCiphertext?: string | null }
 /**
  * The two calls a pass makes on a notice table. The two tables have the same columns, but Prisma's delegates are two types,
  * so each table gets an adapter that states its own argument types: no cast, and a column that changed in one table
@@ -73,7 +92,10 @@ type NoticeData = Prisma.UserDeletionNoticeUpdateManyMutationInput & Prisma.User
 
 const deletionNoticeTable = (db: PrismaClient): NoticeTable => ({
   findMany: async (args) => (await db.userDeletionNotice.findMany(args)).map((r) => ({ ...r, key: r.auditId })),
-  updateMany: ({ key, where, data }) => db.userDeletionNotice.updateMany({ where: { ...where, auditId: key }, data }),
+  // The list of linked servers goes with the address, at every terminal state (#8936): both are cleared in the same update.
+  updateMany: ({ key, where, data }) => db.userDeletionNotice.updateMany({
+    where: { ...where, auditId: key }, data: data.recipientCiphertext === null ? { ...data, linkedServersCiphertext: null } : data,
+  }),
 });
 const accessEndNoticeTable = (db: PrismaClient): NoticeTable => ({
   findMany: async (args) => (await db.userAccessEndNotice.findMany(args)).map((r) => ({ ...r, key: r.auditId })),
