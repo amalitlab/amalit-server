@@ -61,6 +61,7 @@ import { syncGraphFromGithub } from '../tools/gh/integrations/github/syncGraphFr
 import { slowRequestMs } from '../shared/lib/telemetry/requestLine.js';
 import { logDetail } from '../shared/lib/telemetry/jobLine.js';
 import { startProcessMinuteLine } from '../shared/lib/telemetry/processLine.js';
+import { startFormerNameLine } from '../shared/lib/telemetry/formerNameLine.js';
 import { requestTelemetryPlugin } from './api/graphql/requestTelemetryPlugin.js';
 import { respondInternalFault } from '../shared/lib/internalFault.js';
 import { FULL_SERVER_FAULT_RESPONDERS } from './lib/internalFaultErrorHandler.js';
@@ -897,7 +898,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   }
 
   // #7098 — one `process.minute` line a minute: CPU, event-loop delay and utilisation, memory.
-  if (process.env.NODE_ENV !== 'test') startProcessMinuteLine();
+  if (process.env.NODE_ENV !== 'test') { startProcessMinuteLine(); startFormerNameLine(); }
 
   // #1706 — agent-task stall evaluator: the four stall rules, owner-chain
   // escalation, and clearing stall marks. Idempotent per episode, so it needs

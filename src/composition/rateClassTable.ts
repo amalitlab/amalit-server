@@ -80,8 +80,9 @@ const BLOCKS: readonly Block[] = [
     'createAgentTask', 'createAgentTasks', 'createSecret', 'deleteSecret', 'recordAppAction', 'setAppPiiAccessList',
     'setAppSecurityReviewers', 'setSecretProtected', 'updateSecret', 'withdrawSecretChangeRequest',
   ]],
-  // #8935, #10020: `elsewhere` here means limited upstream, not charged in another class: the registry limits the two suspend mutations
-  // (the caller is also a platform admin on a fresh sign-in). `suspendIdentity` has the registry's 60 suspends an hour per server
+  // #8935, #10020, #10055: `elsewhere` for the two suspend mutations below means limited upstream, not charged in another class: the registry
+  // limits them (the caller is also a platform admin on a fresh sign-in). It says nothing of `joinWaitingList` and `sendContactMessage`,
+  // which sit in the same row and which the registry does not limit. `suspendIdentity` has the registry's 60 suspends an hour per server
   // (LIMIT_SUSPEND_PER_HOUR); `unsuspendIdentity` does NOT share that budget: it has only the registry's general signed limit
   // (LIMIT_SIGNED_PER_MINUTE, 600 a minute per server). amalit-registry `src/config.ts` and `src/api/identities.ts` at fe58a87b24.
   ['elsewhere', null, 'Mutation', [
@@ -109,7 +110,7 @@ const BLOCKS: readonly Block[] = [
     'dashboardWidgetDataPage', 'deleteWorkerPreview', 'driveFile', 'driveFileExport', 'driveFiles', 'edges',
     'effectiveAccess', 'exchangeFolders', 'exchangeFoldersPage', 'exchangeMessages', 'globalSearch', 'mcpServerTools',
     'mcpServerToolsPage', 'memoryEdges', 'memoryNodes', 'memoryUsageSummary', 'memoryUsageSummaryPage', 'nodeBatch',
-    'nodeExport', 'orgBootPromptSigningPreview', 'previewAgentTaskMatch', 'pullRequestReadiness', 'recoveryEdges',
+    'nodeExport', 'orgBootPromptSigningPreview', 'organizationRenamePreview', 'previewAgentTaskMatch', 'pullRequestReadiness', 'recoveryEdges',
     'recoveryNodes', 'registerRoleCandidates', 'registerRolePick', 'renderRunNode', 'reviewQualityReport',
     'scopeExplain', 'selectedSkillFilePlan', 'sessionBootPrompt', 'skillPlan', 'specBacklinksPage', 'specDocument',
     'specUnresolvedReferencesPage', 'teamAvailability', 'teamChatSearch', 'teamComposition', 'teamHealth',
