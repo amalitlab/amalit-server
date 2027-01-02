@@ -40,19 +40,33 @@ export interface PersonAccessEnded {
   impersonations: number;
 }
 
+type AdminRow = { roles: string[]; deleted_at: Date | null; local_suspended_at: Date | null; registry_suspended_at: Date | null };
+
+// amalit-server#9738: a suspended administrator (here, or by the registry where that blocks) acts for no one, judged
+// again under the act's locks with the doors' own predicate.
+const isLiveAdminRow = (actor: AdminRow | undefined): boolean =>
+  !!actor && !actor.deleted_at && actor.roles.some((r) => r === 'ADMIN' || r === 'OWNER')
+  && !isSuspendedHere({ localSuspendedAt: actor.local_suspended_at, registrySuspendedAt: actor.registry_suspended_at });
+
 /**
  * The actor is a live platform administrator, judged on their row as it stands under the transaction (held FOR SHARE, so a
  * demotion orders against the act). FORBIDDEN otherwise.
  */
 export async function assertLivePlatformAdmin(tx: Prisma.TransactionClient, actorUserId: string): Promise<void> {
-  const [actor] = await tx.$queryRaw<Array<{
-    roles: string[]; deleted_at: Date | null; local_suspended_at: Date | null; registry_suspended_at: Date | null;
-  }>>`
+  const [actor] = await tx.$queryRaw<AdminRow[]>`
     SELECT roles::text[] AS roles, deleted_at, local_suspended_at, registry_suspended_at FROM users WHERE id = ${actorUserId} FOR SHARE`;
-  // amalit-server#9738: a suspended administrator (here, or by the registry where that blocks) acts for no one, judged
-  // again under the act's locks with the doors' own predicate.
-  if (!actor || actor.deleted_at || !actor.roles.some((r) => r === 'ADMIN' || r === 'OWNER')
-    || isSuspendedHere({ localSuspendedAt: actor.local_suspended_at, registrySuspendedAt: actor.registry_suspended_at })) throw forbiddenError();
+  if (!isLiveAdminRow(actor)) throw forbiddenError();
+}
+
+/**
+ * The same judgement by a plain read, with no lock on the actor's row (amalit-server#10152): for an act that locks ANOTHER
+ * user's row FOR UPDATE, where holding the actor's row too would let two administrators acting on each other deadlock.
+ * The caller judges again after it holds the row it acts on; a demotion that committed before that read is seen by it.
+ */
+export async function assertLivePlatformAdminUnlocked(tx: Prisma.TransactionClient, actorUserId: string): Promise<void> {
+  const [actor] = await tx.$queryRaw<AdminRow[]>`
+    SELECT roles::text[] AS roles, deleted_at, local_suspended_at, registry_suspended_at FROM users WHERE id = ${actorUserId}`;
+  if (!isLiveAdminRow(actor)) throw forbiddenError();
 }
 
 /**

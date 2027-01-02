@@ -9,9 +9,14 @@
  *
  * - The record is insert-only (`sign_in_removal_events`; a trigger refuses update and delete). State is derived: a request is
  *   OPEN while it has a `requested` row and no other row with its id; no column holds a state.
- * - The administrator is judged on their row under the transaction (`assertLivePlatformAdmin`, FOR SHARE), before the target
- *   row is locked FOR UPDATE: a demotion orders against the request, and two administrators naming each other cannot
- *   deadlock except by that order (a deadlock abort is a retryable refusal, not a 500).
+ * - The administrator's row is never locked here (amalit-server#10152). The request, the stop and the job each lock ONE user
+ *   row, the account's, FOR UPDATE, and judge the administrator by a plain read (`assertLivePlatformAdminUnlocked`) after it
+ *   (the request and the stop also before it, to refuse before the account is read), so two administrators acting on each
+ *   other's account take no lock the other holds, and cannot deadlock on the two rows. (Holding the administrator's row FOR SHARE before the account's FOR UPDATE, as these
+ *   paths did, was a cycle: X on Y held X and waited for Y while Y on X held Y and waited for X.) A demotion that committed
+ *   before the second read refuses the act, or drops the request; one that commits after it is ordered after the act, as a
+ *   demotion one moment after the act's commit would be. A deadlock or serialization abort from another lock is still a
+ *   retryable refusal (`asRetryable`), and the job's next pass retries a request that failed; no retry is added here.
  * - The seven days are one constant, added to the database clock.
  * - "Another way in" is `anotherWayIn`, the predicate `mySignIns.canDisconnect` uses.
  * - A request whose notice cannot be sent is refused (no email address, no configured sender): the notice is how the real owner
@@ -23,7 +28,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { notFoundError } from '../../../../shared/lib/refusals.js';
 import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { isEmailSenderConfigured } from '../../auth/email.js';
-import { assertLivePlatformAdmin } from './endAccess.js';
+import { assertLivePlatformAdminUnlocked } from './endAccess.js';
 import { lockAuthorityAnchors } from '../auth/authorityAnchors.js';
 import { clearedProviderColumns, forgetSignIns, type LinkProvider } from './records.js';
 import { connectedSignIns } from './strongSignIns.js';
@@ -118,7 +123,8 @@ export async function requestSignInRemoval(
   const requestId = generateId();
   try {
     return await db.$transaction(async (tx) => {
-      await assertLivePlatformAdmin(tx, actorUserId);
+      // The first judgement, before anything about the account is read (FORBIDDEN, whatever the account is). No lock: see above.
+      await assertLivePlatformAdminUnlocked(tx, actorUserId);
       if (targetUserId === actorUserId) {
         throw refuse('SIGN_IN_REMOVAL_OWN_ACCOUNT', 'An administrator removes their own sign-ins from their account page.');
       }
@@ -126,6 +132,8 @@ export async function requestSignInRemoval(
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'sign-in-removal-admin:' + actorUserId}, 0))`;
       const locked = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM users WHERE id = ${targetUserId} AND deleted_at IS NULL FOR UPDATE`;
+      // Judged again under the account's lock: a demotion that committed while this waited refuses the request.
+      await assertLivePlatformAdminUnlocked(tx, actorUserId);
       if (locked.length === 0) throw notFoundError('USER_NOT_FOUND', 'User not found');
       const user = await tx.user.findUniqueOrThrow({ where: { id: targetUserId } });
       if (await tx.userMerge.findUnique({ where: { sourceUserId: targetUserId }, select: { sourceUserId: true } })) {
@@ -188,17 +196,12 @@ export async function stopSignInRemoval(
       if (req.account_user_id === callerUserId) {
         actorKind = 'account';
       } else {
-        // The administrator's row first (FOR SHARE), then the account's, in the order the request takes them.
-        try {
-          await assertLivePlatformAdmin(tx, callerUserId);
-        } catch (e) {
-          // Only the refusal is "not found"; a database error is not an answer about the request.
-          if (e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN') throw requestNotFound();
-          throw e;
-        }
+        // Judged by a plain read, before and again after the account's lock, as the request is (no lock on this row).
+        await asAdministratorOrNotFound(tx, callerUserId);
         actorKind = 'administrator';
       }
       await tx.$executeRaw`SELECT 1 FROM users WHERE id = ${req.account_user_id} FOR UPDATE`;
+      if (actorKind === 'administrator') await asAdministratorOrNotFound(tx, callerUserId);
       if (await stateOf(tx, requestId) !== 'OPEN') throw refuse('SIGN_IN_REMOVAL_NOT_OPEN', 'This request is no longer open.');
       try {
         await tx.$executeRaw`
@@ -212,6 +215,16 @@ export async function stopSignInRemoval(
       return toOwn(req, 'STOPPED');
     });
   } catch (e) { throw asRetryable(e); }
+}
+
+/** A live platform administrator, or the request's NOT_FOUND: only the refusal is "not found", a database error is not an answer. */
+async function asAdministratorOrNotFound(tx: Prisma.TransactionClient, callerUserId: string): Promise<void> {
+  try {
+    await assertLivePlatformAdminUnlocked(tx, callerUserId);
+  } catch (e) {
+    if (e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN') throw requestNotFound();
+    throw e;
+  }
 }
 
 /** The caller's own open requests (provider and dates only). */
@@ -239,7 +252,7 @@ interface DueRow {
  * Judges one open request again at its effective time: why it is dropped, or null when the removal may take effect.
  * Xabat's gate, ruling (5): everything is judged again; (9): the other states of the account; the security design seat's F2:
  * only a notice that was SENT lets it take effect; Peter's ruling on BLIND F2: the administrator who asked is still one
- * (`requesterLive`, judged by `assertLivePlatformAdmin`). `anotherWayIn` is the predicate behind `mySignIns.canDisconnect`.
+ * (`requesterLive`, judged by `assertLivePlatformAdminUnlocked` under the account's lock). `anotherWayIn` is the predicate behind `mySignIns.canDisconnect`.
  */
 function dropReason(
   user: (Parameters<typeof anotherWayIn>[0] & { deletedAt: Date | null; localSuspendedAt: Date | null; registrySuspendedAt: Date | null }) | null,
@@ -267,11 +280,12 @@ function dropReason(
  *   effective time, and dropped.
  * - Claim: the `requested` row, FOR UPDATE SKIP LOCKED, so two replicas never take the same request. A request whose notice
  *   is still being sent (PENDING), or is not yet due, is not claimed: it does not hold back the requests behind it.
- * - Then the administrator who asked, judged by `assertLivePlatformAdmin` on their row FOR SHARE, before the account: the order
- *   the request and the stop take them, so none of the three can deadlock on the two rows.
  * - Then the account, in the order the person's own sign-in changes take it (`lockedUser`: authority anchor, then the row
  *   FOR UPDATE). A stop takes the account row before it writes, so the state read after the lock is final: a request stopped
  *   meanwhile is left as it is.
+ * - Then the administrator who asked, judged by a plain read (`assertLivePlatformAdminUnlocked`) under the account's lock. The
+ *   administrator's row is not locked (amalit-server#10152: held FOR SHARE before the account, two replicas taking X's request
+ *   against Y and Y's against X deadlocked): the account row is the only user row this transaction locks.
  * - The terminal row's unique index (one per request) is the floor: whatever runs twice, the request ends once.
  *
  * Returns how many requests it ended (applied or dropped). A request that fails is logged by code and left for the next pass.
@@ -302,14 +316,14 @@ export async function processDueSignInRemovals(
           FOR UPDATE OF r SKIP LOCKED`;
         if (!due) return 'none' as const;
         claim.id = due.request_id;
-        const requesterLive = await assertLivePlatformAdmin(tx, due.actor_user_id).then(() => true, (e: unknown) => {
+        await lockAuthorityAnchors(tx, [{ kind: 'user', id: due.account_user_id }], 'exclusive');
+        await tx.$queryRaw`SELECT id FROM users WHERE id = ${due.account_user_id} FOR UPDATE`;
+        if (await stateOf(tx, due.request_id) !== 'OPEN') return 'skipped' as const;
+        const requesterLive = await assertLivePlatformAdminUnlocked(tx, due.actor_user_id).then(() => true, (e: unknown) => {
           // Only the refusal means "no longer an administrator"; a database error fails the request for this pass.
           if (e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN') return false;
           throw e;
         });
-        await lockAuthorityAnchors(tx, [{ kind: 'user', id: due.account_user_id }], 'exclusive');
-        await tx.$queryRaw`SELECT id FROM users WHERE id = ${due.account_user_id} FOR UPDATE`;
-        if (await stateOf(tx, due.request_id) !== 'OPEN') return 'skipped' as const;
         const user = await tx.user.findUnique({ where: { id: due.account_user_id } });
         const merged = !!await tx.userMerge.findUnique({ where: { sourceUserId: due.account_user_id }, select: { sourceUserId: true } });
         const drop = dropReason(user, merged, requesterLive, due);

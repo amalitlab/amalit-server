@@ -91,7 +91,8 @@ describe('the stop door and a database error', () => {
     const out = await request();
     const boom = new Error('connection terminated');
     // tom is neither the account nor an administrator, so the door asks the administrator check, which fails in the database.
-    const refusal = await codeOf(stopSignInRemoval(failing({ onSql: /FOR SHARE/, error: boom }), { requestId: out.id, callerUserId: tom }));
+    // (#10152: the check reads the row without a lock, so the pin matches its read, not a FOR SHARE.)
+    const refusal = await codeOf(stopSignInRemoval(failing({ onSql: /SELECT roles::text\[\] AS roles/, error: boom }), { requestId: out.id, callerUserId: tom }));
     expect(refusal).toBe('connection terminated');
     // The same caller with a healthy database is a stranger: NOT_FOUND.
     expect(await codeOf(stopSignInRemoval(db as unknown as PrismaClient, { requestId: out.id, callerUserId: tom }))).toBe('SIGN_IN_REMOVAL_NOT_FOUND');
