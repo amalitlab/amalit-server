@@ -8,6 +8,7 @@ import { loadPendingReasons } from '../../../lib/tickers/checkPending.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const F = (resolvers as any).WorkerWakeSettings;
@@ -48,9 +49,8 @@ it('removes every retired field and enum value from the public SDL', () => {
 it('removes retired resolver map entries and starts Apollo with the remaining schema', async () => {
  for(const key of ['isolateWorker','clearWorkerIsolation']) expect(M[key]).toBeUndefined();
  for(const key of ['canManageIsolation','isolatedUntil','isolatedAt','isolatedByHandle','isolated']) expect(F[key]).toBeUndefined();
- const {ApolloServer}=await import('@apollo/server');
- const server=new ApolloServer<Context>({typeDefs,resolvers:resolvers as never});
- try {await server.start();} finally {await server.stop();}
+ const server=await startServedSchema();
+ await server.stop();
 });
 it.each([false,true])('raw standbyEnabled=%s is an unknown delivery key before writes', async standbyEnabled => {
  const before={app:await db.app.findUniqueOrThrow({where:{id:appId}}),events:await db.agentTeamEvent.findMany({where:{appId}})};
