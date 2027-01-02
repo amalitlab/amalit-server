@@ -619,6 +619,19 @@ export function snapshotRowsAsEntries(snap: RunRegisterSnapshot): EntryRow[] {
 }
 
 /** The view as the GraphQL `RegisterViewRow` list: the raw entry row for the nested `RegisterEntry` field. */
+/**
+ * The order a VIEWER is shown rows in: the loc's, for the rows whose loc is shown; a hidden loc must not order its row, or the order tells the viewer what
+ * it hides. `''` sorts a hidden row before every readable one, and its id orders the hidden rows among themselves; do not "fix" it to the real loc.
+ * One comparator for the projection and the briefing block, so the two cannot disagree.
+ */
+export function compareRowsForViewer(
+  a: { viewerCanRead: boolean; channel: { loc: string; id: string } },
+  b: { viewerCanRead: boolean; channel: { loc: string; id: string } },
+): number {
+  const key = (r: { viewerCanRead: boolean; channel: { loc: string } }) => (r.viewerCanRead ? r.channel.loc : '');
+  return key(a).localeCompare(key(b)) || a.channel.id.localeCompare(b.channel.id);
+}
+
 export function toGqlRegisterRows(view: RegisterView) {
   // A Channel whose host memory the VIEWER cannot read keeps its id, kind and deleted flag and the row its reason (cor:dmo:090:05), and loses
   // the name, loc and activity, as `RegisterEntry.channel` does for the same viewer (cor:acl:110:02). The id and the deleted flag are not gated.
@@ -634,13 +647,10 @@ export function toGqlRegisterRows(view: RegisterView) {
     canPost: r.canPost === 'UNKNOWN' ? null : r.canPost,
     disclosure: r.disclosure,
     attendeeUrn: r.attendeeUrn,
-    // Not in the schema: only the order below reads it. '' sorts a hidden row before every readable one, and its id orders the hidden rows among
-    // themselves; do not "fix" it to the real loc, which would let the order tell the viewer what the row hides.
-    sortLoc: r.viewerCanRead ? r.channel.loc : '',
+    viewerCanRead: r.viewerCanRead,
   }));
-  // The order is the loc's, for the rows whose loc is shown; a hidden loc must not order its row, or the order tells the viewer what it hides.
-  rows.sort((a, b) => a.sortLoc.localeCompare(b.sortLoc) || a.channel.id.localeCompare(b.channel.id));
-  return rows.map(({ sortLoc: _sortLoc, ...row }) => row);
+  rows.sort(compareRowsForViewer);
+  return rows.map(({ viewerCanRead: _viewerCanRead, ...row }) => row);
 }
 
 /** S5's reason as one human line. */
@@ -681,7 +691,7 @@ export function renderDerivedBlocks(view: RegisterView | null, opts?: { workingM
 
 function renderChannelsBlock(view: RegisterView | null): string {
   if (!view || view.rows.length === 0) return '';
-  const lines = view.rows.map((r) => {
+  const lines = [...view.rows].sort(compareRowsForViewer).map((r) => {
     // A Channel whose host memory this VIEWER cannot read is named by its id alone: its name, loc and watermark are the fields the outward
     // projection withholds (`toGqlRegisterRows`), and this text reaches the same reader by the Worker prompt, the recovery reads and `amalit_whoami`.
     const open = r.viewerCanRead;
