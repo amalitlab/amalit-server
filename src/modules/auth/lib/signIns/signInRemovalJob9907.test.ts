@@ -33,7 +33,10 @@ const mkUser = async (handle: string, over: Record<string, unknown> = {}) =>
   (await db.user.create({ data: { id: generateId(), handle, email: `${handle}@example.test`, roles: ['READER'], googleId: `g-${handle}`, appleId: `a-${handle}`, ...over } })).id;
 
 type NoticeStatus = 'PENDING' | 'SENT' | 'FAILED' | 'UNAVAILABLE';
-/** A request whose effective time is `hoursFromNow` away (negative: past), with its notice in `notice`. */
+/**
+ * A request whose effective time is `hoursFromNow` away (negative: past), with its notice in `notice`. Its `occurred_at` is
+ * exactly seven days before, as the door writes it (and as #10087's CHECK requires of a hand-written row).
+ */
 async function requestDue(opts: { user?: string; provider?: 'apple' | 'google' | 'github'; hoursFromNow?: number; notice?: NoticeStatus } = {}) {
   const requestId = generateId();
   const user = opts.user ?? sue;
@@ -42,7 +45,7 @@ async function requestDue(opts: { user?: string; provider?: 'apple' | 'google' |
   await db.$executeRaw`INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, reason, effective_at, occurred_at)
     VALUES (${generateId()}, ${requestId}, 'requested', ${user}, ${provider}, ${admin}, 'administrator', 'verified by video call',
       (clock_timestamp() AT TIME ZONE 'UTC') + make_interval(hours => ${hours}::int),
-      (clock_timestamp() AT TIME ZONE 'UTC') - interval '7 days')`;
+      (clock_timestamp() AT TIME ZONE 'UTC') + make_interval(hours => ${hours}::int) - interval '7 days')`;
   await db.signInRemovalNotice.create({
     data: { requestId, provider, effectiveAt: new Date(Date.now() + hours * 3600_000), status: opts.notice ?? 'SENT' },
   });
