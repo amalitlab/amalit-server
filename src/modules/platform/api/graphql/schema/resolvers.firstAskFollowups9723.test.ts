@@ -367,6 +367,26 @@ describe('#9861: the log made by someone else while the first ask waits for the 
     expect((await audits()).filter((a) => a.op === 'auto')).toHaveLength(0);
     expect(await listOf()).toEqual([]); // the ask wrote no list of its own
   });
+
+  it('#9961: a node that is no question log made at `questions` while the ask waits is not "a log made by someone else": QUESTION_LOG_EXISTS, nothing written', async () => {
+    // The guard asks for the ROLE of what it finds (`there?.role === QUESTION_LOG_ROLE`): a plain node there must reach the occupied-loc refusal, not send the ask round again.
+    const maker = holder(appRowForUpdate, (tx) => tx.node.create({ data: { id: generateId(), memoryId: orgMem.id, loc: 'questions', name: 'Not a log' } }));
+    await maker.holding;
+    const refused = errorOf(askApp());
+    await untilBlocked(WAITS_ON_APP_ROW);
+    maker.release();
+    await maker.done;
+    const error = await refused;
+    expect(error.extensions.code).toBe('QUESTION_LOG_EXISTS');
+    // Which door refused: the locked attempt's own (it found the node under the App row lock), not the next plan's. Plan again would also end in QUESTION_LOG_EXISTS,
+    // with the plan's wording ("is not a question log"), so the code alone cannot tell the guard `there?.role === QUESTION_LOG_ROLE` from `if (there)`.
+    expect(error.message).toContain('already holds a node (or a deleted one)');
+    expect(error.message).not.toContain('is not a question log');
+    expect(await logsIn(orgMem.id)).toHaveLength(0);
+    expect(await db.node.count({ where: { memoryId: orgMem.id } })).toBe(1); // the holder's node, and nothing of the ask's
+    expect(await audits()).toHaveLength(0);
+    expect(await listOf()).toEqual([]);
+  });
 });
 
 describe('#9723 items 2, 10 and 12, and the wording of item 1', () => {
