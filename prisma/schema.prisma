@@ -6575,6 +6575,10 @@ model PendingLoginState {
   /// GitHub and for rows minted before #2204; `chk_pending_login_provider_nonce` (NOT VALID) refuses a new
   /// google/apple row without it. Distinct from `client_state` and `ceremony_nonce_hash`, which bind the browser.
   providerNonceHash String?  @map("provider_nonce_hash")
+  /// amalit-server#8933 (S8b): SHA-256 of a link ceremony's secret when this state is the proof-only leg of accepting a link. Its
+  /// callback records who signed in at the provider and mints no session; such a state carries no return_to, client_state or
+  /// ceremony_nonce_hash (CHECK `chk_pending_login_link_proof`, prisma/link-proof-invariants.sql).
+  linkProofHash     String?  @map("link_proof_hash")
   expiresAt         DateTime @map("expires_at")
   createdAt         DateTime @default(now()) @map("created_at")
 
@@ -12613,6 +12617,20 @@ model RegistryUsedLinkId {
   @@map("registry_used_link_ids")
 }
 
+/// amalit-server#8933 (S8b): who signed in at the provider during a link's proof-only leg, keyed by the SHA-256 of the link
+/// ceremony's secret. It holds a provider account id for at most five minutes and is deleted when `completeLink` claims it.
+model LinkProofResult {
+  ceremonyHash String   @id @map("ceremony_hash")
+  /// 'google' | 'github' | 'apple'.
+  provider     String
+  /// The provider's own id for the account that signed in (Google and Apple `sub`, GitHub's numeric id as a decimal string).
+  accountId    String   @map("account_id")
+  expiresAt    DateTime @map("expires_at")
+
+  @@index([expiresAt])
+  @@map("link_proof_results")
+}
+
 /// amalit-server#8922 — a refused link attempt, for a platform admin to read.
 model RegistryRefusedLink {
   id             String    @id @default(cuid())
@@ -12621,6 +12639,14 @@ model RegistryRefusedLink {
   issuerServer   String    @map("issuer_server")
   hopCount       Int       @map("hop_count")
   proofMethod    String    @map("proof_method")
+  /// amalit-server#8933 gate condition 2 (F5 option 1): what S13 needs to create the account from this attempt, kept until
+  /// `expiresAt` and then emptied by the sweep. Readable by platform admins only; no read surface shows the values.
+  receipt        String?
+  /// The link's hop tokens, as `registry_receipts.hops`.
+  hops           Json?
+  /// The proven sign-in: the provider's account id (`proofMethod` names the provider), or the verified address for S8c.
+  proofAccountId String?   @map("proof_account_id")
+  expiresAt      DateTime? @map("expires_at")
   createdAt      DateTime  @default(now()) @map("created_at")
   resolvedAt     DateTime? @map("resolved_at")
   resolvedBy     String?   @map("resolved_by")

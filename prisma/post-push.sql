@@ -1396,6 +1396,10 @@ ALTER TABLE "act_confirmation_requests" ADD CONSTRAINT "chk_act_confirmation_req
 -- 20261229050000_email_verified_stamp.
 \ir registry-stamp-invariants.sql
 
+-- amalit-server#8933: the link-proof leg and the refused attempt's record. One source, shared verbatim with migration
+-- 20270102030000_link_proof_8933.
+\ir link-proof-invariants.sql
+
 -- #9576: the App's default question deciders (CHECK) and the move of the logs' lists. One source, shared verbatim with migration
 -- 20261230170000_app_question_default_deciders_9576.
 \ir question-app-deciders-invariants.sql

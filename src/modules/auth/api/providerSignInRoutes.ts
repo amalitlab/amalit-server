@@ -46,6 +46,7 @@ import { isServerLocalPath } from '../auth/server-local-path.js';
 import { RegistryUnavailable } from '../lib/registry/registryUnavailable.js';
 import { GithubAccountDeletedError, resolveGithubUser } from '../auth/userProvision.js';
 import { completeCeremonyLeg } from './freshSignInRoutes.js';
+import { completeLinkProofLeg } from '../lib/registry/linkProof.js';
 import { completeConnectCallback } from './signInLinkRoutes.js';
 
 /** Answers the friendly failure page (403) and returns true when the account is suspended and this server blocks; false otherwise. */
@@ -224,6 +225,13 @@ export function mountProviderSignInRoutes(app: Express): void {
         }
       }
       phase = 'internal_error';
+
+      // amalit-server#8933 (S8b): the proof-only leg of accepting a link, before any user is resolved. It records GitHub's numeric id
+      // and never reaches the upsert below (which claims a row by username). After the GITHUB_ORG check, so that gate covers it.
+      if (pending.linkProofHash) {
+        await completeLinkProofLeg(res, { provider: 'github', linkProofHash: pending.linkProofHash, accountId: String(ghUser.id) });
+        return;
+      }
 
       // #1631 PR1b: a passkey ceremony's sign-in leg. Look up by the GitHub id only: a username can be renamed
       // and re-registered by someone else, and the leg must never link or create (Ruth §10 condition 3).
@@ -417,6 +425,13 @@ export function mountProviderSignInRoutes(app: Express): void {
       const identity = await verifyGoogleIdToken(idToken, nonceExpected);
       phase = 'internal_error';
 
+      // amalit-server#8933 (S8b): the proof-only leg of accepting a link, before any user is resolved: never resolveGoogleUser, which
+      // attaches a sign-in to an account with the same verified email.
+      if (pending.linkProofHash) {
+        await completeLinkProofLeg(res, { provider: 'google', linkProofHash: pending.linkProofHash, accountId: identity.sub });
+        return;
+      }
+
       // #1631 PR1b: a passkey ceremony's sign-in leg. #9920 (QATQ = A, cor:aut:040:09): Google cannot be asked to re-authenticate, so
       // the leg sent the account chooser and the person's pick counts as fresh, as for GitHub and Apple; what stays is this leg's own
       // state and nonce (checked above), its browser binding (at Confirm), single use and the 10 minutes. Lookup by the Google id
@@ -594,6 +609,13 @@ export function mountProviderSignInRoutes(app: Express): void {
       phase = 'verify_failed';
       const identity = await verifyAppleIdToken(idToken, nonceExpected);
       phase = 'internal_error';
+
+      // amalit-server#8933 (S8b): the proof-only leg of accepting a link, before any user is resolved: never resolveAppleUser. The
+      // cross-site POST carries no cookie of this site; the context came in the pending login state.
+      if (pending.linkProofHash) {
+        await completeLinkProofLeg(res, { provider: 'apple', linkProofHash: pending.linkProofHash, accountId: identity.sub });
+        return;
+      }
 
       // #1631 PR1b: a passkey ceremony's sign-in leg. Lookup by the Apple id only: no email link, no creation.
       // Apple offers no re-authentication request, so a silent Apple session is accepted (R154 known limit).

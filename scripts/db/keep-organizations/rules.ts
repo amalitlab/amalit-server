@@ -292,6 +292,8 @@ export const RULES: Readonly<Record<string, Rule>> = {
   provider_sign_in_records: need({ user_id: 'full_users' }),
   pending_email_sign_ins: 'none',
   pending_login_states: 'none',
+  // amalit-server#8933: who signed in at a provider to accept a link, held five minutes for one claim: a credential in flight.
+  link_proof_results: 'none',
   auth_codes: 'none',
   auth_handoff_codes: 'none',
   oauth_clients: 'none',

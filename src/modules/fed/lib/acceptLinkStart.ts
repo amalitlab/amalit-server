@@ -380,3 +380,31 @@ export async function cancelLinkStart(db: PrismaClient, linkToken: unknown, cere
   if (!row || !sameDigest(row.linkHash, sha256Hex(linkToken as string)) || !sameDigest(row.ceremonyHash, sha256Hex(ceremony))) return;
   await deletePending(db, shape.jti, row.identityId);
 }
+
+/**
+ * amalit-server#8933 (S8b): the pending row of a link for `POST /auth/link/proof`, when the link's and the ceremony's hashes both match,
+ * it has not expired and it is not flagged. With the method and Apple team the link's `bind` carries, and the ceremony's hash. Null
+ * otherwise, and on an island.
+ */
+export async function findPendingForCeremony(
+  db: PrismaClient,
+  linkToken: unknown,
+  ceremony: unknown,
+): Promise<{ method: BindMethod; team: string | undefined; ceremonyHash: string } | null> {
+  if (!activeRegistryConfig() || typeof ceremony !== 'string' || ceremony.length === 0 || ceremony.length > 128) return null;
+  const shape = readLinkShape(linkToken);
+  if (!shape) return null;
+  const row = await db.registryPendingLink.findUnique({
+    where: { jti: shape.jti },
+    select: { identityId: true, linkHash: true, ceremonyHash: true, expiresAt: true, flaggedAt: true, proofMethod: true },
+  });
+  const ceremonyHash = sha256Hex(ceremony);
+  if (!row || row.identityId !== shape.sub || !sameDigest(row.linkHash, sha256Hex(linkToken as string))
+    || !sameDigest(row.ceremonyHash, ceremonyHash) || row.expiresAt.getTime() <= Date.now() || row.flaggedAt !== null
+    || Date.now() >= shape.exp * 1000 || row.proofMethod !== shape.method) return null;
+  // safeParse: a body that fails the schema refuses like any other mismatch, never a fault (#10110 BLIND F5).
+  const claims = linkClaimsSchema.safeParse(payloadOf(linkToken as string));
+  if (!claims.success) return null;
+  const bind = bindClaimSchema.safeParse(claims.data.bind);
+  return { method: shape.method, team: bind.success ? bind.data.team : undefined, ceremonyHash };
+}

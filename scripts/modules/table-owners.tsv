@@ -99,6 +99,7 @@ SecretOwnerTombstone	secret_owner_tombstones	platform	listed
 StampSigningKey	stamp_signing_keys	auth	ruled	the key that stamps a node signature. "Signing mechanics" are auth, "node signatures" core; only core code writes it today
 AuthHandoffCode	auth_handoff_codes	auth	listed	
 PendingLoginState	pending_login_states	auth	listed	
+LinkProofResult	link_proof_results	auth	follows	who signed in at a provider for a link's proof, five minutes (amalit-server#8933)
 AppRun	app_runs	platform	listed	
 AgentSchedule	agent_schedules	platform	listed	
 QuotaCounter	quota_counters	platform	follows	

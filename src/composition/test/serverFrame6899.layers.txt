@@ -102,6 +102,8 @@ GET /auth/link/link.js x2
 GET /auth/link x2
 POST /auth/link/start x2
 POST /auth/link/cancel x2
+POST /auth/link/proof x2
+POST /auth/link/complete x2
 GET /graphql/schema x1
 use <anonymous> /^\/graphql\/?(?=\/|$)/i
 use bindRequestId /^\/graphql\/?(?=\/|$)/i

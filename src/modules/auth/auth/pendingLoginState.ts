@@ -62,6 +62,12 @@ export interface PendingLoginState {
    * bind the BROWSER; this binds the ID TOKEN. Absent only on a GitHub row, or a google/apple row minted before #2204.
    */
   providerNonceHash?: string;
+  /**
+   * amalit-server#8933 (S8b): SHA-256 of a link ceremony's secret. Present only on a state the proof-only leg of accepting a link
+   * minted; its callback records who signed in at the provider and mints no session (never with returnTo, clientState or
+   * ceremonyNonceHash, CHECK `chk_pending_login_link_proof`).
+   */
+  linkProofHash?: string;
 }
 
 /**
@@ -96,6 +102,7 @@ export async function createPendingLoginState(state: string, login: NewPendingLo
       ceremonyNonceHash: data.ceremonyNonceHash ?? null,
       ceremonyStep: data.ceremonyStep ?? null,
       providerNonceHash: data.providerNonceHash ?? null,
+      linkProofHash: data.linkProofHash ?? null,
       expiresAt: new Date(Date.now() + LOGIN_STATE_TTL_MS),
     },
   });
@@ -126,11 +133,11 @@ export async function claimPendingLoginState(
   // from the returned row. Prisma's `delete` only takes unique filters,
   // so use the raw equivalent: DELETE .. RETURNING.
   const rows = await db.$queryRaw<
-    { redirect: string | null; return_to: string | null; client_state: string | null; ceremony_nonce_hash: string | null; ceremony_step: string | null; provider_nonce_hash: string | null; created_at: Date; expires_at: Date }[]
+    { redirect: string | null; return_to: string | null; client_state: string | null; ceremony_nonce_hash: string | null; ceremony_step: string | null; provider_nonce_hash: string | null; link_proof_hash: string | null; created_at: Date; expires_at: Date }[]
   >`
     DELETE FROM pending_login_states
     WHERE state = ${state} AND provider = ${provider}
-    RETURNING redirect, return_to, client_state, ceremony_nonce_hash, ceremony_step, provider_nonce_hash, created_at, expires_at
+    RETURNING redirect, return_to, client_state, ceremony_nonce_hash, ceremony_step, provider_nonce_hash, link_proof_hash, created_at, expires_at
   `;
   if (rows.length === 0) return { ok: false, reason: 'state_unknown' };
   const row = {
@@ -150,6 +157,7 @@ export async function claimPendingLoginState(
       // The database holds the value set (chk_pending_login_ceremony_step); anything else is read as no step.
       ceremonyStep: isFreshSignInPurpose(rows[0].ceremony_step) ? rows[0].ceremony_step : undefined,
       providerNonceHash: rows[0].provider_nonce_hash ?? undefined,
+      linkProofHash: rows[0].link_proof_hash ?? undefined,
       startedAt: rows[0].created_at,
     },
   };
