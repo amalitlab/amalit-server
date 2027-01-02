@@ -283,8 +283,8 @@ describe('#9738: the record and the notice', () => {
     // UTC that stored it an hour off (train 464). This client's sessions alone run in Europe/Berlin (UTC+1 in winter).
     const url = new URL(process.env.DATABASE_URL!);
     url.searchParams.set('options', '-c TimeZone=Europe/Berlin');
-    // One connection, so the zone asserted below is the zone every statement of this client runs in; a pooler that drops startup
-    // options fails that assertion loudly instead of storing the times in another zone.
+    // One connection, so the zone asserted below is read on the session the writes run in. That is all the assertion shows: a pooler between
+    // this client and the database that gives each statement another server connection is not caught by it (it reads one session).
     url.searchParams.set('connection_limit', '1');
     const berlin = new PrismaClient({ datasourceUrl: url.toString() });
     try {

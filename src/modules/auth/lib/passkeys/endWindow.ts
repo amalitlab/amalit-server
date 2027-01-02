@@ -29,7 +29,7 @@ export async function endWindowEarly(db: PrismaClient, input: { signInBrowserHas
   if (peek[0].method !== 'email' && !(await isStrongMethod(db, userId, peek[0].method))) return NOT_STRONG;
   return db.$transaction(async (tx) => {
     await lockAuthorityAnchors(tx, [{ kind: 'user', id: userId }], 'exclusive');
-    if (!(await activeUser(tx, userId))) return null; // #9738: not deleted, and not suspended
+    if (!(await activeUser(tx, userId))) return null;
     const recheck = await qualifying(tx);
     if (recheck.length !== 1 || recheck[0].user_id !== userId) return null;
     const strong = await strongProviders(tx, userId);
