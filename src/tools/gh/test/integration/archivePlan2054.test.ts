@@ -1,11 +1,10 @@
 /** Bounded protocol and real transport rollback/refusal pins for #2054. */
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { startServedSchema } from '../../../../composition/test/servedSchema.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { ArchivePlanStaleError, ArchivePlanExhaustedError, discoverArchivePlan, validateArchivePlan, withArchivePlanRetries } from '../../../../modules/core/lib/tombstoneArchive.js';
 import { writeNodeToGit } from '../../integrations/github/writeNodeToGit.js';
@@ -66,12 +65,10 @@ describe('bounded stale-plan retry policy',()=>{
 });
 
 async function gqlReserve(loc='target', caller=context()){
-  const server=new ApolloServer<Context>({typeDefs,resolvers:resolvers as never,includeStacktraceInErrorResponses:false});
+  const served=await startServedSchema();
   try {
-    const response=await server.executeOperation({query:'mutation($mem:ID!,$loc:String!){ reserveSpecCitation(memoryRef:$mem,loc:$loc){ id loc isPlaceholder } }',variables:{mem:memory.id,loc}}, {contextValue:caller});
-    if(response.body.kind!=='single')throw new Error('expected single result');
-    return response.body.singleResult;
-  } finally {await server.stop();}
+    return await served.run('mutation($mem:ID!,$loc:String!){ reserveSpecCitation(memoryRef:$mem,loc:$loc){ id loc isPlaceholder } }',caller,{mem:memory.id,loc});
+  } finally {await served.stop();}
 }
 
 describe('real caller transports and rolled-back state',()=>{
