@@ -1008,6 +1008,7 @@ function markedLazyInItem(text: string, at: number, line: string, f: number): bo
 /** #9512 — a list marker alone on its line (an item that starts with a blank line), at the top level. */
 const BARE_ITEM_LINE = /^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]*\r?$/;
 /** #9721 — a bare list marker at any indent (the caller measures the indent against the open items). */
+export const H9721 = { off: new Set<string>((process.env.H9721_OFF ?? '').split(',')) };
 const BARE_MARKER_ANY_INDENT = /^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]*$/;
 /** #9512 — marked 17's `fencesBeginRegex`, `headingBeginRegex`, `htmlBeginRegex`, `blockquoteBeginRegex`, `nextBulletRegex` and `hrRegex`, by indent 0 to 3. */
 const MARKED_ITEM_BREAK = [0, 1, 2, 3].map((k) => new RegExp(`^ {0,${k}}(?:\`\`\`|~~~|#|>|<(?:[a-z].*>|!--)|(?:[*+-]|\\d{1,9}[.)])(?:[ \t]|$)|(?:(?:- *){3,}|(?:_ *){3,}|(?:\\* *){3,})$)`, 'i'));
@@ -1665,7 +1666,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       // #9534: an item's continuation-line fence that a less indented line cut has ended its item (no paragraph is open after a fence), so a later line at the item's column is no longer its.
       // #9721: a line that cuts an item's fence ends the items whose content column it does not reach, at every level; an outer item it reaches holds it.
       // #9534's reading (itemEndsOnCut) ends them all where none is reached (the item's own line was its last); the other reading moves only from a nested item to an outer one.
-      if (fenceCut && fenceInItem && (itemEndsOnCut || itemCols.length > 1)) {
+      if (fenceCut && fenceInItem && (itemEndsOnCut || (!H9721.off.has('h1') && itemCols.length > 1))) {
         const cutIndent = columnAfter((/^[ \t]*/.exec(line) as RegExpExecArray)[0]);
         const reached = itemCols.filter((c) => c <= cutIndent);
         if (itemEndsOnCut || (reached.length > 0 && reached.length < itemCols.length)) { itemCols = reached; listCol = reached[reached.length - 1] ?? -1; }
@@ -1676,7 +1677,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       // columns past the item's content opens the item's fence even at four or more columns from the line's start (the plain walk reads that as code).
       // #9721: a line left of a nested item's content column that reaches an outer item's is read from the outer item's column (it ended the inner items).
       const lineIndent = columnAfter((/^[ \t]*/.exec(line) as RegExpExecArray)[0]);
-      const readCol = itemCols.length > 1 && lineIndent < listCol ? itemCols.filter((c) => c <= lineIndent).pop() ?? listCol : listCol;
+      const readCol = !H9721.off.has('h2') && itemCols.length > 1 && lineIndent < listCol ? itemCols.filter((c) => c <= lineIndent).pop() ?? listCol : listCol;
       const itemContent = fence === null && itemContinuationFences && here.list.length === 0 && listCol > 0 && listDepth === 0 && !/>/.test(line) ? contentInside(line, [{ quote: false, width: readCol }]) : null;
       const step = stepFence(within ?? itemContent ?? content, fence, model === 'marked' ? 'marked' : 'commonmark');
       if (!wasOpen && step.open !== null) {
@@ -1700,7 +1701,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         if (itemContinuationFences && !fenceCut && !inItem && here.list.length === 0 && listCol > 0 && columnAfter((/^[ \t]*/.exec(line) as RegExpExecArray)[0]) < listCol) listCol = -1;
         fenceInItem = inItem;
         // #9721: a fence opened in an outer item, left of the nested item's column, ended the nested items.
-        if (inItem && itemCol < listCol && itemCols.length > 1) { itemCols = itemCols.filter((c) => c <= itemCol); listCol = itemCol; }
+        if (!H9721.off.has('h3') && inItem && itemCol < listCol && itemCols.length > 1) { itemCols = itemCols.filter((c) => c <= itemCol); listCol = itemCol; }
       }
       fence = step.open;
       // A fence line is a line at its quote depth too: the line after a closed fence in a quote is judged against that depth (#7260), in either model.
@@ -1730,7 +1731,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       }
       // #9721 (item reading only): a bare marker (no content on its line, which containersOf does not take for a container) indented to an open
       // item's content is an empty item nested in it, or a sibling of a deeper one: its content column is one past the marker, as the readers have it.
-      else if (itemContinuationFences && depth === 0 && listDepth === 0 && listCol > 0 && BARE_MARKER_ANY_INDENT.test(innerNoCr)
+      else if (!H9721.off.has('h4') && itemContinuationFences && depth === 0 && listDepth === 0 && listCol > 0 && BARE_MARKER_ANY_INDENT.test(innerNoCr)
         && lineCols - (itemCols.filter((c) => c <= lineCols).pop() ?? 0) <= 3 && (itemCols[0] ?? listCol) <= lineCols
         // Inside the innermost item's content after a paragraph line, `-` is a setext underline and an empty item cannot interrupt a paragraph.
         && (lineCols < listCol || (prev !== 'other' && prev !== 'marker'))) {
@@ -5011,11 +5012,15 @@ export function neutraliseBodyEnd(text: string, onNoCloser?: () => void, meter?:
   // `code` / `<?x?>` / `===` / `</textarea>` / item fence lost the anchor that main's escape had saved. (The first fix switched the whole `=` gate off here and
   // changed bodies that keep their anchor, QA's carry at f68e6fc2: only this reading is new, so only it is off.)
   declarationsOn = false;
+  // SCRATCH #10180 round 1: the escape stage reads items as main did before #9889 (the #9721 readings named in R1 are off there only).
+  const offBefore = H9721.off;
+  if (process.env.R1) H9721.off = new Set(process.env.R1.split(','));
   let escaped: string;
   try {
     escaped = escapeUnterminatedHtml(text, meter);
   } finally {
     declarationsOn = true;
+    H9721.off = offBefore;
   }
   const pre = escapeHashInterruptedListFence(escaped);
   const closed = closeFenceAtEnd(pre, onNoCloser);
