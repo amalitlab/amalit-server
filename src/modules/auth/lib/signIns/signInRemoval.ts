@@ -273,7 +273,8 @@ interface PasskeyFacts { hasStrongSignIn: boolean; live: number; usedSinceReques
  * `sign_ins` row it completed) or a verified assertion moved a passkey's use time forward, at or after the moment the request
  * was recorded. A failed attempt, a challenge or an opened ceremony writes neither, so it never stops the request. A passkey
  * REGISTERED since the request (revoked again or not) ends it too: it shows the person is not locked out. Both read the request's
- * own recorded time, by the database clock, in the query; a tie counts as after (the request only ever ends sooner).
+ * own recorded time, by the database clock, in the query; a tie counts as after (the request only ever ends sooner). All three times are
+ * stored to the millisecond (`occurred_at` is TIMESTAMP(3)), so no sub-millisecond gap can hide a use.
  */
 async function passkeyFactsAtEnd(tx: Prisma.TransactionClient, user: Parameters<typeof strongSignIns>[1], requestId: string): Promise<PasskeyFacts> {
   const [f] = await tx.$queryRaw<Array<{ live: bigint; registered: boolean; assertion: boolean; sign_in: boolean }>>`

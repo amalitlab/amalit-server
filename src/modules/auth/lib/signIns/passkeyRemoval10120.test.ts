@@ -26,6 +26,7 @@ import { portalPersonCtx } from '../../test/portalPerson.js';
 import { strongSignIns } from '../../test/strongSignIn.js';
 import { processDueSignInRemovals } from './signInRemoval.js';
 import { createHash } from 'node:crypto';
+import pg from 'pg';
 import { decideCeremonyAssertion } from '../passkeys/ceremony.js';
 import { restorePasskeyClockOffset, setPasskeyClockOffset } from '../../test/passkeyClockOffsetSeam.js';
 
@@ -44,8 +45,8 @@ const mkUser = async (handle: string, over: Record<string, unknown> = {}) =>
  * A passkey, registered `hoursAgo` hours ago (default: long ago). The platform stamps a passkey's own times (a trigger refuses
  * any other), so an older one is written under the platform clock seam, put back before the transaction ends.
  */
-async function seedPasskey(ownerId: string, opts: { hoursAgo?: number; revoked?: boolean } = {}): Promise<string> {
-  const id = generateId();
+async function seedPasskey(ownerId: string, opts: { hoursAgo?: number; revoked?: boolean; id?: string } = {}): Promise<string> {
+  const id = opts.id ?? generateId();
   const hours = opts.hoursAgo ?? 24 * 30;
   await db.$transaction(async (tx) => {
     await setPasskeyClockOffset(tx as any, -hours * 3_600_000);
@@ -78,6 +79,21 @@ async function requestDue(opts: { user?: string; hoursFromNow?: number; notice?:
       (clock_timestamp() AT TIME ZONE 'UTC'))`;
   return requestId;
 }
+/** A passkey request recorded at exactly `at` (a `timestamp` text) its seven days over: due now. */
+async function requestAt(at: string) {
+  const requestId = generateId();
+  await db.$executeRaw`INSERT INTO sign_in_removal_events (id, request_id, kind, account_user_id, provider, actor_user_id, actor_kind, reason, effective_at, occurred_at)
+    VALUES (${generateId()}, ${requestId}, 'requested', ${sue}, 'passkey', ${admin}, 'administrator', 'verified by video call',
+      ${at}::timestamp + interval '7 days',
+      ${at}::timestamp)`;
+  await db.$executeRaw`INSERT INTO sign_in_removal_notices (request_id, provider, effective_at, status, sent_at, updated_at)
+    VALUES (${requestId}, 'passkey', ${at}::timestamp + interval '7 days', 'SENT'::"UserDeletionNoticeStatus",
+      ${at}::timestamp + interval '1 day', (clock_timestamp() AT TIME ZONE 'UTC'))`;
+  return requestId;
+}
+/** A whole-millisecond time `days` ago, as text (what a passkey's own time columns hold). */
+const msAgo = (days: number) => db.$queryRaw<Array<{ t: string }>>`
+  SELECT (date_trunc('milliseconds', CURRENT_TIMESTAMP AT TIME ZONE 'UTC') - make_interval(days => ${days}::int))::text AS t`.then((r) => r[0].t);
 const eventsOf = (requestId: string) =>
   db.$queryRaw<any[]>`SELECT * FROM sign_in_removal_events WHERE request_id = ${requestId} ORDER BY occurred_at, id`;
 const terminalOf = async (requestId: string) => (await eventsOf(requestId)).filter((e) => e.kind !== 'requested');
@@ -240,6 +256,36 @@ describe('the takes-effect job (#10120 catches 1 and 3): the passkeys at the END
     expect((await eventsOf(id)).length).toBe(2);
   });
 
+  it('records the set in id order, whatever order the rows are stored in (the highest id stored before the lowest)', async () => {
+    const high = await seedPasskey(sue, { id: `ff${generateId().slice(2)}` });
+    const low = await seedPasskey(sue, { id: `00${generateId().slice(2)}` });
+    const sorted = [p1, p2, high, low].sort();
+    expect(sorted[0]).toBe(low);
+    expect(sorted[3]).toBe(high);
+    const id = await requestDue();
+    await processDueSignInRemovals(db as any);
+    expect((await terminalOf(id))[0].removed_passkey_ids).toEqual(sorted);
+  });
+
+  it('locks the set it lists: a passkey revoked by the owner meanwhile (its lock held first) is not listed', async () => {
+    const id = await requestDue();
+    const other = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await other.connect();
+    try {
+      await other.query('BEGIN');
+      await other.query('SELECT id FROM passkey_credentials WHERE id = $1 FOR UPDATE', [p2]);
+      const job = processDueSignInRemovals(db as any);
+      await new Promise((r) => setTimeout(r, 400));
+      await other.query('UPDATE passkey_credentials SET revoked_at = public.hadron_passkey_now() WHERE id = $1', [p2]);
+      await other.query('COMMIT');
+      expect(await job).toBe(1);
+    } finally {
+      await other.query('ROLLBACK').catch(() => undefined);
+      await other.end();
+    }
+    expect((await terminalOf(id))[0]).toMatchObject({ kind: 'applied', removed_passkey_ids: [p1] });
+  });
+
   it('is dropped, and nothing is removed, when the account has a strong sign-in at the end', async () => {
     const id = await requestDue();
     await strongSignIns(db, sue, ['github']);
@@ -308,6 +354,22 @@ describe('the passkeys show the person is not locked out (#10120 catch 2)', () =
     expect((await passkeyRow(p1)).last_used_at).not.toBeNull();
     await processDueSignInRemovals(db as any);
     expect((await terminalOf(id))[0]).toMatchObject({ kind: 'dropped', drop_code: 'PASSKEY_USED' });
+  });
+
+  it('a use at the very instant of the request ends it: a tie counts as after (all the times are whole milliseconds)', async () => {
+    const at = await msAgo(8);
+    await db.$executeRaw`UPDATE passkey_credentials SET last_used_at = ${at}::timestamp WHERE id = ${p1}`;
+    const id = await requestAt(at);
+    await processDueSignInRemovals(db as any);
+    expect((await terminalOf(id))[0]).toMatchObject({ kind: 'dropped', drop_code: 'PASSKEY_USED' });
+  });
+
+  it('a passkey registered at the very instant of the request ends it', async () => {
+    const q = await seedPasskey(sue, { hoursAgo: 24 * 8 });
+    const [{ t }] = await db.$queryRaw<Array<{ t: string }>>`SELECT registered_at::text AS t FROM passkey_credentials WHERE id = ${q}`;
+    const id = await requestAt(t);
+    await processDueSignInRemovals(db as any);
+    expect((await terminalOf(id))[0]).toMatchObject({ kind: 'dropped', drop_code: 'PASSKEY_REGISTERED' });
   });
 
   it('a use BEFORE the request does not stop it', async () => {
