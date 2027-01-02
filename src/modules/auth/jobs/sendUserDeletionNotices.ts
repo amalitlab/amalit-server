@@ -42,8 +42,20 @@ export interface NoticeSender {
 }
 
 /** The list the deletion transaction stored, encrypted: JSON `[{id, url}]` (amalit-server#8936). */
+/**
+ * A list that cannot be read (a ciphertext that does not decrypt, or text that is not JSON) is an empty list, so the notice goes without it
+ * and is not retried to FAILED for a list it does not need (amalit-server#10119). The failure is logged as a code only: never the
+ * ciphertext, nor the error's message, which may quote it.
+ */
+export const LINKED_SERVERS_UNREADABLE = 'linked-servers-unreadable';
 function linkedServersOf(ciphertext: string): LinkedServer[] {
-  const parsed: unknown = JSON.parse(decryptToken(ciphertext));
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decryptToken(ciphertext));
+  } catch {
+    console.error(`[user-deletion-notice] ${LINKED_SERVERS_UNREADABLE}`);
+    return [];
+  }
   if (!Array.isArray(parsed)) return [];
   return parsed.flatMap((e): LinkedServer[] =>
     e && typeof e === 'object' && typeof (e as LinkedServer).id === 'string'
