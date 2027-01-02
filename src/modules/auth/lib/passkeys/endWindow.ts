@@ -7,7 +7,7 @@
  * (the ONE qualifying row on this browser, as for registration) and must own the in-window passkey (Rook, #1631
  * 6316353964). The window's end is recorded with the platform clock; its pending signatures then stop being pending.
  */
-import { liveUser } from './registration.js';
+import { activeUser } from './registration.js';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { lockAuthorityAnchors } from '../auth/authorityAnchors.js';
 import { consumeFreshSignIn, FRESH_SIGN_IN_MAX_AGE_SECONDS } from './freshSignIn.js';
@@ -29,7 +29,7 @@ export async function endWindowEarly(db: PrismaClient, input: { signInBrowserHas
   if (peek[0].method !== 'email' && !(await isStrongMethod(db, userId, peek[0].method))) return NOT_STRONG;
   return db.$transaction(async (tx) => {
     await lockAuthorityAnchors(tx, [{ kind: 'user', id: userId }], 'exclusive');
-    if (!(await liveUser(tx, userId))) return null; // #9738: not deleted, and not suspended
+    if (!(await activeUser(tx, userId))) return null; // #9738: not deleted, and not suspended
     const recheck = await qualifying(tx);
     if (recheck.length !== 1 || recheck[0].user_id !== userId) return null;
     const strong = await strongProviders(tx, userId);

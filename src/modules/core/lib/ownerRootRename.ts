@@ -4,7 +4,7 @@
  * organization, memories, Agents, Apps (#5789). Each row set is locked, aliased and rewritten here, never split between
  * the two modules (hrn:node:hadronmemory.com:specs:cor:urn:030:01).
  */
-import type { Prisma } from '../../../generated/prisma/index.js';
+import { Prisma } from '../../../generated/prisma/index.js';
 import { MEMORY_REMOVAL_OPS, assertMemoriesMayBeRemoved } from './memoryRemoval.js';
 import { lockUserRootedMemories } from './userRootedMemories.js';
 
@@ -99,6 +99,61 @@ export async function renameUserMemories(
   `;
 }
 
+/**
+ * #5671 (cor:urn:010:01): a private memory the organization owns but which is rooted under its own user's handle, a name
+ * that user holds in the principal pool, is addressed as that user's: an organization rename leaves it where it is.
+ */
+function rootedUnderItsUsersHandle(oldOrgUrn: string): Prisma.Sql {
+  return Prisma.sql`(m.class = 'private' AND EXISTS (
+        SELECT 1 FROM users u JOIN principals p ON p.id = u.principal_id WHERE u.id = m.user_id
+          AND split_part(m.urn, ':', 1) = p.name AND p.name = lower(u.handle) AND p.name <> lower(${oldOrgUrn})))`;
+}
+
+/** One memory an organization rename moves: its id, the address it has, and the address it gets. */
+export interface MovingMemory { id: string; urn: string; newUrn: string }
+
+/**
+ * #9898: the ONE choice of the memories an organization rename moves and the address each gets, called by the rename
+ * (`renameOrganizationMemories`, `lock: true`: the rows are locked in id order, #5671) and by its read-only preview
+ * (`lock: false`: no lock, so the preview delays nobody). The two cannot choose different rows or addresses.
+ */
+export async function planOrganizationMemories(
+  db: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  organizationId: string,
+  oldOrgUrn: string,
+  newOrgUrn: string,
+  opts: { lock: boolean },
+): Promise<{ moving: MovingMemory[] }> {
+  if (oldOrgUrn === newOrgUrn) return { moving: [] };
+  const rows = await db.$queryRaw<{ id: string; urn: string }[]>`
+    SELECT m.id, m.urn FROM memories m
+    WHERE m.organization_id = ${organizationId} AND strpos(m.urn, ':') > 0
+      AND NOT starts_with(m.urn, ${newOrgUrn} || ':')
+      AND NOT ${rootedUnderItsUsersHandle(oldOrgUrn)}
+    ORDER BY m.id
+    ${opts.lock ? Prisma.sql`FOR UPDATE OF m` : Prisma.empty}
+  `;
+  // As the UPDATE below computes it: the new root, then everything from the first colon on, kept verbatim.
+  return { moving: rows.map((m) => ({ id: m.id, urn: m.urn, newUrn: newOrgUrn + m.urn.slice(m.urn.indexOf(':')) })) };
+}
+
+/** #9898: how many of the organization's memories its rename leaves where they are, rooted under their user's handle. */
+export async function countOrganizationMemoriesLeftUnderHandle(
+  db: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  organizationId: string,
+  oldOrgUrn: string,
+  newOrgUrn: string,
+): Promise<number> {
+  if (oldOrgUrn === newOrgUrn) return 0;
+  const [row] = await db.$queryRaw<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM memories m
+    WHERE m.organization_id = ${organizationId} AND strpos(m.urn, ':') > 0
+      AND NOT starts_with(m.urn, ${newOrgUrn} || ':')
+      AND ${rootedUnderItsUsersHandle(oldOrgUrn)}
+  `;
+  return row?.n ?? 0;
+}
+
 export async function renameOrganizationMemories(
   tx: Prisma.TransactionClient,
   organizationId: string,
@@ -129,16 +184,7 @@ export async function renameOrganizationMemories(
   // #5671: the memories' predicate reads the row's user and principal, which this transaction does not lock, so a handle
   // change committing between two statements would change their answer. The set is decided ONCE, here, and locked: the
   // alias INSERT and the UPDATE below both name these ids, and a row's urn cannot change between them.
-  const moving = await tx.$queryRaw<{ id: string }[]>`
-    SELECT m.id FROM memories m
-    WHERE m.organization_id = ${organizationId} AND strpos(m.urn, ':') > 0
-      AND NOT starts_with(m.urn, ${newOrgUrn} || ':')
-      AND NOT (m.class = 'private' AND EXISTS (
-        SELECT 1 FROM users u JOIN principals p ON p.id = u.principal_id WHERE u.id = m.user_id
-          AND split_part(m.urn, ':', 1) = p.name AND p.name = lower(u.handle) AND p.name <> lower(${oldOrgUrn})))
-    ORDER BY m.id
-    FOR UPDATE OF m
-  `;
+  const { moving } = await planOrganizationMemories(tx, organizationId, oldOrgUrn, newOrgUrn, { lock: true });
   const movingIds = moving.map((m) => m.id);
   // `replace(urn, '::', ':')` normalizes the alias KEY the way
   // `normalizeUrnForLookup` does for a bare stored urn (PR #1080 review,
