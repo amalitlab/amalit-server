@@ -429,10 +429,11 @@ const subscribedOf = tickBatch<string, boolean, ContextBase>(async (ctx, keys) =
   for (const [org, ids] of byOrg) for (const id of await subscribedAgentMemoriesAdmitted(ctx.db, org, ids, 'read')) found.set(`${org}:${id}`, true);
   return found;
 }, false);
-// A request's memos are never rebuilt inside the request: the field is a READ, and no mutation that returns an Agent's memory items
-// (addMemoryToAgent, updateAgentMemoryRole, removeMemoryFromAgent return the Agent) changes the rights it reads between its own gate and its answer
-// on the same context object, except the link it wrote, which the field does not judge. A new door that changes a right and then selects
-// this field on the same context must hand the field a fresh context (`withoutRequestCaches`).
+// What a request guarantees (#10036): the memos below are built once per request, on the request's context object. A document with several
+// mutation roots that select `Agent { memoryItems { viewerMayChange } }` reuses the memo the first selection built, so a later selection can be
+// STALE for that request (the caller's own capability only). Every mutation re-runs the change gate itself (`requireAgentMemoryChange`), so
+// the field is a hint for a UI to hide or disable a control, never an authorization. A door that must answer fresh after it changes a right
+// hands the field a fresh context (`withoutRequestCaches`).
 const changeMemos = new WeakMap<object, { agents: Map<string, Promise<void>>; held?: Promise<Set<string>> }>();
 export function viewerMayChangeAgentMemoryItem(
   ctx: ContextBase,
