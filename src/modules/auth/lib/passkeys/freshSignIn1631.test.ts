@@ -264,10 +264,10 @@ describe('guard', () => {
   });
 
   it('refuses to spend an unconfirmed row, or an email row for revoke, even by hand', async () => {
-    await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A, requestedFor: 'revoke' });
+    await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: BROWSER_A, requestedFor: 'register' });
     const { id } = await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } });
     await expect(db.$executeRaw`UPDATE fresh_sign_ins SET consumed_at = now(), consumed_for = 'register' WHERE id = ${id}`).rejects.toThrow(/chk_fresh_sign_in_shape/);
-    const { token } = await startEmailSignIn(db, { userId: bob, browserNonceHash: BROWSER_A });
+    const { token } = await startEmailSignIn(db, { userId: bob, browserNonceHash: BROWSER_A, requestedFor: 'revoke' });
     await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: BROWSER_A, channel: 'email' });
     const email = await db.freshSignIn.findFirstOrThrow({ where: { userId: bob } });
     await expect(db.$executeRaw`UPDATE fresh_sign_ins SET consumed_at = now(), consumed_for = 'revoke' WHERE id = ${email.id}`).rejects.toThrow(/chk_fresh_sign_in_shape/);

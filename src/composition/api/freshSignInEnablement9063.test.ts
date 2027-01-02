@@ -154,7 +154,9 @@ describe('registration off, the own switch on: a leg runs end to end and serves 
   beforeEach(async () => { setSwitches({ registration: false, own: true }); await boot(); });
 
   it('the callback records the leg, the same browser confirms it, and the page leads to no passkey page', async () => {
-    const s = await startGithub('revoke');
+    // hadron-internal#302: a leg from a passkey page that is not served is refused at the start; a leg for no step still runs.
+    expect((await startGithub('revoke')).status).toBe(403);
+    const s = await startGithub();
     const cb = await callback(s.state);
     expect(cb.status).toBe(303);
     expect(cb.headers.get('location')).toBe('/passkeys/sign-in/confirm');
@@ -177,7 +179,8 @@ describe('registration off, the own switch on: a leg runs end to end and serves 
   });
 
   it('a confirmed fresh sign-in completes no passkey step: every passkey path answers 404 and the row stays unspent', async () => {
-    const s = await startGithub('register');
+    expect((await startGithub('register')).status).toBe(403); // hadron-internal#302: not served, so refused
+    const s = await startGithub();
     const leg = legOf(await callback(s.state));
     expect((await confirm(leg, s.cookie)).status).toBe(200);
     for (const [method, path] of PASSKEY_STEP_ROUTES) {
@@ -192,7 +195,8 @@ describe('registration off, the own switch on: a leg runs end to end and serves 
   });
 
   it('a refused confirm names no step and links to no page', async () => {
-    const s = await startGithub('register');
+    const s = await startGithub();
+    expect(s.status).toBe(303);
     await callback(s.state);
     const bad = await confirm('x'.repeat(43), s.cookie);
     expect(bad.status).toBe(403);
@@ -202,9 +206,14 @@ describe('registration off, the own switch on: a leg runs end to end and serves 
     expect(html).not.toContain('Confirm again');
   });
 
-  it('the email leg emails a link that names no passkey step, whatever `next` the page asked for', async () => {
-    const r = await realFetch(`${base}/passkeys/sign-in/email`, {
+  it('the email leg emails a link that names no passkey step; a passkey page that is not served is refused (hadron-internal#302)', async () => {
+    const refused = await realFetch(`${base}/passkeys/sign-in/email`, {
       method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email: 'alice@example.test', next: 'revoke' }),
+    });
+    expect(refused.status).toBe(403);
+    expect(sent).toHaveLength(0);
+    const r = await realFetch(`${base}/passkeys/sign-in/email`, {
+      method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email: 'alice@example.test' }),
     });
     expect(r.status).toBe(200);
     expect(sent).toHaveLength(1);
