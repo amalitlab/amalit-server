@@ -322,7 +322,6 @@ test-composition	src/modules/core/api/graphql/schema/resolvers.memorySubscriptio
 test-composition	src/modules/core/api/graphql/schema/resolvers.memoryVectorIndex358.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.memoryVisibility3372.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.mergeMemories.test.ts	1
-test-composition	src/modules/core/api/graphql/schema/resolvers.moveLinks.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.movePlan3424.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.nameTakenConflict2822.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.nestedMemoryNull2509.test.ts	1
@@ -397,7 +396,6 @@ test-composition	src/modules/core/mcp/server.batchAllocation2774.test.ts	1
 test-composition	src/modules/core/mcp/server.batchRead.test.ts	1
 test-composition	src/modules/core/mcp/server.batchReadLinkCap2854.test.ts	1
 test-composition	src/modules/core/mcp/server.chatSeqConflict2622.test.ts	1
-test-composition	src/modules/core/mcp/server.checkNodeSchema5736.test.ts	1
 test-composition	src/modules/core/mcp/server.clearNodeData277.test.ts	1
 test-composition	src/modules/core/mcp/server.createMemory2511.test.ts	1
 test-composition	src/modules/core/mcp/server.currentRoles.test.ts	1
