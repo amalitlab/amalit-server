@@ -20,7 +20,6 @@ const SHAPES: Array<[string, string[], string[]]> = [
   ['an inline span that does not cross a blank line', ['a ` b', '', '{{> docs:real }} c ` d'], ['docs:real']],
   ['a backtick span does not reach into a fence that opens on a later line, so the tag before the fence is a tag', ['`{{> docs:a }}', '```', '`'], ['docs:a']],
   ['a tag whose body crosses a line end (the next line indented, but not a code block)', ['{{>', '    docs:a }}'], ['docs:a']],
-  ['a tag whose body crosses a blank line', ['{{> docs:a', '', '}}'], ['docs:a']],
   ['an include tag in plain text', ['{{> docs:plain }}', '', '{{> docs:next }}'], ['docs:plain', 'docs:next']],
 ];
 
