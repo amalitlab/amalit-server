@@ -20,7 +20,7 @@ import { RATE_CLASS_TABLE, rateKey } from './rateClassTable.js';
 import { chargeToolClass, withRootFieldClassCharge } from './rateClassCharge.js';
 
 const QUERIES = `channelMessageSearch globalSearch teamChatSearch agentInstructions agentTaskList agentTaskListPage selectedSkillFilePlan
-skillPlan agentServedBootPrompt compiledPromptPartChanges nodeExport renderRunNode sessionBootPrompt specDocument agentTaskTree
+skillPlan agentServedBootPrompt compiledPromptPartChanges nodeExport openSignInRemovals renderRunNode sessionBootPrompt specDocument agentTaskTree
 agentTaskTreePage appNodes appNodesPage edges memoryEdges memoryNodes nodeBatch orgBootPromptSigningPreview recoveryEdges
 recoveryNodes scopeExplain specBacklinksPage specUnresolvedReferencesPage validateMemory verifyMemoryNodes accountUsageAccounts
 accountUsageProjection accountUseByWorker actionRegisterIndex previewAgentTaskMatch pullRequestReadiness registerRoleCandidates
@@ -79,7 +79,7 @@ const refs = (n: number) => Array.from({ length: n }, (_, i) => `"missing-${i}"`
 
 describe('#9613 the table (acceptance 1)', () => {
   it('every field and tool of the issue is charged as FAN_OUT_READS, count-only, and no other row of the class is', () => {
-    expect(ROWS).toHaveLength(86);
+    expect(ROWS).toHaveLength(87);
     for (const k of ROWS) expect(RATE_CLASS_TABLE.get(k), k).toEqual({ status: 'charged', fieldClass: 'FAN_OUT_READS', countOnly: true });
     const charged = [...RATE_CLASS_TABLE].filter(([, r]) => r.status === 'charged' && r.fieldClass === 'FAN_OUT_READS').map(([k]) => k);
     expect(charged.sort()).toEqual([...ROWS].sort());

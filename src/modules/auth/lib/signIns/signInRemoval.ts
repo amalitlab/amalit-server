@@ -48,6 +48,11 @@ export interface SignInRemovalAdminView {
   id: string; userId: string; provider: LinkProvider; reason: string; requestedBy: string;
   requestedAt: Date; effectiveAt: Date; state: SignInRemovalState;
 }
+/**
+ * What an administrator sees of an open request in the list to stop: what the stop door shows the account (provider, dates,
+ * state) and the account's id. No reason, no administrator, no address.
+ */
+export interface SignInRemovalToStopView extends SignInRemovalOwnView { userId: string }
 /** What the account's person sees of a request: no reason, no administrator. */
 export interface SignInRemovalOwnView {
   id: string; provider: LinkProvider; requestedAt: Date; effectiveAt: Date; state: SignInRemovalState;
@@ -140,7 +145,15 @@ export async function requestSignInRemoval(
         throw refuse('SIGN_IN_REMOVAL_NO_OTHER_WAY_IN', 'The account would have no other way to sign in.');
       }
       if (await openCount(tx, { account: targetUserId, provider }) >= MAX_OPEN_PER_ACCOUNT_PROVIDER) {
-        throw refuse('SIGN_IN_REMOVAL_ALREADY_OPEN', 'A removal of this sign-in is already requested.');
+        // The open request's id, so the administrator can stop it: the same id the list to stop shows them (#9970).
+        const [open] = await tx.$queryRaw<Array<{ request_id: string }>>`
+          SELECT r.request_id FROM sign_in_removal_events r
+          WHERE r.kind = 'requested' AND r.account_user_id = ${targetUserId} AND r.provider = ${provider}
+            AND NOT EXISTS (SELECT 1 FROM sign_in_removal_events t WHERE t.request_id = r.request_id AND t.kind <> 'requested')
+          ORDER BY r.occurred_at, r.id LIMIT 1`;
+        throw new GraphQLError('A removal of this sign-in is already requested.', {
+          extensions: { code: 'SIGN_IN_REMOVAL_ALREADY_OPEN', requestId: open?.request_id ?? null },
+        });
       }
       if (await openCount(tx, { actor: actorUserId }) >= MAX_OPEN_PER_ADMINISTRATOR) {
         throw refuse('SIGN_IN_REMOVAL_TOO_MANY_OPEN', 'Too many removals are open.');
@@ -219,6 +232,23 @@ export async function readMySignInRemovals(db: PrismaClient, userId: string): Pr
       AND NOT EXISTS (SELECT 1 FROM sign_in_removal_events t WHERE t.request_id = r.request_id AND t.kind <> 'requested')
     ORDER BY r.occurred_at, r.id`;
   return rows.map((r) => toOwn(r, 'OPEN'));
+}
+
+/**
+ * The open requests a platform administrator may stop (amalit-server#9970): every open request, as the stop door lets any live
+ * administrator stop any of them, in the door's own view plus the account's id. The role is judged on the administrator's row
+ * under the transaction (`assertLivePlatformAdmin`), so a demoted or suspended administrator is FORBIDDEN. Reads only.
+ */
+export async function readOpenSignInRemovalsToStop(db: PrismaClient, actorUserId: string): Promise<SignInRemovalToStopView[]> {
+  return db.$transaction(async (tx) => {
+    await assertLivePlatformAdmin(tx, actorUserId);
+    const rows = await tx.$queryRaw<EventRow[]>`
+      SELECT r.* FROM sign_in_removal_events r
+      WHERE r.kind = 'requested'
+        AND NOT EXISTS (SELECT 1 FROM sign_in_removal_events t WHERE t.request_id = r.request_id AND t.kind <> 'requested')
+      ORDER BY r.occurred_at, r.id`;
+    return rows.map((r) => ({ ...toOwn(r, 'OPEN'), userId: r.account_user_id }));
+  });
 }
 
 /**
