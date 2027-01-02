@@ -413,17 +413,18 @@
  * slice C7a; QAFQ = a, D-2026-12-11-002 and -004): delete soft-deletes them, merge moves them with their nodes,
  * transfer keeps them with the memory, clone copies their rows without members. `core` keeps the order of each act and
  * its node writes; it asks this slot for the Channel rows (plan B10: `core` names no Channel table here). The record is
- * one member with five questions:
+ * one member with six questions:
  *
  * | Member | Asked by, and when | Client | What `core` holds then | What the filler writes |
  * |---|---|---|---|---|
  * | `softDeleteAll` | `deleteMemory`, in its transaction, after the memory row `FOR UPDATE` and before the tombstone, only on the call that will write it | that transaction | the memory structure key, the memory row `FOR UPDATE` | each live Channel's row, tombstoned with `actor` at `at`; an App's default link to it cleared. It takes each Channel's `<loc>:messages` path lock (the key a post takes), in `loc` order, so no post lands after the tombstone. It answers the chat root ids, and `core` tombstones those nodes |
  * | `live` | `mergeMemories` (preflight, then again inside each Channel move) and `memoryTransfer` (its count) | the caller's client | nothing, or the merge's two structure keys | nothing |
  * | `personMemberOtherThan` | `mergeMemories` into a `private` target, and `memoryTransfer` into a `private` class: does a live Channel of this memory have a person member (not removed) other than `userId`? | the caller's client | as above | nothing |
- * | `rehome` | `mergeMemories`'s Channel phase, in the transaction that has just relocated the Channel's live subtree | that transaction | both structure keys, the subtree's loc keys, both memory rows, the subtree's node rows | the Channel row's `memoryId` (same id; members, read state and register rows key on the Channel and stay), and the rows `platform` keeps with the memory the Channel leaves, for that Channel (#6332 A5: they move with it) |
+ * | `rehome` | `mergeMemories`'s Channel phase, in the transaction that has just relocated the Channel's live subtree | that transaction | both structure keys, the subtree's loc keys, both memory rows, the subtree's node rows | the Channel row's `memoryId` (same id; members, read state and register rows key on the Channel and stay), and the rows `platform` keeps with the memory the Channel leaves, for that Channel (#6332 A5: they move with it). Across Apps (#9980) it refuses `MERGE_CHAT_VALUES_OF_OTHER_APP` instead, in that transaction, when the Channel holds such a value |
+ * | `chatsHoldingValues` | `mergeMemories`'s preflight, when the two memories belong to different Apps (#9980, QATX = a; a memory with no App counts as a different App): how many live Channels of the source hold a chatbot value of their own (`channel.` or `channel.user.`) kept with it, the rows `rehome` would move | the caller's client | nothing | nothing; a count only, never a name, a value or an id |
  * | `copyForClone` | `cloneMemory`, in its transaction, after the nodes are copied | that transaction | the source's structure key | a new Channel row for each live source Channel whose chat root was copied, at the copied root, with no members and no read state |
  *
- * **Why a record, and why required.** The five answers are one module's view of one table, and a merge needs three of
+ * **Why a record, and why required.** The six answers are one module's view of one table, and a merge needs four of
  * them in order. An absent filler must not mean "no Channels": a delete would leave live Channels in a deleted memory
  * and a merge would strand them, so a composition that fills nothing does not start (`NeedsUnfilledError`). A
  * composition with no module above `core` has no Channel writer and fills it with a record that finds none
@@ -874,6 +875,8 @@ export interface ChannelsOfMemory {
     ask: { memoryId: string; userId: string | null; channelId?: string },
   ): Promise<MemoryChannel | null>;
   rehome(tx: Prisma.TransactionClient, move: { channelId: string; toMemoryId: string; actor: string | null }): Promise<void>;
+  /** #9980: how many live Channels of `memoryId` hold a chatbot value of their own kept with it. A count only. */
+  chatsHoldingValues(db: Prisma.TransactionClient | PrismaClient, memoryId: string): Promise<number>;
   copyForClone(
     tx: Prisma.TransactionClient,
     copy: { sourceMemoryId: string; targetMemoryId: string; rootIdMap: ReadonlyMap<string, string>; actor: string | null },

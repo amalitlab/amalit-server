@@ -9,7 +9,7 @@ import { GraphQLError } from 'graphql';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { log } from '../../../../shared/lib/log/index.js';
 import { encryptString, type EncryptionKey } from '../../../../shared/lib/crypto.js';
-import { isAuthenticatedDataEnvelope } from '../../../core/lib/nodeCrypto.js';
+import { decryptNodeFieldsWithKey, isAuthenticatedDataEnvelope } from '../../../core/lib/nodeCrypto.js';
 import type { ValueWord, ValueWordRef, ValueWordsView } from '../../../core/lib/valueWords.js';
 import {
   chatbotValueReadFilter, type ChatbotValuePlace, type ChatbotValueReader, type ChatbotValueReadTurn, type ChatbotValueTurn,
@@ -597,9 +597,9 @@ export async function deleteChatbotValuesOfChat(tx: Prisma.TransactionClient, ch
  * #6332 A4 (acceptance 14): a memory is deleted with its Channels (`channelsOfMemory.softDeleteAll`), so the values kept
  * with it go, whoever they are about, and so do the values of every chat of it: the Channels the same delete tombstones
  * and any tombstoned before (BLIND F3 on #9777). A value of the App kept nowhere else stays. A row kept with another memory
- * in a chat moved here goes too (security P3 2 on #9777). A memory merge moves a chat's values with it (A5, QAOG:
- * `moveChatbotValuesOfChat`), so such a row is left only by a door that moves a chat without them (the offline App-member
- * split, #6332 plan amendment 2). Answers a count only.
+ * in a chat moved here goes too (security P3 2 on #9777). Both doors that move a chat move its values with it (QAOG: a
+ * memory merge, A5, `moveChatbotValuesOfChat`; the offline App-member split, A6, `moveChatbotValuesOfSplitChat`), so such a
+ * row is one no door wrote. Answers a count only.
  */
 export async function deleteChatbotValuesOfMemory(tx: Prisma.TransactionClient, memoryId: string): Promise<{ removed: number }> {
   const { count } = await tx.chatbotValue.deleteMany({ where: { OR: [{ memoryId }, { channel: { memoryId } }] } });
@@ -647,6 +647,104 @@ export async function moveChatbotValuesOfChat(
   return { moved };
 }
 
+/**
+ * #9980: lock a chat's values kept with `memoryId` `FOR UPDATE`, in id order (the order `moveChatbotValuesOfChat` locks
+ * them in), and answer how many there are. `rehome` asks it before a move across Apps, which such a row refuses. A count.
+ */
+export async function lockChatValuesKeptWith(
+  tx: Prisma.TransactionClient,
+  { channelId, memoryId }: { channelId: string; memoryId: string },
+): Promise<number> {
+  const locked = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT v.id FROM chatbot_values v WHERE v.channel_id = ${channelId} AND v.memory_id = ${memoryId} ORDER BY v.id FOR UPDATE OF v`;
+  return locked.length;
+}
+
+/**
+ * #9980 (`channelsOfMemory.chatsHoldingValues`): how many live Channels of `memoryId` hold a value of their own kept with
+ * it, the rows a merge's `rehome` would move. A row of one of its chats kept with a third memory is that memory's and is not
+ * counted. A count only (acceptance 2: no value, name, chat id or App).
+ */
+export async function countChatsHoldingValues(db: Prisma.TransactionClient | PrismaClient, memoryId: string): Promise<number> {
+  return db.channel.count({ where: { memoryId, deletedAt: null, chatbotValues: { some: { memoryId } } } });
+}
+
+/**
+ * #6332 A6: the rows the offline App-member split judges, hashes into its proof and counts: the values of `channelIds` kept
+ * with one of `memoryIds` or with no memory (the split refuses those, Jamir BLIND P2-3), whole (a sealed value as its
+ * ciphertext), in id order. The split's preview and apply only.
+ */
+export async function chatbotValuesOfSplitChats(
+  tx: Prisma.TransactionClient,
+  { channelIds, memoryIds }: { channelIds: string[]; memoryIds: string[] },
+) {
+  return tx.chatbotValue.findMany({ where: { channelId: { in: channelIds }, OR: [{ memoryId: { in: memoryIds } }, { memoryId: null }] }, orderBy: { id: 'asc' } });
+}
+
+/**
+ * #6332 A6 (item 13; QAOG; plan amendment 2, issue comment 8267809093): the offline App-member split moves a chat to the
+ * destination memory (`applyMemberSplitGroup`), so the chat's values kept with the memory it leaves, `channel.` and
+ * `channel.user.` alike, move with it in the split's transaction: opened under the source's key, sealed under the
+ * destination's. The split holds `chatbot_values` in EXCLUSIVE mode, counted these rows into its proof, and refused in its
+ * preview a sealed row that does not open under the source key (`CHATBOT_VALUE_UNREADABLE`), so one that does not open here
+ * throws and the whole split rolls back. An encrypted source never lands on a plaintext destination (the split refuses the
+ * downgrade). Each row takes the chat's mapped App (`app.to`): a turn stamps the App of the chat's memory, so a row left with
+ * the source's App would be read by no turn at the destination (Ruth SECURITY F1 on #9973); a row of any App but the source's
+ * is refused (the preview blocks it as `CHATBOT_VALUE_APP_CONFLICT`). A row of the chat kept with a third memory is that memory's and stays. Raw, so `updated_at` is not restamped:
+ * a move is not a write. Answers the count moved; no value, key or place is logged or returned.
+ */
+export async function moveChatbotValuesOfSplitChat(
+  tx: Prisma.TransactionClient,
+  move: {
+    channelId: string; fromMemoryId: string; toMemoryId: string; sourceKey?: EncryptionKey; destination: { isEncrypted: boolean; key?: EncryptionKey };
+    /** The source memory's App (the one a turn there stamps) and the chat's mapped App, which the moved rows take. */
+    app: { from: string; to: string };
+  },
+): Promise<{ moved: number }> {
+  if (move.fromMemoryId === move.toMemoryId) return { moved: 0 };
+  // An encrypted destination without its key would get plaintext: refuse, never write.
+  if (move.destination.isEncrypted && !move.destination.key) throw new Error('SPLIT_DESTINATION_KEY_REQUIRED');
+  const rows = await tx.$queryRaw<Array<{ id: string; app_id: string; value: Prisma.JsonValue; is_encrypted: boolean }>>`
+    SELECT id, app_id, value, is_encrypted FROM chatbot_values
+    WHERE channel_id = ${move.channelId} AND memory_id = ${move.fromMemoryId}
+    ORDER BY id FOR UPDATE`;
+  // The preview refused a row of another App (`CHATBOT_VALUE_APP_CONFLICT`) and the proof holds the rows; refuse again here.
+  if (rows.some((r) => r.app_id !== move.app.from)) throw new Error('SPLIT_CHATBOT_VALUE_APP_CONFLICT');
+  // A sealed value never lands in plaintext (the split refuses the downgrade in its preview; refuse again), judged on every row BEFORE
+  // the first write, so a refusal leaves nothing half moved even before the transaction rolls back (#10046, Xenophon's gate (a)).
+  if (!move.destination.isEncrypted && rows.some((r) => r.is_encrypted)) throw new Error('SPLIT_DESTINATION_DOWNGRADE');
+  // The preview refuses an occupied destination (`CHATBOT_VALUE_DESTINATION_OCCUPIED`); should the place index still refuse, the
+  // driver's detail names the key columns, so it is replaced by a code that carries none (Jamir BLIND P2-2).
+  const place = async (write: () => Promise<unknown>): Promise<void> => {
+    try {
+      await write();
+    } catch (e) {
+      const err = e as { code?: unknown; meta?: { code?: unknown } };
+      if (err.code === 'P2010' && err.meta?.code === '23505') throw new Error('SPLIT_CHATBOT_VALUE_PLACE_TAKEN');
+      throw e;
+    }
+  };
+  for (const row of rows) {
+    // The branch is the ROW's own `is_encrypted` and the destination, never the shape of the value (#10046 F7, AT0.20109.1.90).
+    if (!row.is_encrypted && !move.destination.isEncrypted) {
+      // Plaintext to plaintext: the value and `is_encrypted` stay as stored, byte for byte (no round trip through JSON.stringify and
+      // `::jsonb`, which would rewrite it); only the place and the App change.
+      await place(() => tx.$executeRaw`UPDATE chatbot_values SET memory_id = ${move.toMemoryId}, app_id = ${move.app.to} WHERE id = ${row.id}`);
+      continue;
+    }
+    let plain: unknown = row.value;
+    if (row.is_encrypted) {
+      if (!move.sourceKey || !isAuthenticatedDataEnvelope(row.value, move.sourceKey)) throw new Error('SPLIT_CHATBOT_VALUE_UNREADABLE');
+      plain = decryptNodeFieldsWithKey({ data: row.value }, move.sourceKey).data;
+    }
+    // Here the destination is encrypted (an encrypted row to a plaintext one was refused above): opened plaintext or re-opened, sealed.
+    const stored = sealChatbotValue(plain, move.destination.key!);
+    await place(() => tx.$executeRaw`UPDATE chatbot_values SET value = ${JSON.stringify(stored ?? null)}::jsonb,
+        is_encrypted = ${move.destination.isEncrypted}, memory_id = ${move.toMemoryId}, app_id = ${move.app.to} WHERE id = ${row.id}`);
+  }
+  return { moved: rows.length };
+}
+
 /** #6332 A4 (acceptance 14): an App is deleted, so every value of it goes, in `deleteApp`'s transaction. A count only. */
 export async function deleteChatbotValuesOfApp(tx: Prisma.TransactionClient, appId: string): Promise<{ removed: number }> {
   const { count } = await tx.chatbotValue.deleteMany({ where: { appId } });
@@ -692,8 +790,9 @@ export function sealChatbotValue(value: unknown, key: EncryptionKey): Prisma.Inp
  * Which rows (BLIND F1 on #9777): those kept with the memory (`memory_id`), whose key it is (`chk_chatbot_value_encrypted`).
  * A chat's row with no memory is one a turn wrote while the memory was App-class (a scratch memory: `keptMemoryId` is null
  * there, chatTurnValues.ts); the memory is no longer App-class once it is encrypted, so the row becomes kept with it, as a
- * turn would now keep it, and is sealed. A row of one of its chats kept with another memory (a chat moved without its
- * values; a merge moves them, A5) is that memory's to seal, under its key, and is left as it is here.
+ * turn would now keep it, and is sealed. A row of one of its chats kept with another memory (no door moves a chat without
+ * its values: a merge moves them, A5, and so does the member split, A6) is that memory's to seal, under its key, and is left
+ * as it is here.
  *
  * A plaintext row is sealed. A row already marked sealed is left as it is when its envelope authenticates under `key`;
  * one that does not is held back, since sealing it again would hide a value nobody can open. Answers how many rows were

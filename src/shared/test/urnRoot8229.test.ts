@@ -1,7 +1,7 @@
 /**
  * hadron-server#8229, amalit-server#9653 (cor:urn:030:01): a former organization root (`us.amalit.ai`, which released
  * command-line clients send) is read as the root it stands for (`hadronmemory.com`), by one rule, wherever a client hands
- * the server a URN; and the move script's text matcher shares that rule. Each URN kind and the bare forms resolve the
+ * the server a URN; Each URN kind and the bare forms resolve the
  * former root to the root, near-misses are never mapped, and the server never writes the former root. The roots come
  * from the map, never spelled here.
  */
@@ -11,7 +11,7 @@ import {
   parseUrnInput, parseUrnV2, splitEdgeUrn, splitNodeUrn,
 } from '../lib/urn.js';
 import {
-  FORMER_ORG_ROOTS, inCurrentForm, isFormerOrgRoot, mentionsFormerRoot, rewriteFormerRootsInText,
+  FORMER_ORG_ROOTS, inCurrentForm, isFormerOrgRoot,
 } from '../lib/urnScheme.js';
 
 const OLD = [...FORMER_ORG_ROOTS.keys()][0]!;
@@ -39,7 +39,7 @@ describe('#8229 the root rule on input (inCurrentForm)', () => {
 
   it.each([
     `${OLD}rline`, `x.${OLD}`, `${OLD}.x`, `api-${OLD}:dev`, `hrn:node:org-a:${OLD}`, `hrn:node:org-a:dev:${OLD}`,
-    `a@${OLD}`, `https://${OLD}/app`, `hrn:org:${OLD}x`, `${NEW}:dev`, 'org-a:dev', '',
+    `a@${OLD}`, `https://${OLD}/app`, `a::${OLD}::b`, `hrn:org:${OLD}x`, `${NEW}:dev`, 'org-a:dev', '',
     // #8290 item 9: `org-a` is not a URN type, so this is no URN under the root.
     `hrn:org-a:${OLD}`, `hrn:org-a:${OLD}:dev`,
   ])('a near-miss or another root is left alone: %s', (input) => {
@@ -121,46 +121,5 @@ describe('#8229 every parse wrapper in urn.ts applies the rule', () => {
   it('a refusal echoes the URN as the client sent it', () => {
     expect(() => parseUrnV2(`hrn:bogus:${OLD}:x`)).toThrow(OLD);
     expect(() => assertFullyQualifiedUrn(`${OLD}`, 'memory')).toThrow(OLD);
-  });
-});
-
-describe('#8229 the move script matcher (rewriteFormerRootsInText)', () => {
-  it('rewrites URNs in any scheme, a portal link URN and the listed bare form, and counts them', () => {
-    const text = [
-      `see hrn:org:${OLD}. and https://${OLD}/app/u/hrn:node:${OLD}:dev:preflight,`,
-      `"ama:mem:${OLD}:dev" (urn:node:${OLD}:dev:x#data) ${OLD}:dev ${OLD}::dev`,
-    ].join('\n');
-    const out = rewriteFormerRootsInText(text, new Set(['dev']));
-    expect(out.text).toBe([
-      `see hrn:org:${NEW}. and https://${OLD}/app/u/hrn:node:${NEW}:dev:preflight,`,
-      `"ama:mem:${NEW}:dev" (urn:node:${NEW}:dev:x#data) ${NEW}:dev ${NEW}::dev`,
-    ].join('\n'));
-    expect(out.count).toBe(6);
-  });
-
-  it.each([
-    `mail a@${OLD} now`, `mail a@${OLD}:dev`, `hrn:org:${OLD}rline`, `hrn:org:x.${OLD}`, `hrn:org:${OLD}.x`, `x.${OLD}:dev`,
-    `${OLD}:other`, `https://${OLD}:443/x`, `a::${OLD}::b`, `hrn:node:org-a:${OLD}`, `hrn:node:org-a:dev:${OLD}`, `${OLD}:dev`,
-    `hrn:org-a:${OLD}`, `see hrn:org-a:${OLD}:dev`,
-  ])('leaves a near-miss alone: %s', (text) => {
-    const bare = text === `${OLD}:dev` ? new Set<string>() : new Set(['dev']);
-    expect(rewriteFormerRootsInText(text, bare)).toEqual({ text, count: 0 });
-  });
-
-  it('agrees with the parser rule on a whole URN, and both give the written answer', () => {
-    for (const [urn, want] of [
-      [`hrn:node:${OLD}:dev:x`, `hrn:node:${NEW}:dev:x`], [`ama:org:${OLD}`, `ama:org:${NEW}`], [`urn:mem:${OLD}::dev`, `urn:mem:${NEW}::dev`],
-      [`hrn:agent:org-a::app-x::${OLD}:coder`, `hrn:agent:org-a::app-x::${NEW}:coder`],
-    ] as const) {
-      expect(rewriteFormerRootsInText(urn).text).toBe(want);
-      expect(inCurrentForm(urn)).toBe(want);
-    }
-  });
-
-  it('a rerun rewrites nothing, and residue is still seen', () => {
-    const once = rewriteFormerRootsInText(`hrn:node:${OLD}:dev:x`).text;
-    expect(rewriteFormerRootsInText(once)).toEqual({ text: once, count: 0 });
-    expect(mentionsFormerRoot(once)).toBe(false);
-    expect(mentionsFormerRoot(`mail a@${OLD}`)).toBe(true);
   });
 });

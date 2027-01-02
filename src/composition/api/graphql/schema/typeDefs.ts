@@ -4893,6 +4893,13 @@ const restTypeDefs = `#graphql
     a turn reads the memory only as far as its caller may.
     """
     retrieval: Boolean!
+    """
+    Whether the caller may change this item (its retrieval mark): true exactly when updateAgentMemoryRole, sent no role, would
+    not refuse this caller for this item (hrn:node:hadronmemory.com:specs:cor:dmo:050:09). Read from the same gate the mutation
+    checks (the right on the Agent, and the attach gate at read), so the two cannot drift. Only the caller's own capability;
+    false, never null, for a caller who can read the item but not change it.
+    """
+    viewerMayChange: Boolean!
     createdAt: DateTime!
   }
 

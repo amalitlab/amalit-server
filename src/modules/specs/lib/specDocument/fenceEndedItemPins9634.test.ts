@@ -81,18 +81,27 @@ describe('#9634 (2) the final confirmation and the settledOnly guards of closeFe
     expect(closeFenceAfterEndedItemForTests(closed, true)).toBe(SETTLED_FOR_TESTS);
   });
 
-  for (const body of [tabCloserThenFence, '- a\n> q\n  ~~~\n~~~\t\nx\n  ~~~', `- a\n> q\n  ${F}\n${F}\t\n  ${F}`, '- a\n> q\n  ~~~\n   ~~~\t\n  ~~~']) {
-    it(`the final confirmation: the closer is appended only where both readers then keep the anchor: ${JSON.stringify(body)}`, () => {
-      // `return t` in place of the double check turns every row red: the appended run does not rescue the body, and the text is returned as it is.
-      expect(closeFenceAfterEndedItemForTests(body, false)).toBe(body);
-      expect(pass(body)).toBe(body);
-      expect(referencePass(body, () => {})).toBe(body);
+  // #9804 (Victor's ruling: all three readers keep the anchor): the run a tab follows closes the fence in commonmark.js and markdown-it and not in marked, so the one closer
+  // the pass tries leaves marked with a fence open, and the body gets two lines: the run with a letter after it (text in the fence CommonMark holds open, the opener of a fence
+  // in marked), then the run. The four bodies were KNOWN UNFIXED rows (from #9686 item 1) that lost the anchor in commonmark.js and markdown-it.
+  for (const [body, run] of [
+    [tabCloserThenFence, '~~~'],
+    ['- a\n> q\n  ~~~\n~~~\t\nx\n  ~~~', '~~~'],
+    [`- a\n> q\n  ${F}\n${F}\t\n  ${F}`, F],
+    ['- a\n> q\n  ~~~\n   ~~~\t\n  ~~~', '~~~'],
+    ['- a\n> q\n  ~~~\n~~~ \t\n  ~~~', '~~~'], // a space and a tab after the run
+  ] as const) {
+    const closed = `${body}\n${run}x\n${run}`;
+    it(`the tab-ended closer body gets two closing lines and no reader loses the anchor: ${JSON.stringify(body)}`, () => {
+      expect(losers(body)).not.toEqual([]);
+      expect(closeFenceAfterEndedItemForTests(body, false)).toBe(closed);
+      expect(pass(body)).toBe(closed);
+      expect(referencePass(body, () => {})).toBe(closed);
+      expect(losers(pass(body))).toEqual([]);
     });
-
-    // KNOWN UNFIXED (#9804, from #9686 item 1; it waits on a ruling on which readers bind): the body stays as written, and CommonMark's two readers (commonmark.js and markdown-it) still lose the next
-    // anchor; marked keeps it. A fix that closes the gap turns this red: change the list to `[]` then.
-    it(`KNOWN UNFIXED (#9804): commonmark.js and markdown-it still lose the anchor after the pass: ${JSON.stringify(body)}`, () => {
-      expect(losers(pass(body))).toEqual(['commonmark', 'markdownIt']);
+    it(`a second run leaves the two closing lines as they are: ${JSON.stringify(body)}`, () => {
+      expect(pass(closed)).toBe(closed);
+      expect(referencePass(closed, () => {})).toBe(closed);
     });
   }
 });
@@ -158,6 +167,8 @@ describe.each([
 ])('#9686 (4) the closing branch of closeFenceAfterEndedItem gives back the item-fence flag as it found it: %s', (_which, closeFenceAfterEndedItemFn, flag) => {
   // A body whose closer the branch appends (the plain line, not the quote, is what lets the item's fence hold): `- a` / `  x` / `  ~~~` / `# h` / a fence run.
   const closable = `- a\n  x\n  ~~~\n# h\n  ${F}`;
+  // A body the closing branch refuses at the final confirmation (neither the one closer nor the two lines of #9804 keep the anchor): its tail holds a fence line of the other character.
+  const refused = '- a\n> q\n  ~~~\n~~~\t\n  ~~~\n```\n  ~~~\n  ~~~';
   // Removing the `previous` restore from the closing branch (the branch ending in `itemContinuationFences = false`) turns the first two rows red, in the pass and in the copy.
   it('flag set by an outer reading: still set after the closer is appended', () => {
     flag.set(true);
@@ -171,7 +182,7 @@ describe.each([
   it('flag set by an outer reading: still set when the closer is refused (the final confirmation fails)', () => {
     flag.set(true);
     try {
-      expect(closeFenceAfterEndedItemFn('- a\n> q\n  ~~~\n~~~\t\n  ~~~', false)).toBe('- a\n> q\n  ~~~\n~~~\t\n  ~~~');
+      expect(closeFenceAfterEndedItemFn(refused, false)).toBe(refused);
       expect(flag.get()).toBe(true);
     } finally {
       flag.set(false);

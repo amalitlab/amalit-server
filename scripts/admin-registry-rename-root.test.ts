@@ -146,6 +146,66 @@ describe('admin:registry-rename-root', () => {
     expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).handle).toBe('lockedrename');
   }, 30_000);
 
+  it('holds the organization\'s row too (FOR UPDATE): a receipt committed by a concurrent transaction is seen, not renamed over', async () => {
+    const o = await orgWithPrincipal('lockedorgrename');
+    await takeAtOtherServer(j, 'lockedorgrename', 'org');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const hasLock = new Promise<void>((r) => { locked = r; });
+    const holder = db.$transaction(async (tx) => {
+      await tx.$queryRawUnsafe(`SELECT id FROM organizations WHERE id = '${o.id}' FOR UPDATE`);
+      locked();
+      await gate;
+      await tx.registryReceipt.create({ data: { principalId: o.principalId, receipt: 'r', hops: [], holderServer: 'eu' } });
+    });
+    await hasLock;
+    let done = false;
+    const rename = renameRefusedRoot(db, { principalId: o.principalId }, { to: 'lockedorgrenamed', beforeRename: async () => undefined }).then(() => { done = true; }, (e) => { done = true; throw e; });
+    rename.catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 700));
+    expect(done).toBe(false);
+    release();
+    await holder;
+    await expect(rename).rejects.toMatchObject({ why: 'has-receipt' });
+    expect((await db.organization.findUniqueOrThrow({ where: { id: o.id } })).urn).toBe('lockedorgrename');
+  }, 30_000);
+
+  it('checks an organization again in its own transaction: a receipt or an open claim that lands after the outer check refuses the rename, and nothing changes', async () => {
+    const a = await orgWithPrincipal('orglandsreceipt');
+    const b = await orgWithPrincipal('orglandsclaim');
+    await takeAtOtherServer(j, 'orglandsreceipt', 'org');
+    await takeAtOtherServer(j, 'orglandsclaim', 'org');
+    // `beforeRename` runs after the outer check and before the transaction, so only the transaction's own check can see these.
+    await expect(renameRefusedRoot(db, { principalId: a.principalId }, { to: 'orgfresha', beforeRename: async () => { await db.registryReceipt.create({ data: { principalId: a.principalId, receipt: 'r', hops: [], holderServer: 'eu' } }); } })).rejects.toMatchObject({ why: 'has-receipt' });
+    await expect(renameRefusedRoot(db, { principalId: b.principalId }, { to: 'orgfreshb', beforeRename: async () => { await db.registryClaim.create({ data: { reservation: 'tok-org-2', name: 'orglandsclaim', kind: 'org', principalId: b.principalId } }); } })).rejects.toMatchObject({ why: 'open-claim' });
+    expect((await db.organization.findUniqueOrThrow({ where: { id: a.id } })).urn).toBe('orglandsreceipt');
+    expect((await db.organization.findUniqueOrThrow({ where: { id: b.id } })).urn).toBe('orglandsclaim');
+  });
+
+  it('an open claim that names the OLD principal (previousPrincipalId), not the new one, refuses the rename', async () => {
+    const u = await userWithPrincipal('claimsprevious');
+    const other = await userWithPrincipal('claimsother');
+    await takeAtOtherServer(j, 'claimsprevious');
+    await db.registryClaim.create({ data: { reservation: 'tok-prev-1', name: 'claimsprevious', kind: 'user', principalId: other.principalId, previousPrincipalId: u.principalId } });
+    const r = await run(['--principal', u.principalId, '--to', 'prevrefused']);
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/open-claim/);
+    expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).handle).toBe('claimsprevious');
+  });
+
+  it('a user or an organization row deleted between the checks and the transaction answers not-found, and nothing is renamed', async () => {
+    const u = await userWithPrincipal('vanishinguser');
+    const o = await orgWithPrincipal('vanishingorg');
+    await takeAtOtherServer(j, 'vanishinguser');
+    await takeAtOtherServer(j, 'vanishingorg', 'org');
+    await expect(renameRefusedRoot(db, { principalId: u.principalId }, { to: 'vanishnewuser', beforeRename: async () => { await db.user.update({ where: { id: u.id }, data: { deletedAt: new Date() } }); } })).rejects.toMatchObject({ why: 'not-found' });
+    await expect(renameRefusedRoot(db, { principalId: o.principalId }, { to: 'vanishneworg', beforeRename: async () => { await db.organization.update({ where: { id: o.id }, data: { deletedAt: new Date() } }); } })).rejects.toMatchObject({ why: 'not-found' });
+    expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).handle).toBe('vanishinguser');
+    expect((await db.organization.findUniqueOrThrow({ where: { id: o.id } })).urn).toBe('vanishingorg');
+    expect(sent).not.toHaveBeenCalled();
+  });
+
   it('is refused for a user whose stored handle is not URN-legal (it gets a generated handle, it is not a refusal)', async () => {
     const u = await userWithoutPrincipal('not a handle!');
     const r = await run(['--user', u.id, '--to', 'whatever']);
