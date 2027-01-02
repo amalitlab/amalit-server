@@ -160,9 +160,9 @@ describe('#7388 a body that ends inside an unterminated construct is reported', 
   it('reads the stored line endings, not normalised ones', () => {
     expect(open('Text.\r\n\r\n<pre x=\r\n')).toHaveLength(1);
     expect(open('Text.\r\n\r\n```js\r\ncode\r\n```\r\n')).toEqual([]);
-    // a bare CR is no line end to the assembly, so the tildes open no fence there; read as a line end they would
-    expect(shown('p\r~~~\n')).toBe('p\r~~~');
-    expect(open('p\r~~~\n')).toEqual([]);
+    // a bare CR ends a line for all three readers (cor:spc:030:02 (b), Victor's ruling on #10085), so the tildes open a fence, as in the LF twin below
+    expect(shown('p\r~~~\n')).toBe('p\r~~~\n~~~');
+    expect(open('p\r~~~\n')).toHaveLength(1);
     expect(open('p\n~~~\n')).toHaveLength(1);
   });
 
