@@ -177,25 +177,31 @@ describe('the steps that name the user before they spend read only a row of thei
 describe('the database holds the step', () => {
   it('refuses a step outside the value set', async () => {
     await expect(db.$executeRaw`INSERT INTO fresh_sign_ins (id, user_id, method, browser_nonce_hash, leg_hash, expires_at, signed_in_at, requested_for)
-      VALUES ('fsi-bad-step', ${alice}, 'github', ${BROWSER}, ${h('leg-bad')}, now() + interval '5 minutes', now(), 'connect:*')`).rejects.toThrow();
+      VALUES ('fsi-bad-step', ${alice}, 'github', ${BROWSER}, ${h('leg-bad')}, now() + interval '5 minutes', now(), 'connect:*')`).rejects.toThrow(/chk_fresh_sign_in_requested_for/);
   });
   it('never changes the step once written', async () => {
     const row = await providerRow('register');
-    await expect(db.$executeRaw`UPDATE fresh_sign_ins SET requested_for = 'revoke' WHERE id = ${row.id}`).rejects.toThrow();
+    await expect(db.$executeRaw`UPDATE fresh_sign_ins SET requested_for = 'revoke' WHERE id = ${row.id}`).rejects.toThrow(/identity is immutable/);
     const none = await providerRow(null);
-    await expect(db.$executeRaw`UPDATE fresh_sign_ins SET requested_for = 'register' WHERE id = ${none.id}`).rejects.toThrow();
+    await expect(db.$executeRaw`UPDATE fresh_sign_ins SET requested_for = 'register' WHERE id = ${none.id}`).rejects.toThrow(/identity is immutable/);
   });
   it('refuses spending a row for a step other than its own, even by a direct update', async () => {
     const row = await providerRow('register');
-    await expect(db.$executeRaw`UPDATE fresh_sign_ins SET consumed_at = now(), consumed_for = 'revoke' WHERE id = ${row.id}`).rejects.toThrow();
+    await expect(db.$executeRaw`UPDATE fresh_sign_ins SET consumed_at = now(), consumed_for = 'revoke' WHERE id = ${row.id}`).rejects.toThrow(/chk_fresh_sign_in_requested_for/);
     expect((await db.freshSignIn.findUniqueOrThrow({ where: { id: row.id } })).consumedAt).toBeNull();
   });
 });
 
+/**
+ * The test databases take these objects from the invariants file (post-push), production from the migration; this pin keeps
+ * the two the same. It names the migration that last carried them: a change to these sections of the invariants file ships
+ * in a new migration, and this pin moves to that migration (as cancel1631 and deleteUserPasskeys1631 pin theirs).
+ */
 describe('one source for the step\'s checks and guard', () => {
   it('the migration carries the invariants file\'s step checks and guard function verbatim', () => {
-    const file = readFileSync('prisma/fresh-sign-in-invariants.sql', 'utf8');
-    const migration = readFileSync('prisma/migrations/20270102130000_fresh_sign_in_requested_for/migration.sql', 'utf8');
+    const file = readFileSync(new URL('../../../../../prisma/fresh-sign-in-invariants.sql', import.meta.url), 'utf8');
+    const migration = readFileSync(
+      new URL('../../../../../prisma/migrations/20270102130000_fresh_sign_in_requested_for/migration.sql', import.meta.url), 'utf8');
     const parts = [
       /ALTER TABLE "pending_login_states" DROP CONSTRAINT IF EXISTS "chk_pending_login_ceremony_step";[\s\S]*?\n\);\n/,
       /ALTER TABLE "fresh_sign_ins" DROP CONSTRAINT IF EXISTS "chk_fresh_sign_in_requested_for";[\s\S]*?\n\);\n/,

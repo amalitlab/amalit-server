@@ -27,6 +27,7 @@ const { db } = await import('../../shared/integrations/db/client.js');
 const { cleanDb } = await import('../../shared/test/helpers.js');
 const { claimPendingLoginState, createPendingLoginState } = await import('../../modules/auth/auth/pendingLoginState.js');
 const { NEXT_PAGE_STEP, CEREMONY_NEXT_PAGES } = await import('../../modules/auth/api/freshSignInRoutes.js');
+const { FRESH_SIGN_IN_PURPOSES } = await import('../../modules/auth/lib/passkeys/freshSignIn.js');
 
 const ORIGIN = 'https://sign.example.test';
 const h = (v: string) => createHash('sha256').update(v).digest('hex');
@@ -203,6 +204,13 @@ describe('the pending login state holds the step', () => {
       VALUES ('s-x', 'github', '/', 'register', now() + interval '5 minutes')`).rejects.toThrow(/chk_pending_login_ceremony_step/);
     await expect(db.$executeRaw`INSERT INTO pending_login_states (state, provider, redirect, ceremony_nonce_hash, ceremony_step, expires_at)
       VALUES ('s-y', 'github', '/', ${hash}, 'connect:*', now() + interval '5 minutes')`).rejects.toThrow(/chk_pending_login_ceremony_step/);
+  });
+  it('the database takes every step on a pending leg', async () => {
+    for (const step of FRESH_SIGN_IN_PURPOSES) {
+      await db.$executeRaw`INSERT INTO pending_login_states (state, provider, redirect, ceremony_nonce_hash, ceremony_step, expires_at)
+        VALUES (${`s-${step}`}, 'github', '/', ${h('browser')}, ${step}, now() + interval '5 minutes')`;
+    }
+    expect(await db.pendingLoginState.count({ where: { ceremonyStep: { not: null } } })).toBe(FRESH_SIGN_IN_PURPOSES.length);
   });
 });
 

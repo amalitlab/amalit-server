@@ -110,7 +110,8 @@ export const NEXT_PAGE_STEP: Record<NextPage, FreshSignInPurpose> = {
 };
 /**
  * hadron-internal#302: the page and step of a leg from the `next` its start request carried. Absent (undefined or null) is a leg
- * for no step: it confirms, and is spent by none. A `next` that names no page, or a page not served now, is refused (null):
+ * for no step: it confirms, and is spent by none. It is kept rather than refused, as the issue's gate says: a start without
+ * `next` was answered before the step existed and still is; only what the leg can spend changed. A `next` that names no page, or a page not served now, is refused (null):
  * never {@link nextPageOf}'s default page, which would make any unknown value a registration confirmation.
  */
 export function legStepOf(v: unknown, env: NodeJS.ProcessEnv = process.env): { page: NextPage | null; step: FreshSignInPurpose | null } | null {
