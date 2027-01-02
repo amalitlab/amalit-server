@@ -3474,7 +3474,8 @@ function fenceStandsOutsideItem(lines: string[], k: number): boolean {
   // end marker: a fence line in it is its text, whatever marker lines stand between.
   for (let j = k - 1; j >= Math.max(0, k - ITEM_SCAN_LINES) && lines[j]!.trim() !== ''; j -= 1) {
     const l = lines[j]!;
-    if (HTML_BLOCK_START_LINE.test(l)) return false;
+    // #9891: a comment that its own line closes (`<!-- c -->`) opens no block that runs on: a fence line below it is no text of it.
+    if (HTML_BLOCK_START_LINE.test(l) && !/^ {0,3}<!--.*-->/.test(l)) return false;
     // #9900: SOLID alone decides here: SPACED is a subset of SOLID (pinned in breakLineSubset9900.test.ts), and `---`, `___` never reach this test.
     // A lone type-7 tag right after a thematic break starts an HTML block (a rule is no paragraph text for it to interrupt): #7716, pinned in fenceAfterListColumn0_9523.test.ts.
     if (isType7Line(l.replace(/^ {1,3}/, '')) && !(j > 0 && (PLAIN_TEXT_LINE.test(lines[j - 1]!) || LIST_MARKER_LINE.test(lines[j - 1]!)) && !SOLID_BREAK_LINE.test(lines[j - 1]!))) return false;
@@ -3499,7 +3500,8 @@ function fenceStandsOutsideItem(lines: string[], k: number): boolean {
       if (marker[4]!.trim() === '' && (emptyItemOverBefore(lines, j, k, content) || markerBeginsNoItem(lines, j))) return true;
       return endIndent < content || columnAfter(/^[ \t]*/.exec(lines[k]!)![0]) < content;
     }
-    if (ITEM_ENDING_LINE.test(l)) endIndent = Math.min(endIndent, columnAfter(/^[ \t]*/.exec(l)![0]));
+    // #9891: a comment its own line closes interrupts the item's paragraph like a tag line does.
+    if (ITEM_ENDING_LINE.test(l) || /^ {0,3}<!--.*-->/.test(l)) endIndent = Math.min(endIndent, columnAfter(/^[ \t]*/.exec(l)![0]));
   }
   return false;
 }
@@ -3554,6 +3556,50 @@ function fenceEndsEmptyItem(lines: string[], e: number): boolean {
 const SETTLED = '\u0000settled';
 
 /**
+ * #9891 (cor:spc:030:02 (b), Victor's FIT): a fence-looking line of four columns or more that stands below a line that ended the list item above it is no fence: with no item open at
+ * that line it is indented code (after a heading, a break, a blank line or a quote with no paragraph) or a lazy line of a quote's paragraph, so it is not "the one fence above" the opener
+ * that {@link closeFenceAfterEndedItem} asks an item to hold. Two limits: the four columns count only where no item is open at the line (a new marker line between, or an outer item the nearest
+ * marker is enclosed by, leaves the line as it was), and nothing is taken while an HTML block is open at the line ({@link htmlBlockOpenAt}: its lines are raw HTML, code to no reader).
+ */
+function deepLineAfterEndedItem(lines: string[], k: number): boolean {
+  const line = lines[k]!;
+  if (!/^[ \t]*(?:`{3,}|~{3,})/.test(line) || columnAfter(/^[ \t]*/.exec(line)![0]) < 4) return false;
+  let j = k - 1;
+  while (j >= Math.max(0, k - ITEM_SCAN_LINES) && !LIST_MARKER_LINE.test(lines[j]!)) j -= 1;
+  if (j < 0 || !LIST_MARKER_LINE.test(lines[j]!)) return false;
+  const marker = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)(.*)$/.exec(lines[j]!)!;
+  if (marker[1]!.length > 0 && markerEnclosedAbove(lines, j)) return false;
+  const markerEnd = marker[1]!.length + marker[2]!.length;
+  const padding = columnAfter(marker[3]!, markerEnd) - markerEnd;
+  const content = markerEnd + (marker[4]!.trim() !== '' && padding >= 1 && padding <= 4 ? padding : 1);
+  let ended = false;
+  for (let m = j + 1; m < k; m += 1) {
+    const l = lines[m]!;
+    if (SOLID_BREAK_LINE.test(l) || SPACED_BREAK_LINE.test(l)) { ended = true; break; }
+    if ((ITEM_ENDING_LINE.test(l) || HTML_BLOCK_START_LINE.test(l)) && columnAfter(/^[ \t]*/.exec(l)![0]) < content) { ended = true; break; }
+  }
+  return ended && !htmlBlockOpenAt(lines, j + 1, k);
+}
+
+/** #9891 — whether an HTML block that a line in `from..to - 1` starts (types 1 to 6, as {@link HTML_BLOCK_START_LINE}) is still open after the line before `to`: a comment, an instruction, a declaration and the raw-text tags run to their end marker, the others to a blank line. */
+function htmlBlockOpenAt(lines: string[], from: number, to: number): boolean {
+  let end: RegExp | 'blank' | null = null;
+  for (let m = from; m < to; m += 1) {
+    const l = lines[m]!;
+    if (end !== null) {
+      if (end === 'blank' ? l.trim() === '' : end.test(l)) end = null;
+      continue;
+    }
+    if (!HTML_BLOCK_START_LINE.test(l)) continue;
+    const t = l.trim();
+    const e: RegExp | 'blank' = /^<!--/.test(t) ? /-->/ : /^<\?/.test(t) ? /\?>/ : /^<!\[CDATA\[/.test(t) ? /\]\]>/ : /^<![A-Za-z]/.test(t) ? />/ : /^<(?:script|pre|style|textarea)(?:[\s>]|$)/i.test(t) ? /<\/(?:script|pre|style|textarea)>/i : 'blank';
+    const startAt = t.indexOf('<') + 1;
+    end = e !== 'blank' && e.test(t.slice(startAt + (e.source === '-->' ? 3 : 0))) ? null : e;
+  }
+  return end !== null;
+}
+
+/**
  * #9524 (cor:spc:030:02 (b)) — a fence indented two or three columns that stands at the top level because a list item ended above it (a quote line,
  * a type 6 HTML block, a heading or a rule, or a line under the item's content column) is no fence of that item, though {@link lastFenceInContainer}
  * answers "in a container" for it (an indented fence under an earlier marker line) and {@link topFenceOpenPastItems} does not model the line that ended
@@ -3572,16 +3618,19 @@ function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: Reade
   let above = lines.slice(0, first).map((l, k) => (FENCE_LINE_HEAD.test(l) ? k : -1)).filter((k) => k !== -1);
   // #9602: the one fence above is the opener itself where the line right under an empty marker line, left of its content column, is that fence: the item
   // is over, the fence stands at the top level, and the run indented two or three columns below it is its code.
+  // #9891: a fence-looking line of four columns or more under an ended item is indented code, not a fence opened above the run.
+  above = above.filter((k) => !deepLineAfterEndedItem(lines, k));
   if (above.length === 1 && fenceEndsEmptyItem(lines, above[0]!)) { first = above[0]!; above = []; }
   else if (above.length === 1 && itemFenceEndedBefore(lines, above[0]!, first)) above = [];
   if (above.length > 1) return text;
   if (above.length === 1 && !fenceHeldByItemBelowMarker(lines, above[0]!, first)) return text;
   let open: { ch: string; len: number } | null = null;
+  let tabEnded = false; // #9804: a fence of the tail was closed by a run a tab follows (CommonMark and markdown-it close on it, marked does not)
   for (let k = first; k < lines.length; k += 1) {
     const l = lines[k]!;
     if (open !== null) {
       const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(l);
-      if (close && close[1]![0] === open.ch && close[1]!.length >= open.len) open = null;
+      if (close && close[1]![0] === open.ch && close[1]!.length >= open.len) { if (l.includes('\t')) tabEnded = true; open = null; }
       continue;
     }
     if (l.trim() === '' || PLAIN_TEXT_LINE.test(l)) continue;
@@ -3610,7 +3659,16 @@ function closeFenceAfterEndedItem(text: string, hidden: (t: string, model: Reade
   const previousFlag = itemContinuationFences;
   itemContinuationFences = true;
   try {
-    return !hidden(t, 'commonmark') && !hidden(t, 'marked') ? t : text;
+    if (!hidden(t, 'commonmark') && !hidden(t, 'marked')) return t;
+    // #9804 (cor:spc:030:02 (b), Victor's ruling: all three readers keep the anchor): where the tail holds a run a tab follows and the one closer fails, it
+    // fails because marked does not take that run as a closer and reads the appended run as the opener of a new fence. Two lines hold all three: the run
+    // with a letter after it (no closer in CommonMark and markdown-it, which take it as text of the fence they hold open; an opener in marked, which
+    // holds none), then the run (the closer of whichever fence is open in each). Only for a body that loses the anchor as written, so a body that keeps it
+    // stays byte for byte, and only appended, so a second run finds every fence closed (the `settledOnly` walk above).
+    if (!tabEnded || (!hidden(text, 'commonmark') && !hidden(text, 'marked'))) return text;
+    const run = open.ch.repeat(open.len);
+    const two = `${text}${text.endsWith('\n') ? '' : '\n'}${run}x\n${run}`;
+    return !hidden(two, 'commonmark') && !hidden(two, 'marked') ? two : text;
   } finally {
     itemContinuationFences = previousFlag;
   }

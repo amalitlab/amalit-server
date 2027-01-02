@@ -5,12 +5,13 @@
  *
  * **One writer of the local flag** (Xan's gate on #8935, after Victor's FIT): this code never writes `users.registry_suspended_at`. After the
  * call it pulls the feed from the cursor, and S9's `applyChanges` writes the flag in the feed's order; if the pull fails, or takes longer than
- * `SUSPEND_PULL_WITHIN_MS` (amalit-server#10020), the registry's push does it.
+ * `SUSPEND_PULL_WITHIN_MS` (amalit-server#10020), the registry's push does it. Writing the flag from the registry's answer instead would go
+ * around that order. Say an `unsuspend` is answered `active`, and another server's suspension of the same identity is applied here before
+ * this server clears the flag: the clear would wipe that suspension for good, since the cursor has already passed it.
  *
  * **The pull is not serialized against a push** (#10020): the push route takes no lock and neither does this pull around its requests, so a
  * push may apply changes while the pull is in flight. The order holds in `applyChanges`, which applies each change under a lock on the state
- * row and writes nothing for a change at or below the cursor: an older change the pull carries cannot undo a newer one a push applied. A write of the flag from the answer would go around that order: an `unsuspend` answered `active`, then another server's suspension applied
- * before the clear, would be wiped for good, the cursor having passed it.
+ * row and writes nothing for a change at or below the cursor: an older change the pull carries cannot undo a newer one a push applied.
  *
  * The request carries the identity id, in a POST body, and nothing else: no reason, no name, no user id. `suspend` and `unsuspend` are the only requests
  * that do. The id is in no log line and no row here: the action row names the actor and the local user, and is written before the call (outcome
