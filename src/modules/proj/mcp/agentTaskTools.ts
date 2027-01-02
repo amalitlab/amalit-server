@@ -41,6 +41,7 @@ import { urnPrefix } from '../../../shared/lib/urnScheme.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
+import { isKnownFamily } from '../../platform/lib/family.js';
 
 type TaskRow = Record<string, any> & { id: string; status: string };
 type EventRow = Record<string, any> & { id: string; type: string; createdAt: Date };
@@ -212,7 +213,7 @@ export function renderRosterEntry(r: RosterRow, asOf: Date): string {
   const facts = [
     r.role ? `role ${r.role}` : null,
     r.bound
-      ? `bound${r.family ? ` as ${r.family}` : ', no model family reported'}${r.liveSession ? '' : ' (session quiet)'}`
+      ? `bound${r.family ? ` as ${isKnownFamily(r.family) ? r.family : `custom (${r.family})`}` : ', no model family reported'}${r.liveSession ? '' : ' (session quiet)'}`
       : 'unbound',
     r.launchableFamilies.length ? `launchable as ${r.launchableFamilies.join('/')}` : null,
     r.free ? `free for work as ${r.freeFamilies.join('/')}` : null,
@@ -898,7 +899,7 @@ const SHAPE_HADRON_TASK_LIST = {
   tagsAny: z.array(z.string()).optional().describe('Match at least one tag; empty does not narrow.'),
   tagsAll: z.array(z.string()).optional().describe('Match every tag; empty does not narrow.'),
   source: z.string().optional().describe('Exact opaque source, not a prefix.'),
-  text: z.string().optional().describe('Case-insensitive substring of the title or description, 1 to 200 characters after trimming. ANDed with the other filters.'),
+  text: z.string().optional().describe('Case-insensitive substring of the title, the description or the task handle, 1 to 200 characters after trimming. ANDed with the other filters.'),
   overdue: z.boolean().optional().describe('True: overdue on the database clock: pending, not started, start-by passed; or pending or started, finish-by passed. Never an ended or backlog task. False: all other tasks; not an alarm.'),
   createdAfter: taskListDateTime.optional().describe('Inclusive creation-time lower bound (ISO date-time).'),
   createdBefore: taskListDateTime.optional().describe('Inclusive creation-time upper bound (ISO date-time).'),
