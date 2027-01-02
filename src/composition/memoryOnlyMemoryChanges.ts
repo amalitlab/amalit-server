@@ -40,5 +40,6 @@ export const memoryOnlyChannelsOfMemory: ReturnType<CoreNeeds['channelsOfMemory'
   live: async () => [],
   personMemberOtherThan: async () => null,
   rehome: async () => {},
+  chatsHoldingValues: async () => 0,
   copyForClone: async () => 0,
 };

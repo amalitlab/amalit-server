@@ -120,7 +120,7 @@ describe('#9906 B: the ways the key ends, by the door production uses', () => {
 });
 
 describe('#9906 B: revocation is independent (condition 12)', () => {
-  it('revoking this key leaves an ordinary key of the App working, and revoking the ordinary key leaves this one reading', async () => {
+  it('revoking this key leaves an ordinary key of the App working, and revoking the ordinary key leaves another reading key of the App reading', async () => {
     const reading = await makeReadKey(w);
     const ordinary = await makeReadKey(w, { prefix: 'hdr_app_', readsPrivateMemory: false });
     const canUse = async (k: ReadKey) => (await Q.apps(null, {}, k.ctx)).items?.length !== undefined;
@@ -132,6 +132,7 @@ describe('#9906 B: revocation is independent (condition 12)', () => {
     // No door un-revokes a key (a revocation is for good); the second half starts from a fresh reading key, and the ordinary key is revoked through its door.
     const again = await makeReadKey(w);
     expect(await M.revokeAppKey({}, { id: ordinary.id }, owner)).toBe(true);
+    expect((await db.appKey.findUniqueOrThrow({ where: { id: ordinary.id } })).revokedAt).not.toBeNull(); // the return alone cannot tell a no-op from a revocation
     await expectReads(again);
   }, 600000);
 });

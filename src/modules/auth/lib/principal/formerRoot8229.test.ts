@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { authNeeds } from '../../needs.js';
-import { RootNameTakenError, checkRootAvailable, mintPrincipal } from './mintPrincipal.js';
+import { RootNameTakenError, checkRootAvailable, mintPrincipal, mintTemporaryPrincipal } from './mintPrincipal.js';
 
 /** Spelled out, not imported: the pins must fail on a server without the rule for the reason they name. */
 const OLD = 'us.amalit.ai';
@@ -32,6 +32,11 @@ describe('#8229 a former root is never minted again', () => {
     await expect(checkRootAvailable(untouchedPool, ROOT.toUpperCase())).resolves.toBe('taken');
     await expect(mintPrincipal(untouchedPool, { kind: 'org', name: ROOT })).rejects.toBeInstanceOf(RootNameTakenError);
     await expect(mintPrincipal(untouchedPool, { kind: 'user', name: ROOT })).rejects.toBeInstanceOf(RootNameTakenError);
+  });
+
+  // amalit-server#10053: the temporary-handle seam refuses the former root and the current root with RootNameTakenError (the name is taken), not the missing-prefix error.
+  it.each([OLD, OLD.toUpperCase(), ROOT])('the temporary-handle mint refuses %s as taken', async (name) => {
+    await expect(mintTemporaryPrincipal(untouchedPool, { kind: 'user', name })).rejects.toBeInstanceOf(RootNameTakenError);
   });
 
   // amalit-server#9938: the move script is gone, and its mint mode with it. The option it passed, handed in by a caller

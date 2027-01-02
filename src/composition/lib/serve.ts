@@ -18,6 +18,7 @@ import { clearPortFile, portFilePath, writePortFile } from '../../shared/lib/por
 import { closeListenerOutcome } from './listenerClose.js';
 import { errorToken, logFailedShutdownSteps, type EmbeddingStopOutcomes, type StepOutcome } from '../../shared/lib/shutdownSteps.js';
 import { stopProcessMinuteLine } from '../../shared/lib/telemetry/processLine.js';
+import { stopFormerNameLine } from '../../shared/lib/telemetry/formerNameLine.js';
 import { shutdownSpanSink } from '../../shared/lib/telemetry/spans.js';
 import { SERVICE_NAME } from '../../shared/lib/serviceName.js';
 
@@ -98,6 +99,8 @@ export function serve(app: Express, { readiness, port, announce, startup, startu
       if (rateMemory.status === 'rejected') steps.push(['rate_memory_flush', rejected(rateMemory)]);
       else if (rateMemory.value !== undefined) steps.push(['rate_memory_flush', rateMemory.value]);
       const exitCode = logFailedShutdownSteps(steps) === 0 ? 0 : 1;
+      // #7679: write the former-name counts last, so the reads of the drain window are in the final line.
+      stopFormerNameLine();
       // #7099: export the spans still buffered (a no-op when telemetry is off; never throws, and the deadline above holds).
       await shutdownSpanSink();
       try {

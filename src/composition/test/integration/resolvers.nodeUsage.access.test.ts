@@ -20,11 +20,11 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../modules/platform/test/appWithKey.js';
+import { generateId } from '../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../api/graphql/schema/resolvers.js';
 
 const SHARED_LOC = 'shared-loc';
 

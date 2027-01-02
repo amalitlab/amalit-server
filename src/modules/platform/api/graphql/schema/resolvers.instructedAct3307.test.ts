@@ -1,6 +1,6 @@
 import { buildSchema } from 'graphql';
-import { ApolloServer } from '@apollo/server';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js'; // the next test reads the SDL's argument lists
+import { startServedSchema } from '../../../../../composition/test/servedSchema.js';
 /** #3307 / cor:dmo:050:12: instruction carries the holder's right, never more; record in the act transaction. */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -180,12 +180,11 @@ for(const door of ['signature','agent','rename']) for(const moving of ['holder',
 });
 
 it('#3307 SDL accepts one typed instruction per call',async()=>{
- const apollo=new ApolloServer<Context>({typeDefs,resolvers});
+ const served=await startServedSchema();
  try {
- const result=await apollo.executeOperation({query:'mutation($worker:ID!,$instruction:ActInstructionInput!){updateWorker(workerRef:$worker,signature:"signed",instruction:$instruction){id signature}}',variables:{worker:f.target.id,instruction:live}},{contextValue:bound()});
- expect(result.body.kind).toBe('single');if(result.body.kind!=='single')throw new Error('unexpected response');
- expect(result.body.singleResult.errors).toBeUndefined();expect((result.body.singleResult.data as any).updateWorker.signature).toBe('signed');expect(await instructionEvents()).toHaveLength(1);
- }finally{await apollo.stop();}
+ const result=await served.run('mutation($worker:ID!,$instruction:ActInstructionInput!){updateWorker(workerRef:$worker,signature:"signed",instruction:$instruction){id signature}}',bound(),{worker:f.target.id,instruction:live});
+ expect(result.errors).toBeUndefined();expect((result.data as any).updateWorker.signature).toBe('signed');expect(await instructionEvents()).toHaveLength(1);
+ }finally{await served.stop();}
 });
 
 it('#3307 instruction input exists only on the widened doors',()=>{
