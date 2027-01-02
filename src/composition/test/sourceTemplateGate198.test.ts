@@ -138,17 +138,16 @@ describe('#198: the two sourceTemplate fields, and the id, answer as the templat
     expect(pa.rules.get('server')).toEqual({ sourceTemplateId: serverTemplate, sourceTemplate: { id: serverTemplate, name: 'server-template', deleted: false } });
   });
 
-  it('an impersonating caller: each field answers exactly as the template\'s own read does for it, and a USER template is never shown', async () => {
-    const ctx = impersonating(admin);
-    const own = await ownRead(ctx, orgTemplate);
-    const out = await read(ctx);
-    expect(out.rules.get('spec')!.sourceTemplate?.id ?? null).toBe(own?.id ?? null);
-    expect(out.rules.get('spec')!.sourceTemplateId).toBe(own?.id ?? null);
-    expect(out.skips.get('spec')?.id ?? null).toBe(own?.id ?? null);
-    const asApplier = impersonating(userTemplateOwner);
-    expect(await ownRead(asApplier, userTemplate)).toBeNull();
-    expect((await read(asApplier)).rules.get('task')).toEqual({ sourceTemplateId: null, sourceTemplate: null });
-    expect((await read(asApplier)).skips.get('task')).toBeNull();
+  it('an impersonating caller gets null on both fields, the id and the skip, for an org template and a USER template', async () => {
+    for (const who of [admin, userTemplateOwner]) {
+      const ctx = impersonating(who);
+      const out = await read(ctx);
+      for (const role of ['spec', 'task', 'note', 'server']) expect(out.rules.get(role), role).toEqual({ sourceTemplateId: null, sourceTemplate: null });
+      expect(out.skips.get('spec')).toBeNull();
+      expect(out.skips.get('task')).toBeNull();
+    }
+    // the same org admin, not impersonated, is shown the template (the control: null is not a refused parent)
+    expect((await read(as(admin))).rules.get('spec')!.sourceTemplateId).toBe(orgTemplate);
   });
 
   it('two callers reading in the same tick each get their own answer (the batch is keyed per request)', async () => {
