@@ -160,17 +160,28 @@ describe('the operator setting and /mcp, with a small budget', () => {
   it('amalit_run_task: a memory hint over the budget is refused with the budget code, not read as "No memory matches"; one inside it is ranked as before', async () => {
     const user = await db.user.findFirstOrThrow({ where: { handle: 'u115-reader' } });
     const org = await db.organization.create({ data: { id: generateId(), name: 'Acme 9971', urn: `acme-${generateId().slice(-8).toLowerCase()}.example` } });
-    await db.memory.create({ data: { id: generateId(), organizationId: org.id, name: 'Mine', urn: `${org.urn}:mine-9971`, class: 'personal', userId: user.id } });
-    const sid = await session();
-    const run = async (memory: string): Promise<string> =>
-      (await mcp({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name: 'amalit_run_task', arguments: { memory } } }, sid)).text();
-    const over = await run(`hrn:mem:acme.example:${'a'.repeat(BUDGET + 10)}`);
-    expect(over).toContain('too much URN text');
-    expect(over).toContain('limit: urn-text');
-    expect(over).not.toContain('a'.repeat(100));
-    const inside = await run('hrn:mem:acme.example:nothing-like-it');
-    expect(inside).not.toContain('too much URN text');
-    expect(inside).toContain('No memory matches');
+    const mine = await db.memory.create({ data: { id: generateId(), organizationId: org.id, name: 'Mine', urn: `${org.urn}:mine-9971`, class: 'personal', userId: user.id } });
+    try {
+      const sid = await session();
+      const run = async (memory: string): Promise<string> =>
+        (await mcp({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name: 'amalit_run_task', arguments: { memory } } }, sid)).text();
+      const over = await run(`hrn:mem:${org.urn}:${'a'.repeat(BUDGET + 10)}`);
+      expect(over).toContain('too much URN text');
+      expect(over).toContain('limit: urn-text');
+      expect(over).not.toContain('a'.repeat(100));
+      // #10042 F9: inside the budget, the hint names the created memory by its own URN, so the row shows the hint is READ (it
+      // resolves to that memory), not only that no budget error came back.
+      const inside = await run(`hrn:mem:${mine.urn}`);
+      expect(inside).not.toContain('too much URN text');
+      expect(inside).not.toContain('No memory matches');
+      expect(inside).toContain('No runnable tasks in Mine.'); // the hint named this memory, which holds no task
+      const none = await run(`hrn:mem:${org.urn}:nothing-like-it`);
+      expect(none).not.toContain('too much URN text');
+      expect(none).toContain('No memory matches');
+    } finally {
+      await db.memory.delete({ where: { id: mine.id } });
+      await db.organization.delete({ where: { id: org.id } });
+    }
   });
 
   it('each MCP call has its own budget: a refused call does not refuse the next', async () => {
