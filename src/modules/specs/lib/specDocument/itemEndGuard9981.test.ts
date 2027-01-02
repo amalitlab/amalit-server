@@ -34,13 +34,15 @@ const quoted = (lines: string[]) => lines.map(l => `> ${l}`).join('\n');
 const escapes = (out: string) => (out.match(/&lt;!--/g) ?? []).length;
 
 describe('#9981 (1) a marker-looking line inside a fence or an HTML block above the hit', () => {
-  // [name, the lines above the marker line, the marker line's neighbours]. Each body ends in an item whose fence the `<!--` then follows: every reader opens a comment there.
-  // A quote line after the marker-looking line is the one the guard would judge as ending an item, if it took that line for an item's marker.
-  it.each<[string, string[], string]>([
-    ['a backtick fence', ['```', '- x', '> q', '```'], 'the fence'],
-    ['a tilde fence', ['~~~', '1. x', '> q', '~~~'], 'the fence'],
-    ['an HTML block', ['<div>', '- x', '> q', ''], 'the HTML block'],
-  ])('%s: the same as with a plain line, and the anchor is kept', (_name, above, _where) => {
+  // [name, the lines above the real item]. Each body ends in an item (`- i`) whose fence the `<!--` then follows: every reader opens a comment there.
+  // The guard takes a marker line by its text and tries every one above the hit: the marker-looking `- x` is followed by a quote line (which would read as
+  // ending an item, if `- x` were one), and the real item's own fence line is what settles it. The rows pin that this changes nothing (mutant: without the
+  // fence override in the guard these rows fail).
+  it.each<[string, string[]]>([
+    ['a backtick fence', ['```', '- x', '> q', '```']],
+    ['a tilde fence', ['~~~', '1. x', '> q', '~~~']],
+    ['an HTML block', ['<div>', '- x', '> q', '']],
+  ])('%s: the same as with a plain line, and the anchor is kept', (_name, above) => {
     const tail = ['- i', '  ```', '<!--'];
     for (const wrap of [(ls: string[]) => ls.join('\n'), quoted]) {
       const body = wrap([...above, ...tail]);
@@ -66,8 +68,11 @@ describe('#9981 (2) the probe cap counts an item-quote example once', () => {
     expect(losers(out)).toEqual([]);
   });
   it('the eighth is the first one the cap escapes (MAX_QUOTE_PROBES is 8)', () => {
-    expect(escapes(neutraliseBodyEnd(body('  ~~~', 8), quiet))).toBe(1);
-    expect(escapes(neutraliseBodyEnd(body('  ~~~', 10), quiet))).toBe(3);
+    for (const [n, escaped] of [[8, 1], [10, 3]] as const) {
+      const out = neutraliseBodyEnd(body('  ~~~', n), quiet);
+      expect(escapes(out)).toBe(escaped);
+      expect(losers(out), `${n} examples`).toEqual([]);
+    }
   });
   // A column-0 fence (#9862 F6): past the cap a run it holds open is refused unread, so 8 to 16 examples are left as they are and no reader loses the anchor.
   it.each([8, 10, 16])('%i examples under a column-0 open fence: none is escaped, no reader loses the anchor', (n) => {
@@ -78,15 +83,19 @@ describe('#9981 (2) the probe cap counts an item-quote example once', () => {
 });
 
 describe('#9981 (3) the guard is metered', () => {
-  // Measured on main at 0b44b9c007: a body of 12,000 marker lines, a quote line, an item with a fence and the hit (121 KB, near the
-  // 128,000-character cap) takes about 1.6 s, all of it in the guard: every marker above the quote line scans the lines below it (`O(markers x lines)`), and nothing
-  // counted it. Now the meter counts it (about 1.2 billion characters for that body), so a work test can see it. The cost itself is left as it is: a fix rewrites
-  // the scan (per-width tables of the next fence or quote line make it linear) and the gate allows no behaviour change; it is a follow-up.
-  it('the characters the guard reads are counted', () => {
+  // Measured on main at 0b44b9c007: a body of 12,000 marker lines, a quote line, an item with a fence and the hit (121 KB, near the 128,000-character cap)
+  // takes about 1.6 s, all of it in the guard: every marker above the quote line scans the lines below it (`O(markers x lines)`), and nothing counted it.
+  // Now the meter counts it, so a work test can see it. The cost itself is left as it is: a linear scan is #10179. This change adds no behaviour beyond the probe count.
+  const shape = (markers: number) => quoted([...Array.from({ length: markers }, (_, i) => `- m${i}`), '> q', '- i', '  ```', '<!--']);
+  const charsFor = (markers: number) => {
     const meter: LookupMeter = { chars: 0 };
-    const lines = [...Array.from({ length: 300 }, (_, i) => `- m${i}`), '> q', '- i', '  ```', '<!--'];
-    neutraliseBodyEnd(quoted(lines), quiet, meter);
-    // 300 markers each scan the lines below them to the quote line: about 300 x 300 / 2 x 6 characters, far more than the text read once.
-    expect(meter.chars).toBeGreaterThan(100_000);
+    neutraliseBodyEnd(shape(markers), quiet, meter);
+    return meter.chars;
+  };
+  it('the characters the guard reads are counted, and grow with markers x lines', () => {
+    const [small, large] = [charsFor(150), charsFor(300)];
+    // Twice the markers read about four times the characters in the guard; the other readers are linear, so a ratio above 3 is the guard's.
+    expect(large / small).toBeGreaterThan(3);
+    expect(large).toBeGreaterThan(100_000);
   });
 });

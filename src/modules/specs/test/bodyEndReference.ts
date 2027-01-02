@@ -2652,6 +2652,7 @@ function firstUnterminatedInQuotedItemReading(text: string, depth = 0): number[]
   const offsets: number[] = []; // where each line starts in the text
   for (let j = 0, at = 0; j < lines.length; at += lines[j]!.length + 1, j += 1) offsets.push(at);
   let refused = 0;
+  let tailRefused = 0;
   let held: boolean[] | undefined;
   /** One container's run: lines `from` on, each with `prefixes[j]` characters taken off. The positions of an accepted opener in the text, or `[]`. */
   const readRun = (from: number, run: ContainerRun, counts = true): number[] => {
@@ -2676,10 +2677,11 @@ function firstUnterminatedInQuotedItemReading(text: string, depth = 0): number[]
     if (offsets[from]! > 0) {
       const above = text.slice(0, offsets[from]! - 1);
       if (hidesAt(above, 'commonmark') || hidesAt(above, 'marked')) {
-        if (counts) refused += 1;
+        // #9981: a tail read (counts false) has its own count, so an item-quote example is one probe of each kind, not two of one; both fail closed at the cap.
+        const probes = counts ? (refused += 1) : (tailRefused += 1);
         // Fail closed, as {@link MAX_RESTARTS} does: past the cap the run is read as not refused, so a real opener below many fenced examples is escaped (an example that
         // is escaped too shows `&lt;` in its code, which is harmless) and never left to lose the anchor (LOCAL delta P2, BLIND F4).
-        if (!counts || refused < MAX_QUOTE_PROBES) return [];
+        if (probes < MAX_QUOTE_PROBES) return [];
       }
     }
     return hits.map((hit) => {
