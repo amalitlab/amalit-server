@@ -11,6 +11,10 @@
  * Confirm needs both, so a leg started in one browser and finished in another confirms in neither. Consume then
  * spends one confirmed row for the acting user, no more than 10 minutes after the identity proof, and never a
  * magic link for `revoke`. Times are written by the guard trigger from the database clock.
+ *
+ * hadron-internal#302 (cor:aut:030:01): a fresh sign-in is made for ONE step. The step it was requested for is stored when the
+ * leg is recorded (`requested_for`, fixed by the guard), and only that step may spend it or see it: consume and both peeks
+ * pick among the rows of their own step, in the statement that picks. A row with no step is spent for nothing.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
@@ -20,6 +24,13 @@ export type FreshSignInMethod = 'github' | 'google' | 'apple' | 'email';
 /** amalit-server#9061: connecting or removing a provider sign-in is a step of its own for each provider. */
 export type SignInLinkStep = `${'connect' | 'disconnect'}:${'apple' | 'google' | 'github'}`;
 export type FreshSignInPurpose = 'register' | 'end-window' | 'revoke' | SignInLinkStep;
+/** Every step, the value set `requested_for` and `consumed_for` take (prisma/fresh-sign-in-invariants.sql). */
+export const FRESH_SIGN_IN_PURPOSES: readonly FreshSignInPurpose[] = [
+  'register', 'end-window', 'revoke',
+  'connect:apple', 'connect:google', 'connect:github', 'disconnect:apple', 'disconnect:google', 'disconnect:github',
+];
+export const isFreshSignInPurpose = (v: unknown): v is FreshSignInPurpose =>
+  typeof v === 'string' && (FRESH_SIGN_IN_PURPOSES as readonly string[]).includes(v);
 
 /** cor:aut:040:09: no more than 10 minutes old, measured from the identity proof, when the step begins. */
 export const FRESH_SIGN_IN_MAX_AGE_SECONDS = 10 * 60;
@@ -39,33 +50,41 @@ export async function sweepFreshSignIns(db: PrismaClient): Promise<void> {
 
 async function insertLeg(
   db: PrismaClient,
-  input: { userId: string; method: FreshSignInMethod; browserNonceHash: string; secret: string; proved: boolean },
+  input: {
+    userId: string; method: FreshSignInMethod; browserNonceHash: string; secret: string; proved: boolean;
+    requestedFor: FreshSignInPurpose | null;
+  },
 ): Promise<void> {
   if (!HEX64.test(input.browserNonceHash)) throw new Error('browser nonce hash must be 64 lowercase hex');
+  if (input.requestedFor !== null && !isFreshSignInPurpose(input.requestedFor)) throw new Error('unknown fresh sign-in step');
   // signed_in_at: any non-null value asks the guard to stamp the database clock; null leaves the email leg unproved.
-  await db.$executeRaw`INSERT INTO fresh_sign_ins (id, user_id, method, browser_nonce_hash, leg_hash, expires_at, signed_in_at)
+  await db.$executeRaw`INSERT INTO fresh_sign_ins (id, user_id, method, browser_nonce_hash, leg_hash, expires_at, signed_in_at, requested_for)
     VALUES (${generateId()}, ${input.userId}, ${input.method}, ${input.browserNonceHash}, ${sha256Hex(input.secret)},
             (clock_timestamp() AT TIME ZONE 'UTC') + make_interval(secs => ${FRESH_SIGN_IN_LEG_TTL_SECONDS}),
-            CASE WHEN ${input.proved} THEN (clock_timestamp() AT TIME ZONE 'UTC') END)`;
+            CASE WHEN ${input.proved} THEN (clock_timestamp() AT TIME ZONE 'UTC') END, ${input.requestedFor})`;
 }
 
 /**
  * An IdP callback proved `userId`: record an unconfirmed row bound to the ceremony browser and return the leg id,
- * which travels only in the callback's redirect to the confirm page.
+ * which travels only in the callback's redirect to the confirm page. `requestedFor` is the step the leg was STARTED for, as the
+ * server stored it at the start (never a value the callback's request carries); null spends for nothing.
  */
 export async function recordIdpSignIn(
   db: PrismaClient,
-  input: { userId: string; method: Exclude<FreshSignInMethod, 'email'>; browserNonceHash: string },
+  input: { userId: string; method: Exclude<FreshSignInMethod, 'email'>; browserNonceHash: string; requestedFor: FreshSignInPurpose | null },
 ): Promise<{ legId: string }> {
   const legId = randomBytes(32).toString('base64url');
   await insertLeg(db, { ...input, secret: legId, proved: true });
   return { legId };
 }
 
-/** Open an email leg for a live user: the returned token goes only into the email. Nothing is proved yet. */
+/**
+ * Open an email leg for a live user: the returned token goes only into the email. Nothing is proved yet. `requestedFor` is the
+ * step the leg was started for; null spends for nothing.
+ */
 export async function startEmailSignIn(
   db: PrismaClient,
-  input: { userId: string; browserNonceHash: string },
+  input: { userId: string; browserNonceHash: string; requestedFor: FreshSignInPurpose | null },
 ): Promise<{ token: string }> {
   const token = randomBytes(32).toString('base64url');
   await insertLeg(db, { ...input, method: 'email', secret: token, proved: false });
@@ -103,14 +122,16 @@ export async function confirmFreshSignIn(
  * most 10 minutes after its identity proof by the database clock now. A magic link never counts for `revoke`; for `revoke`
  * and `end-window` a provider counts only when it is in `strong` (the strong ones, #9067). For
  * connecting or removing a sign-in, `strong` is the account's strong sign-ins, read by the caller under the
- * anchor: only those qualify, or any method when it is empty; unread (absent), a magic link does not qualify. Null is
- * the one uniform refusal; the caller must not distinguish its causes to the client.
+ * anchor: only those qualify, or any method when it is empty; unread (absent), a magic link does not qualify. Only a row
+ * requested for `purpose` qualifies (hadron-internal#302): the newest row of THAT step is spent, so a newer row of another step
+ * neither hides it nor is spent in its place, and a row with no step never qualifies. Null is the one uniform refusal; the caller
+ * must not distinguish its causes to the client.
  */
 export async function consumeFreshSignIn(
   tx: Prisma.TransactionClient,
   input: { browserNonceHash: string; actingUserId: string; purpose: FreshSignInPurpose; strong?: readonly FreshSignInMethod[] },
 ): Promise<{ id: string; method: FreshSignInMethod } | null> {
-  if (!HEX64.test(input.browserNonceHash)) return null;
+  if (!HEX64.test(input.browserNonceHash) || !isFreshSignInPurpose(input.purpose)) return null;
   const providers: readonly FreshSignInMethod[] = ['github', 'google', 'apple'];
   const any: readonly FreshSignInMethod[] = [...providers, 'email'];
   // amalit-server#9067: the passkey steps take a provider only if it is strong, and the caller says which are: `strong` is
@@ -127,6 +148,7 @@ export async function consumeFreshSignIn(
    WHERE id = (
      SELECT id FROM fresh_sign_ins
       WHERE browser_nonce_hash = ${input.browserNonceHash} AND user_id = ${input.actingUserId}
+        AND requested_for = ${input.purpose}
         AND confirmed_at IS NOT NULL AND consumed_at IS NULL
         AND signed_in_at >= (clock_timestamp() AT TIME ZONE 'UTC') - make_interval(secs => ${FRESH_SIGN_IN_MAX_AGE_SECONDS})
         AND method = ANY(${[...allowed]}::text[])
@@ -139,35 +161,38 @@ export async function consumeFreshSignIn(
 }
 
 /**
- * amalit-server#9061: whose ONE confirmed, unspent, fresh sign-in this browser holds, for a page that must name the
- * account before it changes it. Spends nothing.
+ * amalit-server#9061: whose ONE confirmed, unspent, fresh sign-in this browser holds for `purpose`, for a page that must name
+ * the account before it changes it. A row of another step is not seen (hadron-internal#302). Spends nothing.
  */
 export async function peekFreshSignInUser(
   db: PrismaClient,
-  input: { browserNonceHash: string },
+  input: { browserNonceHash: string; purpose: FreshSignInPurpose },
 ): Promise<{ userId: string; method: FreshSignInMethod } | null> {
-  if (!HEX64.test(input.browserNonceHash)) return null;
+  if (!HEX64.test(input.browserNonceHash) || !isFreshSignInPurpose(input.purpose)) return null;
   const rows = await db.$queryRaw<Array<{ user_id: string; method: FreshSignInMethod }>>`
     SELECT user_id, method FROM fresh_sign_ins
-     WHERE browser_nonce_hash = ${input.browserNonceHash} AND confirmed_at IS NOT NULL AND consumed_at IS NULL
+     WHERE browser_nonce_hash = ${input.browserNonceHash} AND requested_for = ${input.purpose}
+       AND confirmed_at IS NOT NULL AND consumed_at IS NULL
        AND signed_in_at >= (clock_timestamp() AT TIME ZONE 'UTC') - make_interval(secs => ${FRESH_SIGN_IN_MAX_AGE_SECONDS})`;
   return rows.length === 1 ? { userId: rows[0].user_id, method: rows[0].method } : null;
 }
 
 /**
- * #1631 PR2 (Uma's UX read): is there ONE confirmed, unspent, fresh sign-in on this browser, and for how much longer?
- * For the register page to show step 1 as done. Spends nothing and names no user.
+ * #1631 PR2 (Uma's UX read): is there ONE confirmed, unspent, fresh sign-in on this browser for `purpose`, and for how much
+ * longer? For the register and revoke pages to show step 1 as done. A row of another step is not seen (hadron-internal#302).
+ * Spends nothing and names no user.
  */
 export async function peekFreshSignIn(
   db: PrismaClient,
-  input: { browserNonceHash: string },
+  input: { browserNonceHash: string; purpose: FreshSignInPurpose },
 ): Promise<{ method: FreshSignInMethod; secondsLeft: number } | null> {
-  if (!HEX64.test(input.browserNonceHash)) return null;
+  if (!HEX64.test(input.browserNonceHash) || !isFreshSignInPurpose(input.purpose)) return null;
   const rows = await db.$queryRaw<Array<{ method: FreshSignInMethod; seconds_left: number }>>`
     SELECT method, EXTRACT(EPOCH FROM (signed_in_at + make_interval(secs => ${FRESH_SIGN_IN_MAX_AGE_SECONDS})
       - (clock_timestamp() AT TIME ZONE 'UTC')))::int AS seconds_left
       FROM fresh_sign_ins
-     WHERE browser_nonce_hash = ${input.browserNonceHash} AND confirmed_at IS NOT NULL AND consumed_at IS NULL
+     WHERE browser_nonce_hash = ${input.browserNonceHash} AND requested_for = ${input.purpose}
+       AND confirmed_at IS NOT NULL AND consumed_at IS NULL
        AND signed_in_at >= (clock_timestamp() AT TIME ZONE 'UTC') - make_interval(secs => ${FRESH_SIGN_IN_MAX_AGE_SECONDS})`;
   return rows.length === 1 ? { method: rows[0].method, secondsLeft: Math.max(0, rows[0].seconds_left) } : null;
 }

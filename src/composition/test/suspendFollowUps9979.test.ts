@@ -86,8 +86,8 @@ describe('#9979: the passkey window and the passkey revocation refuse a person s
     await db.$executeRaw`INSERT INTO provider_sign_in_records (user_id, provider, added_via) VALUES (${id}, 'google', 'provider_fresh_sign_in')`;
     return id;
   }
-  async function idp(userId: string) {
-    const { legId } = await recordIdpSignIn(db, { userId, method: 'google', browserNonceHash: h(S) });
+  async function idp(userId: string, step: 'end-window' | 'revoke') {
+    const { legId } = await recordIdpSignIn(db, { userId, method: 'google', browserNonceHash: h(S), requestedFor: step });
     expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: h(S), channel: 'idp' })).toBe(true);
   }
   const revokeCeremony = async () =>
@@ -96,7 +96,7 @@ describe('#9979: the passkey window and the passkey revocation refuse a person s
   it('endWindowEarly: a person who is not suspended ends their window; one suspended here does not, and the window stays open', async () => {
     const ana = await strongPerson();
     const passkeyId = await insertSoftPasskey(db, ana, softPasskey(), { firstWindow: true, registrationMethod: 'github' });
-    await idp(ana);
+    await idp(ana, 'end-window');
     await suspended(ana);
     expect(await endWindowEarly(db, { signInBrowserHash: h(S) })).toBeNull();
     expect((await db.passkeyCredential.findUniqueOrThrow({ where: { id: passkeyId } })).windowOutcome).toBeNull();
@@ -107,7 +107,7 @@ describe('#9979: the passkey window and the passkey revocation refuse a person s
   it('bindRevokeByIdp: a person suspended here is bound to nothing; lifted, the same sign-in binds them', async () => {
     const ana = await strongPerson();
     await insertSoftPasskey(db, ana, softPasskey(), { label: 'Laptop' });
-    await idp(ana);
+    await idp(ana, 'revoke');
     await suspended(ana);
     const bind = async () => bindRevokeByIdp(db, { ceremonyId: await revokeCeremony(), ceremonyNonceHash: h(C), signInBrowserHash: h(S) });
     expect(await bind()).toBeNull();

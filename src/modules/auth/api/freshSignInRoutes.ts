@@ -20,6 +20,11 @@
  *   cookies, and confirms only when the leg secret (the leg cookie, or the emailed token in the form) and the
  *   browser cookie both match. The leg cookie is cleared whatever the outcome.
  *
+ * hadron-internal#302 (cor:aut:030:01): a leg is for ONE step, decided here from the `next` page the request names, from a fixed
+ * map ({@link NEXT_PAGE_STEP}), never from the fallback page {@link nextPageOf} gives. A `next` the server does not serve is
+ * refused at the start; no `next` is a leg for no step, which confirms but is spent by none. The step is stored with the leg
+ * (the email leg at once, an IdP leg through its pending login state), and only that step may spend it.
+ *
  * Every refusal is one uniform answer. Consuming a confirmed fresh sign-in is `consumeFreshSignIn`, for the
  * ceremony steps (PR2 register, PR3 revoke); the step that consumes clears the cookie with
  * {@link clearCeremonyBrowserCookie}.
@@ -40,6 +45,7 @@ import { mintProviderNonce } from '../auth/providerNonce.js';
 import { createPendingLoginState, LOGIN_STATE_TTL_MS, type LoginProvider } from '../auth/pendingLoginState.js';
 import {
   confirmFreshSignIn, FRESH_SIGN_IN_LEG_TTL_SECONDS, FRESH_SIGN_IN_MAX_AGE_SECONDS, recordIdpSignIn, startEmailSignIn, sweepFreshSignIns,
+  type FreshSignInPurpose,
 } from '../lib/passkeys/freshSignIn.js';
 import { PASSKEY_CEREMONY_TTL_SECONDS } from '../lib/passkeys/ceremony.js';
 import { signingCeremonyOrigins } from '../lib/signing/config.js';
@@ -91,6 +97,26 @@ export function nextPageOf(v: unknown, env: NodeJS.ProcessEnv = process.env): Ne
   const served = servedNextPages(env);
   if (typeof v === 'string' && Object.hasOwn(CEREMONY_NEXT_PAGES, v) && served.includes(v as NextPage)) return v as NextPage;
   return served.includes('register') ? 'register' : null;
+}
+/**
+ * hadron-internal#302: the step a leg started from each page is for, the only step its fresh sign-in may be spent for. Every
+ * page names one, so a new page cannot be added without deciding it.
+ */
+export const NEXT_PAGE_STEP: Record<NextPage, FreshSignInPurpose> = {
+  register: 'register', 'sign-in': 'register', 'register-account': 'register', 'register-action': 'register',
+  window: 'end-window', revoke: 'revoke',
+  'connect-apple': 'connect:apple', 'connect-github': 'connect:github', 'connect-google': 'connect:google',
+  'disconnect-apple': 'disconnect:apple', 'disconnect-google': 'disconnect:google', 'disconnect-github': 'disconnect:github',
+};
+/**
+ * hadron-internal#302: the page and step of a leg from the `next` its start request carried. Absent (undefined or null) is a leg
+ * for no step: it confirms, and is spent by none. A `next` that names no page, or a page not served now, is refused (null):
+ * never {@link nextPageOf}'s default page, which would make any unknown value a registration confirmation.
+ */
+export function legStepOf(v: unknown, env: NodeJS.ProcessEnv = process.env): { page: NextPage | null; step: FreshSignInPurpose | null } | null {
+  if (v === undefined || v === null) return { page: null, step: null };
+  if (typeof v !== 'string' || !Object.hasOwn(CEREMONY_NEXT_PAGES, v) || !servedNextPages(env).includes(v as NextPage)) return null;
+  return { page: v as NextPage, step: NEXT_PAGE_STEP[v as NextPage] };
 }
 /** The step a confirmation started from `next` is for, in the email's and confirm page's words. */
 const purposeOf = (next: NextPage | null): CeremonyLinkPurpose => {
@@ -152,11 +178,10 @@ function issueCeremonyBrowser(req: Request, res: Response): string {
   return sha256Hex(nonce);
 }
 
-/** Remember which page started the leg (register by default). */
-function rememberNextPage(req: Request, res: Response, next: unknown): void {
-  const chosen = nextPageOf(next);
-  if (chosen === null) return;
-  setRenamedCookie(res, CEREMONY_NEXT_COOKIE, chosen, { ...cookieOptions(req), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
+/** Remember which page started the leg; a leg for no step forgets any page an earlier leg left. */
+function rememberNextPage(req: Request, res: Response, page: NextPage | null): void {
+  if (page === null) return void clearRenamedCookie(res, CEREMONY_NEXT_COOKIE, cookieOptions(req));
+  setRenamedCookie(res, CEREMONY_NEXT_COOKIE, page, { ...cookieOptions(req), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
 }
 
 /** Clear the ceremony browser cookie. The ceremony step that consumes a fresh sign-in calls this on success. */
@@ -203,12 +228,16 @@ const refuseJson = (res: Response) =>
 /**
  * The provider callback's ceremony branch. `lookup` must find the user by the PROVIDER'S OWN id only (no email
  * linking, no creation) and return null for an unknown or deleted user (Ruth's §10 condition 3). `method` is the
- * provider whose callback ran, never request input (condition 5). Writes the response in every case.
+ * provider whose callback ran, never request input (condition 5). `requestedFor` is the step the start route stored on the pending
+ * login state (hadron-internal#302), null for none. Writes the response in every case.
  */
 export async function completeCeremonyLeg(
   req: Request,
   res: Response,
-  input: { provider: LoginProvider; ceremonyNonceHash: string; lookup: () => Promise<{ id: string } | null>; unlinked?: UnlinkedProvider },
+  input: {
+    provider: LoginProvider; ceremonyNonceHash: string; requestedFor: FreshSignInPurpose | null;
+    lookup: () => Promise<{ id: string } | null>; unlinked?: UnlinkedProvider;
+  },
 ): Promise<void> {
   // A state minted while a switch was on must not complete after it was turned off: it completes only while the legs are
   // served now (registration or their own switch, #9063), whichever one was on when it began.
@@ -219,7 +248,9 @@ export async function completeCeremonyLeg(
   if (isSuspendedHere(await db.user.findUnique({ where: { id: user.id }, select: { registrySuspendedAt: true, localSuspendedAt: true } }))) {
     return refusePage(res);
   }
-  const { legId } = await recordIdpSignIn(db, { userId: user.id, method: input.provider, browserNonceHash: input.ceremonyNonceHash });
+  const { legId } = await recordIdpSignIn(db, {
+    userId: user.id, method: input.provider, browserNonceHash: input.ceremonyNonceHash, requestedFor: input.requestedFor,
+  });
   setRenamedCookie(res, CEREMONY_LEG_COOKIE, legId, { ...cookieOptions(req, FRESH_SIGN_IN_CONFIRM_PATH), maxAge: CEREMONY_BROWSER_TTL_SECONDS * 1000 });
   res.status(303).set(PAGE_HEADERS).location(FRESH_SIGN_IN_CONFIRM_PATH).end();
 }
@@ -258,18 +289,20 @@ export function mountFreshSignInRoutes(
   app.post('/passkeys/sign-in/:provider/start', limiter, form, async (req: Request, res: Response) => {
     try {
       const provider = req.params.provider as LoginProvider;
-      if (!Object.hasOwn(PROVIDERS, provider) || !originAllowed(req) || !PROVIDERS[provider].configured()) {
+      const leg = legStepOf((req.body as { next?: unknown } | undefined)?.next, env);
+      if (!Object.hasOwn(PROVIDERS, provider) || !originAllowed(req) || !PROVIDERS[provider].configured() || !leg) {
         return void refuseJson(res);
       }
       await sweep();
       const ceremonyNonceHash = issueCeremonyBrowser(req, res);
-      rememberNextPage(req, res, (req.body as { next?: unknown } | undefined)?.next);
+      rememberNextPage(req, res, leg.page);
+      const ceremonyStep = leg.step ?? undefined;
       const state = randomBytes(16).toString('hex');
       // #2204: Google and Apple get an OIDC nonce on this leg too (GitHub has no ID token).
       const { nonce, nonceHash } = mintProviderNonce();
       await createPendingLoginState(state, provider === 'github'
-        ? { provider, data: { redirect: '/', ceremonyNonceHash } }
-        : { provider, data: { redirect: '/', ceremonyNonceHash, providerNonceHash: nonceHash } });
+        ? { provider, data: { redirect: '/', ceremonyNonceHash, ceremonyStep } }
+        : { provider, data: { redirect: '/', ceremonyNonceHash, ceremonyStep, providerNonceHash: nonceHash } });
       res.status(303).set('Cache-Control', 'no-store').location(PROVIDERS[provider].url(state, nonce)).end();
     } catch (err) {
       Sentry.captureException(err);
@@ -279,10 +312,12 @@ export function mountFreshSignInRoutes(
   });
 
   // Validate before the shared limiters, so they only ever count a request that will look a user up
-  // (the `validateEmailSendRequest` ordering, #560).
+  // (the `validateEmailSendRequest` ordering, #560). The step depends on no user, so refusing it here tells nothing about one.
   const validateEmailLeg: RequestHandler = (req, res, next) => {
     const email = (req.body as { email?: unknown } | undefined)?.email;
-    if (!originAllowed(req)) return void refuseJson(res);
+    const leg = legStepOf((req.body as { next?: unknown } | undefined)?.next, env);
+    if (!originAllowed(req) || !leg) return void refuseJson(res);
+    res.locals.leg = leg;
     if (typeof email !== 'string' || !email.trim() || email.trim().length > EMAIL_MAX_LENGTH || !email.includes('@')) {
       return void res.status(400).json({ error: 'Email is required' });
     }
@@ -292,8 +327,9 @@ export function mountFreshSignInRoutes(
   app.post('/passkeys/sign-in/email', json, validateEmailLeg, limits.emailSendPerIpRateLimit, limits.emailRecipientRateLimit,
     async (req: Request, res: Response) => {
       const email = String((req.body as { email: string }).email).trim().toLowerCase();
+      const leg = res.locals.leg as NonNullable<ReturnType<typeof legStepOf>>;
       const browserNonceHash = issueCeremonyBrowser(req, res);
-      rememberNextPage(req, res, (req.body as { next?: unknown } | undefined)?.next);
+      rememberNextPage(req, res, leg.page);
       try {
         await sweep();
         const user = await db.user.findFirst({
@@ -303,10 +339,9 @@ export function mountFreshSignInRoutes(
         if (user?.email && !isSuspendedHere(user)) {
           // #7110 (Jill, #7153): no leg for a link that can never be sent.
           if (!isEmailSenderConfigured()) throw new Error('mail sender is not configured');
-          const { token } = await startEmailSignIn(db, { userId: user.id, browserNonceHash });
+          const { token } = await startEmailSignIn(db, { userId: user.id, browserNonceHash, requestedFor: leg.step });
           const baseUrl = getProjectBaseUrl();
-          await sendCeremonySignInLink(user.email, `${baseUrl}${FRESH_SIGN_IN_EMAIL_VERIFY_PATH}?token=${token}`,
-            purposeOf(nextPageOf((req.body as { next?: unknown } | undefined)?.next)));
+          await sendCeremonySignInLink(user.email, `${baseUrl}${FRESH_SIGN_IN_EMAIL_VERIFY_PATH}?token=${token}`, purposeOf(leg.page));
         }
       } catch (err) {
         // Same answer either way: a failure only for known addresses would be an enumeration oracle.

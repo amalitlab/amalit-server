@@ -4,6 +4,7 @@
  * a row of their own step, in the same statement as the pick, so a row of another step is never selected, spent or named.
  */
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -11,6 +12,11 @@ import {
   confirmFreshSignIn, consumeFreshSignIn, peekFreshSignIn, peekFreshSignInUser, recordIdpSignIn, startEmailSignIn,
   type FreshSignInMethod, type FreshSignInPurpose,
 } from './freshSignIn.js';
+import { insertSoftPasskey, softPasskey } from '../../test/softPasskey.js';
+import { createCeremony } from './ceremony.js';
+import { endWindowEarly, previewWindowEnd } from './endWindow.js';
+import { bindFirstRegistration } from './registration.js';
+import { bindRevokeByIdp } from './revoke.js';
 
 const h = (v: string) => createHash('sha256').update(v).digest('hex');
 const BROWSER = h('browser-step');
@@ -135,6 +141,39 @@ describe('the peeks see only a row of their own step', () => {
   });
 });
 
+describe('the steps that name the user before they spend read only a row of their own step', () => {
+  const ceremony = async (purpose: 'REGISTER' | 'REVOKE', cookie: string) =>
+    (await db.$transaction((tx) => createCeremony(tx, { purpose, browserNonceHash: h(cookie), ttlSeconds: 300, challengeIsId: true }))).id;
+
+  it('ending a waiting period, and its preview, see nothing in another step\'s row, and take their own beside it', async () => {
+    await insertSoftPasskey(db, alice, softPasskey(), { firstWindow: true }); // registered with github
+    const other = await emailRow('register');
+    expect(await previewWindowEnd(db, { signInBrowserHash: BROWSER })).toBeNull();
+    expect(await endWindowEarly(db, { signInBrowserHash: BROWSER })).toBeNull();
+    const own = await emailRow('end-window');
+    expect(await previewWindowEnd(db, { signInBrowserHash: BROWSER })).toMatchObject({ method: 'github' });
+    expect(await endWindowEarly(db, { signInBrowserHash: BROWSER })).toMatchObject({ passkeyId: expect.any(String) });
+    expect((await db.freshSignIn.findUniqueOrThrow({ where: { id: own.id } })).consumedFor).toBe('end-window');
+    expect((await db.freshSignIn.findUniqueOrThrow({ where: { id: other.id } })).consumedAt).toBeNull();
+  });
+
+  it('a first registration binds no one from another step\'s row, and binds from its own beside it', async () => {
+    const cer = await ceremony('REGISTER', 'c-reg');
+    const bind = () => bindFirstRegistration(db, { ceremonyId: cer, ceremonyNonceHash: h('c-reg'), signInBrowserHash: BROWSER, rpId: 'example.test' });
+    await providerRow('end-window');
+    expect(await bind()).toBeNull();
+    await providerRow('register');
+    expect(await bind()).toMatchObject({ userId: alice });
+  });
+
+  it('removing a passkey binds no one from another step\'s row, and answers nothing about its strength', async () => {
+    await insertSoftPasskey(db, alice, softPasskey(), {});
+    const cer = await ceremony('REVOKE', 'c-rev');
+    await providerRow('register');
+    expect(await bindRevokeByIdp(db, { ceremonyId: cer, ceremonyNonceHash: h('c-rev'), signInBrowserHash: BROWSER })).toBeNull();
+  });
+});
+
 describe('the database holds the step', () => {
   it('refuses a step outside the value set', async () => {
     await expect(db.$executeRaw`INSERT INTO fresh_sign_ins (id, user_id, method, browser_nonce_hash, leg_hash, expires_at, signed_in_at, requested_for)
@@ -150,5 +189,18 @@ describe('the database holds the step', () => {
     const row = await providerRow('register');
     await expect(db.$executeRaw`UPDATE fresh_sign_ins SET consumed_at = now(), consumed_for = 'revoke' WHERE id = ${row.id}`).rejects.toThrow();
     expect((await db.freshSignIn.findUniqueOrThrow({ where: { id: row.id } })).consumedAt).toBeNull();
+  });
+});
+
+describe('one source for the step\'s checks and guard', () => {
+  it('the migration carries the invariants file\'s step checks and guard function verbatim', () => {
+    const file = readFileSync('prisma/fresh-sign-in-invariants.sql', 'utf8');
+    const migration = readFileSync('prisma/migrations/20270102120000_fresh_sign_in_requested_for/migration.sql', 'utf8');
+    const parts = [
+      /ALTER TABLE "pending_login_states" DROP CONSTRAINT IF EXISTS "chk_pending_login_ceremony_step";[\s\S]*?\n\);\n/,
+      /ALTER TABLE "fresh_sign_ins" DROP CONSTRAINT IF EXISTS "chk_fresh_sign_in_requested_for";[\s\S]*?\n\);\n/,
+      /CREATE OR REPLACE FUNCTION hadron_guard_fresh_sign_in\(\)[\s\S]*?END \$\$;\n/,
+    ];
+    for (const re of parts) expect(migration).toContain(re.exec(file)![0]);
   });
 });

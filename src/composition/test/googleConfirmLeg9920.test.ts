@@ -285,7 +285,7 @@ describe('#10008 a Google confirmation of another account is refused for the ste
     expect(row.confirmedAt).not.toBeNull();
     // ...and it is B's alone: A cannot spend it, B can.
     const hash = h(jar.get('amalit_ceremony_browser')!);
-    const spend = (id: string) => db.$transaction((tx) => consumeFreshSignIn(tx, { browserNonceHash: hash, actingUserId: id, purpose: 'register', strong: ['google'] }));
+    const spend = (id: string) => db.$transaction((tx) => consumeFreshSignIn(tx, { browserNonceHash: hash, actingUserId: id, purpose: 'disconnect:github', strong: ['google'] }));
     expect(await spend(a.id)).toBeNull();
     expect(await spend(b.id)).not.toBeNull();
   });

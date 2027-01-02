@@ -38,7 +38,7 @@ const proof = (key: SoftPasskey, id: string, over: { counter?: number; uv?: bool
 const byPasskey = (id: string, key: SoftPasskey, cookie = C, over = {}) =>
   bindRevokeByPasskey(db, { ceremonyId: id, ceremonyNonceHash: h(cookie), proof: proof(key, id, over), rpId: RP, origins: [ORIGIN] });
 async function idp(userId = ana, method: 'github' | 'google' = 'github', cookie = S) {
-  const { legId } = await recordIdpSignIn(db, { userId, method, browserNonceHash: h(cookie) });
+  const { legId } = await recordIdpSignIn(db, { userId, method, browserNonceHash: h(cookie), requestedFor: 'revoke' });
   expect(await confirmFreshSignIn(db, { legSecret: legId, browserNonceHash: h(cookie), channel: 'idp' })).toBe(true);
 }
 const finish = (id: string, target: SoftPasskey | Buffer, over: { ceremonyCookie?: string; signInCookie?: string | null } = {}) =>
@@ -108,7 +108,7 @@ describe('proving with an identity-provider sign-in (040:08 S2, S10)', () => {
   });
 
   it('a magic link never revokes (S10), and the sign-in stays unspent', async () => {
-    const { token } = await startEmailSignIn(db, { userId: ana, browserNonceHash: h(S) });
+    const { token } = await startEmailSignIn(db, { userId: ana, browserNonceHash: h(S), requestedFor: 'revoke' });
     expect(await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: h(S), channel: 'email' })).toBe(true);
     expect(await bindRevokeByIdp(db, { ceremonyId: await ceremony(), ceremonyNonceHash: h(C), signInBrowserHash: h(S) })).toBeNull();
     expect((await db.freshSignIn.findFirstOrThrow({ where: { userId: ana } })).consumedAt).toBeNull();

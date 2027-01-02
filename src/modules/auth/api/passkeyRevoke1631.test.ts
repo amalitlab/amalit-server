@@ -134,7 +134,7 @@ describe('revoke with an identity provider (040:08 S2)', () => {
   });
 
   it('a magic-link fresh sign-in never proves a revocation (S10, Rook Q1.3)', async () => {
-    const { token } = await startEmailSignIn(db, { userId: ana, browserNonceHash: h('mailbrowser') });
+    const { token } = await startEmailSignIn(db, { userId: ana, browserNonceHash: h('mailbrowser'), requestedFor: 'revoke' });
     expect(await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: h('mailbrowser'), channel: 'email' })).toBe(true);
     const { ceremonyId, ceremony } = await challenge();
     expect((await post('/passkeys/revoke/start', { ceremonyId }, `${ceremony}; amalit_ceremony_browser=mailbrowser`)).status).toBe(403);

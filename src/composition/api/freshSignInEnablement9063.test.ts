@@ -230,7 +230,7 @@ describe('registration off, the own switch on: a leg runs end to end and serves 
   });
 
   it('the expiry sweep runs from a leg start under the own switch alone', async () => {
-    const old = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: h('old') });
+    const old = await recordIdpSignIn(db, { userId: alice, method: 'github', browserNonceHash: h('old'), requestedFor: 'register' });
     expect(old.legId).toBeTruthy();
     // The row's own guard keeps `created_at` fixed; age it the way the lib tests do, with the guard bypassed in one transaction.
     await db.$transaction(async (tx) => {
