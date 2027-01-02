@@ -364,7 +364,7 @@ describe('#10070 pins of the refusal inside a chat\'s own move', () => {
 
   it('that fault inside a merge rolls the chat\'s whole move back and is answered as a stopped merge', async () => {
     const chat = await channelIn(src.id, 'chats:c1');
-    const underChat = () => db.node.findMany({ where: { loc: { in: ['chats:c1', 'chats:c1:messages'] } }, select: { id: true, memoryId: true, loc: true }, orderBy: { id: 'asc' } });
+    const underChat = () => db.node.findMany({ where: { memoryId: { in: [src.id, tgt.id] }, loc: { in: ['chats:c1', 'chats:c1:messages'] } }, select: { id: true, memoryId: true, loc: true }, orderBy: { id: 'asc' } });
     const before = await underChat();
     const transaction = db.$transaction.bind(db) as (...y: unknown[]) => Promise<unknown>;
     // `rehome`'s read of the two memories' Apps, answered without the target's row.
