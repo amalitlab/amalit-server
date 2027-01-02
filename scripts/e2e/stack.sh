@@ -3,8 +3,8 @@
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 action=${1:-}; name=${2:-}
-if [[ ! "$action" =~ ^(up|down|check|logs)$ || ! "$name" =~ ^[a-z][a-z0-9-]{0,31}$ ]]; then
-  echo 'Usage: scripts/e2e/stack.sh {up|down|check|logs} NAME [API_PORT=18400] [PORTAL_PORT=18500]' >&2; exit 2
+if [[ ! "$action" =~ ^(up|down|check|logs|link-run)$ || ! "$name" =~ ^[a-z][a-z0-9-]{0,31}$ ]]; then
+  echo 'Usage: scripts/e2e/stack.sh {up|down|check|logs|link-run} NAME [API_PORT=18400] [PORTAL_PORT=18500]' >&2; exit 2
 fi
 [[ "${E2E_BIND:-127.0.0.1}" == 127.0.0.1 ]] || { echo 'Host publication must bind 127.0.0.1' >&2; exit 2; }
 project="hadron-e2e-$name"
@@ -245,4 +245,10 @@ case "$action" in
     compose exec -T app pnpm tsx scripts/e2e/verify.mjs
     ;;
   logs) compose logs --tail 150 ;;
+  link-run)
+    # #10168: the end-to-end account-link run of a registry-mode stack (link-run.mjs), from inside the stack. The header is what the evidence names.
+    (( registry_mode )) || { echo 'link-run needs a stack that was brought up with E2E_REGISTRY=1' >&2; exit 2; }
+    echo "stack $project: $(tr '\n' ' ' < "$state_dir/registry-mode")"
+    compose exec -T -e "E2E_RUN_A_PUBLIC=http://localhost:$E2E_PORT" app node scripts/e2e/link-run.mjs
+    ;;
 esac

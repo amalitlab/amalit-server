@@ -349,9 +349,11 @@ rendered portal and concurrent stacks before calling the issue done.
   `$XDG_STATE_HOME/hadron-e2e/<project>/registry-mode`.
 - **Production refuses it.** A server with `NODE_ENV=production` and either `E2E_IDENTITY_PROVIDER_STUB*` variable set does not boot
   (`assertNoIdentityProviderStub`, pinned in `identityStubBoot10168.test.ts`).
-- **Driving it.** A, B, the registry and the stand-in have no host port; run the legs inside the stack, for example
-  `docker compose ... exec app node scripts/e2e/link-run.mjs` (the Incus backend: the same through `incus exec`). The stand-in's `POST /__stub/identity`
-  chooses who the person is at a provider; `GET /__stub/log` names every call it answered.
+- **The run.** `scripts/e2e/stack.sh link-run NAME` runs `link-run.mjs` inside the stack: for each of Google, GitHub and Apple the person signs in at A
+  through the stand-in, A issues a link to B, B creates the account after the proof at the same provider, and the person signs in at B; then the refusals
+  (a second complete, a wrong provider account) and a rename at A arriving through a later link. It prints each step's observed answer (never a token
+  or a link) and the recorded registry and stack commits, and exits 1 when a step differs. Nothing has a host port: A, B, the registry and the stand-in are
+  reached only from inside the stack. The stand-in's `POST /__stub/identity` chooses who the person is at a provider; `GET /__stub/log` names every call it answered.
 
 ## Adding fixtures
 
