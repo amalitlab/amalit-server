@@ -105,17 +105,28 @@ describe('#9534 an item fence ended by a column-0 run, with a line the walk did 
   it.each<[string, string, string[]]>([
     ['a spaced break that ends an item, then the fence under it', '- a\n- - -\n  ```\n```', []],
     ['a closing-hash heading that ends an item, then the fence under it', '- a\n# h #\n  ```\n```', []],
+    ['two marks `- -` are an item, not a break (pins the break regex at three marks) (all three readers lose it as written, as on main)', '- -\n- i\n  ```\n```', all],
+  ])('#9683 left as main returns it: %s', (_name, body, lost) => {
+    expect(neutraliseBodyEnd(body, quiet)).toBe(body);
+    expect(losers(body)).toEqual(lost);
+  });
+
+  // #9975: the rows above that all three readers lose as written and that #9683 left as main returns them: the line-by-line models answer for them, and the closers
+  // they write keep the anchor in every reader (the body's own lines stay, the closers are appended).
+  it.each<[string, string, string[]]>([
     ['a spaced break at column 0 ends the item and its fence (all three readers lose it as written, as on main)', '- i\n  ```\n- - -\n```', all],
     ['a closing-hash heading at column 0 ends the item and its fence (all three readers lose it as written, as on main)', '- i\n  ```\n# h #\n```', all],
-    ['two marks `- -` are an item, not a break (pins the break regex at three marks) (all three readers lose it as written, as on main)', '- -\n- i\n  ```\n```', all],
     ['a spaced break nested in an item (all three readers lose it as written, as on main)', '- a\n  - - -\n  ```\n```', all],
     ['a closing-hash heading in a numbered item (all three readers lose it as written, as on main)', '1. a\n   # h #\n   ```\n```', all],
     ['a closing-hash heading after a fence opened in an item and a blank line (all three readers lose it as written, as on main)', '- i\n  ```\n\n# h #\n  ```', all],
     ['a heading text beyond the modelled characters (`!`) (all three readers lose it as written, as on main)', '# h! #\n- i\n  ```\n```', all],
     ['a heading text beyond the modelled characters (`/`) (all three readers lose it as written, as on main)', '# a/b #\n- i\n  ```\n```', all],
-  ])('#9683 left as main returns it: %s', (_name, body, lost) => {
-    expect(neutraliseBodyEnd(body, quiet)).toBe(body);
+  ])('#9975 closed by the models: %s', (_name, body, lost) => {
     expect(losers(body)).toEqual(lost);
+    const out = neutraliseBodyEnd(body, quiet);
+    expect(out.startsWith(body)).toBe(true);
+    expect(out).not.toBe(body);
+    expect(losers(out)).toEqual([]);
   });
 
   // #9683 (BLIND at db28dc9c, P2 2): the lines where a tilde fence stands in the item under them, a quote-list exit, and a closer of the other kind: main already writes the
