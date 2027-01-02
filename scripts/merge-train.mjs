@@ -492,8 +492,9 @@ export function buildTaskCandidacy(task) {
  * (1) exactly TWO candidates remain for the PR after {@link buildTaskCandidacy} (the finished one and exactly one other);
  * (2) the other one is OPEN (PENDING or STARTED);
  * (3) the other one froze the SAME head (its full SHA, equal to the finished one's; an empty or missing head never matches);
- * (4) the finished one has no open completion child: no non-seat child that is not FINISHED or CANCELLED (a child whose
- *     status cannot be read counts as open), read with `readChildren(task)`, which throws when the read fails.
+ * (4) the finished one has no open non-seat child of ANY kind, not only a completion child (the wider, fail-closed reading,
+ *     #9989): every child that is not a review seat and is not FINISHED or CANCELLED holds the PR (a child whose status
+ *     cannot be read counts as open); a seat child is never counted. Read with `readChildren(task)`, which throws when the read fails.
  * Two open candidates, two finished ones, different heads, a third candidate, or a finished one alone are not touched. No
  * override exists and no task is changed. Both pickers use it: `collect` (for `list`) and `resolveRecordTask` (for `record`).
  * `candidates` are `{ task, payload }` pairs that are readable and not already left out. Returns the pairs to leave out.
