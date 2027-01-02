@@ -231,20 +231,28 @@ describe('#9980 a merge across Apps is refused while a moving chat holds saved v
 const afterPreflight = async (fn: (transaction: typeof db.$transaction) => Promise<unknown>) => {
   await db.node.create({ data: { id: generateId(), memoryId: src.id, loc: 'plain', name: 'plain' } });
   const transaction = db.$transaction.bind(db) as typeof db.$transaction;
-  let ran = false;
+  const hook = { ran: false };
   vi.spyOn(db, '$transaction').mockImplementation((async (...x: unknown[]) => {
-    if (!ran && (await db.node.count({ where: { memoryId: src.id, loc: 'plain' } })) === 0) {
-      ran = true;
+    // Judged and claimed after the read, with nothing awaited between: `fn` runs once.
+    if ((await db.node.count({ where: { memoryId: src.id, loc: 'plain' } })) === 0 && !hook.ran) {
+      hook.ran = true;
       await fn(transaction);
     }
     return (transaction as (...y: unknown[]) => unknown)(...x);
   }) as never);
+  /** Each test asserts `ran`: a merge that never reached the hook proves nothing. */
+  return hook;
 };
 const appsOfMemories = async (from: 'A' | null, to: 'A' | 'B' | null) => {
   const id = { A: appA, B: appB };
   await db.memory.update({ where: { id: src.id }, data: { appId: from && id[from] } });
   await db.memory.update({ where: { id: tgt.id }, data: { appId: to && id[to] } });
 };
+/** `tx` with `rehome`'s read of the two memories' Apps answered without one row. */
+const withoutMemoryRow = (tx: any, id: string) => new Proxy(tx, { get: (t, p) => p !== 'memory' ? Reflect.get(t, p) : new Proxy(t.memory, {
+  get: (m, q) => q !== 'findMany' ? Reflect.get(m, q) : async (args: any) =>
+    (await m.findMany(args)).filter((row: { id: string }) => !(args.select?.appId && row.id === id)),
+}) });
 const memoryOfChat = async (id: string) => (await db.channel.findUniqueOrThrow({ where: { id } })).memoryId;
 
 describe('#10070 pins of the refusal inside a chat\'s own move', () => {
@@ -255,9 +263,11 @@ describe('#10070 pins of the refusal inside a chat\'s own move', () => {
   ] as const)('a value saved after the first look, %s: the chat\'s move refuses', async (_label, from, to) => {
     await appsOfMemories(from, to);
     const chat = await channelIn(src.id, 'chats:c1');
-    await afterPreflight(() => value({ channelId: chat, key: 'allergy' }));
+    const hook = await afterPreflight(() => value({ channelId: chat, key: 'allergy' }));
     const out = await refusal(merge(true));
+    expect(hook.ran).toBe(true);
     expect(out.code).toBe(CODE);
+    expect(out.extensions.chats).toBe(1);
     expect(out.extensions.partialMerge).toMatchObject({ applied: true, sourceIntact: true });
     expect(await memoryOfChat(chat)).toBe(src.id);
   });
@@ -266,23 +276,25 @@ describe('#10070 pins of the refusal inside a chat\'s own move', () => {
     await appsOfMemories(null, null);
     const chat = await channelIn(src.id, 'chats:c1');
     let id = '';
-    await afterPreflight(async () => { id = await value({ channelId: chat, key: 'allergy' }); });
+    const hook = await afterPreflight(async () => { id = await value({ channelId: chat, key: 'allergy' }); });
     expect((await refusal(merge())).code).toBe('OK');
+    expect(hook.ran).toBe(true);
     expect(await memoryOfChat(chat)).toBe(tgt.id);
     expect((await db.chatbotValue.findUniqueOrThrow({ where: { id } })).memoryId).toBe(tgt.id);
   });
 
-  it('a partial merge\'s refusal counts the chats still holding values when it was raised', async () => {
+  it.each([2, 1])('a partial merge\'s refusal counts the chats still holding values when it was raised: %i', async (holding) => {
     const moved = await channelIn(src.id, 'chats:c0');
     const one = await channelIn(src.id, 'chats:c1');
     const two = await channelIn(src.id, 'chats:c2');
-    await afterPreflight(async () => {
+    const hook = await afterPreflight(async () => {
       for (const key of ['a', 'b', 'c']) await value({ channelId: one, key });
-      await value({ channelId: two, key: 'd' });
+      if (holding === 2) await value({ channelId: two, key: 'd' });
     });
     const out = await refusal(merge());
+    expect(hook.ran).toBe(true);
     expect(out.code).toBe(CODE);
-    expect(out.extensions.chats).toBe(2);
+    expect(out.extensions.chats).toBe(holding);
     expect(await memoryOfChat(moved)).toBe(tgt.id);
   });
 
@@ -297,7 +309,7 @@ describe('#10070 pins of the refusal inside a chat\'s own move', () => {
     let lockHigh!: () => void;
     const probe = new Promise<void>((r) => { lockHigh = r; });
     let holder: Promise<unknown> = Promise.resolve();
-    await afterPreflight(async (transaction) => {
+    const hook = await afterPreflight(async (transaction) => {
       for (const [id, key] of [[high, 'a'], [low, 'z']]) {
         await db.chatbotValue.create({ data: { id, appId: appA, scope: 'CHANNEL', channelId: chat, memoryId: src.id, key, value: { v: 1 }, writtenByKind: 'AGENT' } });
       }
@@ -310,9 +322,12 @@ describe('#10070 pins of the refusal inside a chat\'s own move', () => {
         await tx.chatbotValue.delete({ where: { id: high } });
         await released;
       }, { timeout: 30_000, maxWait: 10_000 });
+      // The merge goes on only once the holder has its row lock. A holder that fails first fails the test here.
+      await Promise.race([pid, holder]);
     });
     const merged = refusal(merge());
-    const holderPid = await pid;
+    const holderPid = await Promise.race([pid, merged.then((out) => { throw new Error(`the merge ended before the holder locked: ${out.code}`); })]);
+    expect(hook.ran).toBe(true);
     try {
       await waitForLockWaitersBlockedBy(db, holderPid, 1, 10_000);
     } finally {
@@ -362,18 +377,24 @@ describe('#10070 pins of the refusal inside a chat\'s own move', () => {
     expect(await snapshot()).toEqual(before);
   });
 
+  it('a source memory row missing from the read is the same fault', async () => {
+    const chat = await channelIn(src.id, 'chats:c1');
+    await value({ channelId: chat, key: 'allergy' });
+    await expect(db.$transaction((tx) => platformChannelsOfMemory.rehome(withoutMemoryRow(tx, src.id), { channelId: chat, toMemoryId: tgt.id, actor: admin })))
+      .rejects.toThrow(`rehome: memory ${src.id} is gone; nothing was moved`);
+    expect(await memoryOfChat(chat)).toBe(src.id);
+  });
+
   it('that fault inside a merge rolls the chat\'s whole move back and is answered as a stopped merge', async () => {
     const chat = await channelIn(src.id, 'chats:c1');
     const underChat = () => db.node.findMany({ where: { memoryId: { in: [src.id, tgt.id] }, loc: { in: ['chats:c1', 'chats:c1:messages'] } }, select: { id: true, memoryId: true, loc: true }, orderBy: { id: 'asc' } });
     const before = await underChat();
     const transaction = db.$transaction.bind(db) as (...y: unknown[]) => Promise<unknown>;
-    // `rehome`'s read of the two memories' Apps, answered without the target's row.
-    const withoutTarget = (tx: any) => new Proxy(tx, { get: (t, p) => p !== 'memory' ? Reflect.get(t, p) : new Proxy(t.memory, {
-      get: (m, q) => q !== 'findMany' ? Reflect.get(m, q) : async (args: any) => (await m.findMany(args)).filter((row: { id: string }) => row.id !== tgt.id),
-    }) });
     vi.spyOn(db, '$transaction').mockImplementation((async (fn: unknown, ...rest: unknown[]) =>
-      transaction(typeof fn === 'function' ? (tx: unknown) => fn(withoutTarget(tx)) : fn, ...rest)) as never);
+      transaction(typeof fn === 'function' ? (tx: unknown) => fn(withoutMemoryRow(tx, tgt.id)) : fn, ...rest)) as never);
     const out = await refusal(merge());
+    expect(out.code).toBe('MERGE_PARTIALLY_APPLIED');
+    expect(out.extensions.partialMerge).toMatchObject({ applied: true, sourceIntact: true });
     expect(out.message).toContain(`rehome: memory ${tgt.id} is gone`);
     expect(await memoryOfChat(chat)).toBe(src.id);
     expect(await underChat()).toEqual(before);
