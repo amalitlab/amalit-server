@@ -166,6 +166,8 @@ describe('#9975 what the models give no answer for: the pass writes what main wr
   // [name, body, F, G, main's output]. `null` is no answer.
   it.each<[string, string, string | null, string | null, string]>([
     ['a tab', '- a\n  ~~~\n\t````\n```', null, null, '- a\n  ~~~\n\t````\n```\n```'],
+    // #10085 LOCAL P2-1: `- ` is an empty item to CommonMark and markdown-it and paragraph text to marked, so the closer for F would open a fence in marked.
+    ['a marker and one space (LOCAL P2-1)', '* b\n---\n- \n  ```\n`````', null, null, '* b\n---\n- \n  ```\n`````'],
     ['a `|` line', '- a\n  ~~~\n| x |\n````', null, null, '- a\n  ~~~\n| x |\n````\n~~~~'],
     ['a quote', '- a\n  ~~~\n> q\n````', null, null, '- a\n  ~~~\n> q\n````\n~~~~'],
     ['a line that starts with `[`', '- a\n  ~~~\n[x]: y\n````', null, null, '- a\n  ~~~\n[x]: y\n````\n~~~~'],
