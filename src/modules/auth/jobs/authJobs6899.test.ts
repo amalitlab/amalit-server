@@ -9,6 +9,7 @@ import { authJobs } from './authJobs.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanupRateBuckets } from '../lib/rateLimit/index.js';
 import { startRateBucketCleanupLoop } from '../lib/rateLimit/maintenance.js';
+import { startSignInRemovalLoop } from './applySignInRemovals.js';
 import { startOauthClientGcLoop } from './gcOauthClients.js';
 import { startPasskeyRegistrationNoticeLoop } from './sendPasskeyRegistrationNotices.js';
 import { startUserDeletionNoticeLoop } from './sendUserDeletionNotices.js';
@@ -18,6 +19,7 @@ import { startPasskeyCeremonySweepLoop } from './sweepPasskeyCeremonies.js';
 // #7697: the loop starters are mocked, so a job's `start()` is called and the loop it calls is read off the mock, not off the source text.
 vi.mock('../lib/rateLimit/index.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/rateLimit/index.js')>()), cleanupRateBuckets: vi.fn(async () => ({ count: 0 })) }));
 vi.mock('../lib/rateLimit/maintenance.js', () => ({ startRateBucketCleanupLoop: vi.fn() }));
+vi.mock('./applySignInRemovals.js', () => ({ startSignInRemovalLoop: vi.fn() }));
 vi.mock('./gcOauthClients.js', () => ({ startOauthClientGcLoop: vi.fn() }));
 vi.mock('./sendPasskeyRegistrationNotices.js', () => ({ startPasskeyRegistrationNoticeLoop: vi.fn() }));
 vi.mock('./sendUserDeletionNotices.js', () => ({ startUserDeletionNoticeLoop: vi.fn() }));
@@ -34,6 +36,8 @@ const JOBS: Record<string, { flag: string | null; starts: Mock }> = {
   oauthClientGc: { flag: 'DISABLE_OAUTH_CLIENT_GC', starts: vi.mocked(startOauthClientGcLoop) },
   userDeletionNotices: { flag: 'DISABLE_USER_DELETION_NOTICES', starts: vi.mocked(startUserDeletionNoticeLoop) },
   passkeyRegistrationNotices: { flag: null, starts: vi.mocked(startPasskeyRegistrationNoticeLoop) },
+  // amalit-server#9907 slice B.
+  signInRemovals: { flag: 'DISABLE_SIGN_IN_REMOVALS', starts: vi.mocked(startSignInRemovalLoop) },
 };
 const FLAGS = Object.values(JOBS).flatMap(({ flag }) => (flag ? [flag] : []));
 
@@ -45,7 +49,7 @@ function outsideTests(): void {
 }
 
 describe('#6899 auth\'s jobs', () => {
-  it('are the six the server started, in the same order, and the manifest carries them', () => {
+  it('are the six the server started, in the same order, then the removals of #9907, and the manifest carries them', () => {
     expect(authJobs.map((j) => j.name)).toEqual(Object.keys(JOBS));
     expect(authModule.jobs).toBe(authJobs);
   });
