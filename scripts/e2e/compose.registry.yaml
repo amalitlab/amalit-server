@@ -1,0 +1,146 @@
+# amalit-server#10168: the registry mode of the stack, added to compose.yaml ONLY when `stack.sh up` ran with E2E_REGISTRY=1. A default stack never reads this file.
+# Adds: a private registry (its own database, a software signer made inside the stack), a second server B (its own database) beside A (`app`), and the
+# stand-in for the Google, GitHub and Apple sign-in endpoints (scripts/e2e/identity-stub.mjs). Nothing here is published: the run drives the servers from inside
+# the stack's network. EVERY key is made by registry-init.sh at start (throwaway, never read from the host); NODE_ENV is development (the software signer and
+# the stand-in are refused in production, and the server refuses to boot in production with the stand-in set).
+# E2E_REGISTRY_CONTEXT is the registry's source: stack.sh sets it (the host's E2E_REGISTRY_SRC, or the copy it ships into an Incus instance).
+x-registry-env: &registry-env
+  DATABASE_URL: postgresql://registry:registry@registry-db:5432/registry
+  REGISTRY_PUBLIC_URL: ${E2E_REGISTRY_URL:-http://localhost:4300}
+  NODE_ENV: development
+  SIGNER: software
+  PUSH_ALLOW_PRIVATE_ADDRESSES: 'true'
+  PUSH_INTERVAL_SECONDS: '2'
+  OPERATOR: stack
+x-sign-in-stand-in: &sign-in-stand-in
+  E2E_IDENTITY_PROVIDER_STUB: '1'
+  E2E_IDENTITY_PROVIDER_STUB_URL: http://identity-stub:8090
+  GOOGLE_CLIENT_ID: e2e-google
+  GOOGLE_CLIENT_SECRET: e2e-google-secret
+  GITHUB_OAUTH_APP_CLIENT_ID: e2e-github
+  GITHUB_OAUTH_APP_CLIENT_SECRET: e2e-github-secret
+  APPLE_CLIENT_ID: e2e-apple
+  APPLE_TEAM_ID: E2ETEAM001
+  APPLE_KEY_ID: E2EKEY0001
+  E2E_REGISTRY_FORWARD: registry:4100
+  REGISTRY_URL: ${E2E_REGISTRY_URL:-http://localhost:4300}
+services:
+  registry-db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: registry
+      POSTGRES_PASSWORD: registry
+      POSTGRES_DB: registry
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U registry -d registry']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  # Runs once, before the registry and the servers: makes the keys, migrates, adds the registry's first key, adds and approves servers A and B.
+  registry-init:
+    build:
+      context: ${E2E_REGISTRY_CONTEXT:?set by stack.sh}
+    image: hadron-e2e-registry
+    environment: *registry-env
+    command: [sh, /init/registry-init.sh]
+    volumes:
+      - ./registry-init.sh:/init/registry-init.sh:ro
+      - keys:/keys
+    depends_on:
+      registry-db:
+        condition: service_healthy
+    restart: 'no'
+  registry:
+    build:
+      context: ${E2E_REGISTRY_CONTEXT:?set by stack.sh}
+    image: hadron-e2e-registry
+    environment: *registry-env
+    command: [sh, -c, 'SOFTWARE_SIGNER_JWK="$$(cat /keys/signer.jwk)" exec sh scripts/docker-start.sh']
+    volumes:
+      - keys:/keys:ro
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:4100/healthz']
+      interval: 3s
+      timeout: 3s
+      retries: 40
+      start_period: 20s
+    depends_on:
+      registry-init:
+        condition: service_completed_successfully
+  identity-stub:
+    image: node:22.22.0-bookworm-slim
+    command: [node, /stub/identity-stub.mjs]
+    environment:
+      PORT: '8090'
+    volumes:
+      - ./identity-stub.mjs:/stub/identity-stub.mjs:ro
+    healthcheck:
+      test: [CMD-SHELL, "node -e \"fetch('http://127.0.0.1:8090/__stub/log').then(r => process.exit(r.status === 200 ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  # Server A is the stack's own `app`, given the registry and the stand-in.
+  app:
+    environment:
+      <<: *sign-in-stand-in
+      REGISTRY_SERVER_ID: stack-a
+      E2E_ENV_FROM_FILES: REGISTRY_SERVER_KEYRING=/keys/a.keyring,APPLE_PRIVATE_KEY=/keys/apple.pem
+    volumes:
+      - keys:/keys:ro
+    depends_on:
+      registry:
+        condition: service_healthy
+      identity-stub:
+        condition: service_healthy
+  db-b:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: e2e
+      POSTGRES_PASSWORD: e2e
+      POSTGRES_DB: e2e
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U e2e -d e2e']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  # Server B: the same image as A, its own database, its own keyring and id, nothing published.
+  app-b:
+    build:
+      context: ../..
+      dockerfile: scripts/e2e/Dockerfile
+    environment:
+      <<: *sign-in-stand-in
+      DATABASE_URL: postgresql://e2e:e2e@db-b:5432/e2e
+      NODE_ENV: development
+      PORT: '4000'
+      BASE_URL: http://app-b:4100
+      FRONTEND_URL: http://localhost:${E2E_PORTAL_PORT:?set E2E_PORTAL_PORT}
+      DEV_LOGIN_ENABLED: 'true'
+      E2E_SEED: 'true'
+      E2E_SKIP_SEED: '1'
+      DISABLE_RUN_WORKER: 'true'
+      DISABLE_SCHEDULER: 'true'
+      GRAPHS_PATH: /var/lib/hadron/graphs
+      AMALIT_ASSET_SCAN_AUTO_CLEAN: 'true'
+      REGISTRY_SERVER_ID: stack-b
+      E2E_ENV_FROM_FILES: REGISTRY_SERVER_KEYRING=/keys/b.keyring,APPLE_PRIVATE_KEY=/keys/apple.pem
+    volumes:
+      - keys:/keys:ro
+      - graphs-b:/var/lib/hadron/graphs
+      - credentials-b:/fixtures
+    depends_on:
+      db-b:
+        condition: service_healthy
+      registry:
+        condition: service_healthy
+      identity-stub:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:4100/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+volumes:
+  keys:
+  graphs-b:
+  credentials-b:

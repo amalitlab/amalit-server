@@ -1,4 +1,5 @@
 import { getProjectBaseUrl } from '../../../shared/lib/baseUrl.js';
+import { providerUrl } from './providerEndpoints.js';
 export interface GitHubUser {
   id: number;         // GitHub numeric ID
   login: string;
@@ -23,11 +24,11 @@ export function buildAuthUrl(state: string, opts: { selectAccount?: boolean } = 
     state,
   });
   if (opts.selectAccount) params.set('prompt', 'select_account');
-  return `${GITHUB_AUTH_URL}?${params}`;
+  return `${providerUrl('github', GITHUB_AUTH_URL)}?${params}`;
 }
 
 export async function exchangeCode(code: string): Promise<string> {
-  const res = await fetch(GITHUB_TOKEN_URL, {
+  const res = await fetch(providerUrl('github', GITHUB_TOKEN_URL), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -47,7 +48,7 @@ export async function exchangeCode(code: string): Promise<string> {
 }
 
 export async function fetchUser(accessToken: string): Promise<GitHubUser> {
-  const res = await fetch(`${GITHUB_API}/user`, {
+  const res = await fetch(`${providerUrl('github', GITHUB_API)}/user`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (!res.ok) throw new Error(`GitHub API error: ${res.status}`);
@@ -58,7 +59,7 @@ export async function checkOrgMembership(
   accessToken: string,
   org: string,
 ): Promise<boolean> {
-  const res = await fetch(`${GITHUB_API}/user/orgs`, {
+  const res = await fetch(`${providerUrl('github', GITHUB_API)}/user/orgs`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (!res.ok) return false;

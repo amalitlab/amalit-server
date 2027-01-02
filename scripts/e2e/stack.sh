@@ -3,8 +3,8 @@
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 action=${1:-}; name=${2:-}
-if [[ ! "$action" =~ ^(up|down|check|logs)$ || ! "$name" =~ ^[a-z][a-z0-9-]{0,31}$ ]]; then
-  echo 'Usage: scripts/e2e/stack.sh {up|down|check|logs} NAME [API_PORT=18400] [PORTAL_PORT=18500]' >&2; exit 2
+if [[ ! "$action" =~ ^(up|down|check|logs|link-run)$ || ! "$name" =~ ^[a-z][a-z0-9-]{0,31}$ ]]; then
+  echo 'Usage: scripts/e2e/stack.sh {up|down|check|logs|link-run} NAME [API_PORT=18400] [PORTAL_PORT=18500]' >&2; exit 2
 fi
 [[ "${E2E_BIND:-127.0.0.1}" == 127.0.0.1 ]] || { echo 'Host publication must bind 127.0.0.1' >&2; exit 2; }
 project="hadron-e2e-$name"
@@ -52,18 +52,49 @@ E2E_DISABLE_RUN_WORKER=true
 [[ "${E2E_RUN_WORKER:-}" != true ]] || E2E_DISABLE_RUN_WORKER=false
 [[ -z "${E2E_RUN_WORKER:-}" || "$E2E_RUN_WORKER" == true ]] || echo "warning: E2E_RUN_WORKER is not exactly 'true'; the run worker stays off" >&2
 export E2E_DISABLE_RUN_WORKER
+# #10168: registry mode (a private registry, servers A and B, a stand-in for the three sign-in providers; compose.registry.yaml). Off unless `up` ran with
+# E2E_REGISTRY=1; every later action follows the recorded choice. Throwaway keys are made INSIDE the stack (registry-init.sh). Loopback only: the servers reach
+# the registry at http://localhost:4300 (their own forwarder) and the stand-in by its service name; a host-supplied address is refused unless it is exactly that.
+registry_mode=0 registry_commit='' stack_commit=''
+[[ -z "${E2E_REGISTRY:-}" || "$E2E_REGISTRY" == 1 ]] || { echo 'E2E_REGISTRY must be 1 or unset' >&2; exit 2; }
+if [[ "$action" == up ]]; then
+  [[ "${E2E_REGISTRY:-}" != 1 ]] || registry_mode=1
+elif [[ -e "$state_dir/registry-mode" ]]; then
+  registry_mode=1
+fi
+if (( registry_mode )); then
+  [[ "${E2E_REGISTRY_URL:-http://localhost:4300}" == http://localhost:4300 ]] || { echo 'E2E_REGISTRY_URL must be http://localhost:4300 (loopback only)' >&2; exit 2; }
+  export E2E_REGISTRY_URL=http://localhost:4300
+  if [[ "$action" == up ]]; then
+    [[ "${E2E_REGISTRY_SRC:-}" == /* && -d "$E2E_REGISTRY_SRC" ]] || { echo 'E2E_REGISTRY_SRC must be the absolute path of an amalit-registry checkout' >&2; exit 2; }
+    registry_commit=$(git -C "$E2E_REGISTRY_SRC" rev-parse --verify HEAD) || { echo 'E2E_REGISTRY_SRC is not a git checkout' >&2; exit 2; }
+    [[ -z "$(git -C "$E2E_REGISTRY_SRC" status --porcelain)" ]] || { echo "E2E_REGISTRY_SRC has uncommitted changes: the registry commit $registry_commit would not describe what runs" >&2; exit 2; }
+    stack_commit=$(git -C "$ROOT" rev-parse --verify HEAD)
+    [[ -z "$(git -C "$ROOT" status --porcelain)" ]] || stack_commit="$stack_commit-dirty"
+    if [[ "$backend" == incus ]]; then E2E_REGISTRY_CONTEXT=/opt/hadron-registry; else E2E_REGISTRY_CONTEXT=$E2E_REGISTRY_SRC; fi
+  else
+    read -r E2E_REGISTRY_CONTEXT < "$state_dir/registry-context"
+  fi
+  export E2E_REGISTRY_CONTEXT
+fi
 compose() {
   local env_args=()
   (( private_env_active )) && env_args=(--env-file "$private_env_file")
   if [[ "$backend" == docker ]]; then
-    E2E_BIND=127.0.0.1 docker compose --project-name "$project" --file "$ROOT/scripts/e2e/compose.yaml" "$@"
+    local files=(--file "$ROOT/scripts/e2e/compose.yaml")
+    (( registry_mode )) && files+=(--file "$ROOT/scripts/e2e/compose.registry.yaml")
+    E2E_BIND=127.0.0.1 docker compose --project-name "$project" "${files[@]}" "$@"
   else
     # #3018: `incus exec ... env` is an allowlist, so a QA-supplied keyring must be
     # relayed explicitly, or the container seeds a random valid one and a
     # keyring-negative stack boots green. Relayed only when set on the host
     # (quoted array: a keyring is JSON and may contain spaces).
-    local relay=()
-    [[ -z "${E2E_RATE_LIMIT_KEYRING+x}" ]] || relay=("E2E_RATE_LIMIT_KEYRING=$E2E_RATE_LIMIT_KEYRING")
+    local relay=() files=(--file /opt/hadron/scripts/e2e/compose.yaml)
+    if (( registry_mode )); then
+      files+=(--file /opt/hadron/scripts/e2e/compose.registry.yaml)
+      relay+=("E2E_REGISTRY_CONTEXT=$E2E_REGISTRY_CONTEXT" "E2E_REGISTRY_URL=$E2E_REGISTRY_URL")
+    fi
+    [[ -z "${E2E_RATE_LIMIT_KEYRING+x}" ]] || relay+=("E2E_RATE_LIMIT_KEYRING=$E2E_RATE_LIMIT_KEYRING")
     # Only export explicitly set values; unset names must not shadow --env-file.
     local var
     for var in E2E_MICROSOFT_CLIENT_ID E2E_GMAIL_CLIENT_ID E2E_GOOGLE_CAL_CLIENT_ID E2E_GOOGLE_DRIVE_CLIENT_ID \
@@ -78,7 +109,7 @@ compose() {
       E2E_PASSKEY_RP_ID="${E2E_PASSKEY_RP_ID:-}" \
       E2E_DISABLE_RUN_WORKER="$E2E_DISABLE_RUN_WORKER" \
       ${E2E_PASSKEY_REGISTRATION_ENABLED+E2E_PASSKEY_REGISTRATION_ENABLED="$E2E_PASSKEY_REGISTRATION_ENABLED"} \
-      docker compose ${env_args[@]+"${env_args[@]}"} --project-name "$project" --file /opt/hadron/scripts/e2e/compose.yaml "$@" </dev/null
+      docker compose ${env_args[@]+"${env_args[@]}"} --project-name "$project" "${files[@]}" "$@" </dev/null
   fi
 }
 check_published() {
@@ -105,6 +136,10 @@ case "$action" in
     printf '%s\n' "$backend" > "$state_dir/backend"
     printf '%s\n' "$E2E_PORT" > "$state_dir/api-port"
     printf '%s\n' "$E2E_PORTAL_PORT" > "$state_dir/portal-port"
+    if (( registry_mode )); then
+      printf '%s\n' "$E2E_REGISTRY_CONTEXT" > "$state_dir/registry-context"
+      printf 'registry %s\nstack %s\n' "$registry_commit" "$stack_commit" > "$state_dir/registry-mode"
+    fi
     if [[ "$backend" == incus ]]; then
       # Ownership metadata exists even if creation succeeds but boot fails.
       # #6069: every incus call here takes stdin from /dev/null. `incus launch` reads
@@ -125,6 +160,14 @@ case "$action" in
       # Not /tmp (#2858): the instance mounts a tmpfs there shortly after
       # launch, which would hide an archive pushed before it.
       incus file push "$archive" "$project/opt/hadron-source.tar" </dev/null
+      if (( registry_mode )); then
+        # The registry's tracked files only (its checkout was proven clean above), so what runs is exactly `registry_commit`.
+        registry_archive=$(mktemp)
+        trap 'rm -- "$archive" "$registry_archive"' EXIT
+        git -C "$E2E_REGISTRY_SRC" ls-files -z | tar -C "$E2E_REGISTRY_SRC" --null -T - -cf "$registry_archive"
+        incus file push "$registry_archive" "$project/opt/hadron-registry.tar" </dev/null
+        incus exec "$project" -- sh -c 'mkdir -p /opt/hadron-registry && tar -xf /opt/hadron-registry.tar -C /opt/hadron-registry && chmod -R a+rX /opt/hadron-registry && rm -f /opt/hadron-registry.tar' </dev/null
+      fi
       incus exec "$project" -- sh -c 'mkdir -p /opt/hadron && tar -xf /opt/hadron-source.tar -C /opt/hadron && chmod -R a+rX /opt/hadron && rm -f /opt/hadron-source.tar' </dev/null
       for i in {1..30}; do incus exec "$project" -- docker info </dev/null >/dev/null 2>&1 && break; sleep 1; done
       if (( private_env_active )); then
@@ -154,6 +197,10 @@ case "$action" in
     compose exec -T app pnpm tsx scripts/e2e/seed.ts --check
     echo "Server: http://localhost:$E2E_PORT (GraphQL /graphql, MCP /mcp)"
     echo "Local portal origin: http://localhost:$E2E_PORTAL_PORT"
+    if (( registry_mode )); then
+      echo "Registry mode: registry commit $registry_commit, stack commit $stack_commit (a run on a '-dirty' stack commit is not recorded QA evidence)"
+      echo 'Servers A and B and the sign-in stand-in are internal to the stack: drive them from inside the stack (scripts/e2e/README.md, "Registry mode")'
+    fi
     echo 'Disposable credentials (save privately; rotate by down/up):'
     compose exec -T app cat /fixtures/credentials.json
     ;;
@@ -187,7 +234,7 @@ case "$action" in
       compose down --volumes --remove-orphans --rmi local
     fi
     # Only these known files belong to the lifecycle script.
-    for file in backend api-port portal-port private-env proxy.pid proxy-script proxy-address proxy.log; do
+    for file in backend api-port portal-port registry-mode registry-context private-env proxy.pid proxy-script proxy-address proxy.log; do
       [[ ! -e "$state_dir/$file" ]] || rm -- "$state_dir/$file"
     done
     rmdir "$state_dir"
@@ -198,4 +245,10 @@ case "$action" in
     compose exec -T app pnpm tsx scripts/e2e/verify.mjs
     ;;
   logs) compose logs --tail 150 ;;
+  link-run)
+    # #10168: the end-to-end account-link run of a registry-mode stack (link-run.mjs), from inside the stack. The header is what the evidence names.
+    (( registry_mode )) || { echo 'link-run needs a stack that was brought up with E2E_REGISTRY=1' >&2; exit 2; }
+    echo "stack $project: $(tr '\n' ' ' < "$state_dir/registry-mode")"
+    compose exec -T -e "E2E_RUN_A_PUBLIC=http://localhost:$E2E_PORT" app node scripts/e2e/link-run.mjs
+    ;;
 esac
